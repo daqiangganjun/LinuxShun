@@ -377,8 +377,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::pagesWentAway, this, &App::settingsPagesWentAway);
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyRecordingHotkey);
         editor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
-#ifdef _WIN32
         editor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
+#ifdef _WIN32
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
         // Queued: the recorder that sent the keys stops first, then its list is made again.
@@ -539,6 +539,11 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             [this](const QString& path) { m_index->shares().acceptMissing(path.toStdWString()); });
         connect(editor, &SettingsEditor::folderVerifyRequested, this,
             [this](const QString& path) { m_index->verifyFolder(path.toStdWString()); });
+#else
+        connect(editor, &SettingsEditor::folderVerifyRequested, m_index.get(),
+            [service=m_index.get()](const QString& path) { service->verifyFolder(path.toStdWString()); });
+#endif
+#ifdef _WIN32
         connect(editor, &SettingsEditor::signInRequested, this, [this](const QString& path) { signInToServer(path); });
         connect(editor, &SettingsEditor::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s, u"--settings-at"_s, u"indexAccess"_s}, Elevation::Elevated); });
@@ -558,8 +563,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         });
 #endif
         editor->plugins()->setLocale(m_language);
-#ifdef _WIN32
         editor->plugins()->setHost(m_pluginHost.get());
+#ifdef _WIN32
         editor->plugins()->setUpdates(m_pluginUpdates.get());
         editor->plugins()->setRecoveryState(m_pluginRecoveryMessage, m_pluginRecoveryBusy);
         connect(editor->plugins(), &PluginSettings::recoveryRequested, this, &App::installMovedPlugins);
@@ -568,18 +573,17 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             [this] { restart({u"--settings"_s}, Elevation::Elevated); });
 #endif
         editor->favorites()->setCatalogs(m_apps.get(), m_places.get());
-#ifdef _WIN32
         editor->favorites()->setPluginNames([this](const QString& id) {
             const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(id) : nullptr;
             return e && e->manifest ? e->manifest->name.pick(m_language) : QString();
         });
-#endif
         editor->userApps()->setCatalog(m_apps.get());
         editor->favorites()->setStore(m_favorites.get());
         m_settingsWindow = window;
         m_settingsEditor = editor;
 #ifdef __linux__
         editor->setProperty("globalHotkeysAvailable", true);
+        updateScreenshotPlugin();
 #endif
 #ifdef _WIN32
         // There at once when opened, without Windows' own fade and zoom for a
@@ -667,6 +671,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
 #ifdef __linux__
     m_settingsEditor->setSettings(m_settings);
     m_settingsEditor->refreshAutostart();
+    refreshIndexStatus();
     if (!m_backup->folder().isEmpty() || !m_backup->walletProblem().isEmpty()) m_backup->probeWallet();
 #endif
 #ifdef _WIN32
@@ -885,23 +890,13 @@ void App::tryFeature(const QString& what)
     } else if (what == u"content") {
         m_launcher->setScope(Launcher::Content);
         showLauncher();
-#ifdef _WIN32
     } else if (what == u"settings") {
         m_launcher->setScope(Launcher::All);
         showLauncher(tr("蓝牙", "an example typed in the search box"));
-#else
-    } else if (what == u"settings") {
-        showSettings();
-#endif
     } else if (what == u"clipboard") {
         showClipboard();
     } else {
-#ifdef _WIN32
         m_launcher->performPluginLink(what); // the plugin gone or off since: its card instead
-#else
-        unsupported("App::tryPluginFeature");
-        showDesktopError(tr("此功能需要尚未接通的插件宿主。"));
-#endif
     }
 }
 #ifdef _WIN32

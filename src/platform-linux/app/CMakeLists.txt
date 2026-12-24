@@ -7,7 +7,7 @@ foreach(header IN LISTS headers)
     endif()
 endforeach()
 set(app_files
-    main App AiSettings AppIndex AppClipboardWindow AppLauncherWindow AppHotkeys AppSettingsWindow AppTray
+    main App AppPlugins AiSettings AppIndex AppClipboardWindow AppLauncherWindow AppHotkeys AppSettingsWindow AppTray
     WindowPlacer Updater SettingsEditorAi Settings Clipboard ClipModel
     Launcher LauncherActions LauncherHints LauncherHome LauncherPanel LauncherPlugins LauncherPreview
     LauncherRows LauncherScope LauncherSearch ResultModel FavoritesSettings UserAppsSettings
@@ -22,7 +22,7 @@ set(app_files
     platform/SiteIcons platform/TrayBadge)
 list(TRANSFORM app_files PREPEND "${app}/")
 list(TRANSFORM app_files APPEND ".cpp")
-set(plugin_files AiBridge Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
+set(plugin_files AiBridge Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
 list(TRANSFORM plugin_files PREPEND "${src}/plugin/")
 list(TRANSFORM plugin_files APPEND ".cpp")
 set_source_files_properties(${src}/plugin/Merge.cpp PROPERTIES COMPILE_OPTIONS "-include;QDir")
@@ -36,14 +36,14 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
-    LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp Desktop.cpp DesktopSearch.cpp DesktopTest.cpp
+    IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp Desktop.cpp DesktopTest.cpp
     Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 if(TARGET linux_ocr)
     target_link_libraries(WinShun PRIVATE linux_ocr)
 else()
     target_sources(WinShun PRIVATE OcrFallback.cpp)
 endif()
-add_library(linux_actions STATIC DesktopShell.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
+add_library(linux_actions STATIC DesktopShell.cpp CaptureRunner.cpp ${src}/mcp/JsonRpc.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
@@ -53,7 +53,7 @@ target_link_libraries(WinShun PRIVATE linux_actions miniz zstd_full Qt6::Widgets
 target_include_directories(WinShun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
     "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
 target_link_libraries(linux_actions PUBLIC Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
-set_source_files_properties(DesktopApps.cpp DesktopShell.cpp PROPERTIES
+set_source_files_properties(DesktopShell.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
 add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:WinShun>" "${port}")
 # 这些探针、发布入口与辅助服务仅验证目标文件，不把独立入口并入预览。
@@ -133,13 +133,7 @@ endforeach()
 upstream_block(pluginValues "${src}/plugin/Secrets.cpp" "const Setting* declared(" "} // namespace ws::plugin::secrets")
 upstream_block(validCredential "${app}/BackupSecrets.cpp" "bool validName(" "// The two keys of a password")
 upstream_block(backupSeal "${app}/BackupSecrets.cpp" "QByteArray seal(" "void useRoot(")
-target_sources(WinShun PRIVATE Credentials.cpp DesktopApps.cpp)
-upstream_block(desktopNaming "${core}/AppCatalog.cpp" "void sortByName(" "bool isAsciiLetterOrDigit(")
-upstream_block(sameFolded "${core}/AppCatalog.cpp" "bool sameFolded(" "// Programs that only start")
-upstream_block(splitWords "${core}/AppCatalog.cpp" "std::vector<std::string> splitWords(" "// Can q be cut")
-upstream_block(prepareName "${core}/AppCatalog.cpp" "void AppInfo::prepareName(" "void AppInfo::prepare(const AppAliases")
-upstream_block(giveName "${core}/AppCatalog.cpp" "void AppInfo::giveName(" "QString AppInfo::launchPath(")
-upstream_block(overlayApps "${core}/AppCatalog.cpp" "AppList withUserApps(" "AppCatalog::AppCatalog(")
+target_sources(WinShun PRIVATE Credentials.cpp)
 
 upstream_block(sealTest "${repo}/tests/tst_backup.cpp" "    void sealsThePasswords()" "    void keepsThemInTheCredentialManager()")
 add_executable(data_test DataTest.cpp ProfileSafety.cpp BackupIO.cpp Credentials.cpp IniWrites.cpp ${app}/Settings.cpp
@@ -151,10 +145,6 @@ target_link_libraries(data_test PRIVATE linux_actions wscore Qt6::Test Qt6::Qml 
 add_test(NAME desktop_data COMMAND data_test)
 set_tests_properties(desktop_data update_feed PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# 试编库少这三个入口，静态归档由链接器在 wscore 之后按需提取。
-add_library(index_fallback STATIC IndexFallback.cpp)
-target_link_libraries(index_fallback PRIVATE wscore)
-target_link_libraries(WinShun PRIVATE wscore index_fallback)
 add_test(NAME desktop_software COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
     "$<TARGET_FILE:WinShun>" "${port}" 1 software)
 include(Input.cmake)
@@ -162,3 +152,20 @@ foreach(scenario IN ITEMS mixed latency conflict service crash config release fa
     add_test(NAME desktop_${scenario} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
         "$<TARGET_FILE:WinShun>" "${port}" 1 ${scenario})
 endforeach()
+
+upstream_block(validPluginKeys "${app}/platform/PluginHotkeys.cpp" "bool PluginHotkeys::valid(" "QJsonObject PluginHotkeys::replace(")
+set(bundle "share/linuxshun/plugins/winshun.capture")
+file(READ "${src}/capture-plugin/package/plugin.json" metadata)
+string(JSON metadata SET "${metadata}" runtime program "\"WinShunCapture\"")
+string(JSON metadata SET "${metadata}" runtime args "[\"--plugin\"]")
+string(JSON metadata SET "${metadata}" permissions "[\"ui\",\"clipboard:write\",\"notifications\"]")
+string(JSON metadata SET "${metadata}" commands 0 description zh "\"开始截图、贴图、截图设置\"")
+string(JSON metadata SET "${metadata}" commands 0 description en "\"Capture, pin and configure screenshots\"")
+string(JSON metadata SET "${metadata}" name zh "\"截图与贴图\"")
+string(JSON metadata SET "${metadata}" name en "\"Capture and pin\"")
+string(JSON metadata SET "${metadata}" description zh "\"截图、标注和贴图\"")
+string(JSON metadata SET "${metadata}" description en "\"Capture, annotate and pin images\"")
+file(CONFIGURE OUTPUT "${generated}/${bundle}/plugin.json" CONTENT "${metadata}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/capture-plugin/package/plugin.json")
+install(FILES "${generated}/${bundle}/plugin.json" DESTINATION "${bundle}")
+add_dependencies(WinShun WinShunCapture WinShunExtract)

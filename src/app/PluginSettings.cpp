@@ -11,6 +11,7 @@
 #include "Secrets.h"
 #ifdef Q_OS_LINUX
 #include "Credentials.h"
+#include "Unsupported.h"
 #endif
 #include "Settings.h"
 #include "SettingsEditor.h"
@@ -445,11 +446,20 @@ void PluginSettings::setLogFilter(const QString& id)
 
 bool PluginSettings::developerMode() const
 {
+#ifdef _WIN32
     return m_editor->m_settings.pluginDeveloperMode;
+#else
+    return false;
+#endif
 }
 
 void PluginSettings::setDeveloperMode(bool on)
 {
+#ifdef __linux__
+    unsupported("PluginSettings::setDeveloperMode");
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    return;
+#endif
     if (m_editor->m_settings.pluginDeveloperMode == on)
         return;
     m_editor->m_settings.pluginDeveloperMode = on;
@@ -1296,6 +1306,11 @@ void PluginSettings::pickFileSetting(const QString& id, const QString& key)
 
 void PluginSettings::installFromFolder()
 {
+#ifdef __linux__
+    unsupported("PluginSettings::installFromFolder");
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    return;
+#endif
     afterTheHandler([this] {
         const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
         const QString folder = shell::pickFolder(owner, tr("选择插件文件夹（里面有 plugin.json）"));
@@ -1306,6 +1321,11 @@ void PluginSettings::installFromFolder()
 
 void PluginSettings::installFromArchive()
 {
+#ifdef __linux__
+    unsupported("PluginSettings::installFromArchive");
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    return;
+#endif
     afterTheHandler([this] {
         const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
         const QString file = shell::pickFile(owner, tr("选择插件压缩包"), {{tr("插件压缩包"), u"*.zip;*.wsplugin"_s}, {tr("所有文件"), u"*.*"_s}});
@@ -1316,6 +1336,11 @@ void PluginSettings::installFromArchive()
 
 void PluginSettings::install(const QString& given)
 {
+#ifdef __linux__
+    unsupported("PluginSettings::install");
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    return;
+#endif
     afterTheHandler([this, given] { installFrom(given, {}, {}); });
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-jobs=${JOBS:-3}
+jobs=${JOBS:-2}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be a positive integer" >&2; exit 2; }
 export PATH=/usr/bin:/bin
 unset LD_LIBRARY_PATH LD_PRELOAD DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS

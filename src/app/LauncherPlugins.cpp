@@ -1,4 +1,7 @@
 // Launcher's keywords and the plugins behind them.
+#ifdef __linux__
+#include "CaptureFeatures.h"
+#endif
 #include "Launcher.h"
 #include "LauncherParts.h"
 #include "platform/ContentOpen.h"
@@ -532,6 +535,10 @@ void Launcher::onPluginResults(std::uint64_t queryId, const QString& pluginId, c
             before.append(m_results.at(i)->path);
     }
     plugin::Items filtered = items;
+#ifdef __linux__
+    if (pluginId == u"winshun.capture")
+        filtered.removeIf([](const auto& item) { return deferredCapture(item.id); });
+#endif
     const QStringList typeFolders = fileTypeFolders();
     if (!m_keyword && !typeFolders.isEmpty()) {
         const QStringList extensions = fileExtensions();

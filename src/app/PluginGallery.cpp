@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "Unsupported.h"
+#endif
 #include "PluginGallery.h"
 
 #include "Version.h"
@@ -46,10 +49,17 @@ constexpr int kPackageTimeoutMs = 30000;
 // WinHTTP, as the update check has it: the system's proxy settings.
 gallery::Fetcher webFetcher(int timeoutMs)
 {
+#ifdef _WIN32
     return [timeoutMs](const QString& url, qint64 maxBytes, const gallery::Progress& progress) {
         http::Response r = http::get(url, {}, timeoutMs, maxBytes, http::Session::Own, progress);
         return gallery::Fetched {r.status, std::move(r.body), r.error};
     };
+#else
+    return [](const QString&, qint64, const gallery::Progress&) {
+        unsupported("PluginGallery::fetch");
+        return gallery::Fetched{0, {}, ENOTSUP};
+    };
+#endif
 }
 
 bool darkMode()

@@ -2,7 +2,16 @@
 
 #include "FuzzyMatch.h"
 #include "History.h"
+#ifdef _WIN32
 #include "Mojibake.h"
+#else
+#include "DesktopSearch.h"
+#include "PosixPath.h"
+#include "PathText.h"
+#include "Unc.h"
+#include <QFileInfo>
+#include <QStandardPaths>
+#endif
 #include "Pinyin.h"
 #include "Query.h"
 #include "TextUtil.h"
@@ -17,6 +26,7 @@
 #include <QSet>
 #include <QStringTokenizer>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <winver.h>
 // After windows.h; ole2.h first, as WIN32_LEAN_AND_MEAN keeps it out of windows.h.
@@ -28,6 +38,7 @@
 // After shobjidl.h (PROPERTYKEY):
 #include <propkey.h>
 #include <wrl/client.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -37,7 +48,9 @@
 
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace ws {
 
@@ -56,11 +69,13 @@ constexpr int kAbbreviationScore = 112;
 // than one in the app's own name: the apps named so themselves come first.
 constexpr int kInstalledNamePenalty = 8;
 
+#ifdef _WIN32
 // System.AppUserModel.* properties that propkey.h has no constants for.
 constexpr GUID kAppUserModel {0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}};
 constexpr PROPERTYKEY kHostEnvironment {kAppUserModel, 14}; // 0 desktop, 1 UWP, 2 full-trust package
 constexpr PROPERTYKEY kPackageInstallPath {kAppUserModel, 15};
 constexpr PROPERTYKEY kPackageFullName {kAppUserModel, 21};
+#endif
 
 // What a Start-menu shortcut may point to and still be a program.
 const QStringList& programSuffixes()
@@ -185,6 +200,7 @@ std::string abbreviationOf(QStringView word)
     return word.toString().toLower().toStdString();
 }
 
+#ifdef _WIN32
 struct ComApartment {
     ComApartment()
         : hr(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))
@@ -239,6 +255,7 @@ AppKind packageKind(const QString& fullName, const QString& installPath, const Q
         return AppKind::Package;
     }
 }
+#endif
 
 bool sameApps(const AppList& a, const AppList& b)
 {
@@ -269,6 +286,7 @@ private:
 // Each folder's own: the time its parent lists (FindFirstFile's) is not kept
 // up to date by NTFS, so a shortcut put in a Start-menu folder already there
 // went unseen until kMaxAge.
+#ifdef _WIN32
 void addFolderTree(Fnv1a& hash, const std::wstring& dir, int depth)
 {
     WIN32_FIND_DATAW data;
@@ -290,6 +308,7 @@ void addFolderTree(Fnv1a& hash, const std::wstring& dir, int depth)
             addFolderTree(hash, child, depth + 1);
     } while (::FindNextFileW(find.get(), &data));
 }
+#endif
 
 // The ASCII words of a name, folded: spaces, punctuation, non-ASCII, digit/letter
 // changes and camelCase all separate them ("PowerShell" -> power, shell;
@@ -601,9 +620,17 @@ QString appIdOf(QStringView launchPath)
 
 bool isListedProgram(QStringView path)
 {
+#ifdef _WIN32
     static const QStringList kSuffixes {u"exe"_s, u"lnk"_s, u"bat"_s, u"cmd"_s, u"com"_s};
     const qsizetype dot = path.lastIndexOf(u'.');
     return dot > 0 && path.lastIndexOf(u'\\') < dot && kSuffixes.contains(path.mid(dot + 1), Qt::CaseInsensitive);
+#else
+    if (path.startsWith(u'/')) {
+        const QFileInfo file(path.toString());
+        return file.isFile() && file.isExecutable() && !file.isSymLink();
+    }
+    return path.endsWith(u".exe", Qt::CaseInsensitive) || path.endsWith(u".desktop") || path.endsWith(u".AppImage");
+#endif
 }
 
 QString appKeyOf(QStringView launchPath)
@@ -621,7 +648,11 @@ const AppInfo* findApp(const AppList& apps, QStringView launchPath)
         return it == apps.end() ? nullptr : &*it;
     }
     const auto it = std::ranges::find_if(apps, [&](const AppInfo& a) {
+#ifdef _WIN32
         return a.portable && a.id.compare(launchPath, Qt::CaseInsensitive) == 0;
+#else
+        return a.portable && a.id == launchPath;
+#endif
     });
     return it == apps.end() ? nullptr : &*it;
 }
@@ -825,6 +856,7 @@ std::vector<AppHit> searchApps(
 
 namespace {
 
+#ifdef _WIN32
 QString rot13(QString text)
 {
     for (QChar& c : text) {
@@ -857,6 +889,7 @@ QString expandKnownFolder(const QString& name)
 }
 
 // Opened this week counts in full, then less as it gets older.
+#endif
 double recency(qint64 last, qint64 now)
 {
     if (last <= 0)
@@ -867,6 +900,9 @@ double recency(qint64 last, qint64 now)
 
 bool isWinShun(const AppInfo& app)
 {
+#ifdef __linux__
+    if (app.id == u"org.linuxshun.WinShun.desktop") return true;
+#endif
     const QString file = app.target.mid(app.target.lastIndexOf(u'\\') + 1);
     return file.compare(u"WinShun.exe", Qt::CaseInsensitive) == 0
         || file.compare(u"WinShunSearch.exe", Qt::CaseInsensitive) == 0;
@@ -874,6 +910,7 @@ bool isWinShun(const AppInfo& app)
 
 } // namespace
 
+#ifdef _WIN32
 std::vector<AppUse> windowsAppUses()
 {
     // The programs and apps started; the other key of note ({F4E57C4B-…})
@@ -915,6 +952,7 @@ std::vector<AppUse> windowsAppUses()
     return uses;
 }
 
+#endif
 std::vector<std::size_t> frequentApps(
     const AppList& apps, const History& history, const std::vector<AppUse>& windows, qint64 now, std::size_t limit,
     const QStringList& hidden)
@@ -1008,6 +1046,7 @@ std::vector<std::size_t> frequentApps(
 
 bool appTargetGone(const QString& target)
 {
+#ifdef _WIN32
     // "C:\..." only: a share, "\\?\", a relative name or a shell object is not asked.
     if (target.size() < 4 || !target[0].isLetter() || target[0].unicode() >= 128 || target[1] != u':'
         || target[2] != u'\\')
@@ -1024,6 +1063,9 @@ bool appTargetGone(const QString& target)
         return false;
     const DWORD error = ::GetLastError();
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+#else
+    return target.startsWith(u'/') && unc::probePath(target.toStdWString(), unc::DiskProbe::windows()).gone;
+#endif
 }
 
 AppList presentApps(const AppList& apps, const std::function<bool(const QString&)>& gone)
@@ -1084,6 +1126,7 @@ namespace {
 
 // What a program says it is (its VERSIONINFO's FileDescription), read
 // without running it; empty without one.
+#ifdef _WIN32
 QString fileDescription(const QString& path)
 {
     const auto* file = reinterpret_cast<LPCWSTR>(path.utf16());
@@ -1113,6 +1156,7 @@ QString fileDescription(const QString& path)
     }
     return {};
 }
+#endif
 
 struct Listing {
     QStringList files;
@@ -1124,6 +1168,7 @@ struct Listing {
 Listing listFolder(const QString& folder)
 {
     Listing out;
+#ifdef _WIN32
     WIN32_FIND_DATAW data;
     const win32::UniqueFind find(::FindFirstFileExW(reinterpret_cast<LPCWSTR>((folder + u"\\*").utf16()),
         FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH));
@@ -1138,6 +1183,13 @@ Listing listFolder(const QString& folder)
         else if (!(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
             out.folders.push_back(name);
     } while (::FindNextFileW(find.get(), &data));
+#else
+    const auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot);
+    for (const auto& file : entries) {
+        if (file.isDir()) out.folders.append(file.fileName());
+        else if (file.isExecutable()) out.files.append(file.fileName());
+    }
+#endif
     // NTFS lists them in order, FAT and exFAT as they were written.
     const auto before = [](const QString& a, const QString& b) { return a.compare(b, Qt::CaseInsensitive) < 0; };
     std::ranges::sort(out.files, before);
@@ -1151,12 +1203,16 @@ QStringList programsOf(const QStringList& files)
 {
     QStringList out;
     for (const QString& file : files) {
+#ifdef _WIN32
         const qsizetype dot = file.lastIndexOf(u'.');
         if (dot <= 0)
             continue;
         const QStringView suffix = QStringView(file).mid(dot + 1);
         if ((suffix.compare(u"exe", Qt::CaseInsensitive) == 0 || suffix.compare(u"lnk", Qt::CaseInsensitive) == 0)
             && !portableHelper(QStringView(file).left(dot)))
+#else
+        if (!portableHelper(QFileInfo(file).completeBaseName()))
+#endif
             out.push_back(file);
     }
     return out;
@@ -1176,12 +1232,17 @@ bool namedAfter(QStringView folder, QStringView file)
 // "D:\" and "D:\Tools\" as "D:" and "D:\Tools", to which "\name" is added.
 QString folderBase(const QString& folder)
 {
+#ifdef _WIN32
     QString base = QDir::toNativeSeparators(folder);
     while (base.endsWith(u'\\'))
         base.chop(1);
     return base;
+#else
+    return folder.startsWith(u'/') ? QDir::cleanPath(folder) : QString();
+#endif
 }
 
+#ifdef _WIN32
 // What a shortcut starts, as the shell reads it for the Start menu's
 // (loadInstalledApps), so that the two compare: `app`'s linkTarget and
 // linkArguments. Left empty for a file that is no shortcut, or one to
@@ -1212,11 +1273,16 @@ bool startsProgram(const QString& target)
         return !(attributes & FILE_ATTRIBUTE_DIRECTORY);
     return !appTargetGone(target); // on a drive that is not there now: kept, as the Start menu's are
 }
+#endif
 
 // A program and its arguments as one key, any case of the path.
 QString runKey(const QString& program, const QString& arguments)
 {
+#ifdef _WIN32
     return QDir::toNativeSeparators(program).toCaseFolded() + u'\n' + arguments;
+#else
+    return program + u'\n' + arguments;
+#endif
 }
 
 } // namespace
@@ -1224,18 +1290,31 @@ QString runKey(const QString& program, const QString& arguments)
 AppInfo programApp(const QString& path)
 {
     const QString file = QDir::toNativeSeparators(path);
+#ifdef _WIN32
     const qsizetype slash = file.lastIndexOf(u'\\');
     const qsizetype dot = file.lastIndexOf(u'.');
     if (slash < 0 || dot <= slash + 1 || !isListedProgram(file))
+#else
+    if (!isListedProgram(file))
+#endif
         return {};
     AppInfo app;
+#ifdef _WIN32
     app.name = file.mid(slash + 1, dot - slash - 1);
+#else
+    app.name = QFileInfo(file).completeBaseName();
+#endif
     app.id = file;
     app.target = file;
     app.kind = AppKind::Desktop;
     app.portable = true;
+#ifdef _WIN32
     app.elevatable = elevatableSuffixes().contains(file.mid(dot + 1), Qt::CaseInsensitive);
+#else
+    app.elevatable = false;
+#endif
     app.prepare();
+#ifdef _WIN32
     // What it says it is ("微信防撤回补丁" for RevokeMsgPatcher.exe): typed for
     // it as an alias is, never shown.
     if (file.endsWith(u".exe", Qt::CaseInsensitive)) {
@@ -1245,23 +1324,32 @@ AppInfo programApp(const QString& path)
             && std::ranges::find(app.aliases, utf8) == app.aliases.end())
             app.aliases.push_back(std::move(utf8));
     }
+#endif
     return app;
 }
 
 AppList portablePrograms(const QStringList& folders, const std::stop_token& stop)
 {
     AppList apps;
+#ifdef _WIN32
     const ComApartment com; // readLink
+#endif
     QSet<QString> seen; // a folder chosen twice, or one inside another
     const auto add = [&](const QString& path) {
         if (apps.size() >= kMaxPortablePrograms || stop.stop_requested())
             return;
+#ifdef _WIN32
         const QString key = path.toCaseFolded();
+#else
+        const QString key = path;
+#endif
         if (seen.contains(key))
             return;
         seen.insert(key);
         if (AppInfo app = programApp(path); !app.name.isEmpty()) {
+#ifdef _WIN32
             readLink(app);
+#endif
             apps.push_back(std::move(app));
         }
     };
@@ -1271,11 +1359,19 @@ AppList portablePrograms(const QStringList& folders, const std::stop_token& stop
             continue;
         const Listing top = listFolder(base);
         for (const QString& file : programsOf(top.files))
+#ifdef _WIN32
             add(base + u'\\' + file);
+#else
+            add(QDir(base).filePath(file));
+#endif
         for (const QString& sub : top.folders) {
             if (apps.size() >= kMaxPortablePrograms || stop.stop_requested())
                 return apps;
+#ifdef _WIN32
             const QString dir = base + u'\\' + sub;
+#else
+            const QString dir = QDir(base).filePath(sub);
+#endif
             const QStringList programs = programsOf(listFolder(dir).files);
             QStringList chosen;
             for (const QString& file : programs) {
@@ -1283,7 +1379,11 @@ AppList portablePrograms(const QStringList& folders, const std::stop_token& stop
                     chosen.push_back(file);
             }
             for (const QString& file : chosen.isEmpty() ? programs : chosen)
+#ifdef _WIN32
                 add(dir + u'\\' + file);
+#else
+                add(QDir(dir).filePath(file));
+#endif
         }
     }
     return apps;
@@ -1291,6 +1391,7 @@ AppList portablePrograms(const QStringList& folders, const std::stop_token& stop
 
 QStringList desktopFolders()
 {
+#ifdef _WIN32
     QStringList folders;
     for (const KNOWNFOLDERID& id : {FOLDERID_Desktop, FOLDERID_PublicDesktop}) {
         PWSTR path = nullptr;
@@ -1302,12 +1403,18 @@ QStringList desktopFolders()
         ::CoTaskMemFree(path);
     }
     return folders;
+#else
+    const auto path = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    return path.isEmpty() ? QStringList{} : QStringList{path};
+#endif
 }
 
 AppList desktopShortcuts(const QStringList& desktops, const std::stop_token& stop)
 {
     AppList apps;
+#ifdef _WIN32
     const ComApartment com; // readLink
+#endif
     for (const QString& desktop : desktops) {
         const QString base = folderBase(desktop);
         if (base.isEmpty())
@@ -1315,13 +1422,20 @@ AppList desktopShortcuts(const QStringList& desktops, const std::stop_token& sto
         for (const QString& file : listFolder(base).files) {
             if (apps.size() >= kMaxPortablePrograms || stop.stop_requested())
                 return apps;
+#ifdef _WIN32
             if (!file.endsWith(u".lnk", Qt::CaseInsensitive) || portableHelper(QStringView(file).chopped(4)))
                 continue;
             AppInfo app = programApp(base + u'\\' + file);
+#else
+            if (!file.endsWith(u".desktop")) continue;
+            AppInfo app = programApp(QDir(base).filePath(file));
+#endif
             if (app.name.isEmpty())
                 continue;
+#ifdef _WIN32
             readLink(app);
             if (startsProgram(app.linkTarget))
+#endif
                 apps.push_back(std::move(app));
         }
     }
@@ -1330,6 +1444,7 @@ AppList desktopShortcuts(const QStringList& desktops, const std::stop_token& sto
 
 quint64 desktopFingerprint(const QStringList& desktops)
 {
+#ifdef _WIN32
     Fnv1a hash;
     for (const QString& desktop : desktops) {
         const QString base = folderBase(desktop);
@@ -1349,6 +1464,9 @@ quint64 desktopFingerprint(const QStringList& desktops)
         } while (::FindNextFileW(find.get(), &data));
     }
     return hash.value();
+#else
+    return portableFingerprint(desktops);
+#endif
 }
 
 AppList userPrograms(const UserApps& user, const QStringList& desktops, const std::stop_token& stop)
@@ -1358,11 +1476,19 @@ AppList userPrograms(const UserApps& user, const QStringList& desktops, const st
     // itself, not as the shortcut to it (withUserApps).
     QSet<QString> listed;
     for (const AppInfo& app : apps)
+#ifdef _WIN32
         listed.insert(app.id.toCaseFolded());
+#else
+        listed.insert(app.id);
+#endif
     for (AppInfo& app : desktopShortcuts(desktops, stop)) {
         if (apps.size() >= kMaxPortablePrograms)
             break;
+#ifdef _WIN32
         if (!listed.contains(app.id.toCaseFolded())) // the desktop chosen as a folder of programs
+#else
+        if (!listed.contains(app.id)) // the desktop chosen as a folder of programs
+#endif
             apps.push_back(std::move(app));
     }
     for (const AppName& named : user.names) {
@@ -1370,8 +1496,12 @@ AppList userPrograms(const UserApps& user, const QStringList& desktops, const st
             break;
         if (isAppLaunchPath(named.path) || findApp(apps, named.path))
             continue;
+#ifdef _WIN32
         const DWORD attributes = ::GetFileAttributesW(reinterpret_cast<LPCWSTR>(named.path.utf16()));
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+#else
+        if (!isListedProgram(named.path))
+#endif
             continue; // gone: its name stays in the settings, to be removed there
         if (AppInfo app = programApp(named.path); !app.name.isEmpty())
             apps.push_back(std::move(app));
@@ -1387,10 +1517,15 @@ quint64 portableFingerprint(const QStringList& folders)
         if (base.isEmpty())
             continue;
         hash.add(base.utf16(), static_cast<std::size_t>(base.size()) * sizeof(char16_t));
+#ifdef _WIN32
         WIN32_FILE_ATTRIBUTE_DATA info {};
         if (::GetFileAttributesExW(reinterpret_cast<LPCWSTR>((base + u'\\').utf16()), GetFileExInfoStandard, &info))
             hash.add(&info.ftLastWriteTime, sizeof info.ftLastWriteTime);
         addFolderTree(hash, base.toStdWString(), 8); // its folders, not theirs: as deep as portablePrograms looks
+#else
+        const auto stamp = desktop::stamp({base}, true);
+        hash.add(&stamp, sizeof stamp);
+#endif
     }
     return hash.value();
 }
@@ -1406,7 +1541,11 @@ AppList withUserApps(const AppList& shell, const AppList& programs, const UserAp
     for (const AppInfo& app : shell) {
         apps.push_back(app);
         if (app.kind == AppKind::Desktop && !app.target.isEmpty()) {
+#ifdef _WIN32
             listed.insert(app.target.toCaseFolded());
+#else
+            listed.insert(app.target);
+#endif
             started.insert(runKey(app.target, app.arguments));
         }
     }
@@ -1419,7 +1558,11 @@ AppList withUserApps(const AppList& shell, const AppList& programs, const UserAp
         for (const AppInfo& program : programs) {
             if (links == program.linkTarget.isEmpty())
                 continue;
+#ifdef _WIN32
             const QString key = links ? runKey(program.linkTarget, program.linkArguments) : program.target.toCaseFolded();
+#else
+            const QString key = links ? runKey(program.linkTarget, program.linkArguments) : program.target;
+#endif
             if (links ? started.contains(key) : listed.contains(key))
                 continue;
             (links ? started : listed).insert(key);
@@ -1431,23 +1574,43 @@ AppList withUserApps(const AppList& shell, const AppList& programs, const UserAp
 
     QSet<QString> hidden;
     for (const QString& path : user.hidden)
+#ifdef _WIN32
         hidden.insert(path.toCaseFolded());
+#else
+        hidden.insert(path);
+#endif
     if (!hidden.isEmpty())
+#ifdef _WIN32
         std::erase_if(apps, [&](const AppInfo& app) { return hidden.contains(app.launchPath().toCaseFolded()); });
+#else
+        std::erase_if(apps, [&](const AppInfo& app) { return hidden.contains(app.launchPath()); });
+#endif
 
     QHash<QString, QString> names;
     for (const AppName& named : user.names) {
         if (!named.name.isEmpty())
+#ifdef _WIN32
             names.insert(named.path.toCaseFolded(), named.name);
+#else
+            names.insert(named.path, named.name);
+#endif
     }
     if (!names.isEmpty()) {
         for (AppInfo& app : apps) {
+#ifdef _WIN32
             auto it = names.constFind(app.launchPath().toCaseFolded());
+#else
+            auto it = names.constFind(app.launchPath());
+#endif
             // A program file named from its row (a file then) that the Start
             // menu has: its app. Not cmd.exe's name for every prompt it hosts.
             if (it == names.cend() && app.kind == AppKind::Desktop && !app.portable && !app.hosted
                 && !app.target.isEmpty())
+#ifdef _WIN32
                 it = names.constFind(app.target.toCaseFolded());
+#else
+                it = names.constFind(app.target);
+#endif
             if (it != names.cend())
                 app.giveName(*it);
         }
@@ -1546,7 +1709,9 @@ void AppCatalog::start(bool force, bool check)
     m_worker = std::jthread([this, force, check, sinceCheck, known = m_fingerprint, all = m_all, user = m_user,
                                 userChanged = std::exchange(m_userChanged, false), programsKnown = m_programsFingerprint,
                                 programs](std::stop_token stop) {
+#ifdef _WIN32
         ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
         Outcome outcome;
         outcome.fingerprint = installedAppsFingerprint();
         std::shared_ptr<const AppList> shell = all; // a failed read keeps the last one
@@ -1624,6 +1789,7 @@ void AppCatalog::publish(const Outcome& outcome)
 
 namespace {
 
+#ifdef _WIN32
 // Where installed programs are listed: the same keys Settings > 应用 reads.
 const std::pair<HKEY, const wchar_t*> kUninstallKeys[] {
     {HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
@@ -1665,12 +1831,19 @@ QString installFolder(const std::wstring& text)
     return folder;
 }
 
+#endif
 bool inFolder(const QString& path, const QString& folder)
 {
+#ifdef _WIN32
     return !folder.isEmpty() && path.size() > folder.size() && path[folder.size()] == u'\\'
         && path.startsWith(folder, Qt::CaseInsensitive);
+#else
+    return folder.startsWith(u'/') ? path != folder && pathtext::inChosenFolders({folder}, path)
+        : !folder.isEmpty() && path.size() > folder.size() && path[folder.size()] == u'\\' && path.startsWith(folder, Qt::CaseInsensitive);
+#endif
 }
 
+#ifdef _WIN32
 // A subkey added or removed updates the key's write time: how an install,
 // an uninstall or an update (a new version's key) shows here.
 void addUninstallKeys(Fnv1a& hash)
@@ -1690,13 +1863,20 @@ void addUninstallKeys(Fnv1a& hash)
     }
 }
 
+#endif
 } // namespace
 
 bool sharedInstallFolder(const QString& folder, const QStringList& shared)
 {
+#ifdef _WIN32
     return folder.size() <= 3 || shared.contains(folder, Qt::CaseInsensitive); // "C:\" too
+#else
+    return folder.startsWith(u'/') ? folder == u"/" || shared.contains(folder)
+        : folder.size() <= 3 || shared.contains(folder, Qt::CaseInsensitive);
+#endif
 }
 
+#ifdef _WIN32
 std::vector<InstalledName> installedNames()
 {
     // Where many programs live side by side: an installer that gave one of
@@ -1745,6 +1925,7 @@ std::vector<InstalledName> installedNames()
     });
     return names;
 }
+#endif
 
 namespace {
 
@@ -1808,6 +1989,7 @@ void addInstalledNames(AppList& apps, const std::vector<InstalledName>& names)
 
 AppList loadInstalledApps(const std::stop_token& stop)
 {
+#ifdef _WIN32
     const ComApartment com;
     ComPtr<IShellItem> folder;
     ComPtr<IEnumShellItems> items;
@@ -1852,19 +2034,25 @@ AppList loadInstalledApps(const std::stop_token& stop)
         app.prepare();
         apps.push_back(std::move(app));
     }
+#else
+    AppList apps = desktop::applications(stop);
+#endif
     if (stop.stop_requested())
         return {};
 
+#ifdef _WIN32
     // Settings > 应用's names for the software in these folders: what people
     // type for it ("7-Zip 25.01", "Microsoft Office") is often not what its
     // shortcut is called ("7-Zip File Manager", "Word").
     addInstalledNames(apps, installedNames());
+#endif
     sortByName(apps);
     return apps;
 }
 
 quint64 installedAppsFingerprint()
 {
+#ifdef _WIN32
     Fnv1a hash;
     for (const KNOWNFOLDERID& folder : {FOLDERID_Programs, FOLDERID_CommonPrograms}) { // the Start menu
         PWSTR path = nullptr;
@@ -1897,6 +2085,9 @@ quint64 installedAppsFingerprint()
     // The installed software's own names come from the Uninstall keys too.
     addUninstallKeys(hash);
     return hash.value();
+#else
+    return desktop::stamp(desktop::directories());
+#endif
 }
 
 } // namespace ws

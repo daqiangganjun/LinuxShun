@@ -1,6 +1,7 @@
 #include "ModifierInput.h"
 #include "DoubleTapDetector.h"
-#include "app/activity.h"
+#include <sys/eventfd.h>
+#include <unistd.h>
 #include "app/keystate.h"
 #include <QGuiApplication>
 #include <QStyleHints>
@@ -16,34 +17,14 @@ struct Reader {
     unsigned target;
     DoubleTapDetector detector;
     org_kde_kwin_keystate* keys = nullptr;
-    ext_idle_notifier_v1* notifier = nullptr;
-    ext_idle_notification_v1* idle = nullptr;
-    wl_seat* seat = nullptr;
     bool initialized = false;
     bool held[8] {};
-    quint64 interrupted = 0;
 
     static void added(void* opaque, wl_registry* registry, uint32_t id, const char* name, uint32_t version)
     {
         auto& self = *static_cast<Reader*>(opaque);
         if (!strcmp(name, org_kde_kwin_keystate_interface.name) && version >= 5)
             self.keys = static_cast<org_kde_kwin_keystate*>(wl_registry_bind(registry, id, &org_kde_kwin_keystate_interface, 5));
-        if (!strcmp(name, ext_idle_notifier_v1_interface.name) && version >= 2)
-            self.notifier = static_cast<ext_idle_notifier_v1*>(wl_registry_bind(registry, id, &ext_idle_notifier_v1_interface, 2));
-        if (!strcmp(name, wl_seat_interface.name) && !self.seat)
-            self.seat = static_cast<wl_seat*>(wl_registry_bind(registry, id, &wl_seat_interface, 1));
-    }
-    void watchGap()
-    {
-        if (!notifier || !seat) return;
-        static constexpr ext_idle_notification_v1_listener listener {
-            [](void*, ext_idle_notification_v1*) {},
-            [](void* ptr, ext_idle_notification_v1*) {
-                auto* self = static_cast<Reader*>(ptr);
-                if (!self->interrupted) self->interrupted = steadyMs();
-            }};
-        idle = ext_idle_notifier_v1_get_input_idle_notification(notifier, 1, seat);
-        ext_idle_notification_v1_add_listener(idle, &listener, this);
     }
     void edge(unsigned key, unsigned state)
     {
@@ -54,12 +35,6 @@ struct Reader {
         if (!initialized) return;
         static constexpr unsigned code[] {0,0,0,0x12,0x11,0x10,0x5b,0xa5};
         const auto now = steadyMs();
-        if (key == target && down) {
-            if (idle) ext_idle_notification_v1_destroy(std::exchange(idle, nullptr));
-            // 空闲恢复也可能来自第二次修饰键按下，两种通知没有共同的事件编号。
-            if (interrupted && now > interrupted + 8) detector.unseen();
-            interrupted = 0;
-        }
         if (down) {
             detector.keyDown(code[key], now, 0, 0);
             for (unsigned i = 3; i < 8; ++i) if (i != target && held[i]) detector.unseen();
@@ -67,7 +42,6 @@ struct Reader {
             const bool twice = detector.keyUp(code[key], now, 0, 0);
             if (key != target) return;
             const quint64 first = twice ? now - (uint32_t(now) - detector.firstPressTime()) : 0;
-            if (detector.armed()) watchGap();
             QMetaObject::invokeMethod(owner, [object=owner, now, first] { object->release(now, first); }, Qt::QueuedConnection);
         }
     }
@@ -86,16 +60,23 @@ struct Reader {
             org_kde_kwin_keystate_fetchStates(keys);
             wl_display_roundtrip(display);
             initialized = true;
-            pollfd fd {wl_display_get_fd(display), POLLIN, 0};
-            while (!stop.stop_requested()) {
-                wl_display_flush(display);
-                if (poll(&fd, 1, 80) > 0 && wl_display_dispatch(display) < 0) break;
+            const int wake = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+            if (wake < 0) qWarning("Cannot allocate modifier stop event");
+            else {
+                std::stop_callback cancel(stop, [wake] { eventfd_write(wake, 1); });
+                pollfd fds[] {{wl_display_get_fd(display), POLLIN, 0}, {wake, POLLIN, 0}};
+                while (!stop.stop_requested()) {
+                    wl_display_flush(display);
+                    if (::poll(fds, 2, -1) < 0) {
+                        if (errno == EINTR) continue;
+                        break;
+                    }
+                    if (fds[1].revents || wl_display_dispatch(display) < 0) break;
+                }
             }
-            if (idle) ext_idle_notification_v1_destroy(idle);
+            if (wake >= 0) ::close(wake);
             org_kde_kwin_keystate_destroy(keys);
         } else qWarning("KWin keystate v5 unavailable");
-        if (seat) wl_seat_destroy(seat);
-        if (notifier) ext_idle_notifier_v1_destroy(notifier);
         wl_registry_destroy(registry);
         wl_display_disconnect(display);
     }

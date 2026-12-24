@@ -18,8 +18,15 @@
 #include <QSet>
 #include <QUrl>
 
+#ifdef _WIN32
 #include <aclapi.h>
 #include <sddl.h>
+#else
+#include <QProcess>
+#include <cstring>
+#include <unistd.h>
+#include <signal.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -52,12 +59,16 @@ QString exitCodeText(quint32 code)
 // language, so a report says more than a number. Empty when it has nothing.
 QString systemErrorText(quint32 error)
 {
+#ifdef _WIN32
     wchar_t* buffer = nullptr;
     const DWORD length = ::FormatMessageW(
         FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0,
         reinterpret_cast<wchar_t*>(&buffer), 0, nullptr);
     QString text = length ? QString::fromWCharArray(buffer, static_cast<qsizetype>(length)).trimmed() : QString();
     ::LocalFree(buffer);
+#else
+    QString text = QString::fromUtf8(std::strerror(int(error)));
+#endif
     while (text.endsWith(u'。') || text.endsWith(u'.'))
         text.chop(1);
     return text.isEmpty() ? QString() : u"：%1"_s.arg(text);
@@ -114,6 +125,7 @@ QString offText(const Catalog& catalog, const QString& id)
 
 } // namespace
 
+#ifdef _WIN32
 bool isLabelledLow(const QString& path)
 {
     std::wstring native = QDir::toNativeSeparators(path).toStdWString();
@@ -207,6 +219,7 @@ bool labelLow(const QString& path)
     ::LocalFree(descriptor);
     return ok;
 }
+#endif
 
 ToolBridge toolBridge(mcp::ToolHost* host)
 {
@@ -340,6 +353,7 @@ struct Host::Plugin {
 
 static bool processElevated()
 {
+#ifdef _WIN32
     HANDLE token = nullptr;
     if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
         return false;
@@ -348,6 +362,9 @@ static bool processElevated()
     const bool elevated = ::GetTokenInformation(token, TokenElevation, &elevation, sizeof elevation, &size) && elevation.TokenIsElevated;
     ::CloseHandle(token);
     return elevated;
+#else
+    return false;
+#endif
 }
 
 Host::Host(Options options, QObject* parent)
@@ -733,8 +750,10 @@ bool Host::request(const QString& id, const QString& method, const QJsonObject& 
     touch(*p);
     if (foreground) {
         p->lastUserTrigger.restart();
+#ifdef _WIN32
         if (p->pid)
             ::AllowSetForegroundWindow(p->pid);
+#endif
     }
     // Answered or timed out, whichever is first; the other finds it taken.
     auto pending = std::make_shared<Reply>(std::move(reply));
@@ -797,8 +816,10 @@ bool Host::notify(const QString& id, const QString& method, const QJsonObject& p
     touch(*it->second);
     if (foreground) {
         it->second->lastUserTrigger.restart();
+#ifdef _WIN32
         if (it->second->pid)
             ::AllowSetForegroundWindow(it->second->pid);
+#endif
     }
     it->second->session->notify(method, params);
     return true;
@@ -830,8 +851,10 @@ void Host::sendSettings(Plugin& p)
     auto replies = std::exchange(p.settingsPending, {});
     touch(p);
     p.lastUserTrigger.restart();
+#ifdef _WIN32
     if (p.pid)
         ::AllowSetForegroundWindow(p.pid);
+#endif
     const std::uint64_t instance = p.instance;
     const std::uint64_t requestId = p.session->request(u"showSettings"_s, {}, [this, &p](const jsonrpc::Message& response) {
         const QString error = response.failed ? response.error.value(u"message"_s).toString() : QString();
@@ -897,9 +920,13 @@ QString Host::dataDirFor(const Entry& e)
     const bool made = !QFileInfo::exists(dir) && QDir().mkpath(dir);
     // An existing folder too: one a failed label left behind (before labelLow
     // could grant itself the right) would stay unwritable for good.
+#ifdef _WIN32
     if (e.manifest->runtime && e.manifest->runtime->sandbox == SandboxLevel::Strict && (made || !isLabelledLow(dir))
         && !labelLow(dir))
         log(u"%1: 无法给 %2 打低完整性标签"_s.arg(e.id, dir));
+#else
+    if (!QFileInfo(dir).isDir() || QFileInfo(dir).canonicalFilePath() != dir) return {};
+#endif
     return dir;
 }
 
@@ -1128,7 +1155,11 @@ void Host::runnerGone(bool elevated)
             instances.push_back(instance);
     }
     for (const std::uint64_t instance : instances)
+#ifdef _WIN32
         onInstanceExited(instance, ERROR_BROKEN_PIPE, {}, false);
+#else
+        onInstanceExited(instance, EPIPE, {}, false);
+#endif
     if (!elevated)
         failCommandCalls({}, u"插件进程退出了"_s);
 }
@@ -1425,6 +1456,7 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     }
     const Runtime& runtime = *e.manifest->runtime;
     const QString appDir = QDir::toNativeSeparators(m_options.appDir.isEmpty() ? QFileInfo(m_options.runnerExe).absolutePath() : m_options.appDir);
+#ifdef _WIN32
     if (!runtime.hostQtVersion.isEmpty()) {
         // Elevated too (GitHub #255): Win顺's own folder, which the elevated
         // runner itself runs from.
@@ -1444,8 +1476,26 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.cwd = launch->cwd;
     spec.env = launch->env;
     spec.env += runtime.env;
+#else
+    const auto trusted = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins/winshun.capture"_s);
+    if (e.id != u"winshun.capture" || e.source != Entry::Source::Bundled || dir != trusted
+        || QFileInfo(dir).canonicalFilePath() != trusted || runtime.mode != RunMode::Resident
+        || QFileInfo(dir + u"/plugin.json"_s).isSymLink()) {
+        if (error) *error = u"Only the bundled capture plugin is supported on Linux"_s;
+        return {};
+    }
+    spec.exe = appDir + u"/WinShunCapture"_s;
+    spec.cwd = dir;
+    spec.args = {u"--plugin"_s};
+#endif
     spec.env.push_back({u"WS_PLUGIN_DIR"_s, dir});
     const QString dataDir = dataDirFor(e);
+#ifdef __linux__
+    if (dataDir.isEmpty()) {
+        if (error) *error = u"Unsafe capture data directory"_s;
+        return {};
+    }
+#endif
     spec.env.push_back({u"WS_DATA_DIR"_s, dataDir});
     // Low integrity cannot write the user's TEMP (nor C:\Windows\TEMP when
     // Win顺 is elevated): a folder inside the low labelled data folder.
@@ -1569,8 +1619,10 @@ void Host::onStarted(std::uint64_t instance, quint32 pid)
         run->second->pid = pid;
         // Started for the user's choice: it may put its window in front, as
         // a resident plugin's action may (GitHub #249).
+#ifdef _WIN32
         if (run->second->kind == RunKind::Action)
             ::AllowSetForegroundWindow(pid);
+#endif
         emit processStarted(p.id, pid);
         traceEvent(p.id, u"进程 %1 启动（一次性）"_s.arg(pid));
         return;
@@ -1846,7 +1898,11 @@ QString Host::disabledReason(const Plugin& p)
 
 bool Host::sessionEnding() const
 {
+#ifdef _WIN32
     return m_sessionEnding ? m_sessionEnding() : ::GetSystemMetrics(SM_SHUTTINGDOWN) != 0;
+#else
+    return m_sessionEnding && m_sessionEnding();
+#endif
 }
 
 void Host::crashed(Plugin& p, const QString& why)
@@ -2409,8 +2465,10 @@ void Host::action(std::uint64_t requestId, const QString& pluginId, const QStrin
     // a window of its own to the front, as for a menu's or showSettings.
     // Without this it depended on luck, Windows refusing a background
     // process the foreground (GitHub #249).
+#ifdef _WIN32
     if (p.pid)
         ::AllowSetForegroundWindow(p.pid);
+#endif
     QJsonObject params {{u"command"_s, commandId}, {u"action"_s, q.actionId}, {u"item"_s, q.item}, {u"text"_s, text}};
     if (m_options.launcherVisible && e->manifest->permissions.has(Permission::Ui))
         params.insert(u"launcherVisible"_s, m_options.launcherVisible());
@@ -2674,6 +2732,7 @@ void Host::shutdown(bool grace)
     flushLogRepeats(m_logRepeats.takeAll());
 }
 
+#ifdef _WIN32
 namespace {
 
 struct WindowsOfProcess {
@@ -2693,6 +2752,7 @@ BOOL CALLBACK noteVisibleWindow(HWND window, LPARAM param)
 }
 
 } // namespace
+#endif
 
 bool Host::ownWindowUp(quint32 pid) const
 {
@@ -2700,9 +2760,13 @@ bool Host::ownWindowUp(quint32 pid) const
         return m_ownWindowQuery(pid);
     if (pid == 0) // it runs inside the runner: no window of its own
         return false;
+#ifdef _WIN32
     WindowsOfProcess found {static_cast<DWORD>(pid), false};
     ::EnumWindows(&noteVisibleWindow, reinterpret_cast<LPARAM>(&found));
     return found.visible;
+#else
+    return pid != 0 && ::kill(pid_t(pid), 0) == 0;
+#endif
 }
 
 bool Host::hasHostWindow(const QString& id) const
@@ -2751,8 +2815,16 @@ Host::State Host::state(const QString& id) const
 {
     State s;
     const Entry* e = m_catalog.find(id);
+#ifdef _WIN32
     if (!e)
         return s;
+#else
+    if (!e) {
+        s.status = State::Status::Unusable;
+        s.error = u"未安装随包的截图插件"_s;
+        return s;
+    }
+#endif
     if (!e->manifest) {
         s.status = State::Status::Unusable;
         s.error = e->error;

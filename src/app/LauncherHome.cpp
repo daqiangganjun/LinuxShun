@@ -1,8 +1,4 @@
-#ifdef _WIN32
 // Launcher with nothing typed: the applications, the programs running, the favorites.
-#else
-#include "DesktopSearch.h"
-#endif
 #include "Launcher.h"
 #include "LauncherParts.h"
 #include "AppCatalog.h"
@@ -719,11 +715,7 @@ void Launcher::showApps()
             if (text.trimmed().isEmpty()) {
                 rows.reserve(static_cast<qsizetype>(chosen.size()));
                 for (const std::size_t i : chosen)
-#ifdef _WIN32
                     rows.push_back(ws::appResult((*apps)[i]));
-#else
-                    rows.push_back(desktopResult((*apps)[i]));
-#endif
             } else if (const ParsedQuery query = parseQuery(text, regexTerms()); !chosen.empty() && query.error.isEmpty()) {
                 const FuzzyMode appFuzzy = regexTerms() ? FuzzyMode::Off : fuzzyModeFromName(m_fuzzyMode);
                 const NameMatcher matcher(query, appFuzzy == FuzzyMode::On);
@@ -731,18 +723,10 @@ void Launcher::showApps()
                 const QStringList history = m_recordHistory ? m_history->ranked(text, now) : QStringList();
                 const History::Affinities affinities
                     = m_recordHistory ? m_history->affinities(text, now) : History::Affinities();
-#ifdef _WIN32
                 for (const AppHit& hit : searchApps(*apps, query, matcher, history, affinities, appFuzzy)) {
-#else
-                for (const AppHit& hit : desktopMatches(*apps, matcher)) {
-#endif
                     if (!among.contains(hit.index))
                         continue;
-#ifdef _WIN32
                     rows.push_back(ws::appResult((*apps)[hit.index], false, hit.otherName));
-#else
-                    rows.push_back(desktopResult((*apps)[hit.index]));
-#endif
                     rows.back().exact = hit.exact;
                     rows.back().fuzzy = hit.fuzzy;
                 }

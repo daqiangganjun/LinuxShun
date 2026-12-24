@@ -633,7 +633,13 @@ QString FavoritesSettings::renameGroup(const QString& groupId, const QString& na
 
 bool FavoritesSettings::moveGroup(int from, int to)
 {
+#ifdef _WIN32
     return m_store && m_store->moveGroup(from, to);
+#else
+    const bool changed = m_store && m_store->moveGroup(from, to);
+    if (!changed && from != to) setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+    return changed;
+#endif
 }
 
 void FavoritesSettings::removeGroup(const QString& groupId)
@@ -645,8 +651,12 @@ void FavoritesSettings::removeGroup(const QString& groupId)
         return;
     const int moved = static_cast<int>(std::ranges::count_if(m_store->items(),
         [&](const Favorite& f) { return f.group == groupId; }));
+#ifdef _WIN32
     if (!m_store->removeGroup(groupId))
         return;
+#else
+    if (!m_store->removeGroup(groupId)) { setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。")); return; }
+#endif
     if (moved > 0)
         setMessage(tr("已删除分组“%1”，原有 %n 项收藏已移至未分组", "", moved).arg(name));
     else
@@ -657,7 +667,13 @@ bool FavoritesSettings::setItemGroup(int index, const QString& groupId)
 {
     if (!m_store)
         return false;
+#ifdef _WIN32
     return m_store->setItemGroupAt(index, groupId);
+#else
+    const bool changed = m_store && m_store->setItemGroupAt(index, groupId);
+    if (!changed) setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+    return changed;
+#endif
 }
 
 QString FavoritesSettings::groupIdByName(const QString& name) const
@@ -682,7 +698,11 @@ QString FavoritesSettings::save(int index, const QString& name, const QString& k
         const QString g = group.toString();
         f.group = g.isEmpty() || m_store->indexOfGroup(g) >= 0 ? g : QString();
     }
+#ifdef _WIN32
     m_store->update(index, f);
+#else
+    if (m_store->items()[index] != f && !m_store->update(index, f)) return tr("收藏夹未能保存，请检查磁盘空间和写入权限。");
+#endif
     return {};
 }
 
@@ -700,11 +720,19 @@ QString FavoritesSettings::setHotkey(int index, const QString& hotkey)
     const QString previous = f.hotkey;
 #endif
     f.hotkey = keys;
+#ifdef _WIN32
     m_store->update(index, f); // the app registers it (Favorites::changed), and says why when it cannot
+#else
+    if (m_store->items()[index] != f && !m_store->update(index, f)) return tr("收藏夹未能保存，请检查磁盘空间和写入权限。");
+#endif
 #ifdef __linux__
     if (const auto why = m_hotkeyErrors.value(f.path.toCaseFolded()); !keys.isEmpty() && !why.isEmpty()) {
         f.hotkey = previous;
+#ifdef _WIN32
         m_store->update(index, f);
+#else
+        if (m_store->items()[index] != f && !m_store->update(index, f)) return tr("收藏夹未能保存，请检查磁盘空间和写入权限。");
+#endif
         return why;
     }
 #endif
@@ -777,10 +805,15 @@ QString FavoritesSettings::saveCommand(int index, const QString& name, const QSt
     } else if (index < 0) {
         f.group = activeAddGroup();
     }
+#ifdef _WIN32
     if (index < 0)
         m_store->add(f);
     else
         m_store->update(index, f);
+#else
+    if (index < 0 ? !m_store->add(f) : (m_store->items()[index] != f && !m_store->update(index, f)))
+        return tr("收藏夹未能保存，请检查磁盘空间和写入权限。");
+#endif
     return {};
 }
 
@@ -816,10 +849,15 @@ QString FavoritesSettings::saveKeys(int index, const QString& name, const QStrin
     } else if (index < 0) {
         f.group = activeAddGroup();
     }
+#ifdef _WIN32
     if (index < 0)
         m_store->add(f);
     else
         m_store->update(index, f);
+#else
+    if (index < 0 ? !m_store->add(f) : (m_store->items()[index] != f && !m_store->update(index, f)))
+        return tr("收藏夹未能保存，请检查磁盘空间和写入权限。");
+#endif
     return {};
 }
 
@@ -852,10 +890,15 @@ QString FavoritesSettings::saveAddress(int index, const QString& name, const QSt
     } else if (index < 0) {
         f.group = activeAddGroup();
     }
+#ifdef _WIN32
     if (index < 0)
         m_store->add(f);
     else
         m_store->update(index, f);
+#else
+    if (index < 0 ? !m_store->add(f) : (m_store->items()[index] != f && !m_store->update(index, f)))
+        return tr("收藏夹未能保存，请检查磁盘空间和写入权限。");
+#endif
     if (name.trimmed().isEmpty())
         webfavorites::nameByPage(m_store, f.path);
     return {};
@@ -886,8 +929,12 @@ void FavoritesSettings::addLink(const QString& url, const QString& title)
     }
     Favorite f = addressFavorite(address, title);
     f.group = activeAddGroup();
+#ifdef _WIN32
     if (!m_store->add(f))
         return;
+#else
+    if (!m_store->add(f)) { setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。")); return; }
+#endif
     setMessage(tr("已添加 %n 项", "", 1));
     if (title.trimmed().isEmpty())
         webfavorites::nameByPage(m_store, f.path);
@@ -966,12 +1013,22 @@ int FavoritesSettings::loadCommandIcon(const QString& path)
 void FavoritesSettings::remove(int index)
 {
     if (m_store && index >= 0 && index < m_store->items().size())
+#ifdef _WIN32
         m_store->remove(m_store->items()[index].path);
+#else
+        if (!m_store->remove(m_store->items()[index].path)) setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
 }
 
 bool FavoritesSettings::move(int from, int to)
 {
+#ifdef _WIN32
     return m_store && m_store->move(from, to);
+#else
+    const bool changed = m_store && m_store->move(from, to);
+    if (!changed && from != to) setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+    return changed;
+#endif
 }
 
 void FavoritesSettings::addPicked(const QStringList& paths)
@@ -986,7 +1043,13 @@ void FavoritesSettings::addPicked(const QStringList& paths)
         f.group = targetGroup;
         favorites.append(std::move(f));
     }
+#ifdef __linux__
+    const bool adding = std::ranges::any_of(favorites, [this](const auto& f) { return !m_store->contains(f.path); });
+#endif
     const int added = m_store->addAll(favorites);
+#ifdef __linux__
+    if (!added && adding) { setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。")); return; }
+#endif
     const int there = static_cast<int>(favorites.size()) - added;
     if (there == 0)
         setMessage(tr("已添加 %n 项", "", added));
@@ -1101,7 +1164,11 @@ bool FavoritesSettings::toggleApp(const QString& path)
         return false;
     if (const qsizetype existing = m_store->indexOf(path); existing >= 0) {
         const QString name = m_store->items()[existing].name;
+#ifdef _WIN32
         m_store->remove(path);
+#else
+        if (!m_store->remove(path)) { setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。")); return m_store->contains(path); }
+#endif
         setMessage(tr("已从收藏夹移除“%1”").arg(name));
         return false;
     }
@@ -1113,6 +1180,9 @@ bool FavoritesSettings::toggleApp(const QString& path)
             setMessage(tr("已把“%1”加入收藏夹").arg(f.name));
             return true;
         }
+#ifdef __linux__
+        setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
         return false;
     }
     return addAppProgram(path);
@@ -1141,7 +1211,11 @@ bool FavoritesSettings::addAppProgram(const QString& path)
     Favorite f {Favorite::Kind::App, native, name, {}};
     f.group = activeAddGroup();
     if (!m_store->add(f)) {
+#ifdef _WIN32
         setMessage(tr("它已经在收藏夹里了"));
+#else
+        setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
         return false;
     }
     setMessage(tr("已把“%1”加入收藏夹").arg(f.name));
@@ -1165,7 +1239,13 @@ void FavoritesSettings::addSystemLocation(const QString& key)
         return;
     Favorite f {Favorite::Kind::Place, placePath(key), tr(location->label), {}};
     f.group = activeAddGroup();
+#ifdef __linux__
+    const bool existed = m_store->contains(f.path);
+#endif
     const bool added = m_store->add(f);
+#ifdef __linux__
+    if (!added && !existed) { setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。")); return; }
+#endif
     setMessage(added ? tr("已添加 %n 项", "", 1) : tr("它已经在收藏夹里了"));
 }
 
@@ -1212,6 +1292,12 @@ void FavoritesSettings::repick(int index)
 #endif
     if (ownNamed)
         f.name = f.isPortableApp() ? programApp(f.path).name : lastName(f.path);
+#ifdef __linux__
+    if (m_store->indexOf(f.path) < 0) {
+        if (!m_store->update(index, f)) setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+        return;
+    }
+#endif
     if (!m_store->update(index, f))
         setMessage(tr("“%1”已经在收藏夹里了").arg(f.isPortableApp() ? programApp(f.path).name : lastName(f.path)));
 }
@@ -1297,7 +1383,16 @@ void FavoritesSettings::importFile()
             }
         }
     }
+#ifdef __linux__
+    const auto previous = m_store->items();
+#endif
     const Favorites::Merged merged = m_store->merge(favorites, read->groups);
+#ifdef __linux__
+    if (!merged.added && !merged.completed && previous != m_store->items()) {
+        setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+        return;
+    }
+#endif
     QStringList parts;
     parts.append(tr("新增 %n 项", "", merged.added));
     if (const int there = static_cast<int>(favorites.size()) - merged.added; there > 0)

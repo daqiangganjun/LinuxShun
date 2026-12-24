@@ -1,6 +1,7 @@
 #include <gio/gdesktopappinfo.h>
 #include "platform/Shell.h"
 #include "DesktopSearch.h"
+#include "NativePath.h"
 #include "Unsupported.h"
 #include <fcntl.h>
 #include <QClipboard>
@@ -12,6 +13,7 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThreadPool>
 
@@ -43,11 +45,22 @@ void perform(std::function<bool()> job, Done done)
         else if (!ok) qWarning("Desktop action failed");
     });
 }
+QByteArray fileUri(const QString& path)
+{
+    const auto raw = posix::native(path);
+    if (!raw.startsWith('/')) return {};
+    auto* file = g_file_new_for_path(raw);
+    char* uri = g_file_get_uri(file);
+    const QByteArray bytes(uri);
+    g_free(uri);
+    g_object_unref(file);
+    return bytes;
+}
 bool openLocal(const QString& path)
 {
-    if (!QDir::isAbsolutePath(path) || !QFileInfo::exists(path)) return false;
+    if (!QDir::isAbsolutePath(path) || !nativeExists(path)) return false;
     GError* error = nullptr;
-    bool ok = g_app_info_launch_default_for_uri(QUrl::fromLocalFile(path).toEncoded().constData(), nullptr, &error);
+    bool ok = g_app_info_launch_default_for_uri(fileUri(path).constData(), nullptr, &error);
     if (error) { qWarning("GIO open failed: %d", error->code); g_error_free(error); }
     return ok;
 }
@@ -55,7 +68,7 @@ void setFiles(const QStringList& paths, bool cut)
 {
     auto* mime = new QMimeData;
     QList<QUrl> urls;
-    for (const auto& path : paths) urls << QUrl::fromLocalFile(path);
+    for (const auto& path : paths) urls << QUrl::fromEncoded(fileUri(path));
     mime->setUrls(urls);
     mime->setData(u"application/x-kde-cutselection"_s, cut ? "1" : "0");
     QGuiApplication::clipboard()->setMimeData(mime);
@@ -71,8 +84,16 @@ void open(const QString& path, bool admin, Done done)
 }
 void openWith(const QString& program, const QString& path, Done done)
 {
-    perform([=] { return !program.isEmpty() && QFileInfo::exists(path) && QProcess::startDetached(program, {path}); }, std::move(done));
+    perform([=] { return !program.isEmpty() && posix::native(path) == path.toUtf8() && QFileInfo::exists(path) && QProcess::startDetached(program, {path}); }, std::move(done));
 }
+void run(const QString& command, Done done)
+{
+    static const QRegularExpression module(u"^systemsettings (kcm_[a-zA-Z0-9_-]+)$"_s);
+    const auto id = module.match(command).captured(1);
+    if (id.isEmpty()) unsupported("shell::run");
+    perform([id] { return !id.isEmpty() && QProcess::startDetached(u"systemsettings"_s, {id}); }, std::move(done));
+}
+
 void openUrl(const QString& value)
 {
     const QUrl url(value);
@@ -89,7 +110,7 @@ void reveal(const QStringList& paths)
     if (paths.isEmpty()) return;
     perform([paths] {
         QStringList urls;
-        for (const auto& path : paths) urls << QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+        for (const auto& path : paths) urls << QString::fromLatin1(fileUri(path));
         QDBusInterface manager(u"org.freedesktop.FileManager1"_s, u"/org/freedesktop/FileManager1"_s, u"org.freedesktop.FileManager1"_s);
         QDBusReply<void> reply = manager.call(u"ShowItems"_s, urls, QString());
         return reply.isValid() || openLocal(QFileInfo(paths.first()).absolutePath());
@@ -108,7 +129,7 @@ std::vector<TerminalChoice> installedTerminals()
 }
 bool openTerminalProgram(const QString&, const QString& program, const QString& folder, Done done, bool admin)
 {
-    const bool valid = !admin && !program.isEmpty() && !folder.isEmpty();
+    const bool valid = !admin && !program.isEmpty() && !folder.isEmpty() && posix::native(folder) == folder.toUtf8();
     perform([=] {
         if (!valid || !QFileInfo(folder).isDir()) return false;
         QStringList args;
@@ -133,7 +154,7 @@ QStringList prepareRecyclePaths(const QStringList& paths)
 {
     QStringList result;
     for (auto path : paths) {
-        if (!path.startsWith(u'/') || path == u"/" || QDir::cleanPath(path) != path) return {};
+        if (!path.startsWith(u'/') || path == u"/" || QDir::cleanPath(path) != path || posix::native(path).isEmpty()) return {};
         if (!result.contains(path)) result << path;
     }
     return result;
@@ -143,7 +164,14 @@ void recycle(const QStringList& paths, HWND, Done done)
     perform([paths] {
         auto items = prepareRecyclePaths(paths);
         if (items.isEmpty()) return false;
-        for (const auto& item : items) if (!QFile::moveToTrash(item)) return false;
+        for (const auto& item : items) {
+            auto* file = g_file_new_for_path(posix::native(item));
+            GError* error = nullptr;
+            const bool ok = g_file_trash(file, nullptr, &error);
+            g_object_unref(file);
+            if (error) { qWarning("GIO trash failed: %d", error->code); g_error_free(error); }
+            if (!ok) return false;
+        }
         return true;
     }, std::move(done));
 }
@@ -151,8 +179,11 @@ void rename(const QString& path, const QString& name, HWND, Done done)
 {
     perform([=] {
         if (!path.startsWith(u'/') || name.isEmpty() || name.contains(u'/') || name == u".." || name == u".") return false;
-        const auto target = QFileInfo(path).dir().filePath(name);
-        return ::renameat2(AT_FDCWD, QFile::encodeName(path), AT_FDCWD, QFile::encodeName(target), RENAME_NOREPLACE) == 0;
+        const auto from = posix::native(path);
+        const auto leaf = posix::native(name);
+        if (from.isEmpty() || leaf.isEmpty() || leaf.contains('/')) return false;
+        const auto target = from.left(from.lastIndexOf('/')+1) + leaf;
+        return ::renameat2(AT_FDCWD, from, AT_FDCWD, target, RENAME_NOREPLACE) == 0;
     }, std::move(done));
 }
 void copyText(const QString& value) { QGuiApplication::clipboard()->setText(value); }

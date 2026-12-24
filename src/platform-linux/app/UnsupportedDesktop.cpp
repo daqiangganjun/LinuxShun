@@ -269,11 +269,6 @@ auto shell::installedBrowsers() -> std::vector<InstalledBrowser>
 
 
 
-void shell::run(const QString &, std::function<void (bool)> done)
-{
-    unsupported("shell::run");
-    failOnWorker(std::move(done));
-}
 
 void shell::emptyRecycleBin(std::function<void (const QString &)> done)
 {

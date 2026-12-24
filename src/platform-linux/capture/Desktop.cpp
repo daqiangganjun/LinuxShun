@@ -169,7 +169,7 @@ bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hide
         // 保持 CaptureScreen 的 fd 接口，每屏独立匿名内存文件，不落盘。
         t.fd = ::memfd_create("linuxshun-frame", MFD_CLOEXEC | MFD_ALLOW_SEALING);
         if (t.fd < 0) {
-            error = u"ScreenShot2 memfd: "_s + QString::fromLocal8Bit(strerror(errno));
+            error = u"ScreenShot2 memfd: "_s + QString::fromUtf8(strerror(errno));
             return false;
         }
         QDBusUnixFileDescriptor writer(t.fd);

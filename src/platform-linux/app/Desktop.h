@@ -1,5 +1,7 @@
 #pragma once
 #include "App.h"
+#include "Host.h"
+#include "platform/PluginHotkeys.h"
 #include "AppCatalog.h"
 #include "BackupFiles.h"
 #include "ClipBackupFiles.h"
@@ -22,6 +24,7 @@
 #include "FileIconProvider.h"
 #include "History.h"
 #include "IndexService.h"
+#include "IndexDesktop.h"
 #include "Launcher.h"
 #include "Phosphor.h"
 #include "Placement.h"
@@ -51,7 +54,9 @@
 #include <chrono>
 
 namespace ws {
+QList<std::pair<QString, QString>> favoriteKeywords(const Favorites& favorites);
 struct Desktop {
+    IndexDesktop index;
     std::unique_ptr<KStatusNotifierItem> tray;
     QMenu* menu = nullptr;
     QHash<int, QAction*> shortcuts;
@@ -76,9 +81,6 @@ QString statePath();
 QString rendererName();
 QString instanceId();
 std::uint64_t steadyMs();
-std::unique_ptr<SearchEngine> desktopEngine(IndexService*, AppCatalog*, SystemCatalog*);
-void loadDesktopApps(AppCatalog*);
-void configureDesktopApps(AppCatalog*, const UserApps&);
 QScreen* activeOutput();
 void setWindowIcon();
 void launchTest(App*);

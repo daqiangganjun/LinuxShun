@@ -194,6 +194,9 @@ void reconcileScreenScale(const char* when)
         stale > 0 ? "told to read the monitors again" : "its observer of display changes was not found");
 }
 
+#else
+namespace ws {
+#endif
 QList<std::pair<QString, QString>> favoriteKeywords(const Favorites& favorites)
 {
     QList<std::pair<QString, QString>> keywords;
@@ -204,6 +207,10 @@ QList<std::pair<QString, QString>> favoriteKeywords(const Favorites& favorites)
     return keywords;
 }
 
+#ifdef __linux__
+}
+#endif
+#ifdef _WIN32
 bool serviceAbsent(ntfs::ServiceState state)
 {
     return state == ntfs::ServiceState::NotInstalled || state == ntfs::ServiceState::Disabled
@@ -802,10 +809,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
 #endif
     m_favorites->load();
     connect(m_favorites.get(), &Favorites::changed, this, [this] {
-#ifdef _WIN32
         if (m_pluginHost)
             m_pluginHost->setFavoriteKeywords(favoriteKeywords(*m_favorites));
         applyScreenshots(); // a favorite given the word takes it
+#ifdef _WIN32
         applyMenuCommands();
 #endif
         applyFavoriteHotkeys(); // one given a shortcut, or gone with its own
@@ -813,8 +820,18 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_sync->soon();
     });
 #ifdef __linux__
-    auto indexStart = indexOptions(m_settings, m_settings.indexScope == u"folders");
-    m_index = std::make_unique<IndexService>(m_settings.indexDir(), std::move(indexStart));
+    installIdleProbe(this);
+    auto& dispatch = m_desktop->index;
+    m_index = dispatch.create(m_settings, indexOptions(m_settings, true));
+    dispatch.debounce.setSingleShot(true);
+    dispatch.debounce.setInterval(220);
+    connect(&dispatch.debounce, &QTimer::timeout, this, [this] {
+        QMetaObject::invokeMethod(m_index.get(), [service=m_index.get(), settings=m_settings] {
+            auto options = indexOptions(settings, true);
+            selectRoots(options, settings, selectableVolumes());
+            service->setOptions(std::move(options));
+        }, Qt::QueuedConnection);
+    });
 #endif
 #ifdef _WIN32
     applyMenuCommands();
@@ -985,14 +1002,12 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
 #endif
     m_apps = std::make_unique<AppCatalog>();
     m_places = std::make_unique<SystemCatalog>();
-#ifdef _WIN32
     m_engine = std::make_unique<SearchEngine>(m_index.get(), m_apps.get(), m_places.get());
+#ifdef _WIN32
     // Any preview (launcher, 空格预览, search panel, clipboard) can export WinShun-diagnostics.zip.
     FilePreview::setDiagnosticsExporter([this](std::function<void(const QString&)> done) {
         exportDiagnostics(std::move(done));
     });
-#else
-    m_engine = desktopEngine(m_index.get(), m_apps.get(), m_places.get());
 #endif
     m_launcher
         = std::make_unique<Launcher>(m_index.get(), m_apps.get(), m_places.get(), m_engine.get(), m_history.get());
@@ -1083,12 +1098,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(&m_selectionMarkTimer, &QTimer::timeout, this, &App::followSelectionMark);
 #endif
     connect(m_launcher.get(), &Launcher::pinnedChanged, this, &App::launcherPinnedChanged);
-#ifdef _WIN32
     connect(m_launcher.get(), &Launcher::pinRequested, this,
         [this](const QString& path, bool screenshot) { pictureAction(u"pin"_s, 0, path, screenshot); });
     connect(m_launcher.get(), &Launcher::editPictureRequested, this,
         [this](const QString& path) { pictureAction(u"edit"_s, 0, path, false); });
-#endif
     connect(m_launcher.get(), &Launcher::settingsRequested, this, [this] { showSettings(); });
     connect(m_launcher.get(), &Launcher::seasonalFullThemeAccepted, this, [this] {
         const QString holiday = SystemTheme::seasonalHoliday();
@@ -1285,8 +1298,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (m_settingsEditor)
             m_settingsEditor->setSettings(m_settings);
     });
-#ifdef _WIN32
     createPluginHost();
+#ifdef _WIN32
     moveCapture();
 
     // Clipboard history (Win+V), in clipboard\ next to the index.
@@ -1811,7 +1824,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_settingsWatcher.addPath(Settings::filePath());
     connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this] { m_settingsReload.start(); });
 
+#ifdef _WIN32
     m_index->start();
+#else
+    QMetaObject::invokeMethod(m_index.get(), &IndexService::start, Qt::QueuedConnection);
+#endif
 #ifdef _WIN32
     if (m_serviceWanted) {
         if (m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None)
@@ -1827,8 +1844,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         }
     }
     QTimer::singleShot(std::chrono::seconds(5), this, &App::noGraphicsDriverHint); // once the tray is up
+#endif
     m_apps->refresh(true); // in the background; about half a second
     m_places->refresh(true); // likewise
+#ifdef _WIN32
 
     if (Settings::profile().isEmpty() || !Settings::portableFolder().isEmpty())
         autostart::adoptIfOrphaned();
@@ -1884,8 +1903,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         });
     } else if (!options.background || !options.query.isEmpty())
         showLauncher(options.query);
-#ifdef _WIN32
+#ifdef __linux__
+    if (options.background && options.query.isEmpty() && !options.settings)
+#endif
     QTimer::singleShot(1s, this, &App::prewarmLauncher);
+#ifdef _WIN32
     QTimer::singleShot(1500ms, this, &App::prewarmClipboard);
     // Once the rush of a computer starting up is over.
     QTimer::singleShot(60s, this, [this] { m_fontListing = std::jthread(&uifont::listEveryFont); });
@@ -2048,10 +2070,12 @@ bool App::createWindow()
     connect(m_window, &QQuickWindow::sceneGraphInitialized, this, [] {
         qos::keepCurrentThreadResponsive(); // QSGRenderThread: stay off EcoQoS after long idle
     }, Qt::DirectConnection);
+#endif
     connect(m_window, &QQuickWindow::frameSwapped, this, [this] {
         if (m_prewarming.load())
             QMetaObject::invokeMethod(this, &App::finishPrewarm, Qt::QueuedConnection);
     }, Qt::DirectConnection);
+#ifdef _WIN32
     // Cap how long we stay cloaked waiting for a cold name search or slow disk
     // stat: reveal on time and let fresh rows arrive in place.
     m_namesRevealWait.setSingleShot(true);
@@ -2524,7 +2548,9 @@ void App::applyAppearance()
 
 #ifdef __linux__
     if (m_clipQml) m_clipQml->retranslate();
-    if (m_apps) loadDesktopApps(m_apps.get());
+    if (m_apps) m_apps->refresh(true);
+    if (m_places) m_places->refresh(true);
+    if (m_pluginHost) m_pluginHost->setAppearance(language, qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark ? u"dark"_s : u"light"_s, pluginLook());
 #endif
 #ifdef _WIN32
     if (m_pluginHost)
@@ -2815,11 +2841,7 @@ void App::applySettings(bool initial)
         applyMcp();
 #endif
     if (changed([](const Settings& s) { return std::tie(s.portableFolders, s.appNames, s.hiddenApps); }))
-#ifdef _WIN32
         m_apps->setUserApps(m_settings.userApps()); // portable programs and the names given to apps (#505)
-#else
-        configureDesktopApps(m_apps.get(), m_settings.userApps());
-#endif
 #ifdef _WIN32
     filemanager::setCustomCommands(m_settings.fileManagerOpenCommand, m_settings.fileManagerRevealCommand);
     for (const auto& [kind, name] : filemanager::kSettingNames) {
@@ -2982,7 +3004,7 @@ void App::applySettings(bool initial)
 #else
     if (changed([](const Settings& s) { return std::tie(s.indexScope, s.indexFolders, s.excludedPaths,
             s.excludedNames, s.selectedDrives, s.folderHintDismissed, s.everythingCompat); })) {
-        m_foldersInEffect = m_settings.indexScope == u"folders";
+        m_foldersInEffect = m_settings.indexScope != u"drives";
         tellLauncherFolders();
     }
 #endif
@@ -3061,8 +3083,10 @@ void App::applySettings(bool initial)
         m_launcher->setQuickFilters(m_settings.quickFilters);
 #ifdef _WIN32
     if (pluginsChanged)
-        applyPlugins();
+#else
+    if (initial || pluginsListChanged || appearanceChanged || changed([](const Settings& s) { return s.captureKeyword; }))
 #endif
+        applyPlugins();
     if (!initial) {
         const bool indexChanged = changed([](const Settings& s) {
             return std::tie(s.indexScope, s.indexAccess, s.indexFolder, s.indexFolders, s.includeRemovableDrives,
@@ -3077,7 +3101,7 @@ void App::applySettings(bool initial)
             m_indexOptionsApply.start();
             applyIndexFolder();
 #else
-            m_index->setOptions(indexOptions(m_settings, m_settings.indexScope == u"folders"));
+            m_desktop->index.debounce.start();
 #endif
         }
     }

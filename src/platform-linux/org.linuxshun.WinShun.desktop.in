@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LinuxShun
+Name[zh_CN]=Win顺
+Comment=Search files and launch applications
+Comment[zh_CN]=搜索文件和启动应用
+Exec="@executable@"
+Icon=org.linuxshun.WinShun
+Terminal=false
+Categories=Utility;KDE;
+StartupNotify=false

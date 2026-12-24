@@ -143,7 +143,7 @@ QString publishPng(const QImage& image, QDir dir, const QString& nameFormat, con
         return failure == EEXIST;
     }, nameFormat, image.size(), sourceApp);
     if (failure || name.isEmpty() || published != name)
-        return u"Cannot publish screenshot: "_s + QString::fromLocal8Bit(strerror(failure));
+        return u"Cannot publish screenshot: "_s + QString::fromUtf8(strerror(failure));
     path = dir.filePath(name);
     return {};
 }

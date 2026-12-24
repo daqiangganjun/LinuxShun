@@ -8,6 +8,9 @@
 #include <map>
 
 namespace ws {
+#ifdef __linux__
+struct Desktop;
+#endif
 
 // Register on the host's integrity level: unmodified function keys registered
 // by an ordinary plugin do not fire over an elevated foreground application.
@@ -16,6 +19,9 @@ namespace ws {
 // such keys back from an administrator's window for it (plainkeys, #243).
 class PluginHotkeys {
 public:
+#ifdef __linux__
+    void setDesktop(Desktop* desktop) { m_desktop = desktop; }
+#endif
     using Pressed = std::function<void(const QString& owner, const QString& key)>;
     explicit PluginHotkeys(Pressed pressed);
     ~PluginHotkeys();
@@ -45,6 +51,9 @@ private:
     struct Key { QString owner, text, normalized; };
     int allocateId();
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l);
+#ifdef __linux__
+    Desktop* m_desktop = nullptr;
+#endif
     HWND m_window = nullptr;
     Pressed m_pressed;
     std::map<int, Key> m_keys;

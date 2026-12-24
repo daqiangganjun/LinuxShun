@@ -70,9 +70,16 @@ QString createdOf(const QString& path)
 namespace {
 class IconResponse final : public QQuickImageResponse {
 public:
-    explicit IconResponse(QImage icon) : m_icon(std::move(icon))
+    IconResponse(const QString& id, QSize size)
     {
-        QTimer::singleShot(0, this, &IconResponse::finished);
+        // KDE 主题创建应用级对象，必须在 GUI 线程获取图标。
+        QTimer::singleShot(0, this, [this, id, size] {
+            moveToThread(qApp->thread());
+            QTimer::singleShot(0, this, [this, id, size] {
+                m_icon = FileIconProvider().image(id, size);
+                emit finished();
+            });
+        });
     }
     QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_icon); }
 private:
@@ -101,7 +108,7 @@ QImage FileIconProvider::image(const QString& name, const QSize& size)
 }
 QQuickImageResponse* FileIconProvider::requestImageResponse(const QString& id, const QSize& size)
 {
-    return new IconResponse(image(id, size));
+    return new IconResponse(id, size);
 }
 QImage FileIconProvider::fileIcon(const QString& path, int px)
 {
@@ -112,7 +119,10 @@ QString FileIconProvider::commandIconUrl(const QString& cmd, const QString&, con
 QString FileIconProvider::thumbnailUrl(const QString& path) { return iconUrl(path, false); }
 QImage FileIconProvider::thumbnail(const QString&, int, bool) { unsupported("FileIconProvider::thumbnail"); return {}; }
 QString FileIconProvider::appIconUrl(const QString& id, bool, bool) { return u"image://fileicon/"_s + desktopIcon(id); }
-QString FileIconProvider::placeIconUrl(const QString&, bool) { return u"image://fileicon/preferences-system"_s; }
+QString FileIconProvider::placeIconUrl(const QString& name, bool)
+{
+    return u"image://fileicon/"_s + (name.isEmpty() ? u"preferences-system"_s : name);
+}
 QString FileIconProvider::pluginIconUrl(const QString&, const QString&, bool) { return u"image://fileicon/application-x-addon"_s; }
 QString FileIconProvider::webIconUrl(const QString&, bool) { return u"image://fileicon/internet-web-browser"_s; }
 

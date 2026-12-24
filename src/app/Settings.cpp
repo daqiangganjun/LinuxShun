@@ -876,7 +876,11 @@ QString Settings::dataDir()
 QString Settings::indexDir() const
 {
     if (indexFolder.isEmpty())
+#ifdef _WIN32
         return dataDir();
+#else
+        return QDir(dataDir()).filePath(u"index"_s);
+#endif
 #ifdef Q_OS_WIN
     const std::wstring expanded = win32::expandEnvironment(indexFolder.toStdWString());
     return QDir::toNativeSeparators(QDir::cleanPath(QString::fromStdWString(expanded)));
@@ -1568,7 +1572,11 @@ void Settings::load()
     // key goes on so (written, so that it stays so), a new install starts
     // with auto.
     if (!s.contains(u"Index/Scope"_s)) {
+#ifdef _WIN32
         indexScope = firstRun ? d.indexScope : u"drives"_s;
+#else
+        indexScope = d.indexScope;
+#endif
         s.setValue(u"Index/Scope"_s, indexScope);
     } else {
         indexScope = s.value(u"Index/Scope"_s).toString().trimmed().toLower();

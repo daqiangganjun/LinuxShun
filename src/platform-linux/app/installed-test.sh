@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out=$1
+port=$2
+work=$(mktemp -d "$out/e2e.XXXXXX")
+echo "Installed test: $work"
+prefix=$work/prefix
+cmake --install "$out" --prefix "$prefix" >"$work/install.log"
+unset LD_LIBRARY_PATH CMAKE_PREFIX_PATH LD_PRELOAD
+export PATH=/usr/bin:/bin
+cd "$work"
+for tool in WinShun WinShunExtract WinShunCapture; do
+    ldd -r "$prefix/bin/$tool" >"$tool.ldd"
+    if grep -E 'not found|undefined symbol|/build/deps/|/native-port/bin/' "$tool.ldd"; then exit 1; fi
+done
+grep -F "$prefix/bin/../lib/linuxshun/libpdfium.so" WinShunExtract.ldd
+! grep -r 'fake_input' "$prefix/share/applications" || exit 1
+mkdir -p tools profile/WinShun profile/plugins/winshun.capture.data owned/extra added screens
+cp "$out/app/nested_input" tools/
+apps=$work/home/.local/share/applications
+mkdir -p "$apps" home/.config/menus
+cp /etc/xdg/menus/plasma-applications.menu home/.config/menus/applications.menu
+printf '[Desktop Entry]\nType=Application\nName=Private input tool\nExec=%s/tools/nested_input\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$work" >"$apps/nested_input.desktop"
+printf '[Desktop Entry]\nType=Application\nName=LinuxShunFixture\nName[zh_CN]=紫色飞船\nExec=/usr/bin/touch "%s/app-started"\nIcon=system-search\n' "$work" >"$apps/fixture.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Fixture opener\nNoDisplay=true\nExec="%s/tools/open" %%f\nMimeType=text/plain;\n' "$work" >"$apps/opener.desktop"
+printf '[Default Applications]\ntext/plain=opener.desktop;\n' > home/.config/mimeapps.list
+for tool in systemsettings open; do
+    printf '#!/bin/bash\nprintf "%%s" "$1" >"$WORK/%s.result"\n' "$tool" >"tools/$tool"
+    chmod +x "tools/$tool"
+done
+cat >>tools/open <<'SH'
+exec kdialog --title "LinuxShun test document" --textbox "$1" 540 300
+SH
+cat >profile/WinShun/WinShun.ini <<INI
+[Launcher]
+ExplorerMenu=false
+UriProtocol=false
+[Appearance]
+Language=zh
+[Index]
+Scope=folders
+Folders=$work/owned
+[Content]
+Enabled=true
+Index=true
+IndexWhenIdle=false
+[Clipboard]
+Enabled=true
+Screenshots=all
+[Update]
+Automatic=false
+UsageReport=false
+INI
+printf '[Capture]\nHotkey=Ctrl+Alt+A\nPinKeep=false\nHistoryCount=0\n' >profile/plugins/winshun.capture.data/capture.ini
+status=0
+NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --height 900" "$port/nested-session.sh" "$work" bash -euc '
+    export LANG="$1" LC_ALL="$1" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
+    export PATH="$WORK/tools:$PATH" INPUT_TOOL="$WORK/tools/nested_input" WINSHUN_APP_TEST=installed
+    export WINSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
+    "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --background &
+    parent=$!
+    for i in $(seq 900); do
+        kill -0 "$parent" 2>/dev/null || break
+        if [[ -s "$WORK/restart" ]]; then
+            child=$(cat "$WORK/restart")
+            [[ "$child" =~ ^[0-9]+$ && $(readlink "/proc/$child/exe") == "$WORK/prefix/bin/WinShunCapture" ]]
+            grep -Eq "^PPid:[[:space:]]+$parent$" "/proc/$child/status"
+            kill -KILL "$child"
+            break
+        fi
+        sleep 0.05
+    done
+    wait "$parent"
+    [[ -e "$WORK/tray-quit" && -s "$WORK/profile/index/index.bin" ]]
+    [[ $(stat -c %a "$WORK/profile/index") == 700 ]]
+    sleep 0.15
+    "$INPUT_TOOL" snapshot
+    mv desktop.png screens/13-exited.png
+' run "${LANG:-C.UTF-8}" >runtime.log 2>&1 || status=$?
+cat runtime.log
+if [[ -f profile/plugins.log ]]; then tail -24 profile/plugins.log; fi
+mkdir -p "$out/screens-e2e"
+if compgen -G "screens/*.png" >/dev/null; then cp screens/*.png "$out/screens-e2e/"; fi
+((status==0)) || exit "$status"
+if grep -Eq 'qrc:.*(\.qml:|QML )|QQml.*failed' runtime.log; then exit 1; fi

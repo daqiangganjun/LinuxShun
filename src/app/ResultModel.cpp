@@ -305,7 +305,11 @@ QString appOrigin(const SearchResult& r)
     case AppKind::Package:
         return ResultModel::tr("MSIX 应用");
     case AppKind::Setting:
+#ifdef _WIN32
         return ResultModel::tr("Windows 设置");
+#else
+        return ResultModel::tr("KDE 系统设置");
+#endif
     case AppKind::ControlPanel:
         return ResultModel::tr("控制面板");
     case AppKind::Security:

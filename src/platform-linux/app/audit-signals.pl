@@ -5,7 +5,7 @@ use utf8;
 binmode STDOUT, ':encoding(UTF-8)';
 chdir "$ENV{ROOT}" if $ENV{ROOT};
 my $base = '03859482';
-my @files = qw(App AppSettingsWindow AppLauncherWindow AppHotkeys AppTray);
+my @files = qw(App AppSettingsWindow AppLauncherWindow AppHotkeys AppTray AppPlugins AppIndex);
 my %status;
 for my $file (@files) {
     my $path = "src/app/$file.cpp";
@@ -37,15 +37,17 @@ for my $file (@files) {
     open my $git,'-|','git','show',"$base:$path" or die;
     die "$file has changed upstream code" unless $original eq do {local $/; <$git>};
     close $git or die;
-    while ($original =~ /\bconnect\s*\(\s*[^,;]+,\s*&(\w+)::(\w+)\s*,\s*([^,;\n]+)/g) {
+    while ($original =~ /\bconnect\s*\(\s*[^,;]+,\s*&(?:plugin::)?(\w+)::(\w+)\s*,\s*([^,;\n]+)/g) {
         my ($type,$signal,$receiver,$pos)=($1,$2,$3,$-[0]);
-        next unless $type =~ /^(Launcher|SettingsEditor|Clipboard|Backup|Updater)$/
+        next unless $type =~ /^(Launcher|SettingsEditor|Clipboard|Backup|Updater|Host|IndexService|PluginSettings)$/
             || $receiver =~ /^(m_(launcher|clipboard|backup|updater|settingsEditor)\.get\(\)|editor)$/;
         my $n = substr($original,0,$pos) =~ tr/\n//;
         push @{$status{"$type\::$signal"}},[$file,$n+1,$active[$n]];
     }
 }
 my %other = (
+    'PluginSettings::elevatedRestartRequested' => 'Windows 提权',
+    'IndexService::volumesChanged' => 'Windows 卷日志监听，Linux 通过目录状态更新',
     'Launcher::contextFolderNeeded' => '读取前台资源管理器目录',
     'Launcher::currentRowChanged' => '资源管理器选中跟随',
     'Launcher::pointedRowChanged' => '资源管理器指向跟随',
@@ -69,6 +71,10 @@ my %other = (
     'PluginUpdates::followProgressChanged' => '无联动安装',
 );
 my %later = (
+    'IndexService::moveProgress' => '暂不支持迁移索引',
+    'IndexService::moveFinished' => '暂不支持迁移索引',
+    'IndexService::sharesChanged' => '网络共享',
+    'PluginSettings::recoveryRequested' => '插件库尚无 Linux 沙箱',
     'Clipboard::activeChanged' => '全局快粘与失效记录清理',
     'Clipboard::clipboardWriteStarted' => '截图插件写入协调',
     'Clipboard::clipboardWritten' => '截图插件写入协调',
@@ -85,7 +91,6 @@ my %later = (
     'SettingsEditor::clipboardRestoreRequested' => '剪贴板还原',
     'SettingsEditor::copySoundRequested' => '复制音效',
     'SettingsEditor::diagnosticsExportRequested' => '诊断导出',
-    'SettingsEditor::folderVerifyRequested' => '目录验证依赖索引服务',
     'SettingsEditor::giveBackMemoryRequested' => '内存诊断',
     'SettingsEditor::shareAcceptRequested' => '网络共享',
     'SettingsEditor::shareVerifyRequested' => '网络共享',
@@ -102,17 +107,24 @@ my %connected = (
     'Launcher::excludeFolderRequested' => '保存设置并提交索引选项',
     'Launcher::restoreFolderRequested' => '保存设置并提交索引选项',
     'Launcher::pluginSettingsRequested' => '跳转到插件页',
-    'Launcher::contentIndexRequested' => '配置层，实际索引由后续任务提供',
-    'SettingsEditor::featureRequested' => '内置功能跳转，插件提示不可用',
+    'Launcher::contentIndexRequested' => '提交给索引线程，合并连续变更',
+    'SettingsEditor::folderVerifyRequested' => '提交给索引线程执行目录核对',
+    'Launcher::pinRequested' => '截图插件 picture 请求',
+    'Launcher::editPictureRequested' => '截图插件 picture 请求',
+    'SettingsEditor::featureRequested' => '内置功能和截图插件命令跳转',
 );
 print "| 信号 | 上游行号 | Linux 状态 | 说明 |\n|---|---|---|---|\n";
 for my $key (sort keys %status) {
     my @sites = @{$status{$key}};
     my $wired = grep {$_->[2]} @sites;
-    my $where = join('、',map {($_->[0] eq 'App' ? 'A' : 'S').$_->[1]} @sites);
+    my $where = join('、',map {$_->[0].':'.$_->[1]} @sites);
     $later{$key}='截图和贴图插件' if $key =~ /::(pinText|pin|editPicture|edit)Requested$/;
     my ($label,$reason);
-    if ($wired) { $label='已接通'; $reason=$connected{$key}//''; }
+    if ($key eq 'SettingsEditor::folderVerifyRequested' || $key =~ /^IndexService::(state|activity|folders)Changed$/) {
+        $label='已接通';
+        $reason=$connected{$key}//'Desktop.cpp 订阅，在主线程刷新设置状态';
+    }
+    elsif ($wired) { $label='已接通'; $reason=$connected{$key}//''; }
     elsif ($other{$key}) { $label='不适用'; $reason=$other{$key}; }
     elsif ($later{$key}) { $label='依赖后续任务，入口已灰显并说明'; $reason=$later{$key}; }
     else { die "Unclassified connection: $key\n"; }

@@ -1,4 +1,5 @@
 #ifdef __linux__
+#include "NativePath.h"
 #include "ClipboardActions.h"
 #endif
 // Launcher's rows opened: by Enter, a click, a number or an action; several at once; what comes of it.
@@ -478,6 +479,10 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
 {
 #ifdef Q_OS_LINUX
     if (rejectCopy(action, *this)) return;
+    if ((action == CopyPath || action == CopyName) && result.path.startsWith(u'/') && posix::native(result.path) != result.path.toUtf8()) {
+        flash(tr("此文件名无法原样复制为文字，请使用复制文件。"));
+        return;
+    }
 #endif
     const SearchResult r = result; // the model may change underneath us
     const bool fromSearch = source == OpenSource::Search;
@@ -671,7 +676,11 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         emit folderChipsChanged();
         return;
     }
+#ifdef _WIN32
     if (needsFile && !fileChecked && !hiddenDriveWhileElevated(r.path) && !QFileInfo::exists(r.path)) {
+#else
+    if (needsFile && !fileChecked && !hiddenDriveWhileElevated(r.path) && !nativeExists(r.path)) {
+#endif
         forgetMissing(r, action);
         return;
     }
@@ -1162,7 +1171,11 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
                 if (result.isWeb() && result.keyword.isEmpty()) // an address typed out: named by its page
                     webfavorites::nameByPage(m_favorites, f->path);
             } else {
+#ifdef _WIN32
                 flash(tr("已在收藏夹里"));
+#else
+                flash(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
             }
         }
         break;
@@ -1171,6 +1184,9 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
             const QString path = m_favorites->items()[at].path;
             if (m_favorites->remove(path))
                 flash(tr("已从收藏夹移除"));
+#ifdef __linux__
+            else flash(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
         }
         break;
     case FavoriteFolder: {
@@ -1179,13 +1195,24 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
         f.path = result.isApp() || result.isDir ? QString() : folderOf(result.path);
         if (f.path.isEmpty())
             break;
+#ifdef _WIN32
         f.name = f.path.size() == 3 ? f.path : f.path.mid(f.path.lastIndexOf(u'\\') + 1);
+#else
+        f.name = QFileInfo(f.path).fileName();
+#endif
         const QString groupId = activeEmptyAddGroup();
         f.group = groupId;
+#ifdef __linux__
+        if (m_favorites->contains(f.path)) { flash(tr("已在收藏夹里")); break; }
+#endif
         if (m_favorites->add(f))
             flash(groupId.isEmpty() ? tr("已把“%1”加入收藏夹").arg(f.name) : tr("已把“%1”加入“%2”").arg(f.name, m_favorites->groupName(groupId)));
         else
+#ifdef _WIN32
             flash(tr("“%1”已在收藏夹里").arg(f.name));
+#else
+            flash(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
         break;
     }
     case EditFavorite:
@@ -1203,6 +1230,12 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
 {
 #ifdef Q_OS_LINUX
     if (rejectCopy(action, *this)) return;
+    if ((action == CopyPath || action == CopyName) && std::ranges::any_of(items, [](const auto& row) {
+            return row.path.startsWith(u'/') && posix::native(row.path) != row.path.toUtf8();
+        })) {
+        flash(tr("此文件名无法原样复制为文字，请使用复制文件。"));
+        return;
+    }
 #endif
     if (!found)
         dropServerWait(); // a server still being waited for no longer matters
@@ -1247,7 +1280,11 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
     const auto exists = [found](const QString& path) {
         if (onServer(path))
             return found && found->value(path, share::Reach::Unreachable) == share::Reach::There;
+#ifdef _WIN32
         return serverAnswers(path) && QFileInfo::exists(path);
+#else
+        return serverAnswers(path) && nativeExists(path);
+#endif
     };
     if (action == AddFavorite && m_favorites) {
         const QString groupId = activeEmptyAddGroup();
@@ -1264,6 +1301,9 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
             favorites.append(std::move(*f));
         }
         const int added = m_favorites->addAll(favorites);
+#ifdef __linux__
+        if (!added && !favorites.empty()) { flash(tr("收藏夹未能保存，请检查磁盘空间和写入权限。")); return; }
+#endif
         for (const QString& path : std::as_const(typedAddresses))
             webfavorites::nameByPage(m_favorites, path);
         flash(added > 0
@@ -1280,6 +1320,9 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
         }
         if (const int removed = m_favorites->removeAll(paths); removed > 0)
             flash(tr("已从收藏夹移除 %Ln 项", nullptr, removed));
+#ifdef __linux__
+        else if (!paths.isEmpty()) flash(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+#endif
         return;
     }
     switch (action) {

@@ -75,7 +75,11 @@ public:
     // hello, or exited() when it never does.
     bool start(QString* error = nullptr);
     void shutdown(); // asks it to end everything and exit; exited() follows
+#ifdef _WIN32
     bool running() const noexcept { return m_process != nullptr; }
+#else
+    bool running() const noexcept { return m_ready && !m_stopping; }
+#endif
     bool isReady() const noexcept { return m_ready; } // hello came
     TokenSource tokenSource() const noexcept { return m_tokenSource; }
     const QJsonObject& facts() const noexcept { return m_facts; } // what hello reported
@@ -108,11 +112,16 @@ private:
     QString m_exe;
     std::wstring m_pipeName;
     QString m_key;
+#ifdef _WIN32
     std::unique_ptr<pipe::LineChannel> m_channel;
     std::thread m_thread;
     HANDLE m_stopEvent = nullptr;
     HANDLE m_process = nullptr;
     HANDLE m_job = nullptr;
+#else
+    struct Child;
+    std::unique_ptr<Child> m_child;
+#endif
     DWORD m_pid = 0;
     bool m_ready = false;
     bool m_stopping = false;

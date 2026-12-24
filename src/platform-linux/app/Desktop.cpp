@@ -123,7 +123,7 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
         action->setObjectName(name);
         action->setProperty("componentName", instanceId());
         action->setProperty("componentDisplayName", u"Win顺"_s);
-        action->setText(id == 5 ? u"剪贴板历史"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
+        action->setText(id == 5 ? u"剪贴板历史"_s : id >= 200 ? u"截图与贴图 %1"_s.arg(id-199) : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
             : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 Win顺"_s);
         QObject::connect(action, &QAction::triggered, action, std::move(callback));
     }
@@ -249,7 +249,7 @@ void Desktop::showNotification(const QString& title, const QString& message, std
 }
 QJsonObject Desktop::bindFavorites(const QStringList& keys, std::function<void(int)> fire)
 {
-    for (int id : shortcuts.keys()) if (id >= 100) unbind(id);
+    for (int id : shortcuts.keys()) if (id >= 100 && id < 132) unbind(id);
     QJsonObject failed;
     int slot = 0;
     for (const auto& chord : keys) {
@@ -273,8 +273,15 @@ void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem
 {
     auto* menu = desktop->menu;
     menu->clear();
-    for (const auto& row : rows) {
+    const auto fill = [&](QMenu* menu, const std::vector<shell::MenuItem>& entries, auto& self) -> void {
+    for (const auto& row : entries) {
         if (row.text.isEmpty()) { menu->addSeparator(); continue; }
+        if (!row.children.empty()) {
+            auto* sub = menu->addMenu(menuIcon(row.glyph), row.text);
+            sub->setEnabled(row.enabled);
+            self(sub, row.children, self);
+            continue;
+        }
         auto* action = menu->addAction(menuIcon(row.glyph), row.text);
         action->setEnabled(row.enabled && row.glyph != u"\uE769");
         if (row.glyph == u"\uE7E8" || row.checked) {
@@ -284,6 +291,8 @@ void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem
         if (row.isDefault) menu->setDefaultAction(action);
         QObject::connect(action, &QAction::triggered, owner, [selected, id=row.id] { selected(id); });
     }
+    };
+    fill(menu, rows, fill);
 }
 
 void App::refreshTrayBadge()
@@ -310,6 +319,9 @@ void App::attachDesktop()
     qApp->setProperty("linkError", QVariant::fromValue(linkError));
     connect(linkError, &QAction::triggered, this, [] { showDesktopError(tr("无法打开链接，请检查地址和默认浏览器。")); });
     connect(m_index.get(), &IndexService::stateChanged, this, &App::showTrayMenu);
+    connect(m_index.get(), &IndexService::stateChanged, this, &App::refreshIndexStatus);
+    connect(m_index.get(), &IndexService::activityChanged, this, &App::refreshIndexStatus);
+    connect(m_index.get(), &IndexService::foldersChanged, this, &App::refreshIndexStatus);
     setupTray();
     // 只有已拿到本配置单实例锁的进程才回收自己的动作。
     auto unregister = [](int id) {
@@ -319,6 +331,7 @@ void App::attachDesktop()
     };
     if (KGlobalAccel::isComponentActive(instanceId())) {
         for (int id = 1; id <= 5; ++id) unregister(id);
+        for (int id = 200; id < 232; ++id) unregister(id);
         for (int id = 100; id < 132; ++id) unregister(id);
     }
     auto* watcher = new QDBusServiceWatcher(u"org.kde.kglobalaccel"_s, QDBusConnection::sessionBus(),
@@ -394,6 +407,7 @@ void App::resetDesktop()
 {
     m_desktop->stopping = true;
     if (m_index) disconnect(m_index.get(), nullptr, this, nullptr);
+    if (m_pluginHost) m_pluginHost->shutdown(true);
     disconnect(m_desktop->focus);
     for (int id : m_desktop->shortcuts.keys()) m_desktop->unbind(id);
     if (m_settingsQml) m_settingsQml->setIncubationController(nullptr);
@@ -406,7 +420,10 @@ void App::resetDesktop()
     m_desktop->tray.reset();
     m_desktop->menu = nullptr;
     m_launcher.reset();
-    if (m_index) m_index->shutdown();
+    m_pluginHost.reset();
+    m_pluginKeyRelay.reset();
+    m_engine.reset();
+    m_desktop->index.close(std::move(m_index));
     m_clipboard.reset();
     finishSettingsWrites();
 }

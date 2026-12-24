@@ -145,9 +145,9 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
     // the launcher the first had just opened (GitHub #111).
 #else
     if (!m_window) return;
+    if (m_prewarming.load()) finishPrewarm();
     const auto at = pressedAt.value_or(steadyMs());
     if (byShortcut && !m_window->isVisible()) m_desktop->lastAction = steadyMs();
-    const auto launcherShown = [this] { return m_window->isVisible(); };
 #endif
     switch (shortcutAction(launcherShown(), m_window->isActive(), m_launcher->panel(),
         byShortcut && m_settings.shortcutAgain == u"panel", seenBy(m_launcherRevealedAt, at))) {
@@ -542,6 +542,8 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
         return;
 #ifdef _WIN32
     m_pendingSettings.reset();
+#else
+    if (m_prewarming.load()) finishPrewarm();
 #endif
     m_launcher->setOpenedByShortcut(false, false); // toggleLauncher says it when a shortcut did
     SystemTheme::refreshSeasonalDate();
@@ -550,7 +552,12 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
         const QString key = seasonal::holidayKey(holiday);
         const bool shouldPrompt = !inBox && !holiday.isEmpty() && !key.isEmpty()
             && !m_settings.seasonalFullTheme && m_settings.seasonalPrompted != key;
+#ifdef _WIN32
         m_launcher->setSeasonalPromptPending(shouldPrompt);
+#else
+        m_window->setProperty("seasonalPending", shouldPrompt);
+        m_launcher->setSeasonalPromptPending(shouldPrompt && m_window->isVisible());
+#endif
     }
 #ifdef _WIN32
     reconcileScreenScale("launcher");
@@ -1046,6 +1053,7 @@ void App::revealLauncher()
     deliverTyping(); // asked for by typing elsewhere: the keys, if they waited for its first frame
 }
 
+#endif
 bool App::launcherShown() const
 {
     return m_window && m_window->isVisible() && !m_launcherClosing && !m_prewarming.load();
@@ -1057,11 +1065,22 @@ bool App::launcherShown() const
 // window is hidden).
 void App::prewarmLauncher()
 {
+#ifdef _WIN32
     win::prepareTextInput(); // also for the tray menu, which takes the focus
+#endif
     if (!m_window || m_window->isVisible())
         return;
     m_prewarming = true;
+#ifdef _WIN32
     win::setCloaked(m_window, true);
+#else
+    m_placement->placeOn(activeOutput());
+    auto* layer = LayerShellQt::Window::get(m_window);
+    layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+    layer->setActivateOnShow(false);
+    layer->setLayer(LayerShellQt::Window::LayerBackground);
+    layer->setMargins(QMargins(0, -m_window->height() - 2000, 0, 0));
+#endif
     m_window->setProperty("_q_showWithoutActivating", true);
     m_window->show();
     m_window->setProperty("_q_showWithoutActivating", QVariant());
@@ -1073,11 +1092,18 @@ void App::finishPrewarm()
     if (!m_prewarming.exchange(false))
         return;
     m_window->hide();
+#ifdef _WIN32
     win::setCloaked(m_window, false);
+#else
+    applyLayer(m_window, m_launcher->pinned() && m_settings.pinnedOnTop);
+    m_placement->placeOn(m_window->screen());
+    m_window->setProperty("prewarmed", true);
+#endif
     // Menus use PopupReveal (cloaked until first frame), so avoid creating an
     // extra idle D3D11 device + VRAM for Launcher's ContextMenu at boot.
 }
 
+#ifdef _WIN32
 // The launcher lost the front just after it was asked for, and goes: said
 // in the log, with what took it and whether any input came since it was
 // put in front (a click or a key elsewhere: the user's doing; none: the

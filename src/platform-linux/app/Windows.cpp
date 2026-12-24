@@ -231,7 +231,26 @@ void Placement::restoreDraggedPosition()
 
 PopupReveal::PopupReveal(QObject* parent) : QObject(parent) {}
 PopupReveal::~PopupReveal() = default;
-void PopupReveal::show() { if (m_window) m_window->show(); }
+void PopupReveal::show()
+{
+    if (!m_window) return;
+    auto* parent = m_window->transientParent();
+    if (parent && parent->property("layerWindow").toBool() && m_window->objectName() == u"seasonalThemePrompt") {
+        using Layer = LayerShellQt::Window;
+        auto* layer = Layer::get(m_window);
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        layer->setActivateOnShow(false);
+        layer->setLayer(Layer::LayerOverlay);
+        layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
+        layer->setExclusiveZone(-1);
+        layer->setScreen(parent->screen());
+        const auto origin = Layer::get(parent)->margins();
+        auto offset = QHighDpi::toNativeLocalPosition(QPoint((parent->width()-m_window->width())/2, -m_window->height()-10),parent);
+        if (origin.top()+offset.y()<0) offset.setY(QHighDpi::toNativePixels(parent->height()+10,parent));
+        layer->setMargins(QMargins(qMax(0,origin.left()+offset.x()),origin.top()+offset.y(),0,0));
+    }
+    m_window->show();
+}
 void PopupReveal::prewarm() { unsupported("PopupReveal::prewarm"); }
 
 namespace {
@@ -401,6 +420,8 @@ void App::watchFirstFrame()
             wake();
         }
         if (action && isolatedTest()) m_desktop->latency.append(*m_launcherRevealedAt - action);
+        if (m_window->property("seasonalPending").toBool())
+            m_launcher->setSeasonalPromptPending(true);
     }, Qt::ConnectionType(Qt::SingleShotConnection | Qt::QueuedConnection));
 }
 
@@ -529,7 +550,6 @@ void App::wake()
         }
     });
 }
-bool App::launcherVisible() const { return m_window && m_window->isVisible(); }
 void Placement::resized() { if (m_window) placeOn(m_window->screen()); }
 void Placement::keepHere() { ini::Store::of(m_stateFile).setValue(m_group+u"/Anchor"_s, m_anchor); }
 void Placement::enterPanel(QScreen* screen)

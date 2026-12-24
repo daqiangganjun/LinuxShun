@@ -15,6 +15,7 @@
 #include <QSet>
 #include <QXmlStreamReader>
 
+#ifdef _WIN32
 #include <windows.h>
 // After windows.h; ole2.h first, as WIN32_LEAN_AND_MEAN keeps it out of windows.h.
 #include <ole2.h>
@@ -22,6 +23,10 @@
 #include <powrprof.h>
 #include <shlwapi.h>
 #include <versionhelpers.h>
+#else
+#include "DesktopSearch.h"
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -33,6 +38,7 @@ namespace ws {
 
 bool userIsAdministrator()
 {
+#ifdef _WIN32
     HANDLE token = nullptr;
     if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
         return false;
@@ -46,10 +52,14 @@ bool userIsAdministrator()
     BOOL member = FALSE;
     return ::CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, sid, &sidSize)
         && ::CheckTokenMembership(nullptr, sid, &member) && member;
+#else
+    return geteuid() == 0;
+#endif
 }
 
 namespace {
 
+#ifdef _WIN32
 // Win顺's own token is elevated.
 bool processElevated()
 {
@@ -62,8 +72,10 @@ bool processElevated()
     return ::GetTokenInformation(token, TokenElevation, &elevation, sizeof elevation, &size) && elevation.TokenIsElevated;
 }
 
+#endif
 constexpr QStringView kPathPrefix = u"winshun-place:";
 
+#ifdef _WIN32
 // HostID of the entries Windows Security shows. Their names resolve only in
 // English, so WinShun's own list names the main pages instead.
 constexpr QStringView kSecurityHost = u"{6E6DDBCB-9C89-434B-A994-D5F22239523B}";
@@ -95,6 +107,9 @@ bool fileExists(const QString& path)
     return ::GetFileAttributesW(wide(path)) != INVALID_FILE_ATTRIBUTES;
 }
 
+#else
+bool fileExists(const QString& path) { return QFileInfo::exists(path); }
+#endif
 // "ms-settings:display", "shell:::{...}", "windowsdefender://threat": a URI
 // or shell location, not a path ("C:\..." has its colon second).
 bool isUri(QStringView s)
@@ -126,6 +141,7 @@ QStringList splitKeywords(QStringView list)
 
 // Indirect strings ("@shell32.dll,-24389", "@{windows?ms-resource://...}")
 // in the display language, each looked up once.
+#ifdef _WIN32
 class StringResolver {
 public:
     QString operator()(const QString& s)
@@ -303,6 +319,7 @@ QString iconForCommand(const QString& command)
     return program;
 }
 
+#endif
 std::pair<QString, QString> splitKeyValue(QStringView line)
 {
     const qsizetype eq = line.indexOf(u'=');
@@ -611,6 +628,7 @@ QString describeCommand(const QString& command)
     const auto [program, args] = splitCommand(command);
     if (isUri(program))
         return program;
+#ifdef _WIN32
     if (const QString hosted = hostedFile(program, args); !hosted.isEmpty())
         return hosted.mid(hosted.lastIndexOf(u'\\') + 1);
     const QString file = program.mid(program.lastIndexOf(u'\\') + 1);
@@ -618,6 +636,11 @@ QString describeCommand(const QString& command)
         return file + u' ' + args;
     const DWORD attributes = ::GetFileAttributesW(wide(program));
     const bool folder = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    const auto file = QFileInfo(program).fileName();
+    if (!args.isEmpty()) return file + u' ' + args;
+    const bool folder = QFileInfo(program).isDir();
+#endif
     return folder ? program : file;
 }
 
@@ -944,7 +967,9 @@ void SystemCatalog::refresh(bool force)
     if (m_worker.joinable())
         m_worker.join(); // the previous read; it has posted its outcome, so it is done
     m_worker = std::jthread([this, force, known = m_fingerprint](std::stop_token stop) {
+#ifdef _WIN32
         ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
         Outcome outcome;
         outcome.fingerprint = placesFingerprint();
         if (force || outcome.fingerprint != known) {
@@ -973,6 +998,7 @@ void SystemCatalog::publish(const Outcome& outcome)
         refresh(true);
 }
 
+#ifdef _WIN32
 namespace {
 
 QStringList indexFiles()
@@ -991,8 +1017,10 @@ bool displayLanguageIsChinese()
 
 } // namespace
 
+#endif
 PlaceList loadPlaces(const std::stop_token& stop)
 {
+#ifdef _WIN32
     const ComApartment com; // ms-resource strings go through COM
 
     // Windows ships one index per edition of Settings, newer ones larger and
@@ -1075,10 +1103,14 @@ PlaceList loadPlaces(const std::stop_token& stop)
         p.prepare();
     }
     return places;
+#else
+    return desktop::settings(stop);
+#endif
 }
 
 quint64 placesFingerprint()
 {
+#ifdef _WIN32
     QString state = QString::number(::GetUserDefaultUILanguage());
     for (const QString& path : indexFiles()) {
         WIN32_FILE_ATTRIBUTE_DATA info {};
@@ -1088,6 +1120,9 @@ quint64 placesFingerprint()
         state += u'|' + path + u'|' + QString::number(info.nFileSizeLow) + u'|' + QString::number(written);
     }
     return qHash(state, 0);
+#else
+    return desktop::stamp(desktop::directories());
+#endif
 }
 
 } // namespace ws

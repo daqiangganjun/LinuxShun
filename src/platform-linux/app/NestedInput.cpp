@@ -1,4 +1,6 @@
 #include "fake-input.h"
+#include "../capture/Desktop.h"
+#include <QGuiApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -43,11 +45,21 @@ void added(void*, wl_registry* registry, uint32_t id, const char* name, uint32_t
 }
 int main(int argc, char** argv)
 {
-    QCoreApplication app(argc, argv);
+
     if (argc != 2 || qgetenv("WINSHUN_NESTED") != "1" || qgetenv("WAYLAND_DISPLAY") != "wayland-nested"
         || !qgetenv("WAYLAND_SOCKET").isEmpty()) return 2;
     auto* display = wl_display_connect("wayland-nested");
     if (!display || !nested(display)) { qCritical("Refusing non-private input session"); return 3; }
+    if (QByteArrayView(argv[1]) == "snapshot") {
+        wl_display_disconnect(display);
+        QGuiApplication app(argc, argv);
+        std::vector<ws::capture::Output> outputs;
+        QString error;
+        if (!ws::capture::freeze(outputs, false, error)) { qCritical() << error; return 6; }
+        const auto file = qEnvironmentVariable("WORK") + u"/desktop.png"_s;
+        return outputs.front().image.save(file) ? 0 : 7;
+    }
+    QCoreApplication app(argc, argv);
     auto* registry = wl_display_get_registry(display);
     const wl_registry_listener listener {added, [](void*, wl_registry*, uint32_t) {}};
     wl_registry_add_listener(registry, &listener, nullptr);
@@ -62,17 +74,51 @@ int main(int argc, char** argv)
     };
     const auto mode = QByteArrayView(argv[1]);
     if (mode == "esc") key(KEY_ESC);
+    else if (mode == "enter") key(KEY_ENTER);
+    else if (mode == "pin") key(KEY_F3);
+    else if (mode == "capture") {
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 1);
+        pause(25);
+        key(KEY_A);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 0);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
+    } else if (mode == "region") {
+        auto move = [&](int x,int y) {
+            org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(x), wl_fixed_from_int(y));
+            pause(28);
+        };
+        move(260,180);
+        org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
+        pause(38);
+        for (int i = 1; i <= 8; ++i) move(260+i*80,180+i*50);
+        org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
+    }
     else if (mode == "letter") key(KEY_Z);
+    else if (mode == "away") {
+        org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(30), wl_fixed_from_int(24));
+        pause(35);
+    }
     else if (mode == "left" || mode == "right") {
         org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(mode == "left" ? 400 : 2050), wl_fixed_from_int(300));
         pause(20);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
         pause(20);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
-    } else if (mode == "double" || mode == "type" || mode == "interrupt" || mode == "hold") {
-        key(KEY_LEFTCTRL, mode == "hold" ? 400 : 30);
+    } else if (mode == "double" || mode == "type" || mode == "interrupt" || mode == "move" || mode == "hold") {
+        if (mode != "interrupt") key(KEY_LEFTCTRL, mode == "hold" ? 400 : 30);
         pause(62);
-        if (mode == "interrupt") { key(KEY_U); pause(55); }
+        if (mode == "move") {
+            org_kde_kwin_fake_input_pointer_motion(device, wl_fixed_from_int(7), wl_fixed_from_int(-2));
+            pause(36);
+        }
+        if (mode == "interrupt") {
+            org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
+            pause(15);
+            key(KEY_U);
+            org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
+            pause(55);
+        }
         key(KEY_LEFTCTRL);
         if (mode == "type") { pause(52); key(KEY_Z); }
     } else return 5;

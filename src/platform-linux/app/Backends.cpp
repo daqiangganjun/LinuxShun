@@ -3,7 +3,7 @@
 #include "FilePreview.h"
 #include "SettingsEditor.h"
 #include "SoundClip.h"
-#include <QStorageInfo>
+#include "IndexDesktop.h"
 #include "Updater.h"
 #include "Version.h"
 #include "VideoView.h"
@@ -26,17 +26,8 @@ QVariantList SettingsEditor::drives() const
 {
     QVariantList list;
     QSet<QString> visible;
-    for (const auto& volume : QStorageInfo::mountedVolumes()) {
-        const auto root = volume.rootPath();
-        if (!volume.isReady() || visible.contains(root) || (!volume.isRoot() && !volume.device().startsWith("/dev/")
-            && !root.startsWith(u"/media/") && !root.startsWith(u"/run/media/") && !root.startsWith(u"/mnt/"))) continue;
+    for (const auto& [root, external] : selectableVolumes()) {
         visible.insert(root);
-        const auto device = QFileInfo(QString::fromLocal8Bit(volume.device())).canonicalFilePath();
-        const auto sys = QFileInfo(u"/sys/class/block/"_s + QFileInfo(device).fileName()).canonicalFilePath();
-        QFile removable(sys + u"/removable"_s);
-        if (!sys.isEmpty() && !removable.exists()) removable.setFileName(sys + u"/../removable"_s);
-        const bool external = !volume.isRoot() && (root.startsWith(u"/media/") || root.startsWith(u"/run/media/")
-            || sys.contains(u"/usb") || (!sys.isEmpty() && removable.open(QIODevice::ReadOnly) && removable.read(1) == "1"));
         const bool enabled = !external || m_settings.includeRemovableDrives;
         list.append(QVariantMap{{u"root"_s, root}, {u"selected"_s, allDrives() ? enabled : m_settings.selectedDrives->contains(root)},
             {u"enabled"_s, enabled}, {u"status"_s, enabled ? QString() : tr("请先开启包括 U 盘和移动硬盘")}});

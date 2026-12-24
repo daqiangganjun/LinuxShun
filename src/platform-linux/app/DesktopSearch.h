@@ -1,11 +1,13 @@
 #pragma once
 #include "AppCatalog.h"
-#include "SearchTypes.h"
-
+#include "SystemCatalog.h"
 namespace ws {
-void loadDesktopApps(AppCatalog*);
-SearchResult desktopResult(const AppInfo&);
-std::vector<AppHit> desktopMatches(const AppList&, const NameMatcher&);
+namespace desktop {
+QStringList directories();
+quint64 stamp(const QStringList&, bool children = false);
+AppList applications(const std::stop_token&);
+PlaceList settings(const std::stop_token&);
+}
 QString desktopIcon(const QString& id);
 bool launchDesktop(const QString& path);
 }

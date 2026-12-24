@@ -1,4 +1,6 @@
 #include "Desktop.h"
+#include "PosixPath.h"
+#include "IdleProbe.h"
 #include "DesktopSearch.h"
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -101,7 +103,7 @@ bool input(const QString& mode)
 {
     QProcess device;
     device.setProcessChannelMode(QProcess::ForwardedChannels);
-    device.start(QCoreApplication::applicationDirPath() + u"/../app/nested_input"_s, {mode});
+    device.start(qEnvironmentVariable("INPUT_TOOL", QCoreApplication::applicationDirPath() + u"/../app/nested_input"_s), {mode});
     return device.waitForStarted() && until([&] { return device.state() == QProcess::NotRunning; }) && device.exitCode() == 0;
 }
 bool invoke(int id)
@@ -140,7 +142,38 @@ public:
         const auto hidden = [w] { return !w->isVisible(); };
 #define VERIFY(test) do { if (!(test)) { qCritical() << "Desktop test failed" << __LINE__ << #test << w << w->isVisible() << w->isActive() << w->size() << qApp->focusWindow() << launcher->query() << launcher->results()->count() << d.shortcuts.keys() << d.errors; return false; } } while (false)
         const auto mode = qgetenv("WINSHUN_APP_TEST");
+#include "InstalledFlow.inc"
         if (mode == "config") {
+            const auto disk = work + u"/fixed"_s, removable = work + u"/usb"_s, other = work + u"/second"_s;
+            const auto folder = disk + u"/files"_s, usb = removable + u"/selected"_s;
+            VERIFY(QDir().mkpath(folder) && QDir().mkpath(usb) && QDir().mkpath(other));
+            const QList<LinuxVolume> volumes{{disk,false},{other,false},{removable,true}};
+            auto verify = [&](QString scope, std::optional<QStringList> selected, bool external, QStringList want) {
+                auto settings = app.m_settings;
+                settings.indexScope = scope;
+                settings.indexFolders = {folder,usb};
+                settings.selectedDrives = selected;
+                settings.includeRemovableDrives = external;
+                IndexService::Options options;
+                options.extraFolders = {usb.toStdWString()};
+                selectRoots(options, settings, volumes);
+                if (!options.folders || !options.extraFolders.empty()) return false;
+                IndexService index(work + u"/matrix"_s, std::move(options));
+                index.start();
+                const bool ready = until([&]{return index.state()==IndexService::State::Ready;});
+                QStringList got;
+                for (const auto& root : index.volumeRoots()) got.append(QString::fromStdWString(root));
+                index.shutdown();
+                got.sort();
+                want.sort();
+                if (got!=want) qWarning() << "Index selection" << scope << got << want;
+                return ready && got == want;
+            };
+            VERIFY(verify(u"auto"_s, {}, false, {folder}));
+            VERIFY(verify(u"folders"_s, QStringList{removable}, true, {usb}));
+            VERIFY(verify(u"drives"_s, {}, false, {disk,other}));
+            VERIFY(verify(u"drives"_s, QStringList{other}, true, {other}));
+            VERIFY(verify(u"drives"_s, QStringList{}, true, {}));
             VERIFY(Settings::filePath().startsWith(work + u"/dotfiles/"_s));
             VERIFY(app.m_settings.terminal == u"kitty");
             app.m_settings.hotkey = u"Alt+F9"_s;
@@ -216,6 +249,7 @@ public:
             return true;
         }
         if (mode == "latency") {
+            VERIFY(until([&] { return w->property("prewarmed").toBool() && hidden(); }, 10000));
             VERIFY(hidden() && d.shortcuts.contains(1));
             for (int trial = 0; trial < 21; ++trial) {
                 VERIFY(invoke(1) && until(visible));
@@ -227,6 +261,7 @@ public:
             qInfo() << "Warm frames (ms)" << d.latency;
             std::sort(d.latency.begin(), d.latency.end());
             qInfo() << "Shortcut to exposed frame (ms): first" << cold << "p50" << d.latency[9] << "p95" << d.latency[18];
+            VERIFY(cold <= 150 && d.latency[18] <= 100);
             return true;
         }
         if (mode == "mixed") {
@@ -249,6 +284,23 @@ public:
             VERIFY(qAbs(layer->margins().left() - (w->screen()->availableSize().width()-w->width())/2) <= 1);
             VERIFY(w->grabWindow().save(work + u"/mixed.png"_s));
             launcher->setPinned(true);
+            VERIFY(until([&]{ return app.m_trayMenus.contains(u"winshun.capture"_s); }));
+            app.showTrayMenu();
+            QAction* grab = nullptr;
+            for (auto* action : d.menu->findChildren<QAction*>())
+                if (action->text() == u"截当前屏幕") grab = action;
+            VERIFY(grab && grab->isEnabled());
+            grab->trigger();
+            const auto picture = [&]() -> QString {
+                for (auto& clip : app.m_clipStore->clips())
+                    if (clip.screenshot && !app.m_clipStore->imagePending(clip.id)) return app.m_clipStore->imagePath(clip.id);
+                return {};
+            };
+            VERIFY(until([&]{return !picture().isEmpty();}, 7500));
+            const QImage full(picture());
+            VERIFY(full.size() == QSize(1600,1050) && full.pixelColor(510,260).lightness() > 100);
+            VERIFY(full.save(work + u"/active-output.png"_s));
+            qInfo("Captured active second output without pointer motion");
             auto configure = [](QStringList options) {
                 QProcess process;
                 process.setProcessChannelMode(QProcess::ForwardedChannels);
@@ -309,7 +361,8 @@ public:
         VERIFY(bus.registerObject(u"/org/freedesktop/FileManager1"_s, &files, QDBusConnection::ExportAllSlots));
         VERIFY(bus.registerService(u"org.freedesktop.FileManager1"_s));
         VERIFY(d.shortcuts.contains(4));
-        VERIFY(input(u"double"_s) && until(hidden));
+        VERIFY(input(u"move"_s) && until(hidden));
+        qInfo("Double Ctrl with pointer motion passed");
         VERIFY(input(u"interrupt"_s));
         waitMs(480);
         VERIFY(hidden());
@@ -319,7 +372,7 @@ public:
         VERIFY(input(u"type"_s) && until(visible));
         VERIFY(until([&]{ return launcher->query() == u"z"; }));
         VERIFY(input(u"esc"_s) && until(hidden));
-        qInfo("KWin routed double tap, interruption, long press, first character and Escape");
+        qInfo("KWin routed moving double tap, Ctrl+U interruption, long press, first character and Escape");
         VERIFY(second({}) && until(visible));
         waitMs(300);
         VERIFY(second({u"--toggle"_s}) && until(hidden));
@@ -378,6 +431,29 @@ public:
         VERIFY(until([&]{ return terminal.size()>0; }) && terminal.open(QIODevice::ReadOnly));
         VERIFY(terminal.readAll() == terminalFolder.toUtf8() + "|0");
         VERIFY(success([&](auto done) { shell::recycle({owned.fileName()}, nullptr, done); }));
+        const auto raw = work.toUtf8() + "/mixed-\\#\n\xff.txt";
+        const auto encoded = posix::text(raw.toStdString());
+        QFile otherFile(encoded);
+        VERIFY(otherFile.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+        otherFile.close();
+        const int fd = ::open(raw.constData(), O_CREAT|O_EXCL|O_WRONLY, 0600);
+        VERIFY(fd >= 0 && ::write(fd, "text", 4) == 4);
+        ::close(fd);
+        shell::copyFiles({encoded});
+        VERIFY(qApp->clipboard()->mimeData()->urls().first().toEncoded().contains("%FF"));
+        files.items.clear();
+        shell::reveal(encoded);
+        VERIFY(until([&]{return !files.items.empty() && files.items.first().contains(u"%FF");}));
+        VERIFY(success([&](auto done) { shell::open(encoded, false, done); }));
+        VERIFY(until([&]{
+            QFile opened(work + u"/opened"_s);
+            return opened.open(QIODevice::ReadOnly) && opened.readAll() == raw;
+        }));
+        VERIFY(success([&](auto done) { shell::rename(encoded, u"renamed-\ue000ff.txt"_s, nullptr, done); }));
+        VERIFY(::access(raw.constData(), F_OK) < 0 && otherFile.exists());
+        const auto renamed = work + u"/renamed-\ue000ff.txt"_s;
+        VERIFY(success([&](auto done) { shell::recycle({renamed}, nullptr, done); }));
+        VERIFY(::access(posix::native(renamed), F_OK) < 0 && otherFile.exists());
         VERIFY(!owned.exists() && QFileInfo::exists(work + u"/home/.local/share/Trash/files/fixture file.txt"_s));
         VERIFY(w->isVisible());
         const auto peer = work + u"/peer"_s;
@@ -435,6 +511,23 @@ public:
         VERIFY(until([&]{return !present();}));
         editor->userApps()->setHidden(fixture, false);
         VERIFY(until(present));
+        {
+            const auto blocked = work + u"/blocked-favorites"_s;
+            QFile blocker(blocked);
+            VERIFY(blocker.open(QFile::WriteOnly|QFile::NewOnly));
+            blocker.close();
+            Favorites book(blocked + u"/favorites.json"_s);
+            FavoritesSettings picker(editor);
+            picker.setCatalogs(app.m_apps.get(), app.m_places.get());
+            picker.setStore(&book);
+            VERIFY(!picker.toggleApp(fixture));
+            VERIFY(picker.message().contains(u"未能保存") && book.contains(fixture));
+            VERIFY(blocker.remove() && QDir().mkpath(blocked));
+            VERIFY(until([&]{return QFileInfo::exists(blocked + u"/favorites.json"_s);}, 6000));
+            Favorites disk(blocked + u"/favorites.json"_s);
+            disk.load();
+            VERIFY(disk.contains(fixture));
+        }
         const auto favoritesCount = app.m_favorites->items().size();
         VERIFY(app.m_favorites->add({.kind=Favorite::Kind::App, .path=fixture, .name=u"Fixture"_s}));
         VERIFY(editor->favorites()->setHotkey(favoritesCount, u"Ctrl+Alt+F6"_s).isEmpty());
@@ -586,7 +679,7 @@ void launchTest(App* app)
     if (!testProfile()) return;
     QTimer::singleShot(0, app, [app] {
         if (!DesktopTest::run(*app)) QCoreApplication::exit(1);
-        else if (qgetenv("WINSHUN_APP_TEST") != "restart" && qgetenv("WINSHUN_APP_TEST") != "crash") QCoreApplication::exit(0);
+        else if (qgetenv("WINSHUN_APP_TEST") != "restart" && qgetenv("WINSHUN_APP_TEST") != "crash" && qgetenv("WINSHUN_APP_TEST") != "installed") QCoreApplication::exit(0);
     });
 }
 }

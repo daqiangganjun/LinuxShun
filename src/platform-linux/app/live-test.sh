@@ -6,7 +6,9 @@ work=$(mktemp -d "$(realpath "$port/../../build")/live.XXXXXX")
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/profile/WinShun"
-printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nUsageReport=true\n' >"$work/profile/WinShun/WinShun.ini"
+printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nUsageReport=true\nAutomatic=false\n' >"$work/profile/WinShun/WinShun.ini"
+mkdir -p "$work/owned"
+printf '[Index]\nScope=folders\nFolders=%s/owned\n[Plugin.winshun.capture]\nEnabled=false\n' "$work" >>"$work/profile/WinShun/WinShun.ini"
 for x in 1 2; do
     printf '[Desktop Entry]\nType=Application\nName=LinuxShunFixture%s\nName[zh_CN]=紫色飞船%s\nExec=/usr/bin/touch "%s/started%s"\nIcon=system-search\n' "$x" "$x" "$work" "$x" >"$apps/fixture$x.desktop"
 done
@@ -23,14 +25,24 @@ printf '%s|%s' "$PWD" "$#" > "$WORK/terminal"
 SH
 chmod +x "$work/tools/kitty"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
-printf '[Desktop Entry]\nType=Application\nName=Fixture opener\nNoDisplay=true\nExec=/usr/bin/touch "%s/opened" %%f\nMimeType=text/plain;\n' "$work" >"$apps/opener.desktop"
+cat >"$work/tools/open-fixture" <<'SH'
+#!/bin/bash
+printf '%s' "$1" >"$WORK/opened"
+SH
+chmod +x "$work/tools/open-fixture"
+printf '[Desktop Entry]\nType=Application\nName=Fixture opener\nNoDisplay=true\nExec="%s/tools/open-fixture" %%f\nMimeType=text/plain;\n' "$work" >"$apps/opener.desktop"
 printf '[Default Applications]\ntext/plain=opener.desktop;\n' >"$work/home/.config/mimeapps.list"
 printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
 input=$(realpath "$(dirname "$bin")/../app/nested_input")
 printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$input" >"$apps/nested_input.desktop"
 status=0
 outputs="--width 1800 --height 1200"
-if [[ ${4:-desktop} == mixed ]]; then outputs="--output-count 2 --width 1600 --height 1050"; fi
+if [[ ${4:-desktop} == mixed ]]; then
+    outputs="--output-count 2 --width 1600 --height 1050"
+    export NESTED_DATA_DIRS="$(realpath "$(dirname "$bin")/../share"):/usr/share"
+    sed -i '/^\[Plugin.winshun.capture\]/,$d' "$work/profile/WinShun/WinShun.ini"
+    sed -i '/^\[Clipboard\]/a Screenshots=all' "$work/profile/WinShun/WinShun.ini"
+fi
 if [[ ${4:-desktop} =~ ^(latency|service|crash)$ ]]; then sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Alt+F9' "$work/profile/WinShun/WinShun.ini"; fi
 NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2

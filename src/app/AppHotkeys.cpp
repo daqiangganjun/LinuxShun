@@ -859,6 +859,9 @@ bool App::recordingHotkey() const
 void App::applyRecordingHotkey()
 {
     applyHotkey();
+#ifdef __linux__
+    if (m_pluginKeyRelay) m_pluginKeyRelay->setSuspended(recordingHotkey());
+#endif
 #ifdef _WIN32
     applyClipboardHotkeys();
     applyTaskbarHotkeys();
@@ -1114,7 +1117,6 @@ QString App::hotkeyTakenMessage(const QString& keys) const
     return who.isEmpty() ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(keys)
                          : tr("“%1” 已用于%2，请换一个。").arg(keys, who);
 }
-#ifdef _WIN32
 
 void App::setPluginCommandKeys(const QString& id, const QHash<QString, QString>& commands)
 {
@@ -1143,9 +1145,12 @@ void App::setPluginCommandKeys(const QString& id, const QHash<QString, QString>&
     }
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
+#ifdef _WIN32
     applyCommandHotkeys();
+#endif
 }
 
+#ifdef _WIN32
 void App::commandHotkey(const QString& keys)
 {
     const auto pressed = std::ranges::find(m_commandHotkeys, keys, &Settings::CommandHotkey::keys);

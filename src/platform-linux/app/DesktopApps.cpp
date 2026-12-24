@@ -2,7 +2,10 @@
 #include "DesktopSearch.h"
 #include "TextUtil.h"
 #include "Wtf8.h"
-#include <QCollator>
+#include <QFile>
+#include <QDateTime>
+#include <QStandardPaths>
+#include <QRegularExpression>
 #include <QDirIterator>
 #include <QCoreApplication>
 #include <QThreadPool>
@@ -13,10 +16,6 @@
 using namespace Qt::StringLiterals;
 namespace ws {
 namespace {
-#include "desktopNaming.inc"
-#include "sameFolded.inc"
-#include "splitWords.inc"
-QString runKey(const QString& program, const QString& args) { return program + u'\n' + args; }
 QReadWriteLock iconLock;
 QHash<QString, QString> icons;
 QString takeString(char* p)
@@ -25,12 +24,35 @@ QString takeString(char* p)
     g_free(p);
     return string;
 }
-AppList installed(const QString& locale)
+}
+
+namespace desktop {
+QStringList directories()
 {
+    return QStandardPaths::locateAll(QStandardPaths::ApplicationsLocation, QString(), QStandardPaths::LocateDirectory);
+}
+
+quint64 stamp(const QStringList& folders, bool children)
+{
+    size_t value = qHash(QLocale().name());
+    for (const auto& path : folders) {
+        value = qHashMulti(value, path, QFileInfo(path).lastModified().toMSecsSinceEpoch());
+        if (children) {
+            for (const auto& child : QDir(path).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))
+                value = qHashMulti(value, child.fileName(), child.lastModified().toMSecsSinceEpoch());
+        }
+    }
+    return value;
+}
+
+AppList applications(const std::stop_token& stop)
+{
+    const auto locale = QLocale().name();
     GList* all = g_app_info_get_all();
     AppList apps;
     QHash<QString, QString> names;
     for (auto* node = all; node; node = node->next) {
+        if (stop.stop_requested()) break;
         auto* info = G_APP_INFO(node->data);
         if (!G_IS_DESKTOP_APP_INFO(info) || !g_app_info_should_show(info)) continue;
         auto* item = G_DESKTOP_APP_INFO(info);
@@ -44,12 +66,15 @@ AppList installed(const QString& locale)
         const auto local = takeString(g_key_file_get_locale_string(source.get(), "Desktop Entry", "Name",
             locale.toUtf8().constData(), nullptr));
         entry.name = local.isEmpty() ? QString::fromUtf8(g_app_info_get_display_name(info)) : local;
+        entry.prepare();
         for (const auto* key : {"Name", "Name[zh_CN]", "GenericName", "Name[ru]"}) {
             const auto alias = takeString(g_key_file_get_string(source.get(), "Desktop Entry", key, nullptr));
-            if (!alias.isEmpty() && alias != entry.name) entry.otherNamesUtf8.push_back(alias.toUtf8().toStdString());
+            if (!alias.isEmpty() && alias != entry.name && !entry.otherNames.contains(alias)) {
+                entry.otherNames.append(alias);
+                entry.otherNamesUtf8.push_back(alias.toUtf8().toStdString());
+            }
         }
         entry.program = QFileInfo(QString::fromUtf8(g_app_info_get_executable(info))).fileName().toUtf8().toStdString();
-        entry.nameUtf8 = entry.name.toUtf8().toStdString();
         names[entry.id] = takeString(g_desktop_app_info_get_string(item, "Icon"));
         apps.push_back(std::move(entry));
     }
@@ -59,59 +84,39 @@ AppList installed(const QString& locale)
     return apps;
 }
 
-}
-#include "prepareName.inc"
-#include "giveName.inc"
-#include "overlayApps.inc"
-
-namespace {
-UserApps configured;
-quint64 generation = 0;
-AppList programs(const UserApps& user)
+PlaceList settings(const std::stop_token& stop)
 {
-    AppList result;
-    QSet<QString> seen;
-    auto add = [&](const QFileInfo& file) {
-        if (!file.isFile() || !file.isExecutable() || file.isSymLink() || seen.contains(file.filePath())) return;
-        seen.insert(file.filePath());
-        AppInfo app;
-        app.name = file.fileName();
-        app.target = app.id = file.filePath();
-        app.portable = true;
-        app.nameUtf8 = app.name.toUtf8().toStdString();
-        result.push_back(std::move(app));
-    };
-    for (auto& folder : user.folders) {
-        if (!folder.startsWith(u'/')) continue;
-        QDirIterator it(folder, QDir::Files | QDir::Executable | QDir::NoSymLinks, QDirIterator::Subdirectories);
-        while (it.hasNext()) add(it.nextFileInfo());
+    PlaceList places;
+    QSet<QString> known;
+    const auto locale = QLocale().name().toUtf8();
+    static const QRegularExpression module(u"^kcm_[a-zA-Z0-9_-]+$"_s);
+    for (const auto& dir : directories()) {
+        for (const auto& file : QDir(dir).entryInfoList({u"kcm_*.desktop"_s}, QDir::Files)) {
+            if (stop.stop_requested()) return {};
+            const auto id = file.completeBaseName();
+            if (!module.match(id).hasMatch() || known.contains(id)) continue;
+            std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> config(g_key_file_new(), g_key_file_unref);
+            if (!g_key_file_load_from_file(config.get(), QFile::encodeName(file.absoluteFilePath()),
+                    G_KEY_FILE_KEEP_TRANSLATIONS, nullptr)) continue;
+            const auto value = [&](const char* key) { return takeString(g_key_file_get_string(config.get(), "Desktop Entry", key, nullptr)); };
+            if (value("Hidden") == u"true" || value("Exec").section(u' ',0,1) != u"systemsettings "_s + id) continue;
+            PlaceInfo p;
+            p.key = u"kde/"_s + id;
+            p.name = takeString(g_key_file_get_locale_string(config.get(), "Desktop Entry", "Name", locale.constData(), nullptr));
+            if (p.name.isEmpty()) continue;
+            p.command = u"systemsettings "_s + id;
+            p.kind = AppKind::Setting;
+            p.page = true;
+            p.icon = value("Icon");
+            p.keywords = {id.mid(4), value("Name"), value("Name[zh_CN]"), value("Name[ru]")};
+            p.keywords.removeAll(QString());
+            p.prepare();
+            places.push_back(std::move(p));
+            known.insert(id);
+        }
     }
-    return result;
+    return places;
 }
-}
-void configureDesktopApps(AppCatalog* catalog, const UserApps& user)
-{
-    configured = user;
-    loadDesktopApps(catalog);
-}
-void loadDesktopApps(AppCatalog* catalog)
-{
-    const auto ticket = ++generation;
-    const auto locale = QLocale().name();
-    QThreadPool::globalInstance()->start([owner = QPointer(catalog), locale, user = configured, ticket] {
-        try {
-            auto desktop = installed(locale);
-            auto extra = std::make_shared<AppList>(programs(user));
-            auto apps = std::make_shared<AppList>(withUserApps(desktop, *extra, user));
-            QMetaObject::invokeMethod(qApp, [owner, apps, extra, ticket] {
-                if (owner && generation == ticket) {
-                    owner->setPrograms(extra);
-                    qInfo("Desktop catalog: %zu apps", apps->size());
-                    owner->setApps(apps);
-                }
-            }, Qt::QueuedConnection);
-        } catch (...) { qWarning("Desktop catalog enumeration failed"); }
-    });
 }
 QString desktopIcon(const QString& id)
 {

@@ -25,7 +25,7 @@ std::optional<int> DesktopRuntime::prepare(int& argc, char** argv)
     std::signal(SIGPIPE, SIG_IGN);
     ::umask(0077);
     for (int i = 1; i < argc; ++i)
-        args.append(QString::fromLocal8Bit(argv[i]));
+        args.append(QString::fromUtf8(argv[i]));
     if (args.value(0) == u"--clipboard-owner" && args.size() == 2) {
         QCoreApplication worker(argc, argv);
         worker.setApplicationName(u"WinShunCapture"_s);

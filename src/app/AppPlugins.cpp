@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's plugins: the host, the pictures and tools they are lent, the plugins that come with it.
 #include "App.h"
 #include "AppParts.h"
@@ -87,12 +88,28 @@
 
 #include <thread>
 
+#else
+#include "Desktop.h"
+#include "NativePath.h"
+#include "ProfileSafety.h"
+#include "Host.h"
+#include "Secrets.h"
+#include "McpTools.h"
+#include "WebShortcut.h"
+#include "platform/PluginHotkeys.h"
+#include <QClipboard>
+#include <QFile>
+#endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 namespace ws {
 
+#ifdef _WIN32
 using namespace appparts;
+#else
+static bool isDarkMode() { return qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark; }
+#endif
 
 // ---- 截图历史 (jt): screenshots in the clipboard history, while the screenshot plugin is on ----
 
@@ -103,10 +120,12 @@ QString App::screenshotKeyword() const
         return {};
     // They keep theirs (the settings refuse the word; WinShun.ini may be
     // edited by hand).
+#ifdef _WIN32
     for (const WebShortcut& w : activeWebShortcuts()) {
         if (w.keyword.compare(word, Qt::CaseInsensitive) == 0)
             return {};
     }
+#endif
     if (m_favorites) {
         for (const Favorite& f : m_favorites->items()) {
             if (f.keyword.compare(word, Qt::CaseInsensitive) == 0)
@@ -153,7 +172,11 @@ void App::applyScreenshots()
                 m_launcher->flash(tr("图片还在保存，请稍后再试"));
                 return;
             }
+#ifdef _WIN32
             const HWND target = m_launcherTarget;
+#else
+            const HWND target = nullptr;
+#endif
             if (!m_launcher->pinned()) // pinned: it stays where it is, for the next one (nothing was opened)
                 hideLauncher();
             m_clipboard->pasteEntry(id, target);
@@ -223,6 +246,7 @@ bool App::screenshotPluginOn() const
     return m_pluginHost && m_pluginHost->catalog().enabled(kScreenshotPlugin);
 }
 
+#ifdef _WIN32
 constexpr QStringView kCommandPrefix = u"winshun-command:"; // a command favorite's path, then its id
 
 // Explorer's Win顺 命令 ›: the commands that ask to be there, in the favorites' order.
@@ -262,6 +286,7 @@ void App::runMenuCommand(const QString& id, const QString& path)
         {found->silent, found->runAsAdmin});
 }
 
+#endif
 QString App::picturePlugin(const QString& verb) const
 {
     if (!m_pluginHost)
@@ -279,10 +304,14 @@ void App::pluginPicturesChanged()
     const bool edit = !picturePlugin(u"edit"_s).isEmpty();
     if (m_launcher)
         m_launcher->setPictureVerbs(pin, edit);
+#ifdef _WIN32
     if (m_clipboard)
         m_clipboard->setPictureVerbs(pin, edit);
+#endif
+#ifdef _WIN32
     shellmenu::applyPinPicture(pin && m_settings.explorerPinPicture); // Explorer's 贴到屏幕 on a picture, while enabled and something pins
     shellmenu::applyHangPicture(pin && m_settings.explorerHangPicture); // 挂到晾衣绳 under it: the same plugin's
+#endif
     updateScreenshotPlugin();
 }
 
@@ -295,10 +324,12 @@ void App::updateScreenshotPlugin()
     const auto keys = m_pluginHotkeys.find(kScreenshotPlugin.toString());
     QStringList shortcuts = keys == m_pluginHotkeys.end() ? QStringList() : keys->second;
     // And one recorded on its card beside a command, which captures too (#647).
+#ifdef _WIN32
     for (const Settings::CommandHotkey& h : std::as_const(m_commandHotkeys)) {
         if (h.plugin == kScreenshotPlugin && !shortcutRuns(m_pluginHost->catalog(), h.plugin, h.command).isEmpty())
             shortcuts.append(h.keys);
     }
+#endif
     m_settingsEditor->setScreenshotPlugin(m_pluginHost->catalog().find(kScreenshotPlugin) != nullptr,
                                           screenshotPluginOn(), shortcuts);
 }
@@ -310,6 +341,12 @@ void App::updateScreenshotPlugin()
 // little off the one before; one before 1.1.33 puts them all at the pointer).
 void App::pictureAction(const QString& verb, qint64 clipId, const QString& path, bool screenshot, int slot)
 {
+#ifdef __linux__
+    if (!path.isEmpty() && posix::native(path) != path.toUtf8()) {
+        showDesktopError(tr("截图插件无法读取此文件名，请先重命名。"));
+        return;
+    }
+#endif
     const QString plugin = picturePlugin(verb);
     if (plugin.isEmpty())
         return;
@@ -341,6 +378,7 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
 }
 
+#ifdef _WIN32
 void App::pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result)
 {
     result.insert(u"session"_s, session);
@@ -385,6 +423,7 @@ void App::hangPicture(const QString& file)
 
 // The tray icon is pressed: each plugin's submenu is asked for, and is here
 // (a millisecond or two) before the button comes up and the menu is shown.
+#endif
 void App::prefetchTrayMenus()
 {
     if (!m_pluginHost)
@@ -399,6 +438,9 @@ void App::prefetchTrayMenus()
         m_pluginHost->request(e.id, u"trayMenu"_s, {}, [this, id = e.id](bool ok, const QJsonValue& result) {
             if (ok)
                 m_trayMenus[id] = result.toObject().value(u"items"_s).toArray();
+#ifdef __linux__
+            if (ok && !m_desktop->stopping && m_desktop->menu && !m_desktop->menu->isVisible()) showTrayMenu();
+#endif
         });
     }
 }
@@ -440,16 +482,23 @@ void App::setUpAppTools()
             }
             // A key not allowed is reported in errors; the others still register.
             const QJsonObject errors = m_pluginKeyRelay->replace(owner, keys);
+#ifdef _WIN32
             setPluginHotkeyErrors(owner, errors);
+#endif
             // For a plugin that shows its own errors: who, when it is Win顺.
             QJsonObject reasons;
             for (auto it = errors.constBegin(); it != errors.constEnd(); ++it) {
+#ifdef _WIN32
                 if (it->toInt() == int(ERROR_HOTKEY_ALREADY_REGISTERED) && !hotkeyHolder(it.key()).isEmpty())
+#else
+                if (it->toInt() != 0)
+#endif
                     reasons.insert(it.key(), hotkeyTakenMessage(it.key()));
             }
             // Only plugins using the host's hotkey notification contract can
             // be double-tap targets. A legacy plugin's informational list
             // alone does not mean that it understands the `hotkey` message.
+#ifdef _WIN32
             keys.removeIf([](const QString& key) { return !PluginHotkeys::allowed(key); });
             keys.removeDuplicates();
             if (keys.isEmpty())
@@ -457,6 +506,9 @@ void App::setUpAppTools()
             else
                 m_pluginTapActions[owner] = keys;
             updateDoubleTapActions();
+#else
+            updateScreenshotPlugin();
+#endif
             done({{{u"errors"_s, errors}, {u"reasons"_s, reasons}}});
         }});
     // A picture into the clipboard history: the plugin's file in its own
@@ -525,15 +577,27 @@ void App::setUpAppTools()
                         done(toolError(u"Not a picture Win顺 can read"_s));
                         return;
                     }
+#ifdef _WIN32
                     const bool remember = self->m_settings.shouldRecordClipboardImage(copy, screenshot, self->m_clipboardPaused);
                     if (copy)
                         self->m_clipboard->copyImage(image, remember, screenshot, std::move(bytes), imageOrigin, std::move(words), quiet);
                     else if (remember)
                         self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
                     done({{{u"kept"_s, remember}}});
+#else
+                    const bool remember = self->m_settings.shouldRecordClipboardImage(copy, screenshot, self->m_clipboardPaused);
+                    if (copy) QGuiApplication::clipboard()->setImage(image);
+                    if (remember && (!self->m_clipStore || !self->m_clipStore->isOpen())) {
+                        done(toolError(u"Clipboard history is unavailable"_s));
+                        return;
+                    }
+                    if (remember) self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
+                    done({{{u"kept"_s, remember}}});
+#endif
                 }, Qt::QueuedConnection);
             }).detach();
         }});
+#ifdef _WIN32
     // A picture of the plugin's own data folder (and its annotations) into
     // the annotation editor, with no clipboard and no history between: the
     // plugin that edits pictures gets `picture` with action "editFor" and
@@ -985,12 +1049,14 @@ void App::setUpAppTools()
             const QJsonObject result = m_pluginUi->closeWindow(pluginId, arguments, &error);
             done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
         }});
+#endif
     m_pluginHost->setAppTools(std::move(tools));
 }
 
 // The plugins' tools: not the AI's host (its switch is the AI's, and its
 // engine would make the two cancel each other), one of their own, made
 // when a plugin first asks (plugin::Tools, the plugin design §6.3).
+#ifdef _WIN32
 plugin::Tools& App::pluginTools()
 {
     if (!m_pluginTools) {
@@ -1002,27 +1068,57 @@ plugin::Tools& App::pluginTools()
 
 // ---- 插件: the plugin host ------------------------------------------------------
 
+#endif
 void App::createPluginHost()
 {
     const QString dataDir = Settings::dataDir();
     const QString appDir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
     plugin::Host::Options options;
+#ifdef _WIN32
     options.userPluginDir = dataDir + u"\\plugins"_s;
     if (QFileInfo::exists(appDir + u"\\plugins"_s))
         options.bundledPluginDir = appDir + u"\\plugins"_s;
+#else
+    options.dataRoot = dataDir + u"/plugins"_s;
+    options.bundledPluginDir = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins"_s);
+    const auto data = options.dataRoot + u"/winshun.capture.data"_s;
+    const auto safeDirectory = [](const QString& path) {
+        const QFileInfo info(path);
+        return !info.isSymLink() && (!info.exists() || profile::ownedDirectory(path));
+    };
+    if (!safeDirectory(options.dataRoot) || !safeDirectory(data) || !profile::safeFile(data + u"/capture.ini"_s)
+        || !profile::safeFile(dataDir + u"/plugins.log"_s)) {
+        qWarning("Unsafe capture data directory or log path");
+        QTimer::singleShot(0, this, [] { showDesktopError(tr("截图插件已停用，请检查配置目录的权限和符号链接。")); });
+        return;
+    }
+    if (!QFileInfo::exists(options.bundledPluginDir + u"/winshun.capture/plugin.json"_s)) {
+        qWarning("Bundled capture manifest is missing");
+        return;
+    }
+#endif
     options.maxResident = m_settings.pluginMaxResident; // the user's cap on resident plugins, 0 for none (GitHub #252)
+#ifdef _WIN32
     options.logPath = dataDir + u"\\plugins.log"_s;
     options.runnerExe = appDir + u"\\WinShunPluginHost.exe"_s;
+#else
+    options.logPath = dataDir + u"/plugins.log"_s;
+#endif
     options.appDir = appDir;
     options.locale = m_language;
     options.theme = isDarkMode() ? u"dark"_s : u"light"_s;
+#ifdef _WIN32
     options.version = QStringLiteral(WINSHUN_VERSION);
+#else
+    options.version = QCoreApplication::applicationVersion();
+#endif
     options.appearance = pluginLook();
     // A launcher sliding out still appears in a screenshot (launcherShown
     // already says false). A shortcut with no launcher needs no such wait.
     options.launcherVisible = [this] { return m_window && m_window->isVisible() && !m_prewarming.load(); };
     // What an earlier run kept aside for a plugin that was running, and what an
     // interrupted swap left: before the host can start anything.
+#ifdef _WIN32
     const QList<plugin::updates::Applied> applied
         = PluginUpdates::prepare(dataDir, options.userPluginDir, QStringLiteral(WINSHUN_VERSION), [this](const QString& id) {
               const PluginConfig* c = m_settings.plugin(id);
@@ -1030,15 +1126,19 @@ void App::createPluginHost()
           });
     m_pluginsUpdatedAtStart = static_cast<int>(
         std::ranges::count_if(applied, [](const plugin::updates::Applied& a) { return !a.dropped && a.error.isEmpty(); }));
+#endif
     m_pluginHost = std::make_unique<plugin::Host>(options);
     m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
+#ifdef _WIN32
         if (owner == kCommandKeysOwner)
             commandHotkey(key);
         else if (owner == kFavoriteKeysOwner)
             favoriteHotkey(key);
         else
+#endif
             m_pluginHost->notify(owner, u"hotkey"_s, {{u"key"_s, key}}, true);
     });
+#ifdef _WIN32
     {
         PluginUpdates::Options updateOptions;
         updateOptions.dataDir = dataDir;
@@ -1161,15 +1261,31 @@ void App::createPluginHost()
             return m_pluginUi && m_pluginUi->hasVisibleWindow(id);
         });
     }
+#else
+    m_pluginKeyRelay->setDesktop(m_desktop.get());
+    const auto* capture = m_pluginHost->catalog().find(kScreenshotPlugin);
+    if (capture && capture->manifest && !m_settings.plugin(kScreenshotPlugin)) {
+        auto& config = m_settings.pluginConfig(kScreenshotPlugin.toString());
+        config.enabled = true;
+        config.confirmed = capture->manifest->permissions.names();
+        m_settings.save();
+    }
+#endif
     connect(m_pluginHost.get(), &plugin::Host::stateChanged, this, [this](const QString& id) {
         if (!m_pluginHost->catalog().enabled(id)) {
             m_pluginKeyRelay->remove(id);
+#ifdef _WIN32
             setPluginHotkeyErrors(id, {});
             if (m_pluginUi)
                 m_pluginUi->closePluginWindows(id);
+#endif
         }
         // A deferred install completed later from the regular plugin page.
+#ifdef _WIN32
         if (!m_onboarding && id == u"winshun.capture" && m_settings.onboardingCapturePending
+#else
+        if (id == kScreenshotPlugin && m_settings.onboardingCapturePending
+#endif
             && m_pluginHost->catalog().enabled(id)
             && m_pluginHost->state(id).status == plugin::Host::State::Status::Running) {
             m_settings.onboardingCapturePending = false;
@@ -1177,6 +1293,11 @@ void App::createPluginHost()
             if (m_settingsEditor)
                 m_settingsEditor->setSettings(m_settings);
         }
+#ifdef __linux__
+        if (id == kScreenshotPlugin && m_pluginHost->state(id).status == plugin::Host::State::Status::Running)
+            prefetchTrayMenus();
+        updateScreenshotPlugin();
+#endif
     });
     setUpAppTools();
     // The shortcuts a plugin registers itself (the screenshot's): Win+Shift+S
@@ -1193,13 +1314,18 @@ void App::createPluginHost()
             m_pluginHotkeys.erase(id);
         else
             m_pluginHotkeys[id] = keys;
+#ifdef _WIN32
         updateDoubleTapActions();
+#endif
         updateScreenshotPlugin();
+#ifdef _WIN32
         applyTaskbarHotkeys();
         applyQuickPasteHotkeys();
+#endif
     });
     connect(m_pluginHost.get(), &plugin::Host::processExited, this, [this](const QString& id) {
         m_pluginKeyRelay->remove(id);
+#ifdef _WIN32
         setPluginHotkeyErrors(id, {});
         m_pluginTapActions.erase(id);
         if (m_pluginUi)
@@ -1207,12 +1333,19 @@ void App::createPluginHost()
         if (id == kScreenshotPlugin && m_captureSurface)
             m_captureSurface->close();
         updateDoubleTapActions();
+#endif
         m_trayMenus.erase(id);
+#ifdef _WIN32
         // The editor went with a lent picture open: its owner stops waiting.
         for (const auto& [session, edit] : m_pictureEdits.takeOf(id)) {
             if (edit.owner != id)
                 pictureEdited(session, edit, {{u"saved"_s, false}});
         }
+#else
+        m_pluginHotkeys.erase(id);
+        setPluginCommandKeys(id, {});
+        updateScreenshotPlugin();
+#endif
     });
     connect(m_pluginHost.get(), &plugin::Host::disabledAfterCrashes, this, [this](const QString& id) {
         const plugin::Entry* e = m_pluginHost->catalog().find(id);
@@ -1257,7 +1390,11 @@ void App::createPluginHost()
                     m_launcher->applyPluginEffects(id, effects);
                 };
             }
+#ifdef _WIN32
             m_messages->showNotification(title, text, std::move(onClick), id, silent);
+#else
+            m_messages->showNotification(title, text, std::move(onClick));
+#endif
         });
     // A button on its card that shows its list (云备份's 查看备份): the
     // launcher with those words, over the settings window it was clicked in.
@@ -1271,6 +1408,7 @@ void App::createPluginHost()
     // 本地模型's 复制接口地址: put on the clipboard as a row's Copy is.
     connect(m_pluginHost.get(), &plugin::Host::statusCopy, this, [](const QString&, const QString& text) { shell::copyText(text); });
     // Its winshun/tool calls: the plugins' own tools, made when first asked.
+#ifdef _WIN32
     plugin::ToolBridge bridge;
     bridge.call = [this](std::uint64_t callId, const QString& client, const QString& tool, const QJsonObject& arguments,
                       std::function<void(mcp::ToolResult)> done) { pluginTools().host().call(callId, client, tool, arguments, std::move(done)); };
@@ -1282,20 +1420,30 @@ void App::createPluginHost()
     m_pluginHost->setToolBridge(std::move(bridge));
     pluginsChanged();
     m_pluginHost->catalog().setWatching(true); // a folder put into plugins\ is a plugin at once
+#endif
     m_launcher->setPluginHost(m_pluginHost.get());
+#ifdef _WIN32
     // Host starts enabled eager plugins once their configuration has settled.
     // Restore moved features asynchronously too, without a ten-second gap.
     QTimer::singleShot(0, this, &App::installMovedPlugins);
     // On the way out: shutdown requests, two seconds, then the job ends them.
     // Not the two seconds when Windows ends the session (Qt says aboutToQuit
     // then too): they are the seconds the index needs to be saved.
+#endif
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+#ifdef _WIN32
         if (m_pluginUi)
             m_pluginUi->closeAll();
+#endif
         if (m_pluginHost)
+#ifdef _WIN32
             m_pluginHost->shutdown(::GetSystemMetrics(SM_SHUTTINGDOWN) == 0);
+#else
+            m_pluginHost->shutdown(true);
+#endif
     });
 }
+#ifdef _WIN32
 
 // The screenshot of a Win顺 before 0.17, on: the plugin winshun.capture,
 // turned on with its settings (MovedPlugins.h), fetched with the others.
@@ -1501,20 +1649,28 @@ PluginSettings* App::pluginPage(const QString& id)
     return m_settingsEditor ? m_settingsEditor->plugins() : nullptr;
 }
 
+#endif
 void App::applyPlugins()
 {
     if (!m_pluginHost)
         return;
+#ifdef _WIN32
     m_pluginHost->setDeveloperMode(m_settings.pluginDeveloperMode);
+#endif
     m_pluginHost->setMaxResident(m_settings.pluginMaxResident);
+#ifdef _WIN32
     if (m_pluginUpdates)
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     if (m_pluginTools)
         m_pluginTools->setPolicy(mcpPolicy());
+#endif
     plugin::Catalog& catalog = m_pluginHost->catalog();
     QSet<QString> enabled;
     QHash<QString, QStringList> confirmed;
     for (const PluginConfig& c : m_settings.plugins) {
+#ifdef __linux__
+        if (c.id != kScreenshotPlugin) continue;
+#endif
         if (c.enabled)
             enabled.insert(c.id);
         confirmed.insert(c.id, c.confirmed);
@@ -1537,7 +1693,9 @@ void App::applyPlugins()
     }
     catalog.setEnabled(enabled); // the ones not installed yet count too
     m_pluginHost->setKeywordOverrides(PluginSettings::keywordOverrides(m_settings.plugins));
+#ifdef _WIN32
     applyWebSearch();
+#endif
     m_pluginHost->setFavoriteKeywords(favoriteKeywords(*m_favorites)); // so do the favorites
     applyScreenshots(); // and the screenshot history's (Win顺's own)
     // Each plugin's settings: the INI's values by the manifest's types, the
@@ -1548,8 +1706,11 @@ void App::applyPlugins()
         const PluginConfig* c = m_settings.plugin(e.id);
         m_pluginHost->setPluginSettings(e.id, plugin::secrets::settingsOf(e.id, *e.manifest, c ? c->settings : QList<std::pair<QString, QString>>()));
     }
+#ifdef _WIN32
     applyAiBridge(); // the cards' "给 AI 用" switches
+#endif
     pluginPicturesChanged(); // 贴到屏幕 and 编辑 come and go with the screenshot plugin's switch
+#ifdef _WIN32
     applySwitches();
     const bool update = localSendNeedsUpdate(catalog);
     m_clipboard->setLanSendAvailable(catalog.enabled(u"winshun.localsend"_s) && !update, update);
@@ -1557,6 +1718,10 @@ void App::applyPlugins()
     applyScreenshots(); // and 截图历史
     restorePrintScreen();
     applyCommandHotkeys(); // the keywords in place: what the shortcuts type
+#else
+    m_pluginHost->setAppearance(m_language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());
+    prefetchTrayMenus();
+#endif
     // The favorites' too: read at the start, before the rest of the app was there to register them and say why not.
     applyFavoriteHotkeys();
 }

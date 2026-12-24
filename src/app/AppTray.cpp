@@ -65,6 +65,7 @@
 
 #else
 #include "Desktop.h"
+#include "CaptureFeatures.h"
 #endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
@@ -170,6 +171,7 @@ void App::showTrayMenu()
     }
     // The plugins' submenus (trayMenu: the screenshot's), under the
     // clipboard's: what each said as the icon was pressed (prefetchTrayMenus).
+#endif
     std::vector<std::pair<QString, QString>> pluginChoices; // PluginMenuCommand + i: the plugin, its entry
     if (m_pluginHost) {
         auto at = std::ranges::find_if(items, [](const shell::MenuItem& i) { return i.id == PauseClipboardCommand; });
@@ -190,6 +192,12 @@ void App::showTrayMenu()
                         continue;
                     }
                     shell::MenuItem item {0, title, o.value(u"checked"_s).toBool(), o.value(u"enabled"_s).toBool(true)};
+#ifdef __linux__
+                    if (id == u"winshun.capture" && deferredCapture(o.value(u"id"_s).toString())) {
+                        item.enabled = false;
+                        item.text += tr("（Linux 暂不支持）");
+                    }
+#endif
                     if (o.value(u"children"_s).isArray() && depth < 2) {
                         item.children = self(o.value(u"children"_s).toArray(), self, depth + 1);
                     } else {
@@ -208,6 +216,7 @@ void App::showTrayMenu()
         }
     }
     // Win顺 keeps the computer awake: said at the top, and a click ends it. Not there when it is off.
+#ifdef _WIN32
     if (const SwitchState awake = m_switches ? m_switches->state(u"keep-awake") : SwitchState {};
         awake.on == SwitchState::Value::On) {
         items.insert(items.begin(),
@@ -272,7 +281,13 @@ void App::showTrayMenu()
         if (row.id == PauseClipboardCommand) row.enabled = false;
         if (row.id == RebuildCommand && available.isValid() && !available.toBool()) row.enabled = false;
     }
-    presentMenu(this, m_desktop.get(), items, [this](int id) { trayCommand(id); });
+    presentMenu(this, m_desktop.get(), items, [this, pluginChoices](int chosen) {
+        if (chosen >= PluginMenuCommand && chosen - PluginMenuCommand < static_cast<int>(pluginChoices.size())) {
+            const auto& [plugin, entry] = pluginChoices[chosen - PluginMenuCommand];
+            if (m_pluginHost) m_pluginHost->notify(plugin, u"menu"_s, {{u"id"_s, entry}}, true);
+        } else trayCommand(chosen);
+        prefetchTrayMenus();
+    });
 }
 
 void App::trayCommand(int chosen)
@@ -299,8 +314,8 @@ void App::trayCommand(int chosen)
         m_messages->showNotification(tr("正在重建索引"), tr("可以照常搜索，完成后结果会自动更新。"));
 #else
     case RebuildCommand:
-        loadDesktopApps(m_apps.get());
-        m_index->rebuild();
+        m_apps->refresh(true);
+        QMetaObject::invokeMethod(m_index.get(), &IndexService::rebuild, Qt::QueuedConnection);
 #endif
         break;
     case AutostartCommand:

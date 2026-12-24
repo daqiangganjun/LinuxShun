@@ -1,4 +1,5 @@
 #ifdef __linux__
+#include "NativePath.h"
 #include "Unsupported.h"
 #endif
 // Launcher's rows changed: history, names, folders left out, shortcuts, the context menus.
@@ -438,7 +439,7 @@ bool Launcher::finishRename(const QString& typed)
     if (name.compare(was.name, Qt::CaseInsensitive) != 0 && QFileInfo::exists(folder + name)) {
 #else
     const QString folder = was.path.left(was.path.lastIndexOf(u'/') + 1);
-    if (name != was.name && QFileInfo::exists(folder + name)) {
+    if (name != was.name && nativeExists(folder + name)) {
 #endif
         flash(tr("这里已经有“%1”了，换一个名字").arg(name));
         return false;
@@ -491,7 +492,11 @@ void Launcher::onRenamed(const SearchResult& was, const QString& newName, bool o
 #else
     const QString path = was.path.left(was.path.lastIndexOf(u'/') + 1) + newName;
 #endif
+#ifdef _WIN32
     if (!ok || !QFileInfo::exists(path)) { // cancelled, in use, access denied…
+#else
+    if (!ok || !nativeExists(path)) { // cancelled, in use, access denied…
+#endif
         flash(tr("没有重命名“%1”").arg(was.name));
         return;
     }
@@ -514,7 +519,11 @@ void Launcher::onRenamed(const SearchResult& was, const QString& newName, bool o
 
 bool Launcher::forgetRecycled(const SearchResult& result)
 {
+#ifdef _WIN32
     if (QFileInfo::exists(result.path))
+#else
+    if (nativeExists(result.path))
+#endif
         return false;
     forgetRow(result);
     return true;
@@ -702,12 +711,20 @@ bool Launcher::finishHotkey(const QString& keys)
         // The app registers it at once (Favorites::changed) and keeps quiet:
         // the box says why when it cannot.
         const QScopedValueRollback saving(m_savingHotkey, true);
+#ifdef _WIN32
         if (added) {
             favorite.group = activeEmptyAddGroup();
             m_favorites->add(favorite);
         } else {
             m_favorites->update(at, favorite);
         }
+#else
+        if (added) favorite.group = activeEmptyAddGroup();
+        if (!(added ? m_favorites->add(favorite) : m_favorites->update(at, favorite))) {
+            flash(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+            return false;
+        }
+#endif
         const QString why = !pressed.isEmpty() && m_hotkeyCheck ? m_hotkeyCheck(favorite.path) : QString();
         if (!why.isEmpty()) { // keys that cannot be had change nothing
             if (added) {
