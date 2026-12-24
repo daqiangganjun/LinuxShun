@@ -14,8 +14,10 @@
 #include <QThread>
 #include <QThreadPool>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <shlwapi.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -113,6 +115,7 @@ constexpr qint64 kLargestMade = 512LL * 1024 * 1024;
 QImage makeThumbnail(const QString& path, int px, const std::function<bool()>& cancelled, bool* known)
 {
     *known = true; // what is found out here holds until the file is written again
+#ifdef _WIN32
     // A network drive, before anything touches the file: as slow as a server
     // that went away (UNC paths have no address at all).
     if (path.size() >= 2 && path[1] == u':') {
@@ -129,6 +132,10 @@ QImage makeThumbnail(const QString& path, int px, const std::function<bool()>& c
     constexpr DWORD kNotHere = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
     if (data.dwFileAttributes & (kNotHere | FILE_ATTRIBUTE_DIRECTORY))
         return {};
+#else
+    const QFileInfo info(path);
+    if (!info.isFile()) return {};
+#endif
     QImage image = FileIconProvider::thumbnail(path, px, true);
     // The compact list may have cached a 32px preview. It is not a usable
     // large preview: ask the handler for the new size instead of enlarging it.
@@ -138,7 +145,11 @@ QImage makeThumbnail(const QString& path, int px, const std::function<bool()>& c
         *known = false;
         return {};
     }
+#ifdef _WIN32
     const qint64 bytes = (static_cast<qint64>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+#else
+    const auto bytes=info.size();
+#endif
     if (bytes > kLargestMade) {
         const QString suffix = QFileInfo(path).suffix().toLower();
         if (!isVideo(std::u16string_view(reinterpret_cast<const char16_t*>(suffix.constData()), suffix.size())))
@@ -178,6 +189,7 @@ bool handlerType(const QString& suffix)
         if (const auto it = known.constFind(suffix); it != known.cend())
             return *it;
     }
+#ifdef _WIN32
     const std::wstring extension = L'.' + suffix.toStdWString();
     PERCEIVED kind = PERCEIVED_TYPE_UNSPECIFIED;
     PERCEIVEDFLAG flags = PERCEIVEDFLAG_UNDEFINED;
@@ -185,6 +197,9 @@ bool handlerType(const QString& suffix)
         kind = PERCEIVED_TYPE_UNSPECIFIED;
     const bool pictured = kind == PERCEIVED_TYPE_IMAGE || kind == PERCEIVED_TYPE_VIDEO || kind == PERCEIVED_TYPE_UNSPECIFIED
         || kind == PERCEIVED_TYPE_CUSTOM || kind == PERCEIVED_TYPE_UNKNOWN;
+#else
+    constexpr bool pictured=true;
+#endif
     const bool has = pictured && thumbnailhost::typeHasHandler(u"x."_s + suffix);
     QMutexLocker lock(&mutex);
     known.insert(suffix, has);
@@ -237,6 +252,10 @@ qint64 ThumbnailProvider::cachedBytes()
 
 QString ThumbnailProvider::url(const QString& path, std::uint32_t modified)
 {
+#ifdef __linux__
+    // 离屏样例的路径是虚构的，不能请求真实文件。
+    if (qEnvironmentVariableIsSet("WINSHUN_PREVIEW")) return {};
+#endif
     if (path.startsWith(u"\\\\") || !hasThumbnailType(path))
         return {};
     return u"image://thumbnail/"_s + QString::number(modified) + u'/' + encode(path);

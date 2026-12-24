@@ -101,6 +101,8 @@
 
 #else
 #include "Desktop.h"
+#include "DesktopSearch.h"
+#include "platform/Paster.h"
 #include "clipboard/WinV.h"
 #include "Diagnostics.h"
 #include "TrayAction.h"
@@ -120,8 +122,8 @@ namespace {
 #endif
 constexpr int kHotkeyId = 1;
 
-#ifdef _WIN32
 constexpr int kCommandHotkeys = 32;
+#ifdef _WIN32
 
 constexpr int kFavoriteHotkeys = 32;
 
@@ -840,6 +842,7 @@ void App::applyPluginHotkeysSuspended()
     }
 }
 
+#endif
 void App::applyCommandHotkeys()
 {
     if (!m_pluginHost || !m_pluginKeyRelay)
@@ -906,7 +909,11 @@ void App::applyCommandHotkeys()
         const auto code = failed.constFind(h.keys);
         if (code == failed.constEnd())
             return false;
+#ifdef _WIN32
         errors.insert(h.plugin + u'/' + h.command, code->toInt() == int(ERROR_INVALID_PARAMETER)
+#else
+        errors.insert(h.plugin + u'/' + h.command, code->toInt() == 87
+#endif
                 ? tr("无法识别“%1”，请重新设置。").arg(h.keys)
                 : hotkeyTakenMessage(h.keys));
         return true;
@@ -925,14 +932,19 @@ void App::applyCommandHotkeys()
     }
     all.sort();
     m_commandHotkeyErrors = std::move(errors);
+#ifdef _WIN32
     noteApplyProblem(u"Plugins/CommandHotkeys"_s, all.join(u' '));
+#endif
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
+#ifdef _WIN32
     if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
         m_messages->showNotification(tr("插件命令的快捷键不可用"), fresh.join(u'\n'));
+#else
+    if (!settingsShown() && !fresh.isEmpty()) showDesktopError(fresh.join(u'\n'));
+#endif
 }
 
-#endif
 bool App::recordingHotkey() const
 {
     return (m_settingsEditor && m_settingsEditor->recordingHotkey()) || (m_launcher && m_launcher->recordingHotkey());
@@ -953,8 +965,8 @@ void App::applyRecordingHotkey()
     applyFolderMenuHotkey();
     applyPastePlainHotkey();
     applyPluginHotkeysSuspended();
-    applyCommandHotkeys();
 #endif
+    applyCommandHotkeys();
     applyFavoriteHotkeys(); // last: a favorite's keys are not a command's
 }
 
@@ -1230,12 +1242,9 @@ void App::setPluginCommandKeys(const QString& id, const QHash<QString, QString>&
     }
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
-#ifdef _WIN32
     applyCommandHotkeys();
-#endif
 }
 
-#ifdef _WIN32
 void App::commandHotkey(const QString& keys)
 {
     const auto pressed = std::ranges::find(m_commandHotkeys, keys, &Settings::CommandHotkey::keys);
@@ -1245,9 +1254,11 @@ void App::commandHotkey(const QString& keys)
     // that, at once, as Enter on its row, no search box in between (#647).
     if (const QString item = shortcutRuns(m_pluginHost->catalog(), pressed->plugin, pressed->command); !item.isEmpty()) {
         const QString link = u"winshun:plugin/%1/%2/%3"_s.arg(pressed->plugin, pressed->command, item);
+#ifdef _WIN32
         beginTrigger(TriggerSource::Hotkey, ::GetTickCount64());
         if (m_triggers)
             m_triggers->decided("command");
+#endif
         m_launcher->performPluginLink(link);
         return;
     }
@@ -1255,24 +1266,34 @@ void App::commandHotkey(const QString& keys)
     if (keyword.isEmpty())
         return; // gone since it was registered: the next apply says so
     const QString typed = keyword + u' ';
+#ifdef _WIN32
     const std::uint64_t at = ::GetTickCount64();
     beginTrigger(TriggerSource::Hotkey, at);
+#else
+    const auto at = steadyMs();
+#endif
     // Pressed again with its keyword still typed: it closes what it opened,
     // as the launcher's own shortcut does. Not a press made before the
     // window was there to be seen (seenBy, GitHub #111).
     if (launcherShown() && !clipboardInCharge() && m_window->isActive()
         && m_launcher->query().startsWith(typed, Qt::CaseInsensitive) && seenBy(m_launcherRevealedAt, at)) {
         hideLauncher();
+#ifdef _WIN32
         if (m_triggers)
             m_triggers->decided("hide");
+#endif
         return;
     }
     // Translate's and the like: the words selected in the program in front
     // come along (GitHub #725). Read before the search box takes the front.
     const plugin::Command* command = commandOf(m_pluginHost->catalog(), pressed->plugin, pressed->command);
+#ifdef _WIN32
     DWORD front = 0;
     ::GetWindowThreadProcessId(::GetForegroundWindow(), &front);
     if (command && command->shortcutTakesSelection && front != ::GetCurrentProcessId()) {
+#else
+    if (command && command->shortcutTakesSelection && paste::foreground() && m_clipWatcher) {
+#endif
         // With nothing selected, and in a program slow to answer Ctrl+C, the
         // box opens first; words that come later go into it if it still
         // stands as opened.
@@ -1283,14 +1304,22 @@ void App::commandHotkey(const QString& keys)
             if (!std::exchange(*opened, true)) {
                 self->openCommand(typed, words);
             } else if (!words.isEmpty() && self->m_launcher->query() == typed
+#ifdef _WIN32
                 && (self->launcherShown() || self->m_launcherReveal.pending())) {
+#else
+                && self->launcherShown()) {
+#endif
                 self->m_launcher->setQuery(typed + words);
                 self->selectWords(typed, words);
             }
         };
+#ifdef _WIN32
         selection::run({{u"copy"_s, true}},
             [open](const mcp::ToolResult& result) { open(result.structured.value(u"text"_s).toString().simplified()); },
             [open] { open({}); });
+#else
+        m_clipWatcher->selectedWords([open](const QString& text){open(text.simplified());});
+#endif
         return;
     }
     openCommand(typed, {});
@@ -1302,13 +1331,17 @@ void App::openCommand(const QString& typed, const QString& words)
         return;
     if (clipboardInCharge())
         hideClipboard();
+#ifdef _WIN32
     if (m_triggers)
         m_triggers->decided("command", TriggerWindow::Launcher);
+#endif
     showLauncher(typed + words);
     if (!words.isEmpty())
         selectWords(typed, words);
+#ifdef _WIN32
     if (!m_launcherReveal.pending())
         openingSeen(TriggerWindow::Launcher);
+#endif
 }
 
 // The words that came with a command's shortcut selected, so that typing
@@ -1320,7 +1353,6 @@ void App::selectWords(const QString& typed, const QString& words)
     emit m_launcher->selectionRequested(static_cast<int>(typed.size() + words.size()), static_cast<int>(typed.size()));
 }
 
-#endif
 QVariantList App::entryHotkeyRows() const
 {
     QVariantList rows;
@@ -1472,6 +1504,13 @@ void App::startScreenClip()
 #endif
 void App::clipCaptured(const ClipCapture& capture)
 {
+#ifdef __linux__
+    if (m_settings.clipboardFillSeconds>0 && m_clipWatcher) {
+        m_copiedAt.start();
+        m_copiedText=searchFillOf(capture.text);
+        m_copiedSerial=m_clipWatcher->sequence();
+    }
+#endif
     if (!m_settings.clipboard || m_clipboardPaused)
         return; // turned off since the watcher read it
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -1492,19 +1531,17 @@ void App::clipCaptured(const ClipCapture& capture)
     m_clipboard->historyChanged();
     if (m_settingsEditor)
         m_settingsEditor->setClipboardCount(static_cast<int>(m_clipStore->clips().size()));
-#ifdef _WIN32
     if (!capture.initial) // what was there already as the watching began is no copy
         soundCopy();
-#endif
 }
 
-#ifdef _WIN32
 void App::soundCopy()
 {
     if (m_settings.clipboardCopySound && m_settings.clipboard && !m_clipboardPaused && m_copySound.due(CopySound::userIdle()))
         CopySound::play();
 }
 
+#ifdef _WIN32
 void App::restartExplorer()
 {
     if (m_restartingExplorer)
@@ -1814,7 +1851,9 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
 #else
 void App::onDoubleCtrl()
 {
-    if (!m_settings.doubleCtrl) return;
+    if (!m_settings.doubleCtrl || paste::screenLocked()) return;
+    if (inhibitDoubleTap(paste::source(),paste::fullscreen(),m_settings.doubleCtrlPauseInFullScreen,
+        m_settings.doubleCtrlPauseInGames,m_settings.doubleCtrlExcludedApps)) return;
     {
 #endif
 #ifdef _WIN32

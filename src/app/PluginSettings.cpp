@@ -457,7 +457,7 @@ void PluginSettings::setDeveloperMode(bool on)
 {
 #ifdef __linux__
     unsupported("PluginSettings::setDeveloperMode");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     if (m_editor->m_settings.pluginDeveloperMode == on)
@@ -1308,7 +1308,7 @@ void PluginSettings::installFromFolder()
 {
 #ifdef __linux__
     unsupported("PluginSettings::installFromFolder");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     afterTheHandler([this] {
@@ -1323,7 +1323,7 @@ void PluginSettings::installFromArchive()
 {
 #ifdef __linux__
     unsupported("PluginSettings::installFromArchive");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     afterTheHandler([this] {
@@ -1338,7 +1338,7 @@ void PluginSettings::install(const QString& given)
 {
 #ifdef __linux__
     unsupported("PluginSettings::install");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     afterTheHandler([this, given] { installFrom(given, {}, {}); });

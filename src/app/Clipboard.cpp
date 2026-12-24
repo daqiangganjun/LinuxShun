@@ -273,7 +273,6 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         }
         if (front && !m_frontClock.isValid())
             m_frontClock.start();
-#ifdef _WIN32
         if (m_into == Into::TypeProgram) {
             if (front && paste::modifiersDown()) {
                 if (m_pasteClock.elapsed() >= kModifierWaitMs)
@@ -288,6 +287,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
                 failPaste(tr("那个窗口没有回到前面，未能逐字输入"));
                 return;
             }
+#ifdef _WIN32
             if (integrity::higherThanOurs(m_pasteWindow)) {
                 failPaste(tr("那个程序以管理员身份运行，无法模拟键盘输入"));
                 return;
@@ -317,9 +317,19 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
                     },
                     Qt::QueuedConnection);
             });
+#else
+            const auto operation=++m_operation;
+            paste::typeText(this,m_pasteWindow,text,[this,operation] {
+                return operation==m_operation && !m_typeCancel.load() && stillTarget();
+            },[this,operation](bool ok) {
+                if (operation!=m_operation) return;
+                m_pasting=false;
+                if (!ok) flash(tr("未能完成逐字输入，请检查键盘授权、当前布局是否支持这些字符和目标窗口。"));
+            });
+#endif
             return;
         }
-#else
+#ifdef __linux__
         if (front && paste::modifiersDown()) {
             if (m_pasteClock.elapsed() >= kModifierWaitMs)
                 failPaste(tr("内容已复制，请松开修饰键后按 Ctrl+V 粘贴"));
@@ -1768,7 +1778,7 @@ ClipWrite Clipboard::writeFor(
 bool Clipboard::stillTarget() const
 {
     if (m_into==Into::Field) return m_chosenField.item && m_chosenField.item==m_field.item;
-    if (m_into!=Into::Program && m_into!=Into::CurrentProgram) return true;
+    if (m_into!=Into::Program && m_into!=Into::CurrentProgram && m_into!=Into::TypeProgram) return true;
     return m_focusEpoch==paste::focusEpoch() && m_target==m_pasteWindow
         && (!m_pasteWindow || (paste::usableTarget(m_pasteWindow)
             && (!paste::foreground() || paste::foreground()==m_pasteWindow)));
@@ -1794,7 +1804,7 @@ void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touch
         confirmCopy(false);
     }
     ++m_operation;
-    m_chosenSequence=m_watcher->sequence();
+    m_chosenSequence=m_copySequence.value_or(m_watcher->sequence());
     m_pasteWindow=m_target;
     m_focusEpoch=paste::focusEpoch();
     m_chosenField=m_field;
@@ -2135,7 +2145,6 @@ void Clipboard::typeEntry(int row)
     startTypeText(std::move(write.text), std::move(touched));
 }
 
-#ifdef Q_OS_WIN
 void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
 {
     m_pasteWindow = paste::usableTarget(m_target);
@@ -2143,10 +2152,16 @@ void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
         flash(tr("没有找到要输入文字的窗口"));
         return;
     }
+#ifdef _WIN32
     if (integrity::higherThanOurs(m_pasteWindow)) {
         flash(tr("那个程序以管理员身份运行，无法模拟键盘输入"));
         return;
     }
+#else
+    if (!paste::authorized()) { flash(tr("请先在剪贴板设置中授权模拟键盘。")); return; }
+    m_focusEpoch=paste::focusEpoch();
+    if (m_holding) { endSteps(); emit holdInterrupted(); }
+#endif
     if (!touched.empty()) {
         const qint64 time = now();
         for (auto it = touched.rbegin(); it != touched.rend(); ++it)
@@ -2167,13 +2182,16 @@ void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
         m_focusTimer.start();
         return;
     }
+#ifdef _WIN32
     if (m_targetLeft || ::IsIconic(m_pasteWindow))
         emit dismissRequested();
+#else
+    emit dismissRequested();
+#endif
     paste::activate(m_pasteWindow);
     m_frontClock.invalidate();
     m_focusTimer.start();
 }
-#endif
 
 void Clipboard::pasteText(const QString& text)
 {
@@ -2573,6 +2591,11 @@ void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QBy
 {
     const bool currentCopy = toClipboard && generation == m_imageCopyGen;
 #ifdef __linux__
+    if (currentCopy && m_copySequence && m_watcher->sequence()!=*m_copySequence) {
+        if (std::exchange(m_writeAnnounced,false)) emit clipboardWritten(0);
+        confirmCopy(false);
+        return;
+    }
     if (currentCopy && m_encodingCopy) {
         m_encodingCopy = false;
         if (png.isEmpty() || m_pasting) confirmCopy(false);
@@ -3198,7 +3221,7 @@ QVariantList Clipboard::menuItems(int row) const
         if (danger)
             map.insert(u"danger"_s, true);
 #ifdef __linux__
-        if (action == SendLan || action == TypeText) {
+        if (action == SendLan) {
             map.insert(u"enabled"_s, false);
             map.insert(u"text"_s, text + tr("（Linux 暂不支持）"));
         }

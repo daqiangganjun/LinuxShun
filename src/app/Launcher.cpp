@@ -1377,6 +1377,11 @@ void Launcher::handleShown(bool deferBackgroundWork)
         m_filesSeen = fileStamp(); // what changed while it was shut is in the search below
     scheduleAwakeTick();
     m_previewResume = m_previewWanted;
+#ifdef __linux__
+    if (m_previewResume) QTimer::singleShot(0,this,[this] {
+        if (m_previewResume && m_window && m_window->isVisible()) followPreview();
+    });
+#endif
     // Up again, it starts on its first row, as ever: the row a step out of a
     // folder came back to, or one chosen before, is no longer meant (GitHub #361).
     m_chosenPath.clear();

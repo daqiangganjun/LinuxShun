@@ -2,6 +2,8 @@
 #include "platform/Paster.h"
 #include "Unsupported.h"
 #include "Control.h"
+#include "app/inhibit.h"
+#include <qpa/qplatformwindow_p.h>
 #include "CaptureRules.h"
 #include "Holding.h"
 #include "Exports.h"
@@ -11,6 +13,7 @@
 #include <QDeadlineTimer>
 #include <QClipboard>
 #include <QFile>
+#include <QDir>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QThreadPool>
@@ -39,6 +42,7 @@ struct Pipes {
     QMap<QByteArray,int> fds;
     QSemaphore ready;
     QDeadlineTimer deadline;
+    bool preserveEmpty=false;
     QSet<QByteArray> large;
     std::atomic_bool cancelled{false};
     std::shared_ptr<std::atomic<qsizetype>> total;
@@ -77,7 +81,7 @@ struct Pipes {
                     *total -= count;
                 }
                 if (count > 0) { oversized=data.size()+count; large.insert(type); }
-                if (!count && !data.isEmpty()) result.insert(type,std::move(data));
+                if (!count && (!data.isEmpty() || preserveEmpty)) result.insert(type,std::move(data));
                 ::close(input.fd);
                 fds[type] = input.fd = -1;
                 --left;
@@ -140,6 +144,8 @@ struct ClipboardWatcher::State : QObject {
     wl_display* display = nullptr;
     wl_registry* registry = nullptr;
     wl_seat* seat = nullptr;
+    zwp_keyboard_shortcuts_inhibit_manager_v1* inhibit=nullptr;
+    zwp_keyboard_shortcuts_inhibitor_v1* hold=nullptr;
     org_kde_kwin_keystate* keys = nullptr;
     uint32_t ext = 0, wlr = 0, version = 1;
     std::unique_ptr<Transfer> transfer;
@@ -192,6 +198,9 @@ struct ClipboardWatcher::State : QObject {
         static const wl_registry_listener listener {
             [](void* ptr, wl_registry* r, uint32_t id, const char* name, uint32_t v) {
                 auto* self = static_cast<State*>(ptr);
+                if (!strcmp(name,zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name))
+                    self->inhibit=static_cast<zwp_keyboard_shortcuts_inhibit_manager_v1*>(
+                        wl_registry_bind(r,id,&zwp_keyboard_shortcuts_inhibit_manager_v1_interface,1));
                 if (!strcmp(name, Ext::interface->name)) self->ext = id;
                 if (!strcmp(name, Wlr::interface->name)) { self->wlr = id; self->version = qMin(v, 2u); }
                 if (!strcmp(name, wl_seat_interface.name) && !self->seat)
@@ -235,14 +244,17 @@ struct ClipboardWatcher::State : QObject {
         encoder.waitForDone();
         transfer.reset();
         if (keys) { org_kde_kwin_keystate_destroy(keys); keyState.reset(); }
+        if (hold) zwp_keyboard_shortcuts_inhibitor_v1_destroy(hold);
+        if (inhibit) zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(inhibit);
         if (seat) wl_seat_destroy(seat);
         if (registry) wl_registry_destroy(registry);
     }
     bool owns(DWORD number) const { return number && serial==number && live && own; }
-    bool safe() const
+    bool safe() const { return transfer && safeOffer(transfer->types); }
+    bool safeOffer(const QList<QByteArray>& types) const
     {
-        if (!watcher.running() || !transfer || paste::screenLocked() || transfer->types.size()>512) return false;
-        for (auto& type : transfer->types) {
+        if (!watcher.running() || !transfer || paste::screenLocked() || types.size()>512) return false;
+        for (const auto& type : types) {
             if (type.compare("x-kde-passwordManagerHint",Qt::CaseInsensitive)==0
                 || type.compare("application/x-kde-passwordManagerHint",Qt::CaseInsensitive)==0
                 || type.compare("application/x-keepassxc-password",Qt::CaseInsensitive)==0) return false;
@@ -329,12 +341,17 @@ struct ClipboardWatcher::State : QObject {
         wl_display_flush(display);
     }
     using Received=std::function<void(Formats,ClipCapture,qint64)>;
-    void read(bool plain,bool capture,QDeadlineTimer until,Received done)
+    enum Selection { Clipboard, Primary, Snapshot };
+    void read(bool plain,bool capture,QDeadlineTimer until,Received done,Selection mode=Clipboard)
     {
-        if (!safe() || until.hasExpired()) { done({},{},-1); return; }
-        auto types=clipmime::wanted(transfer->types,plain,options.images);
+        if (!transfer || until.hasExpired()) { done({},{},-1); return; }
+        const auto& offered=mode==Primary ? transfer->primaryTypes : transfer->types;
+        if (!safeOffer(offered) || (mode==Snapshot && offered.size()>64)) { done({},{},-1); return; }
+        auto types=mode==Snapshot ? offered : clipmime::wanted(offered,plain,options.images);
+        if (mode==Snapshot) types=QSet<QByteArray>(types.begin(),types.end()).values();
         if (types.isEmpty()) { done({},{},0); return; }
         auto job=std::make_shared<Pipes>();
+        job->preserveEmpty=mode==Snapshot;
         job->deadline=until;
         job->total=total;
         auto id=++jobId;
@@ -361,8 +378,8 @@ struct ClipboardWatcher::State : QObject {
             },Qt::QueuedConnection);
         })) {
             if (!jobs.isEmpty()) jobs.first()->cancelled=true;
-            QTimer::singleShot(15,this,[this,plain,capture,until,done,number=serial,generation=epoch] {
-                if (number==serial && generation==epoch) read(plain,capture,until,done);
+            QTimer::singleShot(15,this,[this,plain,capture,until,done,mode,number=serial,generation=epoch] {
+                if (number==serial && generation==epoch) read(plain,capture,until,done,mode);
                 else done({},{},-1);
             });
             return;
@@ -371,13 +388,17 @@ struct ClipboardWatcher::State : QObject {
         for (const auto& type : types) {
             int fd[2];
             if (pipe2(fd,O_CLOEXEC)) continue;
-            transfer->receive(type,fd[1]);
+            if (mode==Primary) transfer->receivePrimary(type,fd[1]);
+            else transfer->receive(type,fd[1]);
             ::close(fd[1]);
             job->fds.insert(type,fd[0]);
         }
         wl_display_flush(display);
         job->ready.release();
     }
+    quint64 request=0;
+    HWND copying=nullptr;
+    std::function<void()> onCopy;
     bool ignored=false;
     bool privateOffer=false;
     QString source;
@@ -400,8 +421,13 @@ struct ClipboardWatcher::State : QObject {
         publishedFiles.reset();
         current.clear();
         if (transfer->types.isEmpty()) emptyAt=revision;
+        if (onCopy && !transfer->types.isEmpty() && paste::isForeground(copying)) {
+            ignored=true;
+            std::exchange(onCopy,{})();
+            return;
+        }
         ignored=initial || !options.record || QGuiApplication::clipboard()->ownsClipboard()
-            || (!transfer->types.isEmpty() && std::exchange(skip,false));
+            || (!transfer->types.isEmpty() && watcher.consumeIgnore());
         source=paste::source();
         if (!ignored) lateFormat();
     }
@@ -458,6 +484,7 @@ void ClipboardWatcher::setOptions(Options opts)
     m_state->options = std::move(opts);
     m_listening = m_state->options.record && running();
 }
+bool ClipboardWatcher::consumeIgnore() { return std::exchange(m_state->skip,false); }
 void ClipboardWatcher::ignoreNext() { m_state->skip = true; }
 void ClipboardWatcher::recordHeldNow()
 {
@@ -533,6 +560,24 @@ void ClipboardWatcher::restoreAfterPaste(DWORD number,HWND destination)
         }
     });
 }
+// 仅连选期间、仅本窗口有焦点时接收组合键，防止 Meta+Esc 被系统监视器先处理。
+void ClipboardWatcher::holdShortcuts(QWindow* window)
+{
+    auto* s=m_state.get();
+    if (!s->inhibit || !s->seat) return;
+    if (s->hold) zwp_keyboard_shortcuts_inhibitor_v1_destroy(std::exchange(s->hold,nullptr));
+    if (window) {
+        auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+        if (!native || !native->surface()) return;
+        s->hold=zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(s->inhibit,native->surface(),s->seat);
+        static const zwp_keyboard_shortcuts_inhibitor_v1_listener listener{
+            [](void*,auto*){}, [](void*,auto*){}
+        };
+        zwp_keyboard_shortcuts_inhibitor_v1_add_listener(s->hold,&listener,s);
+    }
+    wl_display_flush(s->display);
+}
+#include "SelectedWords.inc"
 void ClipboardWatcher::readPlainText(std::function<void(std::optional<QString>)> done)
 {
     auto* s=m_state.get();

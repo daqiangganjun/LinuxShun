@@ -13,13 +13,19 @@
 #include "PictureFile.h"
 #include "Query.h"
 #include "FileText.h"
+#ifdef _WIN32
 #include "ShellDisplayName.h"
+#endif
 #include "platform/ComWorker.h"
+#ifdef _WIN32
 #include "platform/ExternalPreview.h"
+#endif
 #include "platform/FileTypeName.h"
+#ifdef _WIN32
 #include "platform/Integrity.h"
 #include "platform/JumpTargets.h"
 #include "platform/PreviewHost.h"
+#endif
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
 #include "VideoView.h"
@@ -39,6 +45,7 @@
 #include <QTransform>
 #include <QtMath>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <propkey.h>
 #include <propvarutil.h>
@@ -47,6 +54,11 @@
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include "PreviewPlatform.h"
+#include "Unsupported.h"
+#include <QDirIterator>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -54,7 +66,9 @@
 #include <mutex>
 #include <utility>
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 using namespace Qt::StringLiterals;
 
 namespace ws {
@@ -95,6 +109,7 @@ qint64 g_failureCount = 0;
 std::deque<QJsonObject> g_recentFallbacks;
 qint64 g_fallbackCount = 0;
 
+#ifdef _WIN32
 void recordPreviewFailure(const PreviewHost::Failure& failure, const PreviewHost::HandlerInfo& info, bool elevated)
 {
     QJsonObject event = PreviewHost::failureJson(failure, info, elevated);
@@ -133,6 +148,7 @@ void recordPreviewFallback(const QString& path, const QUuid& primary, const QUui
         g_recentFallbacks.pop_front();
     g_recentFallbacks.push_back(std::move(event));
 }
+#endif
 
 // Kinds Windows Imaging Component reads, with the codecs it comes with or a
 // common add-on (HEIF, WebP, AVIF, RAW image extensions from the Store).
@@ -149,7 +165,11 @@ bool isPicture(const QString& suffix)
 // Illustrator file by its PDF part, a Photoshop one by its flattened picture.
 bool isDrawn(const QString& suffix)
 {
+#ifdef _WIN32
     return suffix == u"ai" || suffix == u"psd" || suffix == u"psb";
+#else
+    return suffix==u"pdf" || suffix==u"ai" || suffix==u"psd" || suffix==u"psb";
+#endif
 }
 
 // What is inside an archive is listed (GitHub #739) in the document reader's
@@ -242,7 +262,11 @@ bool isVideo(const QString& suffix)
 {
     static const QStringList kTypes {u"mp4"_s, u"m4v"_s, u"mov"_s, u"mkv"_s, u"webm"_s, u"avi"_s, u"wmv"_s, u"asf"_s,
         u"3gp"_s, u"3g2"_s, u"ts"_s, u"mts"_s, u"m2ts"_s};
+#ifdef _WIN32
     return kTypes.contains(suffix);
+#else
+    return kTypes.contains(suffix) || QStringList{u"mp3"_s,u"wav"_s,u"flac"_s,u"opus"_s,u"ogg"_s,u"m4a"_s,u"aac"_s}.contains(suffix);
+#endif
 }
 
 // A video's frame size and length (100 ns units) as the shell's property
@@ -254,6 +278,7 @@ struct VideoProps {
 VideoProps videoProps(const std::wstring& path)
 {
     VideoProps props;
+#ifdef _WIN32
     Microsoft::WRL::ComPtr<IShellItem2> item;
     if (FAILED(::SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))))
         return props;
@@ -264,6 +289,7 @@ VideoProps videoProps(const std::wstring& path)
     ULONGLONG duration = 0;
     if (SUCCEEDED(item->GetUInt64(PKEY_Media_Duration, &duration)))
         props.duration = static_cast<qint64>(duration);
+#endif
     return props;
 }
 
@@ -291,6 +317,7 @@ bool isText(const QString& suffix, const QStringList& more)
     return kTypes.contains(suffix) || more.contains(suffix);
 }
 
+#ifdef _WIN32
 QString timeText(const FILETIME& time)
 {
     ULARGE_INTEGER t;
@@ -324,6 +351,7 @@ bool fromTheInternet(const std::wstring& path)
     return zone == '3' || zone == '4';
 }
 
+#endif
 // What a folder holds directly: its folders and its files, counted up to a
 // limit (a folder of a million files would take long).
 std::pair<int, int> countFolder(const QString& path, bool* more, const std::function<bool()>& stale)
@@ -331,6 +359,7 @@ std::pair<int, int> countFolder(const QString& path, bool* more, const std::func
     int folders = 0;
     int files = 0;
     *more = false;
+#ifdef _WIN32
     const std::wstring pattern = (QString(path).replace(u'/', u'\\') + (path.endsWith(u'\\') ? u"*"_s : u"\\*"_s)).toStdWString();
     WIN32_FIND_DATAW data;
     const HANDLE find = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr,
@@ -351,6 +380,14 @@ std::pair<int, int> countFolder(const QString& path, bool* more, const std::func
         }
     } while (!stale() && ::FindNextFileW(find, &data));
     ::FindClose(find);
+#else
+    QDirIterator entries(path,QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden|QDir::System);
+    while (!stale() && entries.hasNext()) {
+        if (files+folders>=kFolderItemsCounted) { *more=true; break; }
+        const auto info=entries.nextFileInfo();
+        if (!info.isSymLink() && info.isDir()) ++folders; else ++files;
+    }
+#endif
     return {folders, files};
 }
 
@@ -444,6 +481,7 @@ namespace {
 // Win顺 has more than the desktop: nowhere else would it help. (With the
 // desktop an administrator's too, the built-in Administrator's or with UAC
 // off, Windows does find the user's classes.)
+#ifdef _WIN32
 win32::UniqueHandle startPreviewHelper(const QString& arguments)
 {
     if (!integrity::processElevated() || !integrity::lowerThanOurs(::GetShellWindow()))
@@ -455,6 +493,7 @@ win32::UniqueHandle startPreviewHelper(const QString& arguments)
         qWarning("Preview: its own process did not start (%s, error %lu)", why.step ? why.step : "", why.error);
     return process;
 }
+#endif
 
 } // namespace
 
@@ -468,13 +507,17 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
     , m_imageScheme(std::move(imageScheme))
     , m_embedded(embedded)
     , m_builtInOnly(embedded)
+#ifdef _WIN32
     , m_host(std::make_unique<PreviewHost>(&startPreviewHelper))
+#endif
     , m_images(std::make_shared<Images>())
 {
+#ifdef _WIN32
     connect(m_host.get(), &PreviewHost::failed, this, &FilePreview::handlerFailed);
     connect(m_host.get(), &PreviewHost::fallbackUsed, this, [](const QString& path, const QUuid& primary, const QUuid& alternate) {
         recordPreviewFallback(path, primary, alternate, integrity::processElevated());
     });
+#endif
     m_slowTimer.setSingleShot(true);
     connect(&m_slowTimer, &QTimer::timeout, this, [this] {
         if (m_slow) {
@@ -494,6 +537,7 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
         if (m_open && !m_external && m_kind == Loading && !m_embedded && (!m_window || !m_window->isVisible()))
             showWindow({});
     });
+#ifdef _WIN32
     // Seer 2.8 has the window Win顺 talks to, takes the file and shows
     // nothing: ours then, and that Seer is not asked again. Told to hide
     // all the same: one that was only slow must not stay on the screen.
@@ -508,6 +552,7 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
         m_external.reset();
         load(m_item);
     });
+#endif
 }
 
 FilePreview::~FilePreview()
@@ -603,27 +648,41 @@ QString FilePreview::iconUrl() const
 QString FilePreview::unreadable(unsigned long error, unsigned driveType, bool elevated, const QString& path)
 {
     // A letter Explorer has and this process does not: one connected with the
+#ifdef _WIN32
     // user's normal rights and not kept by Windows (no share to read it by).
     if (elevated && driveType == DRIVE_NO_ROOT_DIR && path.size() > 1 && path[1] == u':')
         return QCoreApplication::translate("ws::FilePreview", "看不到 %1 盘：Win顺 正以管理员身份运行\n改用普通权限运行就能预览")
             .arg(path[0].toUpper());
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
         return QCoreApplication::translate("ws::FilePreview", "找不到这个文件，可能已被移动或删除");
+#else
+    if (error==ENOENT) return tr("找不到这个文件，可能已被移动或删除");
+    if (error==EACCES) return tr("没有读取权限，请检查文件和所在文件夹的权限。");
+#endif
     return QCoreApplication::translate("ws::FilePreview", "读不到这个文件（错误 %1）").arg(error);
 }
 
 bool FilePreview::showsElsewhere() const
 {
+#ifdef _WIN32
     return !m_builtInOnly && extpreview::running().has_value();
+#else
+    return false;
+#endif
 }
 
 bool FilePreview::isShowing(const QString& path) const
 {
+#ifdef _WIN32
     return m_open && m_item.path.compare(path, Qt::CaseInsensitive) == 0;
+#else
+    return m_open && m_item.path==path;
+#endif
 }
 
 void FilePreview::show(const Item& item)
 {
+#ifdef _WIN32
     if (!m_builtInOnly && !item.inPlace()) { // QuickLook and Seer show files only
         if (const std::optional<extpreview::Engine> engine = extpreview::running()) {
             if (m_open && !m_external)
@@ -642,6 +701,7 @@ void FilePreview::show(const Item& item)
     }
     if (m_external)
         close();
+#endif
     m_open = true;
     load(item);
 }
@@ -722,8 +782,10 @@ bool FilePreview::scroll(ScrollAction action)
 {
     if (!canScroll())
         return false;
+#ifdef _WIN32
     if (m_kind == Handler)
         return m_host && m_host->scroll(static_cast<PreviewHost::Scroll>(action));
+#endif
     emit scrollRequested(static_cast<int>(action));
     return true;
 }
@@ -920,6 +982,7 @@ void FilePreview::follow(const std::optional<Item>& item)
 {
     if (!m_open)
         return;
+#ifdef _WIN32
     if (m_external) {
         // As QuickLook does on Explorer's selection: the next file, while it is up.
         if (item && !item->inPlace() && m_item.path.compare(item->path, Qt::CaseInsensitive) != 0
@@ -927,9 +990,12 @@ void FilePreview::follow(const std::optional<Item>& item)
             m_item = *item;
         return;
     }
+#endif
     if (!item) {
         ++m_generation;
+#ifdef _WIN32
         m_host->hide();
+#endif
         m_item = {};
         m_shown = {};
         m_source.clear();
@@ -972,6 +1038,7 @@ void FilePreview::close()
     m_pane.reset();
     ++m_generation;
     m_slowTimer.stop();
+#ifdef _WIN32
     m_externalCheck.stop();
     if (m_external) {
         extpreview::close(*m_external);
@@ -979,6 +1046,7 @@ void FilePreview::close()
     }
     if (m_host)
         m_host->hide();
+#endif
     if (m_window)
         m_window->hide();
     m_item = {};
@@ -1022,32 +1090,46 @@ void FilePreview::closeByUser()
 
 void FilePreview::forgetClosedExternal()
 {
+#ifdef _WIN32
     if (!m_open || !m_external || m_externalSince.elapsed() < 1500 || extpreview::visible(*m_external))
         return;
     m_open = false;
     m_external.reset();
     m_item = {};
+#endif
 }
 
 bool FilePreview::foregroundIsOurs() const
 {
+#ifdef _WIN32
     const HWND front = ::GetForegroundWindow();
     return m_open && !m_external && front
         && ((m_window && front == reinterpret_cast<HWND>(m_window->winId())) || m_host->owns(front));
+#else
+    return m_open && m_window && m_window->isActive();
+#endif
 }
 
 bool FilePreview::ownsForeground() const
 {
+#ifdef _WIN32
     return owns(::GetForegroundWindow());
+#else
+    return foregroundIsOurs();
+#endif
 }
 
 bool FilePreview::owns(HWND window) const
 {
     if (!m_open || !window)
         return false;
+#ifdef _WIN32
     if (m_external)
         return extpreview::owns(*m_external, window);
     return (m_window && window == reinterpret_cast<HWND>(m_window->winId())) || (m_host && m_host->owns(window));
+#else
+    return m_window && window==reinterpret_cast<HWND>(m_window->winId());
+#endif
 }
 
 void FilePreview::setEnlarged(bool on)
@@ -1105,8 +1187,10 @@ void FilePreview::load(const Item& item, bool followed)
     m_reading = true;
     setWaiting(false);
     m_slowTimer.start(kSlow);
+#ifdef _WIN32
     if (m_host)
         m_host->hide();
+#endif
     // Text, a picture, a file's facts stay on the screen until this file's
     // are ready, or kSlow has passed: most are read within a frame or two,
     // and an empty window between two files is what made going through
@@ -1197,12 +1281,20 @@ void FilePreview::load(const Item& item, bool followed)
         // does not have (run as administrator, without the user's network
         // drives), the share behind it (GitHub #702).
         step("its drive");
+#ifdef _WIN32
         const std::wstring asked = QString(item.path).replace(u'/', u'\\').toStdWString();
         const std::wstring native = item.inPlace() ? asked : jumptargets::destination(asked, false, drives);
         const QString path = native == asked ? item.path : QString::fromStdWString(native);
+#else
+        const auto& path=item.path;
+        const auto native=path.toStdWString();
+        const QFileInfo info(path);
+#endif
         loaded->source = path;
         loaded->isDir = item.isDir;
+#ifdef _WIN32
         WIN32_FILE_ATTRIBUTE_DATA data {};
+#endif
         step("the file's attributes");
         if (!item.message.isEmpty()) {
             loaded->message = item.message;
@@ -1220,6 +1312,7 @@ void FilePreview::load(const Item& item, bool followed)
                         ? QCoreApplication::translate("ws::FilePreview", "插件提供的文字 · 前 %1 行")
                         : QCoreApplication::translate("ws::FilePreview", "插件提供的文字 · %1 行")).arg(count);
             }
+#ifdef _WIN32
         } else if (!::GetFileAttributesExW(native.c_str(), GetFileExInfoStandard, &data)) {
             const DWORD error = ::GetLastError();
             const bool lettered = asked.size() > 1 && asked[1] == L':';
@@ -1231,14 +1324,30 @@ void FilePreview::load(const Item& item, bool followed)
                 qWarning("WinShun: the preview cannot read a file: error %lu, drive type %u%s%s", error, type,
                     path != item.path ? ", by its share" : "", elevated ? ", run as administrator" : "");
             loaded->message = unreadable(error, path != item.path ? DRIVE_REMOTE : type, elevated, item.path);
+#else
+        } else if (!info.exists() || (!info.isFile() && !info.isDir()) || !info.isReadable()) {
+            loaded->message=unreadable(!info.exists()?ENOENT:EACCES,0,false,path);
+#endif
         } else {
+#ifdef _WIN32
             const bool isDir = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+            const bool isDir=info.isDir();
+#endif
             loaded->isDir = isDir;
+#ifdef _WIN32
             const qint64 bytes = (static_cast<qint64>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+#else
+            const qint64 bytes=info.size();
+#endif
             const QString suffix = isDir ? QString() : QFileInfo(item.path).suffix().toLower();
             step("the name of its type (the shell)");
             const QString type = fileTypeName(path, isDir);
+#ifdef _WIN32
             const QString modified = timeText(data.ftLastWriteTime);
+#else
+            const auto modified=info.lastModified().toString(u"yyyy-MM-dd HH:mm"_s);
+#endif
             QStringList summary {type};
             if (!isDir)
                 summary.append(sizeText(static_cast<std::uint64_t>(bytes)));
@@ -1247,10 +1356,14 @@ void FilePreview::load(const Item& item, bool followed)
                 if (!value.isEmpty())
                     loaded->facts << label << value;
             };
+#ifdef _WIN32
             constexpr DWORD kNotHere = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
             const bool cloudOnly = (data.dwFileAttributes & kNotHere) != 0;
             if (isDir && !cloudOnly && (data.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)))
                 loaded->folderIcon = shellname::folderIcon(path);
+#else
+            constexpr bool cloudOnly=false;
+#endif
             bool done = false;
             QString archiveWhy; // an archive that could not be listed: why, among its facts
             if (isDir) {
@@ -1284,7 +1397,11 @@ void FilePreview::load(const Item& item, bool followed)
             } else if (!cloudOnly && isPicture(suffix)) {
                 step("decoding the picture");
                 QSize original;
+#ifdef _WIN32
                 QImage image = decodePictureFile(QString::fromStdWString(native), kLargestPicture, &original);
+#else
+                QImage image=linuxPreviewImage(path,kLargestPicture,&original);
+#endif
                 if (!image.isNull()) {
                     loaded->kind = Picture;
                     loaded->imageSize = image.size();
@@ -1305,6 +1422,9 @@ void FilePreview::load(const Item& item, bool followed)
                         [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
                     loaded->kind = Picture;
                     loaded->imageSize = image.size();
+#ifdef __linux__
+                    if (suffix==u"pdf") summary.insert(1,QCoreApplication::translate("ws::FilePreview","首页预览，打开文件可查看其余页面"));
+#endif
                     if (suffix != u"ai") // a picture's pixels; a drawing has no size in them
                         summary.insert(1, u"%1 × %2"_s.arg(drawn.size.fullWidth).arg(drawn.size.fullHeight));
                     loaded->image = std::move(image);
@@ -1387,7 +1507,11 @@ void FilePreview::load(const Item& item, bool followed)
                         archiveWhy = tr("没能读出来");
                     break;
                 }
+#ifdef _WIN32
             } else if (!cloudOnly && (isText(suffix, textTypes) || suffix.isEmpty() || noHandler || !PreviewHost::handlerFor(path))) {
+#else
+            } else if (!isDocumentPath(native) || isText(suffix,textTypes)) {
+#endif
                 // A text kind; or no extension, or nothing else would show
                 // it: text if it reads as text.
                 step("reading its text");
@@ -1420,6 +1544,7 @@ void FilePreview::load(const Item& item, bool followed)
                     done = true;
                 }
             }
+#ifdef _WIN32
             // Downloaded from the internet (the mark of the web): Explorer's
             // preview pane does not hand such a file to its handler (a
             // document can make it fetch from a server, and so give away the
@@ -1466,6 +1591,7 @@ void FilePreview::load(const Item& item, bool followed)
                     loaded->plain = NoHandler; // (an e-book or RTF has no Office handler to wish for: its text is shown)
                 }
             }
+#endif
             // A document nothing here shows (no Office, only WPS; its handler
             // failed; or it came from the internet): its text, read in the
             // document reader's locked-down process.
@@ -1494,8 +1620,14 @@ void FilePreview::load(const Item& item, bool followed)
                 if (!isDir)
                     fact(QCoreApplication::translate("ws::FilePreview", "大小"), sizeText(static_cast<std::uint64_t>(bytes)) + (bytes >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(bytes)) : QString()));
                 fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
+#ifdef _WIN32
                 fact(QCoreApplication::translate("ws::FilePreview", "创建时间"), timeText(data.ftCreationTime));
                 fact(QCoreApplication::translate("ws::FilePreview", "位置"), QFileInfo(item.path).absolutePath().replace(u'/', u'\\'));
+#else
+                fact(tr("创建时间"),info.birthTime().toString(u"yyyy-MM-dd HH:mm"_s));
+                fact(tr("位置"),info.absolutePath());
+                if (!isDir) fact(tr("预览"),tr("无法解码，文件可能损坏或此格式尚不支持。"));
+#endif
                 if (cloudOnly)
                     fact(QCoreApplication::translate("ws::FilePreview", "状态"), QCoreApplication::translate("ws::FilePreview", "仅在云端，未下载到这台电脑"));
                 else if (loaded->plain == Formatted && !stale()) {
@@ -1561,8 +1693,10 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     if (m_kind == Picture || m_kind == Video)
         wanted = m_imageSize;
     showWindow(wanted);
+#ifdef _WIN32
     if (m_kind == Handler)
         startHandlerOnceStayed(generation, loaded->handler);
+#endif
 }
 
 void FilePreview::showReading()
@@ -1598,8 +1732,12 @@ void FilePreview::showWindow(QSize wanted)
         connect(m_window, &QWindow::yChanged, this, &FilePreview::placeHandler);
     }
     const QRect place = m_standalone ? placeCentred(wanted) : placeBeside(wanted);
+#ifdef _WIN32
     if (place.isValid() && m_window->geometry() != place)
         m_window->setGeometry(place);
+#else
+    placeLinuxPreview(m_window,m_launcher,place,m_standalone);
+#endif
     if (m_standalone)
         m_placed = m_window->geometry();
     if (!m_window->isVisible()) {
@@ -1619,7 +1757,9 @@ void FilePreview::restack()
 {
     if (m_embedded || !m_window || !m_window->isVisible())
         return;
+#ifdef _WIN32
     win::stackBy(m_window, m_launcher, m_overLauncher);
+#endif
     placeHandler(); // the handler's popup just above it again
 }
 
@@ -1633,7 +1773,11 @@ QRect FilePreview::placeBeside(QSize wanted)
     if (!screen)
         return {};
     const QRect area = screen->availableGeometry();
+#ifdef _WIN32
     const QRect launcher = m_launcher && m_launcher->isVisible() ? m_launcher->geometry() : QRect();
+#else
+    const QRect launcher=linuxLauncherArea(m_launcher);
+#endif
     if (m_enlarged) { // one size for every file: nothing jumps as the arrows go through them
         const QRect rect = enlargedPreview(area, launcher);
         m_overLauncher = rect.intersects(launcher);
@@ -1835,15 +1979,26 @@ bool FilePreview::screenRect(QQuickItem* item, int* left, int* top, int* right, 
         return false;
     // Logical within the window to physical on the screen, by the window's
     // own scale (its monitor's), from where its client area is.
+#ifdef _WIN32
     POINT origin {0, 0};
     if (!::ClientToScreen(reinterpret_cast<HWND>(window->winId()), &origin))
         return false;
+#else
+    const auto origin=window->position();
+#endif
     const qreal dpr = window->devicePixelRatio();
     const QPointF at = item->mapToScene(QPointF(0, 0));
+#ifdef _WIN32
     *left = origin.x + qRound(at.x() * dpr);
     *top = origin.y + qRound(at.y() * dpr);
     *right = origin.x + qRound((at.x() + item->width()) * dpr);
     *bottom = origin.y + qRound((at.y() + item->height()) * dpr);
+#else
+    *left=qRound((origin.x()+at.x())*dpr);
+    *top=qRound((origin.y()+at.y())*dpr);
+    *right=*left+qRound(item->width()*dpr);
+    *bottom=*top+qRound(item->height()*dpr);
+#endif
     return *right > *left && *bottom > *top;
 }
 
@@ -1855,20 +2010,27 @@ void FilePreview::setHandlerArea(QQuickItem* area)
 
 void FilePreview::placeHandler()
 {
+#ifdef _WIN32
     int left, top, right, bottom;
     if (m_kind == Handler && screenRect(m_handlerArea, &left, &top, &right, &bottom))
         m_host->move(left, top, right, bottom);
+#endif
 }
 
 std::optional<QRect> FilePreview::handlerRect() const
 {
+#ifdef _WIN32
     return m_open && m_kind == Handler ? m_host->visibleRect() : std::nullopt;
+#else
+    return std::nullopt;
+#endif
 }
 
 // A row only passed over does not start Word, PowerPoint or Excel on its
 // file: going over big ones kept the PC busy and the preview behind (GitHub
 // #224). Once the row stayed (postponeHandler puts that off); the window is
 // the document's already, its thumbnail in it.
+#ifdef _WIN32
 void FilePreview::startHandlerOnceStayed(quint64 generation, const QUuid& handler)
 {
     if (m_handlerNotBefore.hasExpired()) {
@@ -1921,6 +2083,7 @@ void FilePreview::handlerFailed(quint64 generation)
     m_noHandlerFor = m_item.path;
     load(m_item);
 }
+#endif
 
 void FilePreview::setDiagnosticsExporter(std::function<void(std::function<void(const QString& error)>)> exporter)
 {
@@ -1930,6 +2093,7 @@ void FilePreview::setDiagnosticsExporter(std::function<void(std::function<void(c
 QJsonObject FilePreview::diagnosticStatus()
 {
     QJsonObject handlers;
+#ifdef _WIN32
     for (const QString& ext : {u".docx"_s, u".xlsx"_s, u".pptx"_s, u".pdf"_s}) {
         const PreviewHost::HandlerInfo primary = PreviewHost::inspect(ext, {}, true);
         QJsonObject entry = PreviewHost::handlerJson(primary);
@@ -1942,6 +2106,7 @@ QJsonObject FilePreview::diagnosticStatus()
         }
         handlers[ext] = entry;
     }
+#endif
     QJsonArray recent;
     QJsonArray fallbacks;
     qint64 count = 0;
@@ -1957,7 +2122,9 @@ QJsonObject FilePreview::diagnosticStatus()
     }
     return {
         {u"handlers"_s, handlers},
+#ifdef _WIN32
         {u"registered_previewers"_s, PreviewHost::registeredPreviewers()},
+#endif
         {u"recent_failures"_s, recent},
         {u"failure_count"_s, count},
         {u"recent_fallbacks"_s, fallbacks},
@@ -2003,6 +2170,7 @@ void FilePreview::setPlainForCheck(Plain plain, const QString& note)
 
 void FilePreview::showFormatted()
 {
+#ifdef _WIN32
     if (!m_open || m_external || m_reading)
         return;
     if (m_plain == FromInternet) {
@@ -2025,6 +2193,11 @@ void FilePreview::showFormatted()
     }
     m_handlerNotBefore = {};
     load(m_item);
+#else
+    unsupported("FilePreview::showFormatted");
+    m_plainNote=tr("Linux 版仅支持提取此文档的文字。");
+    emit contentChanged();
+#endif
 }
 
 } // namespace ws

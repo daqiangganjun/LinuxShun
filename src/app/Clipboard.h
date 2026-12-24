@@ -468,7 +468,7 @@ public:
     // that is not a window to paste into. False if there is no such entry.
     bool pasteEntry(qint64 id, HWND target);
 #ifdef __linux__
-    void confirmedCopy(std::function<void()> begin, std::function<void(bool)> reply);
+    void confirmedCopy(std::function<void()> begin, std::function<void(bool)> reply, std::optional<DWORD> sequence = {});
 #endif
     // A global digit: keep the current program in front throughout. Never
     // activates it again if the user changes windows while letting go.
@@ -850,6 +850,7 @@ private:
     void confirmCopy(bool ok);
     std::function<void(bool)> m_copyReply;
     bool m_encodingCopy = false;
+    std::optional<DWORD> m_copySequence;
     quint64 m_operation = 0;
     quint64 m_focusEpoch = 0;
     DWORD m_chosenSequence = 0;

@@ -1,6 +1,7 @@
 #include <gio/gdesktopappinfo.h>
 #include "platform/Shell.h"
 #include "DesktopSearch.h"
+#include "PiePlatform.h"
 #include "platform/ContentOpen.h"
 #include "NativePath.h"
 #include "Unsupported.h"
@@ -50,6 +51,26 @@ bool launchUri(const QByteArray& uri)
     g_object_unref(ctx);
     return ok;
 }
+}
+void pieplatform::transfer(const std::vector<std::wstring>& files,const QString& folder,bool move,std::function<void(bool)> done)
+{
+    QThreadPool::globalInstance()->start([files,folder,move,done] {
+        bool ok=!files.empty();
+        for (const auto& wide : files) {
+            const auto path=QString::fromStdWString(wide);
+            if (!path.startsWith(u'/') || path==u"/" || QDir::cleanPath(path)!=path) {ok=false;break;}
+            auto* src=g_file_new_for_path(posix::native(path));
+            auto* dest=g_file_new_for_path(posix::native(QDir(folder).filePath(QFileInfo(path).fileName())));
+            GError* error=nullptr;
+            ok=move ? g_file_move(src,dest,G_FILE_COPY_NOFOLLOW_SYMLINKS,nullptr,nullptr,nullptr,&error)
+                    : g_file_copy(src,dest,G_FILE_COPY_NOFOLLOW_SYMLINKS,nullptr,nullptr,nullptr,&error);
+            g_object_unref(src);
+            g_object_unref(dest);
+            if (error) { qWarning("File operation failed (%d)",error->code); g_error_free(error); }
+            if (!ok) break;
+        }
+        done(ok);
+    });
 }
 bool launchDesktop(const QString& path)
 {
@@ -132,6 +153,42 @@ void run(const QString& command, Done done)
     perform([match,command] { return match.hasMatch() && detached(match.captured(1),{match.captured(2)}); }, std::move(done));
 }
 
+std::vector<InstalledBrowser> installedBrowsers()
+{
+    std::vector<InstalledBrowser> result;
+    auto* handlers=g_app_info_get_all_for_type("x-scheme-handler/https");
+    for (auto* node=handlers;node;node=node->next) {
+        auto* info=G_APP_INFO(node->data);
+        if (!G_IS_DESKTOP_APP_INFO(info) || !g_app_info_should_show(info)) continue;
+        const auto id=QString::fromUtf8(g_app_info_get_id(info));
+        if (!id.isEmpty()) result.push_back({QString::fromUtf8(g_app_info_get_display_name(info)),id});
+    }
+    g_list_free_full(handlers,g_object_unref);
+    return result;
+}
+void openUrlWith(const QString& program,const QString& value)
+{
+    perform([=]{
+        const QUrl url(value,QUrl::StrictMode);
+        if (!url.isValid() || (url.scheme()!=u"https" && url.scheme()!=u"http")) return false;
+        if (program.startsWith(u'/') && !program.endsWith(u".desktop")) return detached(program,{url.toString()});
+        auto* info=program.startsWith(u'/') ? g_desktop_app_info_new_from_filename(posix::native(program))
+                                            : g_desktop_app_info_new(program.toUtf8());
+        if (!info) return false;
+        auto encoded=url.toEncoded();
+        auto* list=g_list_append(nullptr,encoded.data());
+        auto* ctx=launchContext();
+        const auto ok=g_app_info_launch_uris(G_APP_INFO(info),list,ctx,nullptr);
+        g_list_free(list);
+        g_object_unref(ctx);
+        g_object_unref(info);
+        return bool(ok);
+    },[](bool ok) {
+        if (!ok) QMetaObject::invokeMethod(qApp,[]{
+            if (auto* handler=qApp->property("linkError").value<QAction*>()) handler->trigger();
+        },Qt::QueuedConnection);
+    });
+}
 void openUrl(const QString& value)
 {
     const QUrl url(value);
@@ -167,11 +224,18 @@ std::vector<TerminalChoice> installedTerminals()
 }
 bool openTerminalProgram(const QString&, const QString& program, const QString& folder, Done done, bool admin)
 {
-    const bool valid = !admin && !program.isEmpty() && !folder.isEmpty() && posix::native(folder) == folder.toUtf8();
+    const bool valid = !program.isEmpty() && !folder.isEmpty() && posix::native(folder) == folder.toUtf8();
     perform([=] {
         if (!valid || !QFileInfo(folder).isDir()) return false;
         QStringList args;
         if (QFileInfo(program).fileName() == u"konsole") args << u"--workdir"_s << folder;
+        if (admin) {
+            const auto name=QFileInfo(program).fileName();
+            if (name==u"kitty") args << u"--"_s;
+            else args << u"-e"_s;
+            args << u"pkexec"_s << u"--keep-cwd"_s << u"/bin/bash"_s << u"-i"_s;
+            if (QStandardPaths::findExecutable(u"pkexec"_s).isEmpty()) return false;
+        }
         return detached(program, args, folder);
     }, std::move(done));
     return valid;

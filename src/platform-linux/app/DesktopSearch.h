@@ -8,6 +8,7 @@ quint64 stamp(const QStringList&, bool children = false);
 AppList applications(const std::stop_token&);
 PlaceList settings(const std::stop_token&);
 }
+bool inhibitDoubleTap(const QString&,bool,bool,bool,const QStringList&);
 QString desktopIcon(const QString& id);
 bool launchDesktop(const QString& path);
 }

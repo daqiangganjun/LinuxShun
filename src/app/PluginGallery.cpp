@@ -419,7 +419,11 @@ QString PluginGallery::status() const
     if (!m_hasIndex)
         return {}; // `problem` says why
     if (m_offlineList)
+#ifdef _WIN32
         return tr("%n 个插件；没连上插件库，这是安装包自带的列表", "", n);
+#else
+        return tr("%n 个插件", "", n);
+#endif
     if (m_fetchedThisRun.isValid() || !m_listTime.isValid())
         return tr("%n 个插件", "", n);
     const QLocale locale(m_settings->m_locale);
@@ -429,6 +433,7 @@ QString PluginGallery::status() const
 void PluginGallery::readCache()
 {
     m_cacheRead = true;
+#ifdef _WIN32
     if (!keeping() || m_hasIndex)
         return;
     QFile file(cachePath());
@@ -445,12 +450,16 @@ void PluginGallery::readCache()
         m_updates->setList(body); // hints, as after a fetch: 只看可更新 and the badge then agree
     rebuild();
     emit stateChanged();
+#else
+    useOfflineList();
+#endif
 }
 
 void PluginGallery::refresh()
 {
     if (m_preview || m_fetching)
         return;
+#ifdef _WIN32
     m_fetching = true;
     m_problem.clear();
     m_problemIsConnection = false;
@@ -464,6 +473,9 @@ void PluginGallery::refresh()
                 self->finishFetch(from, fetched);
         }, Qt::QueuedConnection);
     });
+#else
+    useOfflineList();
+#endif
 }
 
 void PluginGallery::finishFetch(const QString& from, const gallery::Fetched& fetched)
@@ -509,6 +521,7 @@ void PluginGallery::finishFetch(const QString& from, const gallery::Fetched& fet
 // published list's copy, and not what the background updates look at.
 bool PluginGallery::useOfflineList()
 {
+#ifdef _WIN32
     const QString path = gallery::offlineIndexPath(QCoreApplication::applicationDirPath());
     QString error;
     std::optional<gallery::Index> offline = gallery::readOffline(path, &error);
@@ -519,6 +532,25 @@ bool PluginGallery::useOfflineList()
     }
     qInfo().noquote() << "Plugin library: showing the offline list" << path << "-" << offline->items.size() << "plugins";
     m_index = std::move(*offline);
+#else
+    if (!m_settings->m_host) return false;
+    m_index = {};
+    for (const auto& e : m_settings->m_host->catalog().entries()) {
+        if (!e.manifest || e.source!=plugin::Entry::Source::Bundled) continue;
+        gallery::Item item;
+        item.id=e.id;
+        item.name=e.manifest->name;
+        item.description=e.manifest->description;
+        item.version=e.manifest->version;
+        item.author=e.manifest->author;
+        item.bundled=true;
+        item.review=gallery::Review::Official;
+        item.permissions=e.manifest->permissions.names();
+        for (const auto& cmd : e.manifest->commands)
+            item.keywords.append(m_settings->m_host->catalog().keywordsOf(e.id,cmd.id));
+        m_index.items.push_back(std::move(item));
+    }
+#endif
     m_hasIndex = true;
     m_offlineList = true;
     m_fetchedThisRun.start(); // not asked for again at every install on a PC that has no way out (each try waits for its timeouts)

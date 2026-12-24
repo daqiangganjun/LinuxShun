@@ -2,11 +2,15 @@
 
 #include "DropPieText.h"
 #include "Favorites.h"
+#ifdef _WIN32
 #include "FolderMenu.h"
+#endif
 #include "PieLabels.h"
 #include "SystemCatalog.h"
+#ifdef _WIN32
 #include "platform/DragOut.h"
 #include "platform/Integrity.h"
+#endif
 
 #include <QDebug>
 #include <QDir>
@@ -17,7 +21,15 @@
 #include <QScreen>
 #include <QThreadPool>
 
+#ifdef _WIN32
 #include <shlobj.h>
+#else
+#include "PiePlatform.h"
+#include <QFileInfo>
+#include <QCursor>
+#include <QStorageInfo>
+#include <LayerShellQt/Window>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -26,7 +38,9 @@
 
 using namespace std::chrono_literals;
 using namespace Qt::StringLiterals;
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace ws {
 
@@ -79,6 +93,7 @@ DWORD dragKeysOf(int modifiers)
 
 QScreen* screenAt(POINT pt)
 {
+#ifdef _WIN32
     const HMONITOR monitor = ::MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     QScreen* screen = QGuiApplication::primaryScreen();
     for (QScreen* candidate : QGuiApplication::screens()) {
@@ -87,6 +102,9 @@ QScreen* screenAt(POINT pt)
             screen = candidate;
     }
     return screen;
+#else
+    return pieplatform::screen();
+#endif
 }
 
 // The screen in whole pixels (pie::wholePixel) that are all on it: Qt
@@ -95,6 +113,7 @@ QScreen* screenAt(POINT pt)
 QRect wholeOf(const QScreen* screen)
 {
     const QRect logical = screen->geometry();
+#ifdef _WIN32
     const auto* native = screen->nativeInterface<QNativeInterface::QWindowsScreen>();
     MONITORINFO info {.cbSize = sizeof info};
     if (!native || !::GetMonitorInfoW(native->handle(), &info))
@@ -102,45 +121,65 @@ QRect wholeOf(const QScreen* screen)
     const qreal scale = screen->devicePixelRatio();
     return {logical.topLeft(), QSize(pie::wholePixel((info.rcMonitor.right - info.rcMonitor.left) / scale, scale, -1),
                                    pie::wholePixel((info.rcMonitor.bottom - info.rcMonitor.top) / scale, scale, -1))};
+#else
+    return logical;
+#endif
 }
 
 // A physical point in Qt's pixels on `screen` (the same origin in both).
 QPointF logicalOf(POINT pt, const QScreen* screen)
 {
+#ifdef _WIN32
     const QPoint origin = screen->geometry().topLeft();
     const qreal scale = screen->devicePixelRatio();
     return {origin.x() + (pt.x - origin.x()) / scale, origin.y() + (pt.y - origin.y()) / scale};
+#else
+    return {qreal(pt.x),qreal(pt.y)};
+#endif
 }
 
 // "D:\Work\" -> "D:\Work"; a drive keeps its backslash.
 QString normalized(QString path)
 {
+#ifdef _WIN32
     path = QDir::toNativeSeparators(path);
     while (path.size() > 3 && path.endsWith(u'\\'))
         path.chop(1);
     return path;
+#else
+    return path.isEmpty() ? path : QDir::cleanPath(path);
+#endif
 }
 
 bool sameOrInside(const QString& folder, const QString& item)
 {
+#ifdef _WIN32
     if (folder.compare(item, Qt::CaseInsensitive) == 0)
         return true;
     const QString prefix = item.endsWith(u'\\') ? item : item + u'\\';
     return folder.startsWith(prefix, Qt::CaseInsensitive);
+#else
+    return folder==item || folder.startsWith(item+u'/');
+#endif
 }
 
 QString parentOf(const QString& path)
 {
+#ifdef _WIN32
     const qsizetype slash = path.lastIndexOf(u'\\');
     if (slash < 0)
         return {};
     return path.left(slash == 2 && path.size() > 1 && path.at(1) == u':' ? 3 : slash);
+#else
+    return QFileInfo(path).absolutePath();
+#endif
 }
 
 // The drive a path is on, case-folded: "d:", or "\\server\share"; empty for
 // neither. File Explorer moves within one and copies to another.
 QString driveOf(const QString& path)
 {
+#ifdef _WIN32
     if (path.size() >= 2 && path.at(1) == u':')
         return path.left(2).toCaseFolded();
     if (!path.startsWith(u"\\\\"_s))
@@ -148,16 +187,23 @@ QString driveOf(const QString& path)
     const qsizetype server = path.indexOf(u'\\', 2);
     const qsizetype share = server < 0 ? -1 : path.indexOf(u'\\', server + 1);
     return (share < 0 ? path : path.left(share)).toCaseFolded();
+#else
+    return pieplatform::volume(path);
+#endif
 }
 
 bool isNetworkPath(const std::wstring& path)
 {
+#ifdef _WIN32
     if (path.starts_with(L"\\\\"))
         return true;
     if (path.size() < 2 || path[1] != L':')
         return false;
     const std::wstring root = path.substr(0, 2) + L"\\";
     return ::GetDriveTypeW(root.c_str()) == DRIVE_REMOTE;
+#else
+    return pieplatform::remote(QString::fromStdWString(path));
+#endif
 }
 
 // On the worker: a place's command that names a folder of the file system
@@ -165,6 +211,7 @@ bool isNetworkPath(const std::wstring& path)
 // rest (Control Panel, a page of Settings, a program).
 QString placeFolder(const QString& command)
 {
+#ifdef _WIN32
     const auto [program, arguments] = splitCommand(command);
     if (program.isEmpty() || !arguments.isEmpty())
         return {};
@@ -179,8 +226,12 @@ QString placeFolder(const QString& command)
     const DWORD attributes = ::GetFileAttributesW(path);
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) ? QString::fromWCharArray(path)
                                                                                          : QString();
+#else
+    return command.startsWith(u'/') && QFileInfo(command).isDir() ? command : QString();
+#endif
 }
 
+#ifdef _WIN32
 // What Windows says of an error, in the user's language.
 QString errorText(HRESULT hr)
 {
@@ -192,6 +243,7 @@ QString errorText(HRESULT hr)
     ::LocalFree(buffer);
     return text.isEmpty() ? u"0x%1"_s.arg(static_cast<quint32>(hr), 8, 16, u'0') : text;
 }
+#endif
 
 QFont fontOf(int pixelSize, bool bold = false)
 {
@@ -205,7 +257,11 @@ QFont fontOf(int pixelSize, bool bold = false)
 // "D:\" + "Work" -> "D:\Work"; "D:\Work" + "2026" -> "D:\Work\2026".
 QString childOf(const QString& folder, const QString& name)
 {
+#ifdef _WIN32
     return folder.endsWith(u'\\') ? folder + name : folder + u'\\' + name;
+#else
+    return QDir(folder).filePath(name);
+#endif
 }
 
 // A number the window states (DropPieWindow: from Theme), else `fallback`.
@@ -225,6 +281,7 @@ DropPie::DropPie(Favorites* favorites, SystemCatalog* places, piedrop::FileOpera
     , m_operations(operations)
     , m_notify(std::move(notify))
 {
+#ifdef _WIN32
     m_revealWait.setSingleShot(true);
     connect(&m_revealWait, &QTimer::timeout, this, [this] {
         if (!m_open || m_entered)
@@ -246,6 +303,7 @@ DropPie::DropPie(Favorites* favorites, SystemCatalog* places, piedrop::FileOpera
             m_revealWait.start(100ms);
         }
     });
+#endif
     m_releaseWait.setSingleShot(true);
     connect(&m_releaseWait, &QTimer::timeout, this, [this] {
         if (m_open && !m_confirming)
@@ -282,11 +340,13 @@ DropPie::DropPie(Favorites* favorites, SystemCatalog* places, piedrop::FileOpera
 
 DropPie::~DropPie()
 {
+#ifdef _WIN32
     if (m_window && m_hwnd && ::IsWindow(m_hwnd))
         ::RevokeDragDrop(m_hwnd);
     if (m_target)
         m_target->detach();
     m_target.Reset();
+#endif
 }
 
 void DropPie::setWindow(QQuickWindow* window)
@@ -301,9 +361,13 @@ void DropPie::setWindow(QQuickWindow* window)
     format.setAlphaBufferSize(8);
     m_window->setFormat(format);
     m_window->setColor(Qt::transparent);
+#ifdef _WIN32
     m_window->setProperty("_q_showWithoutActivating", true);
     m_window->create();
     takeDropSite();
+#else
+    pieplatform::setup(window);
+#endif
     // Do not prewarm a third D3D11 device + render thread at startup: the HWND
     // and OLE drop target are already registered above, and DropPie's graphics
     // are created on first summon (and released again after 60 s idle).
@@ -316,6 +380,7 @@ bool DropPie::takeDropSite()
 {
     if (!m_window)
         return false;
+#ifdef _WIN32
     const auto hwnd = reinterpret_cast<HWND>(m_window->winId());
     if (hwnd == m_hwnd && m_target)
         return true;
@@ -332,6 +397,9 @@ bool DropPie::takeDropSite()
     }
     m_hwnd = hwnd;
     return true;
+#else
+    return m_window;
+#endif
 }
 
 // Shown once, a pixel big, until its first frame: the graphics are set up
@@ -354,6 +422,7 @@ void DropPie::prewarm()
     });
 }
 
+#ifdef _WIN32
 void DropPie::summoned(POINT pt, HWND captureWindow, DWORD sourcePid)
 {
     QMetaObject::invokeMethod(this, [this, pt, captureWindow, sourcePid] {
@@ -404,6 +473,7 @@ void DropPie::onSummoned(POINT pt, HWND captureWindow, DWORD sourcePid)
     open(pt);
 }
 
+#endif
 bool DropPie::lay(POINT pt)
 {
     QScreen* screen = screenAt(pt);
@@ -444,6 +514,7 @@ bool DropPie::lay(POINT pt)
     return true;
 }
 
+#ifdef _WIN32
 void DropPie::open(POINT pt)
 {
     if (!lay(pt))
@@ -466,6 +537,7 @@ void DropPie::open(POINT pt)
     m_revealWait.start(150ms);
     checkFolders();
 }
+#endif
 
 // For the pointer at `pt`: the chips and the line under them (above them by
 // a screen's bottom) inside the work area of its monitor. Moved more than
@@ -529,8 +601,16 @@ bool DropPie::previewOpen(int index)
     const Folder* folder = folderAt(from);
     if (!folder || !opens(from))
         return false;
+#ifdef _WIN32
     const QStringList names = FolderMenu::subfolders(folder->path, kMaxRows);
+#else
+    const auto names=pieplatform::children(folder->path,kMaxRows);
+#endif
+#ifdef _WIN32
     m_listings.insert(folder->path.toCaseFolded(), names);
+#else
+    m_listings.insert(folder->path, names);
+#endif
     m_spot = from; // the pointer on what it came from
     m_hovered = level == 0 ? index : -1;
     m_picked = level == 0 && m_blocks[folderOf(index)] == Block::None ? index : -1;
@@ -563,10 +643,14 @@ DWORD DropPie::previewPointer(QPointF local, DWORD keys)
 
 POINT DropPie::screenOf(QPointF local) const
 {
+#ifdef _WIN32
     RECT rect {};
     ::GetWindowRect(m_hwnd, &rect);
     return POINT {rect.left + static_cast<LONG>(std::lround(local.x() * m_dpr)),
         rect.top + static_cast<LONG>(std::lround(local.y() * m_dpr))};
+#else
+    return {qRound(local.x()),qRound(local.y())};
+#endif
 }
 
 // ---- files picked, not dragged (openFor) ---------------------------------------
@@ -589,10 +673,14 @@ void DropPie::openFor(POINT pt, const std::vector<std::wstring>& paths)
         hide("its hotkey while up");
         return;
     }
+#ifdef _WIN32
     const HWND before = ::GetForegroundWindow();
+#endif
     if (!startPicking(pt, paths))
         return;
+#ifdef _WIN32
     m_before = before;
+#endif
     qInfo().noquote() << u"Drop pie: picking a folder for %1 files at %2,%3"_s.arg(paths.size()).arg(pt.x).arg(pt.y);
     m_window->show();
     m_window->raise();
@@ -600,7 +688,9 @@ void DropPie::openFor(POINT pt, const std::vector<std::wstring>& paths)
     reveal(0, pt);
     // The hotkey just pressed lets this process take the front: Esc works, and
     // a click elsewhere closes it.
+#ifdef _WIN32
     ::SetForegroundWindow(m_hwnd);
+#endif
     m_window->requestActivate();
 }
 
@@ -717,12 +807,16 @@ void DropPie::hide(const char* why)
         emit pickingChanged();
         // Back to the window the files were chosen in, unless the user has
         // gone to another.
+#ifdef _WIN32
         if (m_before && ::GetForegroundWindow() == m_hwnd)
             ::SetForegroundWindow(m_before);
         m_before = nullptr;
     }
     if (m_target)
         m_target->leaveEarly();
+#else
+    }
+#endif
     if (m_window)
         m_window->hide();
     m_revealWait.stop();
@@ -762,12 +856,14 @@ void DropPie::hide(const char* why)
 // The pointer put where it is: OLE's drag loop takes it for a move and asks
 // the window under it again (a window shown or hidden under a still pointer
 // it does not notice).
+#ifdef _WIN32
 void DropPie::nudge() const
 {
     POINT at {};
     if (::GetCursorPos(&at))
         ::SetCursorPos(at.x, at.y);
 }
+#endif
 
 void DropPie::setRevealed(bool revealed)
 {
@@ -807,8 +903,12 @@ void DropPie::turnPage(bool back)
     const int page = pie::turnedPage(m_page, total, back);
     if (page == m_page)
         return;
+#ifdef _WIN32
     POINT now {};
     m_turnedAt = ::GetCursorPos(&now) ? now : m_lastAt;
+#else
+    m_turnedAt=m_lastAt;
+#endif
     m_leaving = m_sectorItems;
     for (QVariant& chip : m_leaving) { // drawn fading out, never chosen (DropPieWindow)
         QVariantMap map = chip.toMap();
@@ -832,6 +932,7 @@ void DropPie::turnPage(bool back)
 
 // ---- the drag over it ------------------------------------------------------
 
+#ifdef _WIN32
 DWORD DropPie::dragEnter(IDataObject* data, DWORD keys, POINT pt, DWORD allowed)
 {
     if (!m_open)
@@ -860,6 +961,7 @@ DWORD DropPie::dragEnter(IDataObject* data, DWORD keys, POINT pt, DWORD allowed)
                              .arg(m_shownClock.elapsed());
     return reveal(keys, pt);
 }
+#endif
 
 // The window round the pointer as it is now: placed where the pie was asked
 // for, the hand may have moved since (DragEnter comes a few dozen ms later).
@@ -881,6 +983,7 @@ DWORD DropPie::reveal(DWORD keys, POINT pt)
     // Placed off the pointer by a screen's edge: now that it is files, the
     // pointer goes to the middle (never for a drag of text, which only
     // passed the listener's test). OLE follows the move SetCursorPos makes.
+#ifdef _WIN32
     if (std::exchange(m_warp, false)) {
         const POINT to = centreOnScreen();
         if (::SetCursorPos(to.x, to.y)) {
@@ -892,11 +995,13 @@ DWORD DropPie::reveal(DWORD keys, POINT pt)
             qWarning().noquote() << u"Drop pie: could not move the pointer to the middle (%1)"_s.arg(::GetLastError());
         }
     }
+#endif
     updateSectors();
     setRevealed(true);
     return track(keys, pt);
 }
 
+#ifdef _WIN32
 DWORD DropPie::dragOver(DWORD keys, POINT pt, DWORD /*allowed: as at DragEnter*/)
 {
     if (!m_open || !m_entered)
@@ -934,14 +1039,20 @@ DWORD DropPie::drop(IDataObject* data, DWORD keys, POINT pt, DWORD /*allowed*/)
     return putInto(*target, m_spot.level, data, pt);
 }
 
+#endif
 DWORD DropPie::putInto(const Folder& chosen, int level, IDataObject* data, POINT pt)
 {
     const Folder folder = chosen; // `chosen` may be a column's row, gone with it
     // Deleted since the pie opened: refused, and why shown a moment.
+#ifdef _WIN32
     if (!folder.network) {
         const DWORD attributes = ::GetFileAttributesW(reinterpret_cast<const wchar_t*>(folder.path.utf16()));
         if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+#ifdef _WIN32
             m_missing.insert(folder.path.toCaseFolded());
+#else
+            m_missing.insert(folder.path);
+#endif
             refreshBlocks();
             m_picked = -1;
             updateSectors();
@@ -957,12 +1068,14 @@ DWORD DropPie::putInto(const Folder& chosen, int level, IDataObject* data, POINT
             return DROPEFFECT_NONE;
         }
     }
+#endif
     m_dwell.stop(); // nothing more opens or closes while it is shown taken
     m_scroll.stop();
     if (level > 0)
         qInfo().noquote() << u"Drop pie: let go on a folder of column %1"_s.arg(level);
     const bool move = modeOf(&folder) == pie::Mode::Move;
     const QString failed = move ? tr("没能移动到“%1”").arg(folder.name) : tr("没能复制到“%1”").arg(folder.name);
+#ifdef _WIN32
     // Copied after Drop has returned only if the files are sure to be there
     // then: files picked (no source), Win顺's own drag, or a source that drops
     // asynchronously (File Explorer), told the drop goes on so that it keeps
@@ -1026,6 +1139,12 @@ DWORD DropPie::putInto(const Folder& chosen, int level, IDataObject* data, POINT
         // as by our own operation.
         return lasting ? DROPEFFECT_NONE : effect;
     }
+#else
+    const DWORD effect=move ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+    pieplatform::transfer(m_items,folder.path,move,[failed,notify=m_notify](bool ok) {
+        if (!ok && notify) notify(failed,tr("请检查同名文件、设备是否在线及读写权限。原有文件不会被覆盖。"));
+    });
+#endif
     // The chip shown taken a moment, then gone.
     m_confirming = true;
     syncPageKeys();
@@ -1053,9 +1172,13 @@ DWORD DropPie::dropOnStar()
     } else {
         // A few local or just-dragged paths: quick to ask (the source has them).
         for (const QString& path : std::as_const(m_starPaths)) {
+#ifdef _WIN32
             const DWORD attributes = ::GetFileAttributesW(reinterpret_cast<const wchar_t*>(path.utf16()));
             request.add.append(favoriteForPath(path,
                 attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)));
+#else
+            request.add.append(favoriteForPath(path,QFileInfo(path).isDir()));
+#endif
         }
     }
     bool done = true;
@@ -1115,10 +1238,14 @@ QString DropPie::starText() const
 // scale is off by a pixel at fractional scales.
 QPointF DropPie::localOf(POINT pt) const
 {
+#ifdef _WIN32
     RECT rect {};
     if (!m_hwnd || !::GetWindowRect(m_hwnd, &rect))
         return {-1e6, -1e6};
     return {(pt.x - rect.left) / m_dpr, (pt.y - rect.top) / m_dpr};
+#else
+    return {qreal(pt.x),qreal(pt.y)};
+#endif
 }
 
 // The columns over the pie, a later one over an earlier; then the pie; then
@@ -1181,10 +1308,14 @@ DropPie::Spot DropPie::spotAt(QPointF local) const
 // one), at the scale of the screen it was placed on.
 POINT DropPie::centreOnScreen() const
 {
+#ifdef _WIN32
     RECT window {};
     ::GetWindowRect(m_hwnd, &window);
     return {window.left + static_cast<LONG>(std::lround(m_centre.x() * m_dpr)),
         window.top + static_cast<LONG>(std::lround(m_centre.y() * m_dpr))};
+#else
+    return screenOf(m_centre);
+#endif
 }
 
 pie::Mode DropPie::modeOf(const Folder* folder) const
@@ -1452,6 +1583,17 @@ void DropPie::gatherFolders()
                 m_nextFolders = std::move(folders); // 收藏's own change: once it has said so
                 return;
             }
+#ifdef __linux__
+            if (m_picking && m_folders.empty()) {
+                applyFolders(std::move(folders));
+                refreshBlocks();
+                updateSectors();
+                updateTexts();
+                follow(m_lastAt);
+                checkFolders();
+                return;
+            }
+#endif
             if (m_open)
                 hide("the favorites changed");
             applyFolders(std::move(folders));
@@ -1481,13 +1623,21 @@ void DropPie::checkFolders()
     m_worker.post([this, check, local = std::move(local)] {
         QSet<QString> missing;
         for (const std::wstring& path : local) {
+#ifdef _WIN32
             const DWORD attributes = ::GetFileAttributesW(path.c_str());
             const DWORD error = attributes == INVALID_FILE_ATTRIBUTES ? ::GetLastError() : ERROR_SUCCESS;
             const bool gone = attributes == INVALID_FILE_ATTRIBUTES
                 ? error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_NOT_READY
                 : !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+            const bool gone=!QFileInfo(QString::fromStdWString(path)).isDir();
+#endif
             if (gone)
+#ifdef _WIN32
                 missing.insert(QString::fromStdWString(path).toCaseFolded());
+#else
+                missing.insert(QString::fromStdWString(path));
+#endif
         }
         QMetaObject::invokeMethod(this, [this, check, missing = std::move(missing)] {
             if (check != m_checks || missing == m_missing)
@@ -1507,7 +1657,11 @@ void DropPie::checkFolders()
 
 DropPie::Block DropPie::blockOf(const Folder& folder) const
 {
+#ifdef _WIN32
     const QString key = folder.path.toCaseFolded();
+#else
+    const QString key = folder.path;
+#endif
     if (m_missing.contains(key))
         return Block::Missing;
     // One of them, or inside one: up its few parents, not through every
@@ -1678,8 +1832,16 @@ void DropPie::setItems(std::vector<std::wstring> paths)
     m_itemFolders.clear();
     for (const std::wstring& item : m_items) {
         const QString path = normalized(QString::fromStdWString(item));
+#ifdef _WIN32
         m_itemKeys.insert(path.toCaseFolded());
+#else
+        m_itemKeys.insert(path);
+#endif
+#ifdef _WIN32
         m_itemFolders.insert(parentOf(path).toCaseFolded());
+#else
+        m_itemFolders.insert(parentOf(path));
+#endif
     }
 }
 
@@ -1763,7 +1925,11 @@ void DropPie::openColumn(int level, int index)
     const Folder* folder = folderAt({level, index, level == 0 ? Part::Chip : Part::Row});
     if (!folder)
         return;
+#ifdef _WIN32
     const QString key = folder->path.toCaseFolded();
+#else
+    const QString key = folder->path;
+#endif
     if (const auto known = m_listings.constFind(key); known != m_listings.cend()) {
         const QStringList names = *known;
         showColumn(level, index, &names);
@@ -1831,7 +1997,11 @@ void DropPie::closeColumnsFrom(int level)
 void DropPie::listFolder(const QString& path)
 {
     QThreadPool::globalInstance()->start([self = QPointer(this), opening = m_opening, path] {
+#ifdef _WIN32
         QStringList names = FolderMenu::subfolders(path, kMaxRows);
+#else
+        const auto names=pieplatform::children(path,kMaxRows);
+#endif
         QMetaObject::invokeMethod(qApp, [self, opening, path, names = std::move(names)] {
             if (self && self->m_opening == opening)
                 self->listed(path, names);
@@ -1841,10 +2011,18 @@ void DropPie::listFolder(const QString& path)
 
 void DropPie::listed(const QString& path, const QStringList& names)
 {
+#ifdef _WIN32
     const QString key = path.toCaseFolded();
+#else
+    const QString key = path;
+#endif
     m_reading.remove(key);
     m_listings.insert(key, names);
+#ifdef _WIN32
     if (!m_open || m_confirming || !m_pending || m_pending->path.toCaseFolded() != key)
+#else
+    if (!m_open || m_confirming || !m_pending || m_pending->path != key)
+#endif
         return;
     const Pending pending = *m_pending;
     showColumn(pending.level, pending.index, &names);

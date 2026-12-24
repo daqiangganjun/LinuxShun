@@ -28,11 +28,15 @@ if (mode == "focus" || mode == "stress") {
         QObject activation;
         bool triggered = false;
         const auto trigger = QObject::connect(d.shortcuts.value(clipboard?5:1), &QAction::triggered, &activation, [&]{triggered=true;});
-        auto frame = QObject::connect(target,&QQuickWindow::frameSwapped,&activation,[&]{if (triggered) send();},Qt::QueuedConnection);
+        // 合成器的首帧回执到达即打字，不等 Qt 报告焦点。
+        const auto previous = target->property("firstFrameAck").toULongLong();
         keys.write(clipboard ? "c" : "s");
         QDeadlineTimer limit(4500);
-        while (!limit.hasExpired() && (!sent || query()!=u"z" || !target->isActive())) waitMs(1);
-        QObject::disconnect(frame);
+        while (!limit.hasExpired() && (!sent || query()!=u"z" || !target->isActive())) {
+            const auto frame = target->property("firstFrameAck").toULongLong();
+            if (triggered && frame && frame!=previous) send();
+            waitMs(1);
+        }
         QObject::disconnect(trigger);
         if (!sent || !target->isActive() || qApp->focusWindow()!=target || query()!=u"z"
             || (!clipboard && (launcher->panel() != (layout==u"panel" || layout==u"fullscreen")

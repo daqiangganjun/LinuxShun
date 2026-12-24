@@ -10,31 +10,12 @@ QString FolderSizes::text(const QString&)
     return tr("未知");
 }
 
-void ContentPane::load()
+void ContentPane::printReport()
 {
-    unsupported("ContentPane::load");
-    m_busy = false;
-    m_message = tr("Linux 版暂不支持文档提取");
-    emit changed();
-}
-void ContentPane::copyText(bool)
-{
-    unsupported("ContentPane::copyText");
-    flashCopyFeedback(tr("Linux 版暂不支持复制文档内容"));
-}
-void ContentPane::copyTableCell(int, int, bool) { copyText(false); }
-void ContentPane::copyTableRow(int, bool, bool) { copyText(false); }
-void ContentPane::copyTableColumn(int, bool) { copyText(false); }
-void ContentPane::prepareReport(bool, bool, bool, bool, bool)
-{
-    unsupported("ContentPane::prepareReport");
-    m_reporting = false;
-    m_reportStatus = tr("Linux 版暂不支持生成或导出报告");
+    unsupported("ContentPane::printReport");
+    m_reportStatus = tr("Linux 版请先保存报告，再用文档查看器打印。");
     emit reportChanged();
 }
-void ContentPane::copyReport() { prepareReport(false, false, false, false, false); }
-void ContentPane::saveReport(int) { copyReport(); }
-void ContentPane::printReport() { copyReport(); }
 
 void SettingsEditor::copyMcpSnippet(const QString&)
 {

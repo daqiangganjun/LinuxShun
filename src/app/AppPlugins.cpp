@@ -91,6 +91,8 @@
 #else
 #include "Desktop.h"
 #include "TranslationService.h"
+#include "TranslateText.h"
+#include <QRegularExpression>
 #include "Jobs.h"
 #include <QUuid>
 #include "platform/OcrPackage.h"
@@ -340,15 +342,13 @@ void App::updateScreenshotPlugin()
     const auto keys = m_pluginHotkeys.find(kScreenshotPlugin.toString());
     QStringList shortcuts = keys == m_pluginHotkeys.end() ? QStringList() : keys->second;
 #else
-    const auto shortcuts = m_pluginKeyRelay ? m_pluginKeyRelay->activeKeys() : QStringList{};
+    auto shortcuts = m_pluginKeyRelay ? m_pluginKeyRelay->activeKeys() : QStringList{};
 #endif
     // And one recorded on its card beside a command, which captures too (#647).
-#ifdef _WIN32
     for (const Settings::CommandHotkey& h : std::as_const(m_commandHotkeys)) {
         if (h.plugin == kScreenshotPlugin && !shortcutRuns(m_pluginHost->catalog(), h.plugin, h.command).isEmpty())
             shortcuts.append(h.keys);
     }
-#endif
     m_settingsEditor->setScreenshotPlugin(m_pluginHost->catalog().find(kScreenshotPlugin) != nullptr,
                                           screenshotPluginOn(), shortcuts);
 }
@@ -371,7 +371,7 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
     if (plugin.isEmpty())
         return;
 #else
-    const QString plugin = picturePlugin(verb == u"ocr" ? u"edit"_s : verb);
+    const QString plugin = picturePlugin(verb==u"ocr" ? u"edit"_s : verb==u"hang" ? u"pin"_s : verb);
     if (plugin.isEmpty()) return showDesktopError(tr("请先在设置里启用截图插件。"));
 #endif
     QJsonObject params {{u"action"_s, verb}, {u"screenshot"_s, screenshot}};
@@ -576,6 +576,17 @@ void App::setUpAppTools()
                 words = given.toString();
             }
             QPointer<App> self(this);
+#ifdef __linux__
+            const auto received=m_clipWatcher->sequence();
+            const bool ignored=copy && m_clipWatcher->consumeIgnore();
+            done=[self,received,copy,reply=std::move(done)](mcp::ToolResult result) {
+                if (copy && result.isError && self && self->m_clipWatcher->sequence()!=received) {
+                    reply({{{u"superseded"_s,true},{u"kept"_s,false}}});
+                    return;
+                }
+                reply(std::move(result));
+            };
+#endif
             // Record-only handoff that settings will not keep: remove temp files without decoding pixels.
             if (!copy && !m_settings.shouldRecordClipboardImage(false, screenshot, m_clipboardPaused)) {
                 std::thread([self, file, project, done = std::move(done)]() mutable {
@@ -590,7 +601,11 @@ void App::setUpAppTools()
                 }).detach();
                 return;
             }
+#ifdef __linux__
+            std::thread([self, file, project, copy, screenshot, quiet, imageOrigin, words = std::move(words), done = std::move(done),received,ignored]() mutable {
+#else
             std::thread([self, file, project, copy, screenshot, quiet, imageOrigin, words = std::move(words), done = std::move(done)]() mutable {
+#endif
                 QImage image = readHandedPicture(file);
                 QByteArray bytes;
                 if (!project.isEmpty()) {
@@ -602,6 +617,9 @@ void App::setUpAppTools()
                 if (!project.isEmpty())
                     QFile::remove(project);
                 QMetaObject::invokeMethod(qApp, [self, image = std::move(image), bytes = std::move(bytes), copy, screenshot, quiet, imageOrigin,
+#ifdef __linux__
+                                                    received,ignored,
+#endif
                                                     words = std::move(words), done = std::move(done)]() mutable {
                     if (!self)
                         return;
@@ -617,14 +635,16 @@ void App::setUpAppTools()
                         self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
                     done({{{u"kept"_s, remember}}});
 #else
-                    const bool remember = self->m_settings.shouldRecordClipboardImage(copy, screenshot, self->m_clipboardPaused)
+                    if (copy && self->m_clipWatcher->sequence()!=received)
+                        return done({{{u"superseded"_s,true},{u"kept"_s,false}}});
+                    const bool remember = !ignored && self->m_settings.shouldRecordClipboardImage(copy, screenshot, self->m_clipboardPaused)
                         && self->m_clipStore && self->m_clipStore->isOpen();
                     if (copy) {
                         self->m_clipboard->confirmedCopy([&] {
                             self->m_clipboard->copyImage(image, remember, screenshot, std::move(bytes), imageOrigin, std::move(words), quiet);
                         }, [done, remember](bool ok) {
                             done(ok ? mcp::ToolResult{{{u"kept"_s, remember}}} : toolError(u"Clipboard image transfer failed"_s));
-                        });
+                        },received);
                     } else {
                         if (remember) self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
                         done({{{u"kept"_s, remember}}});
@@ -755,7 +775,7 @@ void App::setUpAppTools()
                 m_clipboard->copyText(text, m_settings.clipboard && !m_clipboardPaused);
                 done({});
 #else
-                m_clipboard->confirmedCopy([&]{ m_clipboard->copyText(text, m_settings.clipboard && !m_clipboardPaused); },
+                m_clipboard->confirmedCopy([&]{ m_clipboard->copyText(text, !m_clipWatcher->consumeIgnore() && m_settings.clipboard && !m_clipboardPaused); },
                     [done](bool ok){ done(ok ? mcp::ToolResult{} : toolError(u"Clipboard text transfer failed"_s)); });
 #endif
                 return;
@@ -778,7 +798,11 @@ void App::setUpAppTools()
 #ifdef __linux__
             m_clipboard->confirmedCopy([&] {
 #endif
+#ifdef _WIN32
             m_clipboard->copyFormula(text, forms.value(form), look, lookSize, m_settings.clipboard && !m_clipboardPaused);
+#else
+            m_clipboard->copyFormula(text, forms.value(form), look, lookSize, !m_clipWatcher->consumeIgnore() && m_settings.clipboard && !m_clipboardPaused);
+#endif
 #ifdef _WIN32
             done({{{u"formula"_s, true}}});
 #else
@@ -867,7 +891,6 @@ void App::setUpAppTools()
 #else
 #include "TranslationTool.inc"
 #endif
-#ifdef _WIN32
     // 识别文字并网页搜索: Win顺's default web search.
     tools.push_back({u"web_search"_s, plugin::Permission::WinshunOpen,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
@@ -884,6 +907,7 @@ void App::setUpAppTools()
             } else
                 done({});
         }});
+#ifdef _WIN32
     // Shut down, restart, sleep or hibernate the computer (system:power, 0.41.0;
     // the gestures plugin): `action` is shutdown, restart, sleep or hibernate.
     // A plugin's token has no shutdown privilege, so Win顺 does it, and forces
@@ -919,6 +943,13 @@ void App::setUpAppTools()
                     QMetaObject::invokeMethod(this, [done, state] { done({QJsonObject {{u"state"_s, state}}}); }, Qt::QueuedConnection);
                 });
         }});
+#else
+    tools.push_back({u"selected_text"_s,plugin::Permission::SelectionRead,
+        [this](const QString&,const QString&,const QJsonObject& args,std::function<void(mcp::ToolResult)> done) {
+            if (!m_clipWatcher) return done(toolError(u"Selection unavailable"_s));
+            m_clipWatcher->readSelection(false,[done](const QString& text){done({{{u"text"_s,text}}});},args.value(u"copy"_s).toBool());
+        }});
+#endif
     // A function of the screenshot plugin for a mouse gesture (winshun:open;
     // the gestures plugin 2.8): `item` as its `cap` list names it ("start"
     // 开始截图, "last" 贴图, "ocr" 识别屏幕文字), done as Enter on its row.
@@ -946,7 +977,6 @@ void App::setUpAppTools()
                 done({QJsonObject {{u"state"_s, u"ok"_s}}});
             }
         }});
-#endif
     // GitHub #225: open_item opens files and folders only, so a link the
     // screenshot plugin read (a QR code) did nothing. Web and mail links,
     // as a plugin row's open allows them, with the user's normal rights.
@@ -1158,19 +1188,13 @@ void App::createPluginHost()
 #else
     options.dataRoot = dataDir + u"/plugins"_s;
     options.bundledPluginDir = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins"_s);
-    const auto data = options.dataRoot + u"/winshun.capture.data"_s;
     const auto safeDirectory = [](const QString& path) {
         const QFileInfo info(path);
         return !info.isSymLink() && (!info.exists() || profile::ownedDirectory(path));
     };
-    if (!safeDirectory(options.dataRoot) || !safeDirectory(data) || !profile::safeFile(data + u"/capture.ini"_s)
-        || !profile::safeFile(dataDir + u"/plugins.log"_s)) {
-        qWarning("Unsafe capture data directory or log path");
-        QTimer::singleShot(0, this, [] { showDesktopError(tr("截图插件已停用，请检查配置目录的权限和符号链接。")); });
-        return;
-    }
-    if (!QFileInfo::exists(options.bundledPluginDir + u"/winshun.capture/plugin.json"_s)) {
-        qWarning("Bundled capture manifest is missing");
+    if (!safeDirectory(options.dataRoot) || !profile::safeFile(dataDir + u"/plugins.log"_s)) {
+        qWarning("Unsafe plugin data root or log path");
+        QTimer::singleShot(0, this, [] { showDesktopError(tr("插件已停用，请检查配置目录的权限和符号链接。")); });
         return;
     }
 #endif
@@ -1206,13 +1230,13 @@ void App::createPluginHost()
 #endif
     m_pluginHost = std::make_unique<plugin::Host>(options);
     m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
-#ifdef _WIN32
         if (owner == kCommandKeysOwner)
             commandHotkey(key);
+#ifdef _WIN32
         else if (owner == kFavoriteKeysOwner)
             favoriteHotkey(key);
-        else
 #endif
+        else
             m_pluginHost->notify(owner, u"hotkey"_s, {{u"key"_s, key}}, true);
 #ifdef __linux__
         QTimer::singleShot(350, this, &App::prefetchTrayMenus);
@@ -1343,13 +1367,29 @@ void App::createPluginHost()
     }
 #else
     m_pluginKeyRelay->setDesktop(m_desktop.get());
-    const auto* capture = m_pluginHost->catalog().find(kScreenshotPlugin);
-    if (capture && capture->manifest && !m_settings.plugin(kScreenshotPlugin)) {
-        auto& config = m_settings.pluginConfig(kScreenshotPlugin.toString());
-        config.enabled = true;
-        config.confirmed = capture->manifest->permissions.names();
-        m_settings.save();
+    const QSet<QString> defaults = {u"winshun.capture"_s, u"winshun.gestures"_s, u"winshun.translate"_s, u"winshun.web"_s};
+    bool changed = false;
+    for (const auto& entry : m_pluginHost->catalog().entries()) {
+        if (!entry.manifest || m_settings.plugin(entry.id)) continue;
+        auto& config = m_settings.pluginConfig(entry.id);
+        config.enabled = defaults.contains(entry.id);
+        config.confirmed = entry.manifest->permissions.names();
+        changed = true;
     }
+    if (changed) m_settings.save();
+    connect(m_pluginHost.get(), &plugin::Host::settingsUpdateRequested, this, [this](const QString& id, const QJsonObject& values) {
+        if (m_settingsEditor) return;
+        const auto* entry = m_pluginHost->catalog().find(id);
+        if (!entry || !entry->manifest || !m_pluginHost->catalog().enabled(id)) return;
+        auto& config = m_settings.pluginConfig(id);
+        bool changed = false;
+        for (const auto& [key, text] : plugin::secrets::acceptedUpdate(*entry->manifest, values))
+            changed = plugin::secrets::store(id, *entry->manifest, key, text, config.settings) || changed;
+        if (!changed) return;
+        m_settings.save();
+        m_pluginHost->setPluginSettings(id, plugin::secrets::settingsOf(id,*entry->manifest,config.settings));
+        if (m_backup) m_backup->soon();
+    });
 #endif
     connect(m_pluginHost.get(), &plugin::Host::stateChanged, this, [this](const QString& id) {
         if (!m_pluginHost->catalog().enabled(id)) {
@@ -1760,7 +1800,15 @@ void App::applyPlugins()
     QHash<QString, QStringList> confirmed;
     for (const PluginConfig& c : m_settings.plugins) {
 #ifdef __linux__
-        if (c.id != kScreenshotPlugin) continue;
+        const auto* entry = catalog.find(c.id);
+        if (!entry || !entry->manifest || entry->source != plugin::Entry::Source::Bundled) continue;
+        const auto data = m_pluginHost->options().dataRoot + u'/' + c.id + u".data"_s;
+        if (QFileInfo(data).isSymLink() || (QFileInfo::exists(data) && !profile::ownedDirectory(data))
+            || (c.id == kScreenshotPlugin && !profile::safeFile(data + u"/capture.ini"_s))) {
+            qWarning("Unsafe plugin data directory");
+            if (c.enabled) showDesktopError(tr("插件 %1 已停用，请检查数据目录的权限和符号链接。").arg(c.id));
+            continue;
+        }
 #endif
         if (c.enabled)
             enabled.insert(c.id);
@@ -1784,9 +1832,7 @@ void App::applyPlugins()
     }
     catalog.setEnabled(enabled); // the ones not installed yet count too
     m_pluginHost->setKeywordOverrides(PluginSettings::keywordOverrides(m_settings.plugins));
-#ifdef _WIN32
     applyWebSearch();
-#endif
     m_pluginHost->setFavoriteKeywords(favoriteKeywords(*m_favorites)); // so do the favorites
     applyScreenshots(); // and the screenshot history's (Win顺's own)
     // Each plugin's settings: the INI's values by the manifest's types, the
@@ -1808,8 +1854,9 @@ void App::applyPlugins()
     shellmenu::applyLanSend(catalog.enabled(u"winshun.localsend"_s) && !update);
     applyScreenshots(); // and 截图历史
     restorePrintScreen();
+#endif
     applyCommandHotkeys(); // the keywords in place: what the shortcuts type
-#else
+#ifdef __linux__
     m_pluginHost->setAppearance(m_language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());
     prefetchTrayMenus();
 #endif

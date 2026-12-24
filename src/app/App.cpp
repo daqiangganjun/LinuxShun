@@ -156,6 +156,17 @@
 
 #else
 #include "Desktop.h"
+#include "BackgroundStatus.h"
+#include "HealthMonitor.h"
+#include "MissingFiles.h"
+#include "PhosphorGlyph.h"
+#include <QPixmapCache>
+#include <malloc.h>
+#include "WebSearchProvider.h"
+#include "SavedWindowSize.h"
+#include "FilePreview.h"
+#include "ThumbnailProvider.h"
+#include "ContentPane.h"
 #include "LayerFocus.h"
 #include "platform/OcrFiles.h"
 #include "platform/OcrPackage.h"
@@ -289,6 +300,9 @@ HealthMonitor::Blocks keptBlocks(const std::shared_ptr<HotPages>& launcher, cons
     return blocks;
 }
 
+#else
+namespace ws {
+#endif
 const plugin::Command* commandOf(const plugin::Catalog& catalog, const QString& pluginId, const QString& commandId)
 {
     const plugin::Entry* entry = catalog.find(pluginId);
@@ -304,6 +318,10 @@ QString shortcutRuns(const plugin::Catalog& catalog, const QString& pluginId, co
     return command ? command->shortcutRuns : QString();
 }
 
+#ifdef __linux__
+}
+#endif
+#ifdef _WIN32
 winv::Origin winKeyOrigin(bool initial)
 {
     if (!initial)
@@ -564,7 +582,7 @@ App::~App()
     m_dialogBar.reset(); // after its window
     m_serviceNav.reset(); // after the two that use it (members would go the other way round)
 #else
-    if (m_desktop && !winv::giveBack(m_desktop.get())) qWarning("Meta+V restoration pending");
+    if (m_desktop && !m_desktop->stopping && !prepareToQuit()) qWarning("Meta+V restoration pending");
     resetDesktop();
 #endif
 }
@@ -832,6 +850,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     installIdleProbe(this);
     auto& dispatch = m_desktop->index;
     m_index = dispatch.create(m_settings, indexOptions(m_settings, true));
+    m_indexDir=dispatch.directory;
+    m_indexFolder=m_settings.indexFolder;
+    connect(m_index.get(),&IndexService::moveFinished,this,&App::indexMoved);
+    connect(m_index.get(),&IndexService::moveProgress,this,[this](int n){m_indexMoveProgress=n; refreshIndexStatus();});
+    connect(m_index.get(),&IndexService::stateChanged,this,&App::applyIndexFolder);
     dispatch.monitor(this);
     dispatch.debounce.setSingleShot(true);
     dispatch.debounce.setInterval(220);
@@ -1013,24 +1036,20 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_apps = std::make_unique<AppCatalog>();
     m_places = std::make_unique<SystemCatalog>();
     m_engine = std::make_unique<SearchEngine>(m_index.get(), m_apps.get(), m_places.get());
-#ifdef _WIN32
     // Any preview (launcher, 空格预览, search panel, clipboard) can export WinShun-diagnostics.zip.
     FilePreview::setDiagnosticsExporter([this](std::function<void(const QString&)> done) {
         exportDiagnostics(std::move(done));
     });
-#endif
     m_launcher
         = std::make_unique<Launcher>(m_index.get(), m_apps.get(), m_places.get(), m_engine.get(), m_history.get());
     m_launcher->setFavorites(m_favorites.get());
     m_launcher->setSwitches(nullptr, statePath());
-#ifdef _WIN32
     // Markdown laid out or as source, as last chosen in any preview (GitHub #691).
     FilePreview::setMarkdownSource(ini::Store::of(statePath()).value(u"Preview/MarkdownSource"_s).toBool(),
         [](bool source) { ini::Store::of(statePath()).setValue(u"Preview/MarkdownSource"_s, source); });
     m_preview = std::make_unique<FilePreview>();
     m_preview->setWindowFactory([this] { return createPreviewWindow(); });
     m_launcher->setPreview(m_preview.get());
-#endif
     // Done with it (a result opened, a command run): hidden, unless pinned.
     connect(m_launcher.get(), &Launcher::dismissRequested, this, [this] {
         if (!m_launcher->pinned())
@@ -1379,8 +1398,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     // is on its way there, it reads once it has landed — not the picture before
     // it, or its own capture, as a pin pressed meanwhile used to.
     // The watcher passes over Win顺's own writes: a copy made here sounds too.
-    connect(m_clipboard.get(), &Clipboard::copied, this, &App::soundCopy);
 #endif
+    connect(m_clipboard.get(), &Clipboard::copied, this, &App::soundCopy);
     connect(m_clipboard.get(), &Clipboard::clipboardWriteStarted, this, [this] {
         if (m_pluginHost)
             m_pluginHost->notify(u"winshun.capture"_s, u"clipboard-write"_s, {{u"state"_s, u"started"_s}});
@@ -1499,7 +1518,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (m_settingsEditor)
             m_settingsEditor->setSettings(m_settings);
     });
-#ifdef _WIN32
     // Its entries of copied files that are gone since: hidden or cleaned out
     // as set, the disk asked while the window is put away.
     m_missingFiles
@@ -1513,9 +1531,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_settingsEditor->setClipboardCount(static_cast<int>(m_clipStore->clips().size()));
     });
 
-#endif
     m_updater = std::make_unique<Updater>();
-#ifdef _WIN32
     m_background = std::make_unique<BackgroundStatus>(m_index.get(), m_updater.get());
     // A big job (more than two minutes) is over: told once, as a tray notice.
     m_background->onFinished = [this](const QString& title, const QString& text) {
@@ -1539,15 +1555,20 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     sources.cachedPictures = [] {
         return static_cast<std::uint64_t>(ThumbnailProvider::cachedBytes() + ClipThumbnailProvider::cachedBytes());
     };
+#ifdef _WIN32
     sources.kept = [this, launcher = m_launcherPages, clipboard = m_clipPages, bar = m_barPages] {
         return keptBlocks(launcher, clipboard, bar, m_keptMost.load()); // asked on the GUI thread, by the App's own monitor
     };
+#endif
     sources.tasks = [this] { return m_background->toVariant(); };
+#ifdef _WIN32
     sources.trim = [this] { return m_idleTrim->account(); };
+#else
+    sources.trim = [this] { IdleTrim::Account a; a.last={m_lastTrimAt,m_released}; return a; };
+#endif
     m_health = std::make_unique<HealthMonitor>(std::move(sources));
     connect(m_index.get(), &IndexService::stateChanged, m_health.get(), &HealthMonitor::poke);
     connect(m_index.get(), &IndexService::activityChanged, m_health.get(), &HealthMonitor::poke);
-#endif
     m_backup = std::make_unique<Backup>();
     connect(m_backup.get(), &Backup::restartRequested, this, [this] { restart({u"--settings"_s}); });
     // A plugin's backup (the cloud's) waits for the user's choice under 恢复设置.
@@ -1955,12 +1976,12 @@ bool App::createWindow()
 {
     m_qml = std::make_unique<QQmlApplicationEngine>();
     m_qml->addImageProvider(u"fileicon"_s, new FileIconProvider); // engine takes ownership
-#ifdef _WIN32
     m_qml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider); // result rows' pictures, videos, PDFs
     m_qml->addImageProvider(u"clipthumb"_s, new ClipThumbnailProvider); // clipboard rows' pictures
     m_qml->addImageProvider(u"preview"_s, m_preview->imageProvider()); // the picture in the preview (Alt+P)
     m_qml->addImageProvider(u"panepreview"_s, m_launcher->contentPane()->filePreview()->imageProvider()); // the search panel's 预览 tab
     m_qml->addImageProvider(u"clippreview"_s, m_clipboard->filePreview()->imageProvider()); // a copied file, beside the clipboard's list
+#ifdef _WIN32
     m_placement = std::make_unique<Placement>(Settings::dataDir() + u"\\state.ini"_s, u"Launcher"_s);
 #else
     m_placement = std::make_unique<Placement>(statePath(), u"Launcher"_s);
@@ -2031,9 +2052,7 @@ bool App::createWindow()
     m_placement->setDefaultPanelFilled(m_settings.openMode == u"fullscreen");
 #endif
     m_launcher->setWindow(m_window);
-#ifdef _WIN32
     m_preview->setLauncherWindow(m_window);
-#endif
     m_placement->setWindow(m_window);
     m_frame->setWindow(m_window);
     // Its width is its user's: dragged at the left or right edge, both edges
@@ -2176,6 +2195,8 @@ bool App::createClipWindow()
     m_clipQml = std::make_unique<QQmlApplicationEngine>();
     m_clipQml->addImageProvider(u"fileicon"_s, new FileIconProvider);
     m_clipQml->addImageProvider(u"clipthumb"_s, new ClipThumbnailProvider);
+    m_clipQml->addImageProvider(u"clippreview"_s, m_clipboard->filePreview()->imageProvider());
+    m_clipQml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
     m_clipPlacement = std::make_unique<Placement>(statePath(), u"Clipboard"_s);
 #endif
     m_clipPlacement->setAnimated(m_settings.openAnimation); // 弹出动画, as the launcher's (applySettings came before it)
@@ -2288,7 +2309,6 @@ bool App::createClipWindow()
     return true;
 }
 
-#ifdef _WIN32
 // The preview's window (FilePreview, PreviewWindow.qml): made the first time
 // Alt+P is pressed, styled as the launcher, never activated. Sized at its
 // edges (GitHub #186): the size dragged out is kept (state.ini [Preview]) and
@@ -2300,6 +2320,7 @@ QQuickWindow* App::createPreviewWindow()
 
 // 空格预览's, the same window in the middle of the screen, with a size of its
 // own (state.ini [QuickLook]).
+#ifdef _WIN32
 QQuickWindow* App::createQuickLookWindow()
 {
     // Its pictures from the preview there is now (turned off and on, a new one).
@@ -2308,6 +2329,7 @@ QQuickWindow* App::createQuickLookWindow()
     return makePreviewWindow(*m_quickLook->preview(), m_quickLook.get(), m_quickLookFrame, u"QuickLook"_s);
 }
 
+#endif
 QQuickWindow* App::makePreviewWindow(
     FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup)
 {
@@ -2317,8 +2339,10 @@ QQuickWindow* App::makePreviewWindow(
         {u"preview"_s, QVariant::fromValue(&preview)},
         {u"frame"_s, QVariant::fromValue(frame.get())},
     };
+#ifdef _WIN32
     if (quickLook)
         properties.insert(u"quickLook"_s, QVariant::fromValue(quickLook));
+#endif
     QObject* object = component.createWithInitialProperties(properties);
     auto* window = qobject_cast<QQuickWindow*>(object);
     if (!window) {
@@ -2326,24 +2350,33 @@ QQuickWindow* App::makePreviewWindow(
         delete object;
         return nullptr;
     }
+#ifdef _WIN32
     win::keepAlpha(window);
     window->create();
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
+#else
+    window->QObject::setParent(m_qml.get());
+    window->setProperty("_q_showWithoutActivating",true);
+#endif
     frame->setWindow(window);
+#ifdef _WIN32
     frame->setNoActivate(true); // the launcher (or Explorer) keeps the keyboard; Mica drawn as active all the same
+#endif
     frame->setResizable(true);
     auto* size = new SavedWindowSize(statePath(), sizeGroup, window);
     size->setOwnerPlaced(true);
     size->setWindow(window);
     connect(size, &SavedWindowSize::chosenChanged, &preview, [&preview, size] { preview.setUserSize(size->chosen()); });
     preview.setUserSize(size->chosen());
+#ifdef _WIN32
     win::attachIdleGraphics(window, 3s, 60s, [this] {
         if (m_qml)
             m_qml->collectGarbage();
         if (m_idleTrim)
             m_idleTrim->poke();
     });
+#endif
     return window;
 }
 
@@ -2384,6 +2417,7 @@ bool App::openWebSearch(const QString& query)
     return true;
 }
 
+#ifdef _WIN32
 bool App::eventFilter(QObject* watched, QEvent* event)
 {
     // Qt has just set this window's frame light, and every other frameless
@@ -2584,8 +2618,8 @@ void App::applyAppearance()
     SystemTheme::setGlassAppearance(m_settings.glassTransparency, m_settings.glassClarity);
     SystemTheme::setHoverTips(m_settings.hoverTips); // 悬停提示 (GitHub #368)
     SystemTheme::setHoverTipKinds(m_settings.hoverTipsInterface, m_settings.hoverTipsActions, m_settings.hoverTipsPaths); // GitHub #440
-#ifdef _WIN32
     SavedWindowSize::setRemembering(m_settings.rememberWindowSize); // 记住窗口大小 (GitHub #401)
+#ifdef _WIN32
     updateSearchBoxLook(); // the native child redraws on its own thread
 #endif
     // 界面大小: QML follows SystemTheme; the bar by file dialogs is placed by its heights.
@@ -2864,7 +2898,11 @@ void App::applySettings(bool initial)
             return std::tie(s.hotkey, s.panelHotkey, s.settingsHotkey, s.dropPie, s.dropPieHotkey, s.folderMenu,
                 s.folderMenuHotkey, s.pastePlainHotkey, s.clipboardHotkey, s.clipboardWinV, s.clipboardNumberKeys,
                 s.clipboardQuickPaste, s.numberKeys, s.taskbarWinS, s.doubleCtrl, s.doubleTapKey, s.doubleCtrlKey,
+#ifdef _WIN32
                 s.doubleTapAction);
+#else
+                s.doubleTapAction,s.clipboardDoubleTap,s.clipboard);
+#endif
         });
     const bool keyListenerChanged = globalHotkeysChanged
         || changed([](const Settings& s) {
@@ -3028,9 +3066,7 @@ void App::applySettings(bool initial)
     m_launcher->setHomeAppsHidden(m_settings.homeAppsHidden);
     m_launcher->setFavoriteTiles(m_settings.favoriteTiles);
     m_launcher->setFavoriteTileLines(m_settings.favoriteTileLines);
-#ifdef _WIN32
     m_preview->setBuiltInOnly(m_settings.previewWith == u"builtin");
-#endif
     m_launcher->setPreviewHotkey(m_settings.previewHotkey);
     m_launcher->setOpenHotkey(m_settings.openHotkey);
     m_launcher->setFileActions(m_settings.terminalHotkey, m_settings.resultPrograms);
@@ -3044,13 +3080,15 @@ void App::applySettings(bool initial)
         m_launcher->setPinned(m_settings.keepPinned);
 #ifdef _WIN32
     applyLauncherPin();
+#endif
     if (changed([](const Settings& s) { return s.contentExtensions; })) {
         m_preview->setTextExtensions(m_settings.contentExtensions);
+#ifdef _WIN32
         if (m_quickLook)
             m_quickLook->preview()->setTextExtensions(m_settings.contentExtensions);
+#endif
         m_clipboard->filePreview()->setTextExtensions(m_settings.contentExtensions);
     }
-#endif
     m_clipboard->setNumberKeys(m_settings.clipboardNumberKeys);
 #ifdef _WIN32
     const bool clipKeysChanged = m_clipboard->keys() != m_settings.clipboardKeys;
@@ -3190,6 +3228,7 @@ void App::applySettings(bool initial)
             applyIndexFolder();
 #else
             m_desktop->index.debounce.start(220);
+            applyIndexFolder();
 #endif
         }
     }
@@ -3199,7 +3238,6 @@ void App::applySettings(bool initial)
 #endif
 }
 
-#ifdef _WIN32
 // 〔现在就归还〕: this process and Win顺's own under it, busy or not (what the
 // background reads next comes back by itself). Off the GUI thread: ~10 ms per
 // 100 MB, a little more with several processes.
@@ -3209,14 +3247,18 @@ void App::giveMemoryBack()
         QMetaObject::invokeMethod(m_settingsWindow, "trimUnusedPagesNow");
     ThumbnailProvider::trimCache(2LL * 1024 * 1024);
     ClipThumbnailProvider::trimCache(2LL * 1024 * 1024);
+#ifdef _WIN32
     FileIconProvider::trimCache(2LL * 1024 * 1024);
+#endif
     PhosphorGlyph::clearMaskCache();
     QPixmapCache::clear();
+#ifdef _WIN32
     win::trimD3d11Device(m_window);
     win::trimD3d11Device(m_clipWindow);
     win::trimD3d11Device(m_settingsWindow);
     for (QQuickWindow* secondary : {m_barWindow.data(), m_folderMenuWindow.data(), m_dropPieWindow.data(), m_noticeWindow.data(), m_pointerNote.data()})
         win::releaseWindowGraphics(secondary);
+#endif
     if (m_qml) {
         m_qml->collectGarbage();
         m_qml->trimComponentCache();
@@ -3230,18 +3272,29 @@ void App::giveMemoryBack()
         if (m_settingsQml)
             m_settingsQml->collectGarbage();
         std::thread([self = QPointer<App>(this)] {
+#ifdef _WIN32
             const qint64 megabytes = memory::trimAll();
+#else
+            const auto before=memory::map({}).total;
+            malloc_trim(0);
+            const auto after=memory::map({}).total;
+            const qint64 megabytes=before>after ? (before-after)/(1024*1024) : 0;
+#endif
             QMetaObject::invokeMethod(qApp, [self, megabytes] {
                 if (!self)
                     return;
+#ifdef _WIN32
                 self->m_idleTrim->noteTrim(megabytes);
+#else
+                self->m_lastTrimAt=QDateTime::currentMSecsSinceEpoch();
+                self->m_released=megabytes;
+#endif
                 self->m_health->refreshMemory();
             }, Qt::QueuedConnection);
         }).detach();
     });
 }
 
-#endif
 } // namespace ws
 
 #include "moc_App.cpp"

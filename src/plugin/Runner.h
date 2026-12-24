@@ -17,6 +17,9 @@
 
 #include <cstdint>
 #include <memory>
+#ifdef __linux__
+#include <map>
+#endif
 #include <thread>
 #include <utility>
 #include <vector>
@@ -120,7 +123,7 @@ private:
     HANDLE m_job = nullptr;
 #else
     struct Child;
-    std::unique_ptr<Child> m_child;
+    std::map<std::uint64_t, std::unique_ptr<Child>> m_children;
 #endif
     DWORD m_pid = 0;
     bool m_ready = false;

@@ -21,6 +21,38 @@ if (mode.startsWith("installed-")) {
     auto frame = [&]{return qApp->property("overlayFrame").toLongLong();};
     VERIFY(source.isValid() && app.m_pluginHost);
     VERIFY(until([&]{return hidden() && w->property("prewarmed").toBool() && d.shortcuts.contains(400);},9000));
+    if (mode=="installed-commands") {
+        auto file=work+u"/alpha space.png"_s, next=work+u"/next.png"_s;
+        QImage image(360,210,QImage::Format_RGB32);
+        image.fill(Qt::white);
+        {
+            QPainter painter(&image);
+            painter.setFont(QFont(u"Sans"_s,32));
+            painter.drawText(image.rect(),Qt::AlignCenter,u"LinuxShun"_s);
+        }
+        VERIFY(image.save(file) && image.save(next));
+        VERIFY(until([&]{app.prefetchTrayMenus();return menu(u"关闭全部贴图")!=nullptr;}));
+        menu(u"关闭全部贴图")->trigger();
+        VERIFY(until([&]{app.prefetchTrayMenus();return menu(u"关闭全部贴图")==nullptr;}));
+        VERIFY(second({u"--pin"_s,file,next}));
+        VERIFY(until([&]{app.prefetchTrayMenus();return menu(u"关闭全部贴图")!=nullptr;}));
+        VERIFY(snapshot(u"pin"_s));
+        menu(u"关闭全部贴图")->trigger();
+        VERIFY(second({u"--hang"_s,file,next}));
+        waitMs(400);
+        VERIFY(snapshot(u"hang"_s));
+        VERIFY(second({u"--read-text"_s,file}));
+        QFile events(Settings::dataDir()+u"/plugins.log"_s);
+        VERIFY(until([&]{
+            if (!events.open(QIODevice::ReadOnly)) return false;
+            const auto data=events.readAll();events.close();
+            return data.contains("text read in") && data.contains("360x210");
+        },8000));
+        VERIFY(snapshot(u"read-text"_s));
+        VERIFY(second({u"winshun://settings/health"_s}) && until([&]{return app.m_settingsWindow && app.m_settingsWindow->isActive();}));
+        VERIFY(snapshot(u"uri-settings"_s));
+        return true;
+    }
     if (mode=="installed-clip" && !external()) {
         VERIFY(input(u"left"_s));
         if (!until(external)) {

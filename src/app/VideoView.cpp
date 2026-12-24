@@ -7,9 +7,17 @@
 #include <QSGTexture>
 
 
+#ifdef _WIN32
 #include <d3d11_4.h>
 #include <mfapi.h>
 #include <mfmediaengine.h>
+#else
+#include <QMediaPlayer>
+#include <QAudioOutput>
+#include <QVideoSink>
+#include <QVideoFrame>
+#include <QGuiApplication>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +26,9 @@
 
 #undef GetCurrentTime // windows.h's old macro for GetTickCount; IMFMediaEngine has one of its own
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace ws {
 
@@ -38,6 +48,7 @@ public:
 
 } // namespace
 
+#ifdef _WIN32
 // The engine's events (on a thread of Media Foundation's) to the view, on
 // its own thread; none once the view lets go of it (detach), and none of an
 // engine the view has replaced (the generation).
@@ -99,14 +110,17 @@ private:
     VideoView* m_view;
     const quint64 m_generation;
 };
+#endif
 
 VideoView::VideoView(QQuickItem* parent)
     : QQuickItem(parent)
 {
     setFlag(ItemHasContents);
+#ifdef _WIN32
     m_tick.setTimerType(Qt::PreciseTimer);
     m_tick.setInterval(8); // a new frame looked for at about twice 60 a second
     connect(&m_tick, &QTimer::timeout, this, &VideoView::tick);
+#endif
 }
 
 VideoView::~VideoView()
@@ -116,6 +130,7 @@ VideoView::~VideoView()
 
 bool VideoView::available()
 {
+#ifdef _WIN32
     // Windows N editions have no Media Foundation without the Media Feature
     // Pack: mfplat.dll is loaded only when used (delay-loaded), so asked first.
     static const bool ok = [] {
@@ -125,6 +140,9 @@ bool VideoView::available()
         return SUCCEEDED(::MFStartup(MF_VERSION, MFSTARTUP_LITE));
     }();
     return ok;
+#else
+    return true;
+#endif
 }
 
 void VideoView::setSource(const QString& source)
@@ -149,8 +167,12 @@ void VideoView::setVolume(double volume)
     if (volume == s_volume)
         return;
     s_volume = volume;
+#ifdef _WIN32
     if (m_engine)
         m_engine->SetVolume(volume);
+#else
+    if (m_output) m_output->setVolume(float(volume));
+#endif
     emit volumeChanged();
 }
 
@@ -164,8 +186,12 @@ void VideoView::setMuted(bool muted)
     if (muted == s_muted)
         return;
     s_muted = muted;
+#ifdef _WIN32
     if (m_engine)
         m_engine->SetMuted(muted);
+#else
+    if (m_output) m_output->setMuted(muted);
+#endif
     emit mutedChanged();
 }
 
@@ -187,6 +213,7 @@ void VideoView::togglePlay()
         updateActive();
         return;
     }
+#ifdef _WIN32
     if (m_engine->IsEnded()) {
         m_engine->SetCurrentTime(0);
         m_engine->Play();
@@ -196,6 +223,10 @@ void VideoView::togglePlay()
         m_engine->Pause();
     }
     readState();
+#else
+    if (m_engine->isPlaying()) m_engine->pause();
+    else m_engine->play();
+#endif
 }
 
 void VideoView::seek(double seconds)
@@ -204,7 +235,11 @@ void VideoView::seek(double seconds)
         return;
     seconds = std::max(0.0, m_duration > 0 ? std::min(seconds, m_duration) : seconds);
     m_seeking = true;
+#ifdef _WIN32
     m_engine->SetCurrentTime(seconds);
+#else
+    m_engine->setPosition(qRound64(seconds*1000));
+#endif
     if (m_position != seconds) {
         m_position = seconds;
         emit positionChanged();
@@ -233,6 +268,7 @@ void VideoView::updateActive()
     }
 }
 
+#ifdef _WIN32
 bool VideoView::open()
 {
     if (!available()) {
@@ -471,6 +507,9 @@ bool VideoView::transferFrame()
         emit hasFrameChanged();
     return true;
 }
+#else
+#include "MediaPlayer.inc"
+#endif
 
 QSGNode* VideoView::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
 {

@@ -75,6 +75,7 @@ using namespace std::chrono_literals;
 
 #else
 #include "Desktop.h"
+#include "MissingFiles.h"
 #include "TextField.h"
 #include "HotkeySteps.h"
 #include <QKeyEvent>
@@ -157,10 +158,8 @@ void App::applyClipboard(bool initial)
         m_messages->showNotification(tr("剪贴板历史"), tr("无法监听剪贴板，请检查 Wayland 会话是否支持 data-control。"));
     }
 #endif
-#ifdef _WIN32
     m_missingFiles->setMode(m_settings.clipboard
             ? MissingFiles::modeOf(m_settings.clipboardMissingFiles) : MissingFiles::Mode::Keep);
-#endif
     if (reopening && m_clipStore->isOpen())
         m_clipboard->resumeHistory();
     if (!m_settings.clipboard) {
@@ -227,12 +226,15 @@ namespace {
 class ClipboardHold final : public QObject {
     using Hold = hotkeysteps::Hold;
 public:
-    ClipboardHold(Clipboard* clip, const QString& keys, Qt::KeyboardModifiers modifiers)
+    ClipboardHold(ClipboardWatcher* watcher, Clipboard* clip, const QString& keys, Qt::KeyboardModifiers modifiers,int key)
         : QObject(clip), clipboard(clip), hold(steadyMs()), required(modifiers)
     {
+        repeatKey=key;
+        release=[watcher]{watcher->holdShortcuts(nullptr);};
         clipboard->setProperty("heldGesture",clipboardGesture());
         clipboard->beginSteps(keys);
         qApp->installEventFilter(this);
+        connect(clipboard, &Clipboard::holdInterrupted, this, [this] { end(false); });
         connect(clipboard, &Clipboard::holdPicked, this, [this] { hold.pick(); });
         connect(clipboard, &Clipboard::stepped, this, [this] { hold.note(hotkeysteps::Note::Step, steadyMs()); hold.press(); });
         connect(clipboard, &Clipboard::activeChanged, this, [this] { if (!clipboard->active()) end(false); });
@@ -244,7 +246,7 @@ public:
                 // 冷启动时 D-Bus 的第二次按下可能排在 Wayland 的松开之后。
                 timer.stop();
                 QTimer::singleShot(25,this,[this,now] {
-                    if (!ending) end(hold.note(hotkeysteps::Note::AllUp,now)==Hold::Outcome::Paste);
+                    if (!ending && clipboard->holding()) end(hold.note(hotkeysteps::Note::AllUp,now)==Hold::Outcome::Paste);
                 });
             } else if ((mods & required) != required) {
                 hold.note(hotkeysteps::Note::Lifted, now);
@@ -255,19 +257,30 @@ public:
         timer.start(std::chrono::milliseconds(hotkeysteps::kPollMs));
     }
 private:
+    int repeatKey=0;
+    std::function<void()> release;
     void end(bool paste)
     {
         if (std::exchange(ending,true)) return;
         timer.stop();
         qApp->removeEventFilter(this);
+        if (release) release();
         if (paste && clipboard->active()) clipboard->finishSteps();
         else clipboard->endSteps();
         deleteLater();
     }
     bool eventFilter(QObject*, QEvent* event) override
     {
+        if (event->type()==QEvent::ShortcutOverride && static_cast<QKeyEvent*>(event)->key()==Qt::Key_Escape) {
+            end(false);
+            return false;
+        }
         if (event->type() != QEvent::KeyPress) return false;
         const int key = static_cast<QKeyEvent*>(event)->key();
+        if (key==repeatKey && (static_cast<QKeyEvent*>(event)->modifiers() & required)==required) {
+            if (!static_cast<QKeyEvent*>(event)->isAutoRepeat()) clipboard->step();
+            return true;
+        }
         if ((key >= Qt::Key_1 && key <= Qt::Key_9) || (key >= Qt::Key_Shift && key <= Qt::Key_Alt)) return false;
         const bool cancel = key == Qt::Key_Escape && hold.hint(steadyMs());
         end(false);
@@ -303,11 +316,12 @@ void App::toggleClipboard(std::optional<std::uint64_t> pressedAt,QString trigger
         const auto modifiers = chord.isEmpty() ? Qt::KeyboardModifiers() : chord[0].keyboardModifiers();
         if (m_clipboard->holding() && m_clipboard->holdKeys()==trigger.section(u'+',0,-2)
             && m_clipboard->property("heldGesture").toULongLong()==clipboardGesture()) {
-            m_clipboard->step();
+            // 第二次仍由全局服务发来，窗口尚未收到这一轮的按键，无法确认用户是否按过 Esc。
+            emit m_clipboard->holdInterrupted();
             return;
         }
         if (!m_clipboard->active() && modifiers && (heldClipboardKeys() & modifiers) == modifiers)
-            new ClipboardHold(m_clipboard.get(), trigger.section(u'+', 0, -2), modifiers);
+            new ClipboardHold(m_clipWatcher.get(),m_clipboard.get(), trigger.section(u'+', 0, -2), modifiers,chord[0].key());
     }
     const bool pinnedUp = m_clipboard->pinned() && m_clipWindow && m_clipWindow->isVisible();
     if (m_clipWindow && m_clipWindow->isVisible() && seenBy(m_clipRevealedAt, pressedAt.value_or(steadyMs()))) {
@@ -362,6 +376,7 @@ void App::copyNoticed()
         m_copiedAt.start();
 }
 
+#endif
 // The words to open the search box with: one line copied within the
 // setting's seconds, once (the next opening is empty again).
 QString App::copiedJustNow()
@@ -370,10 +385,15 @@ QString App::copiedJustNow()
         return {};
     const bool fresh = m_copiedAt.elapsed() <= m_settings.clipboardFillSeconds * 1000ll;
     m_copiedAt.invalidate();
+#ifdef _WIN32
     return fresh ? searchFillOf(QGuiApplication::clipboard()->text()) : QString();
+#else
+    return fresh && m_clipWatcher && m_copiedSerial==m_clipWatcher->sequence() ? std::exchange(m_copiedText,{}) : QString();
+#endif
 }
 
-#else
+#ifdef __linux__
+bool App::clipboardInCharge() const { return m_clipWindow && m_clipWindow->isVisible() && m_clipWindow->isActive(); }
 QQuickItem* App::focusedField() const
 {
     auto* window = qobject_cast<QQuickWindow*>(QGuiApplication::focusWindow());
@@ -556,6 +576,9 @@ void App::showClipboard()
     }
 #endif
     m_clipWindow->show();
+#ifdef __linux__
+    if (m_clipboard->holding()) m_clipWatcher->holdShortcuts(m_clipWindow);
+#endif
 #ifdef _WIN32
     const bool inFront = toFront(m_clipWindow) != win::Front::Refused;
 #endif

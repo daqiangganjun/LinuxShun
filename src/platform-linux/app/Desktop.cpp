@@ -1,4 +1,10 @@
 #include "Desktop.h"
+#include "DesktopSearch.h"
+#include "FilePreview.h"
+#include "BackgroundStatus.h"
+#include "MissingFiles.h"
+#include "DropPie.h"
+#include "HealthMonitor.h"
 #include "LayerFocus.h"
 #include "clipboard/WinV.h"
 #include "clipboard/Restore.h"
@@ -119,7 +125,7 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
     const auto matches = [&](const QList<QKeySequence>& assigned) {
         if (assigned.isEmpty() || assigned.first().isEmpty()) return false;
         if (assigned.first() == key) return true;
-        return id == 4 && assigned.first()[0].toCombined() ==
+        return (id == 4 || id == 8) && assigned.first()[0].toCombined() ==
             (value == u"Control" ? Qt::ControlModifier : value == u"Shift" ? Qt::ShiftModifier : Qt::AltModifier);
     };
     if (previous && previous->data().value<QKeySequence>() == key
@@ -135,7 +141,7 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
         action->setObjectName(name);
         action->setProperty("componentName", instanceId());
         action->setProperty("componentDisplayName", u"Win顺"_s);
-        action->setText(id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"截图 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
+        action->setText(id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"插件快捷键 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
             : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 Win顺"_s);
         QObject::connect(action, &QAction::triggered, action, std::move(callback));
     }
@@ -228,6 +234,30 @@ void App::initHotkeys()
     }
     if (key.isEmpty() || !desktop.shortcuts.contains(4)) desktop.taps.reset();
     else listen();
+    const auto pieKey=m_settings.dropPie && !recordingHotkey() ? m_settings.dropPieHotkey : QString();
+    const auto pieError=desktop.bind(10,pieKey,[this]{showDropPie();}) ? QString() : hotkeyTakenMessage(pieKey);
+    if (m_settingsEditor) m_settingsEditor->setDropPieHotkeyError(pieError);
+    if (!pieError.isEmpty() && desktop.errors.value(10)!=pieError) showDesktopError(pieError);
+    desktop.errors[10]=pieError;
+    const auto clipTap=m_settings.clipboardTapKey();
+    const auto family=tapkey::family(clipTap);
+    const auto clipKey=family==u"ctrl" ? u"Control"_s : family==u"alt" ? u"Alt"_s : family==u"shift" ? u"Shift"_s : QString();
+    if (desktop.bind(8,m_settings.clipboard && !recordingHotkey() ? clipKey : QString(),[this]{
+        if (m_desktop->clipTaps) m_desktop->clipTaps->action();
+    })) {
+        desktop.errors.remove(8);
+        if (!desktop.shortcuts.contains(8)) desktop.clipTaps.reset();
+        else if (!desktop.clipTaps || !desktop.clipTaps->matches(clipKey))
+            desktop.clipTaps=std::make_unique<ModifierInput>(clipKey,[this](quint64 first,quint64){
+                if (!paste::screenLocked() && !inhibitDoubleTap(paste::source(),paste::fullscreen(),
+                    m_settings.doubleCtrlPauseInFullScreen,m_settings.doubleCtrlPauseInGames,m_settings.doubleCtrlExcludedApps))
+                    toggleClipboard(first);
+            });
+    } else {
+        const auto problem=hotkeyTakenMessage(clipKey);
+        if (desktop.errors.value(8)!=problem) showDesktopError(problem);
+        desktop.errors[8]=problem;
+    }
 }
 
 class ActionNotification final : public QObject {
@@ -345,7 +375,7 @@ void App::syncCaptureKeys(bool refresh)
     if (!m_pluginKeyRelay || !m_pluginHost || !screenshotPluginOn()) return;
     const auto errors=m_pluginKeyRelay->errors();
     if (m_settingsEditor) {
-        QHash<QString,QString> messages;
+        auto messages=m_commandHotkeyErrors;
         if (!errors.isEmpty()) messages.insert(u"winshun.capture/capture"_s,hotkeyTakenMessage(errors.keys().first()));
         m_settingsEditor->plugins()->setCommandHotkeyErrors(messages);
     }
@@ -366,6 +396,21 @@ void App::attachDesktop()
     connect(m_index.get(), &IndexService::activityChanged, this, &App::refreshIndexStatus);
     connect(m_index.get(), &IndexService::foldersChanged, this, &App::refreshIndexStatus);
     setupTray();
+    d.note("startup",0);
+    auto* idle=new QTimer(this);
+    idle->setInterval(5000);
+    connect(idle,&QTimer::timeout,this,[this,trimmed=quint64(0)]() mutable {
+        const auto since=qApp->property("desktopIdleSince").toULongLong();
+        if (!since || since==trimmed || steadyMs()<since+20000 || m_desktop->stopping
+            || !m_index || m_index->isRefreshing() || m_index->readingContent() || launcherShown() || settingsShown()
+            || (m_clipWindow && m_clipWindow->isVisible())) return;
+        trimmed=since;
+        giveMemoryBack();
+    });
+    idle->start();
+    connect(m_index.get(),&IndexService::stateChanged,this,[this]{
+        if (m_index) m_desktop->note("index-state",int(m_index->state()));
+    });
     // 只有已拿到本配置单实例锁的进程才回收自己的动作。
     auto unregister = [](int id) {
         auto message = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, u"/kglobalaccel"_s, u"org.kde.KGlobalAccel"_s, u"unregister"_s);
@@ -401,7 +446,7 @@ void App::attachDesktop()
     d.retry.setInterval(1500);
     connect(&d.retry, &QTimer::timeout, this, [this] {
         if (recordingHotkey() || m_desktop->stopping) return;
-        if (m_pluginKeyRelay && !m_pluginKeyRelay->errors().isEmpty() && m_pluginKeyRelay->retry()) syncCaptureKeys(true);
+        if (m_pluginKeyRelay && m_pluginKeyRelay->needsRetry() && m_pluginKeyRelay->retry()) { applyCommandHotkeys(); syncCaptureKeys(true); }
         const int tries=m_desktop->retry.property("winVAttempts").toInt();
         if (m_winVState==u"failed" && tries<6) {
             m_desktop->retry.setProperty("winVAttempts",tries+1);
@@ -424,6 +469,7 @@ void App::startWriter()
             if (m_settingsWindow) m_settingsWindow->setProperty("linuxWriteError", QString());
             return;
         }
+        m_desktop->note("ini-write-error",1);
         const auto problem = tr("设置未保存，请检查配置目录权限、剩余空间或文件锁。");
         if (m_settingsWindow) m_settingsWindow->setProperty("linuxWriteError", problem);
         showDesktopError(problem);
@@ -459,7 +505,7 @@ void App::setupTray()
             if (focus && (focus->type()==Qt::Popup || (focus->transientParent()
                 && (focus->transientParent()==m_window || focus->transientParent()==m_clipWindow)))) return;
             if (launcher && launcher==layerfocus::losing(m_window) && !m_launcher->pinned()
-                && (!m_clipWindow || !m_clipWindow->isVisible())) hideLauncher();
+                && (!m_clipWindow || focus!=m_clipWindow)) hideLauncher();
             if (clipboard && clipboard==layerfocus::losing(m_clipWindow) && !m_clipboard->pinned()
                 && !m_clipboard->dragging()) m_clipWindow->hide();
         });
@@ -470,10 +516,13 @@ void Desktop::cancelTranslations()
 {
     for (const auto& job : std::as_const(translations)) job->store(true);
     translations.clear();
+    const auto pending=std::exchange(translatorCalls,{});
+    for (const auto& cancel : pending) cancel();
 }
 
 bool App::prepareToQuit()
 {
+    if (m_desktop->stopping) return true;
     m_desktop->stopping = true;
     if (winv::giveBack(m_desktop.get())) return true;
     m_desktop->stopping = false;
@@ -494,7 +543,13 @@ void App::resetDesktop()
     m_settingsQml.reset();
     delete m_clipWindow.data();
     m_clipQml.reset();
+    delete m_dropPieWindow.data();
+    delete m_dropPie.data();
     m_qml.reset();
+    m_standalonePreview.reset();
+    m_preview.reset();
+    m_health.reset();
+    m_background.reset();
     m_updater.reset();
     qApp->setProperty("notifier", {});
     m_desktop->tray.reset();
@@ -504,6 +559,7 @@ void App::resetDesktop()
     m_pluginKeyRelay.reset();
     m_engine.reset();
     m_desktop->index.close(std::move(m_index));
+    m_missingFiles.reset();
     m_clipboard.reset();
     finishSettingsWrites();
 }

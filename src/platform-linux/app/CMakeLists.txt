@@ -2,11 +2,12 @@ file(GLOB headers CONFIGURE_DEPENDS "${app}/*.h" "${app}/platform/*.h")
 foreach(header IN LISTS headers)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
     file(STRINGS "${header}" registration REGEX "^ +QML_(ELEMENT|NAMED_ELEMENT)")
-    if(registration AND NOT header MATCHES "(DialogBar|DropPie|FolderMenu|Onboarding|QuickLook|PluginUiManager)\\.h")
+    if(registration AND NOT header MATCHES "(DialogBar|FolderMenu|Onboarding|QuickLook|PluginUiManager)\\.h")
         list(APPEND types "${header}")
     endif()
 endforeach()
 set(app_files
+    DropPie HealthMonitor BackgroundStatus FilePreview ThumbnailHost ThumbnailProvider VideoView SavedWindowSize
     main App AppPlugins AiSettings AppIndex AppClipboardWindow AppLauncherWindow AppHotkeys AppSettingsWindow AppTray
     WindowPlacer Updater SettingsEditorAi Settings Clipboard ClipModel
     Launcher LauncherActions LauncherHints LauncherHome LauncherPanel LauncherPlugins LauncherPreview
@@ -22,7 +23,7 @@ set(app_files
     platform/SiteIcons platform/TrayBadge)
 list(TRANSFORM app_files PREPEND "${app}/")
 list(TRANSFORM app_files APPEND ".cpp")
-set(plugin_files AiBridge Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
+set(plugin_files AiBridge TranslateText Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
 list(TRANSFORM plugin_files PREPEND "${src}/plugin/")
 list(TRANSFORM plugin_files APPEND ".cpp")
 set_source_files_properties(${src}/plugin/Merge.cpp PROPERTIES COMPILE_OPTIONS "-include;QDir")
@@ -36,9 +37,9 @@ set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
     IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
-    Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
+    PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 target_sources(WinShun PRIVATE ${app}/platform/TextRecognizer.cpp)
-add_library(linux_actions STATIC DesktopShell.cpp CaptureRunner.cpp ${src}/mcp/JsonRpc.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
+add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${src}/mcp/JsonRpc.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
@@ -53,7 +54,7 @@ set_source_files_properties(DesktopShell.cpp PROPERTIES
 add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:WinShun>" "${port}")
 # 这些探针、发布入口与辅助服务仅验证目标文件，不把独立入口并入预览。
 add_library(reuse_check OBJECT
-    ${app}/BackgroundStatus.cpp ${app}/MovedPlugins.cpp ${app}/NoProbes.cpp
+    ${app}/MovedPlugins.cpp ${app}/NoProbes.cpp
     ${app}/PluginCommands.cpp ${app}/SwitchPlugin.cpp ${app}/probes/ArchivePreviewProbe.cpp
     ${app}/probes/PluginUiPreview.cpp ${app}/probes/MenuFirstFrameProbe.cpp)
 foreach(target IN ITEMS WinShun reuse_check linux_actions failure_test)
@@ -113,6 +114,9 @@ add_test(NAME tst_contextmenuguard COMMAND tst_contextmenuguard)
 upstream_block(openSetting "${app}/AppAi.cpp" "mcp::ToolResult App::openAiSettings(" "// ---- the screens:")
 upstream_block(editorInit "${app}/SettingsEditor.cpp" "void SettingsEditor::useOcrPackage" "    TaskbarWatch& watch")
 upstream_block(doubleKey "${app}/SettingsEditor.cpp" "void SettingsEditor::setDoubleCtrl(bool" "void SettingsEditor::setClipboardDoubleTap(")
+upstream_block(processFamily "${app}/platform/ProcessUsage.cpp" "std::vector<const Process*> family(" "namespace {\n\nenum class Owner")
+upstream_block(windowMatching "${app}/platform/WindowSearch.cpp" "SearchResults matching(" "bool current(")
+upstream_block(clipboardTap "${app}/SettingsEditor.cpp" "void SettingsEditor::setClipboardDoubleTap(" "QString SettingsEditor::tapKeyName(")
 upstream_block(tapName "${app}/SettingsEditor.cpp" "QString SettingsEditor::tapKeyName(" "QString SettingsEditor::recordClipboardDoubleTap")
 upstream_block(tapActions "${app}/SettingsEditor.cpp" "QVariantList SettingsEditor::doubleTapActions()" "void SettingsEditor::setDoubleCtrlKey")
 
@@ -129,6 +133,10 @@ upstream_block(pluginValues "${src}/plugin/Secrets.cpp" "const Setting* declared
 upstream_block(validCredential "${app}/BackupSecrets.cpp" "bool validName(" "// The two keys of a password")
 upstream_block(backupSeal "${app}/BackupSecrets.cpp" "QByteArray seal(" "void useRoot(")
 target_sources(WinShun PRIVATE Credentials.cpp)
+set_source_files_properties("${app}/VideoView.cpp" MediaSound.cpp PROPERTIES INCLUDE_DIRECTORIES
+    "${kde}/include/x86_64-linux-gnu/qt6;${kde}/include/x86_64-linux-gnu/qt6/QtMultimedia")
+target_link_libraries(WinShun PRIVATE -l:libQt6Multimedia.so.6)
+qt_add_resources(WinShun copy_sound PREFIX /sounds BASE "${repo}/resources/sounds" FILES "${repo}/resources/sounds/copy.wav")
 
 upstream_block(sealTest "${repo}/tests/tst_backup.cpp" "    void sealsThePasswords()" "    void keepsThemInTheCredentialManager()")
 add_executable(data_test DataTest.cpp ProfileSafety.cpp BackupIO.cpp Credentials.cpp IniWrites.cpp ${app}/Settings.cpp
@@ -143,7 +151,7 @@ set_tests_properties(desktop_data update_feed PROPERTIES ENVIRONMENT "QT_QPA_PLA
 add_test(NAME desktop_software COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
     "$<TARGET_FILE:WinShun>" "${port}" 1 software)
 include(Input.cmake)
-foreach(scenario IN ITEMS tools review instant indexing quota mixed latency conflict service crash config release fallback)
+foreach(scenario IN ITEMS tools host2 preview2 review instant indexing quota mixed latency conflict service crash config release fallback)
     add_test(NAME desktop_${scenario} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
         "$<TARGET_FILE:WinShun>" "${port}" 1 ${scenario})
 endforeach()
@@ -172,3 +180,10 @@ add_custom_target(focus_stress COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-te
     "$<TARGET_FILE:WinShun>" "${port}" 1 stress DEPENDS WinShun USES_TERMINAL)
 set_source_files_properties(DesktopTest.cpp PROPERTIES COMPILE_OPTIONS "-O1")
 set_tests_properties(desktop_tools PROPERTIES TIMEOUT 30)
+set_tests_properties(desktop_preview2 desktop_host2 PROPERTIES TIMEOUT 30)
+add_test(NAME installed_commands COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/installed-test.sh" "${generated}" "${port}" installed-commands)
+set_tests_properties(installed_commands PROPERTIES TIMEOUT 30)
+add_executable(tst_markdownpreview ${repo}/tests/tst_markdownpreview.cpp ${app}/MarkdownPreview.cpp)
+target_include_directories(tst_markdownpreview PRIVATE ${app})
+target_link_libraries(tst_markdownpreview PRIVATE wscore Qt6::Gui Qt6::Test)
+add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview)

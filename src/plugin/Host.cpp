@@ -1,3 +1,7 @@
+#ifdef __linux__
+#include "BundledPlugins.h"
+#include <unistd.h>
+#endif
 #include "Host.h"
 
 
@@ -925,7 +929,7 @@ QString Host::dataDirFor(const Entry& e)
         && !labelLow(dir))
         log(u"%1: 无法给 %2 打低完整性标签"_s.arg(e.id, dir));
 #else
-    if (!QFileInfo(dir).isDir() || QFileInfo(dir).canonicalFilePath() != dir) return {};
+    if (!QFileInfo(dir).isDir() || QFileInfo(dir).canonicalFilePath() != dir || QFileInfo(dir).ownerId() != getuid()) return {};
 #endif
     return dir;
 }
@@ -1477,22 +1481,20 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.env = launch->env;
     spec.env += runtime.env;
 #else
-    const auto trusted = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins/winshun.capture"_s);
-    if (e.id != u"winshun.capture" || e.source != Entry::Source::Bundled || dir != trusted
-        || QFileInfo(dir).canonicalFilePath() != trusted || runtime.mode != RunMode::Resident
-        || QFileInfo(dir + u"/plugin.json"_s).isSymLink()) {
-        if (error) *error = u"Only the bundled capture plugin is supported on Linux"_s;
+    spec.exe = bundled::executable(e);
+    if (spec.exe.isEmpty()) {
+        if (error) *error = u"Invalid bundled plugin executable"_s;
         return {};
     }
-    spec.exe = appDir + u"/WinShunCapture"_s;
     spec.cwd = dir;
-    spec.args = {u"--plugin"_s};
+    spec.args = runtime.args;
+    spec.env = runtime.env;
 #endif
     spec.env.push_back({u"WS_PLUGIN_DIR"_s, dir});
     const QString dataDir = dataDirFor(e);
 #ifdef __linux__
     if (dataDir.isEmpty()) {
-        if (error) *error = u"Unsafe capture data directory"_s;
+        if (error) *error = u"Unsafe plugin data directory"_s;
         return {};
     }
 #endif
@@ -1536,7 +1538,9 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.strict = runtime.sandbox == SandboxLevel::Strict;
     spec.oem = runtime.encoding == Encoding::Oem;
     spec.stdinOpen = runtime.mode == RunMode::Resident;
+#ifdef _WIN32
     spec.inProcess = inProcessKind(e, spec.elevated);
+#endif
     (void)p;
     return spec;
 }

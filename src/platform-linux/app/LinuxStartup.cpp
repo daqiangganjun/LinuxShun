@@ -1,6 +1,7 @@
 #include "LinuxStartup.h"
 #include "clipboard/WinV.h"
 #include "Desktop.h"
+#include "FilePreview.h"
 #include "QmlRuntime.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -37,7 +38,7 @@ extern "C" void terminateSession(int)
     errno = saved;
 }
 
-void watchTermination()
+void watchTermination(std::function<bool()> prepare)
 {
     int channel[2];
     if (::pipe2(channel,O_CLOEXEC | O_NONBLOCK)) {
@@ -52,11 +53,13 @@ void watchTermination()
     ::sigaction(SIGTERM,&action,nullptr);
     ::sigaction(SIGINT,&action,nullptr);
     auto* incoming=new QSocketNotifier(channel[0],QSocketNotifier::Read,qApp);
-    QObject::connect(incoming,&QSocketNotifier::activated,qApp,[incoming] {
+    QObject::connect(incoming,&QSocketNotifier::activated,qApp,[incoming,prepare] {
         incoming->setEnabled(false);
+        if (!prepare()) qWarning("Meta+V restoration pending at termination");
         QCoreApplication::quit();
     });
-    QObject::connect(qApp,&QGuiApplication::commitDataRequest,qApp,[](QSessionManager& manager) {
+    QObject::connect(qApp,&QGuiApplication::commitDataRequest,qApp,[prepare](QSessionManager& manager) {
+        if (!prepare()) qWarning("Meta+V restoration pending at logout");
         manager.setRestartHint(QSessionManager::RestartNever);
         QCoreApplication::quit();
     },Qt::DirectConnection);
@@ -161,7 +164,8 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
             qCritical("Cannot verify instance owner");
             return 3;
         }
-        const QString command = quit ? u"quit"_s : capture ? u"capture"_s : settings ? u"settings:"_s + at : toggle ? u"toggle"_s
+        const auto action=qApp->property("desktopCommand").toString();
+        const QString command = quit ? u"quit"_s : !action.isEmpty()?action : capture ? u"capture"_s : settings ? u"settings:"_s + at : toggle ? u"toggle"_s
             : !query.isEmpty() ? u"query:"_s + query : background ? u"background"_s : u"show"_s;
         socket.write(command.toUtf8().toBase64() + '\n');
         return socket.waitForReadyRead(5000) && socket.readAll() == "OK" ? 0 : 3;
@@ -183,7 +187,7 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
         tool.setProcessEnvironment(env);
         return tool.startDetached()?0:3;
     }
-    watchTermination();
+
     if (QGuiApplication::platformName() == u"wayland") {
         auto args=QStringList{u"--watch-compositor"_s};
         if (!Settings::profile().isEmpty()) args << Settings::profile();
@@ -216,6 +220,15 @@ void Instance::release()
 }
 void installSession(App* app)
 {
+    const auto action=qApp->property("desktopCommand").toString();
+    if (!action.isEmpty()) QTimer::singleShot(0,app,[app,action]{app->handleCommand(action);});
+    auto prepare=[app]{
+        if (app->prepareToQuit()) return true;
+        app->m_desktop->stopping=true;
+        return false;
+    };
+    watchTermination(prepare);
+    QObject::connect(qApp,&QCoreApplication::aboutToQuit,app,[prepare]{if (!prepare()) qWarning("Meta+V restoration pending at shutdown");},Qt::DirectConnection);
     QObject::connect(listener, &QLocalServer::newConnection, app, [app] {
         while (auto* socket = listener->nextPendingConnection()) {
             ucred peer {};
@@ -252,9 +265,11 @@ void setWindowIcon()
     QGuiApplication::setWindowIcon(QIcon(u":/branding/logo.svg"_s));
     WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
 }
+#include "DesktopCommands.inc"
 void App::handleCommand(const QString& cmd)
 {
-    if (cmd == u"quit") QCoreApplication::quit();
+    if (cmd.startsWith(u"desktop:")) runDesktopCommand(cmd.mid(8));
+    else if (cmd == u"quit") QCoreApplication::quit();
     else if (cmd == u"capture") {
         if (!m_pluginHost || !screenshotPluginOn() ||
             !m_pluginHost->notify(u"winshun.capture"_s,u"menu"_s,{{u"id"_s,u"capture"_s}},true))

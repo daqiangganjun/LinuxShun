@@ -34,7 +34,7 @@ target_include_directories(clipboard_storage PRIVATE . ${app} ${repo}/third_part
 target_link_libraries(clipboard_storage PRIVATE wscore Qt6::Test Qt6::Gui miniz)
 add_test(NAME clipboard_storage COMMAND clipboard_storage)
 set_tests_properties(clipboard_wayland clipboard_storage PROPERTIES TIMEOUT 30)
-foreach(scenario IN ITEMS faults formats transfer interact exit recovery consume echo hotkeys holder service quit timeout)
+foreach(scenario IN ITEMS host2 desktop2 triage term faults formats transfer interact exit recovery consume echo hotkeys holder service quit timeout)
     add_test(NAME clipboard_${scenario} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/clipboard/live.sh"
         "$<TARGET_FILE:WinShun>" "$<TARGET_FILE:clipboard_fixture>" "${port}" ${scenario})
     set_tests_properties(clipboard_${scenario} PROPERTIES TIMEOUT 30)

@@ -23,7 +23,8 @@ public:
     void setDesktop(Desktop* desktop) { m_desktop = desktop; }
     QStringList activeKeys() const;
     bool retry();
-    QJsonObject errors() const { return m_errors; }
+    QJsonObject errors() const { return m_errors.value(QStringLiteral("winshun.capture")); }
+    bool needsRetry() const { return !m_errors.isEmpty(); }
 #endif
     using Pressed = std::function<void(const QString& owner, const QString& key)>;
     explicit PluginHotkeys(Pressed pressed);
@@ -56,8 +57,8 @@ private:
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l);
 #ifdef __linux__
     Desktop* m_desktop = nullptr;
-    QStringList m_wanted;
-    QJsonObject m_errors;
+    QHash<QString,QStringList> m_wanted;
+    QHash<QString,QJsonObject> m_errors;
 #endif
     HWND m_window = nullptr;
     Pressed m_pressed;

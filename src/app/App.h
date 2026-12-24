@@ -20,6 +20,7 @@
 #include "platform/TaskbarSearchBox.h"
 #else
 #include "Settings.h"
+#include "CopySound.h"
 #include "platform/ClipboardWatcher.h"
 #include "platform/TaskbarSearch.h"
 namespace ws { struct Desktop; }

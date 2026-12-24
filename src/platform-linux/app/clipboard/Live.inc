@@ -40,6 +40,44 @@
             return true;
         }
         CHECK_CLIP(until([&]{return keys() == original && focus();}));
+        if (mode=="clipboard-triage") {
+            auto* w=app.m_window.data();
+            CHECK_CLIP(send(u"consume-0"_s)==u"ok");
+            for (auto failure : {"frame","surface","retry","timeout"}) {
+                w->setProperty("focusFault",QByteArray(failure));
+                QElapsedTimer limit;
+                limit.start();
+                app.showLauncher();
+                CHECK_CLIP(until([&]{ return w->property("focusFailed").toBool() && focus(); },1900));
+                CHECK_CLIP(limit.elapsed()<2000 && input(u"letter"_s));
+                app.hideLauncher();
+            }
+            CHECK_CLIP(until([&]{ return send(u"inserted"_s)==u"zzzz"; }));
+            w->setProperty("focusFault",{});
+            CHECK_CLIP(send(u"fullscreen"_s)==u"ok" && until([]{return paste::fullscreen();}));
+            app.showLauncher();
+            CHECK_CLIP(until([&]{return w->isActive() && w->property("receivedFocus").toBool();}));
+            app.showClipboard();
+            CHECK_CLIP(until([&]{return shown() && app.m_clipWindow->property("receivedFocus").toBool();}));
+            CHECK_CLIP(step(u"handoff"_s));
+            CHECK_CLIP(input(u"outside"_s) && until([&]{return hidden() && !w->isVisible();}));
+            for (bool keepLauncher : {true,false}) {
+                app.showLauncher();
+                CHECK_CLIP(until([&]{return w->isActive() && w->property("receivedFocus").toBool();}));
+                app.m_launcher->setPinned(keepLauncher);
+                app.showClipboard();
+                CHECK_CLIP(until([&]{return shown() && app.m_clipWindow->property("receivedFocus").toBool();}));
+                clip->setPinned(!keepLauncher);
+                CHECK_CLIP(input(u"outside"_s) && until([&]{return focus() && hidden()==keepLauncher && w->isVisible()==keepLauncher;}));
+                app.m_launcher->setPinned(false);
+                clip->setPinned(false);
+                app.hideLauncher();
+                app.hideClipboard();
+                CHECK_CLIP(until(focus));
+            }
+            return true;
+        }
+#include "HostTest.inc"
 #include "Faults.inc"
 #include "Lifecycle.inc"
         if (mode == "clipboard-exit") {

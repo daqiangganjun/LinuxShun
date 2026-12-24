@@ -71,7 +71,10 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
         if (point.y() < 5) edges |= Qt::TopEdge;
         if (point.x() >= m_window->width()-5) edges |= Qt::RightEdge;
         if (point.y() >= m_window->height()-5) edges |= Qt::BottomEdge;
-        if (edges && m_window->startSystemResize(edges)) return true;
+        if (edges && m_window->startSystemResize(edges)) {
+            m_window->setProperty("userResize",true);
+            return true;
+        }
     }
     if (hits(m_controls) || (!hits(m_dragAreas) && !hits(m_dragHandles))) return false;
     m_window->setProperty("moved", false);
@@ -479,10 +482,37 @@ namespace layerfocus {
 using Layer = LayerShellQt::Window;
 static Ticket current(QQuickWindow* window) { return window->property("revealTicket").toULongLong(); }
 
-// 交换缓冲区到 KWin 激活新表面之间，按键可能仍被投递给自己的旧窗口。
+static Ticket serial=0;
+static bool fault(QQuickWindow* window,const char* name)
+{
+    return window->property("focusFault").toByteArray()==name && isolatedTest();
+}
+
+static void release(QQuickWindow* window,bool failed)
+{
+    window->setProperty("revealTicket",++serial);
+    window->setProperty("receivedFocus",false);
+    window->setProperty("composited",false);
+    auto* layer=Layer::get(window);
+    layer->setKeyboardInteractivity(failed ? Layer::KeyboardInteractivityNone : Layer::KeyboardInteractivityOnDemand);
+    auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+    if (native && native->surface()) {
+        wl_surface_commit(native->surface());
+        wl_display_flush(qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display());
+    }
+    if (failed) {
+        window->setProperty("focusFailed",true);
+        qWarning("Keyboard handoff failed; released the layer keyboard");
+        window->hide();
+    }
+}
 class Handoff final : public QObject {
     QQuickWindow* target;
-    std::vector<std::unique_ptr<QKeyEvent>> pending;
+    struct Key {
+        QPointer<QObject> recipient;
+        std::unique_ptr<QKeyEvent> event;
+    };
+    std::vector<Key> pending;
     wl_keyboard* keyboard = nullptr;
     wl_surface* entered = nullptr;
     // 只核对 KWin 给本客户端的焦点，不解析键盘映射或按键。
@@ -510,11 +540,12 @@ class Handoff final : public QObject {
     bool eventFilter(QObject* receiver, QEvent* event) override
     {
         if ((event->type()!=QEvent::KeyPress && event->type()!=QEvent::KeyRelease)
-            || !target->isVisible() || !qobject_cast<QWindow*>(receiver)) return false;
+            || !target->isVisible() || receiver!=target) return false;
         auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key()==Qt::Key_Escape) return false;
         if (key->key()>=Qt::Key_Shift && key->key()<=Qt::Key_Alt) return false;
         if (pending.size()>=64) return false;
-        pending.emplace_back(key->clone());
+        pending.push_back({target->activeFocusItem() ? static_cast<QObject*>(target->activeFocusItem()) : receiver, std::unique_ptr<QKeyEvent>(key->clone())});
         return true;
     }
     static inline Handoff* active = nullptr;
@@ -522,6 +553,8 @@ public:
     explicit Handoff(QQuickWindow* window) : QObject(window), target(window)
     {
         if (active) active->stop(false);
+        window->setProperty("revealTicket",++serial);
+        window->setProperty("focusFailed",false);
         active = this;
         observeFocus();
         qApp->installEventFilter(this);
@@ -534,8 +567,7 @@ public:
         connect(window,&QWindow::activeChanged,this,[window]{activated(window);},Qt::QueuedConnection);
         QTimer::singleShot(1500,this,[this]{
             if (active!=this) return;
-            qWarning("No keyboard focus on the mapped layer");
-            stop(false);
+            stop(false,true);
         });
     }
     ~Handoff() override
@@ -545,8 +577,24 @@ public:
         if (wl_keyboard_get_version(keyboard)>=WL_KEYBOARD_RELEASE_SINCE_VERSION) wl_keyboard_release(keyboard);
         else wl_keyboard_destroy(keyboard);
     }
+    static void relinquish(QQuickWindow* window)
+    {
+        if (active && active->target==window) active->stop(false);
+        hidden(window);
+        Layer::get(window)->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        if (auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>(); native && native->surface()) {
+            wl_surface_commit(native->surface());
+            wl_display_flush(qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display());
+        }
+    }
+    static bool pendingFor(QQuickWindow* window) { return active && active->target==window; }
+    static void fail(QQuickWindow* window, Ticket ticket)
+    {
+        if (active && active->target==window && current(window)==ticket) active->stop(false,true);
+    }
     static bool reconcile(QQuickWindow* window)
     {
+        if (window->property("focusFailed").toBool() || fault(window,"retry") || fault(window,"timeout")) return false;
         if (!active || active->target!=window || !active->keyboard) return true;
         auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
         if (!native || !active->entered || native->surface()!=active->entered) return false;
@@ -563,21 +611,26 @@ public:
             if (window->isActive() && qApp->focusWindow()==window && window->activeFocusItem()) owner->stop(true);
         }, Qt::QueuedConnection);
     }
-    void stop(bool accept)
+    void stop(bool accept,bool failed=false)
     {
         if (active!=this) return;
         active=nullptr;
         qApp->removeEventFilter(this);
         deleteLater();
-        for (const auto& key : pending)
-            if (accept && target->isVisible() && qApp->focusWindow()==target)
-                QCoreApplication::sendEvent(target,key.get());
+        if (!accept) release(target,failed);
+        for (auto& key : pending) {
+            if (!key.recipient) continue;
+            auto* receiver = accept && target->isVisible() && qApp->focusWindow()==target
+                && (key.recipient==target || key.recipient==target->activeFocusItem()) ? target : key.recipient.data();
+            QCoreApplication::sendEvent(receiver,key.event.get());
+        }
     }
 };
 
 void hidden(QQuickWindow* window)
 {
-    window->setProperty("revealTicket", current(window)+1);
+    window->setProperty("revealTicket", ++serial);
+    window->setProperty("firstFrameAck",{});
     window->setProperty("presented",false);
     window->setProperty("composited",false);
     window->setProperty("receivedFocus",false);
@@ -591,6 +644,8 @@ void activated(QQuickWindow* window)
     Handoff::deliver(window);
     window->setProperty("receivedFocus",true);
     Layer::get(window)->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+    if (auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>(); native && native->surface())
+        wl_surface_commit(native->surface());
 }
 
 // Qt 的 frameSwapped 只代表已提交，复用同一窗口时 active 还可能来自旧表面。
@@ -619,12 +674,14 @@ class FrameAck final : public QObject {
     {
         if (!valid()) return deleteLater();
         // Qt Wayland 在 enter/leave 后异步同步焦点，先让这些事件到达，再核对本次激活。
+        if (phase==0) window->setProperty("firstFrameAck",QVariant::fromValue(ticket));
         if (phase++) {
             window->setProperty("composited",true);
             activated(window);
-            if (!valid() || phase>6) return deleteLater();
+            if (!valid()) return deleteLater();
+            if (phase>6) { Handoff::fail(window,ticket); return deleteLater(); }
             auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-            if (!native || !native->surface()) return deleteLater();
+            if (!native || !native->surface()) { Handoff::fail(window,ticket); return deleteLater(); }
             auto* layer=Layer::get(window);
             layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
             wl_surface_commit(native->surface());
@@ -639,7 +696,7 @@ public:
     explicit FrameAck(QQuickWindow* target) : QObject(target), window(target), ticket(current(target))
     {
         auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-        if (!native || !native->surface()) { deleteLater(); return; }
+        if (!native || !native->surface() || fault(window,"surface")) { Handoff::fail(window,ticket); deleteLater(); return; }
         observe(wl_surface_frame(native->surface()));
         connect(window,&QWindow::visibleChanged,this,[this](bool on){ if (!on) deleteLater(); });
         window->update();
@@ -659,15 +716,18 @@ Ticket losing(QQuickWindow* window)
 void acquire(QQuickWindow* window, std::function<void()> presented)
 {
     if (!window || !window->property("layerWindow").toBool()) return;
-    if (!presented && window->property("presented").toBool() && window->isActive()) return;
-    if (presented || window->property("receivedFocus").toBool()) {
+    if (!presented && window->property("receivedFocus").toBool() && window->isActive()) return;
+    if (presented || !Handoff::pendingFor(window)) {
         hidden(window);
         new Handoff(window);
         const auto ticket = current(window);
         QObject::connect(window, &QQuickWindow::frameSwapped, window, [window,ticket,presented] {
-            if (current(window)!=ticket || !window->isVisible() || !window->isExposed()) return;
+            if (current(window)!=ticket || !window->isVisible()) return;
+            if (!window->isExposed() || fault(window,"frame")) { Handoff::fail(window,ticket); return; }
+            if (fault(window,"timeout")) return;
             window->setProperty("presented",true);
             new FrameAck(window);
+            if (current(window)!=ticket) return;
             if (presented) presented();
             activated(window);
             if (!window->isActive()) window->requestActivate();
@@ -686,6 +746,7 @@ void App::watchFirstFrame()
     const auto action = std::exchange(m_desktop->lastAction, 0);
     layerfocus::acquire(m_window, [this, action] {
         m_launcherRevealedAt = steadyMs();
+        if (action) m_desktop->note("launcher-ms",int(*m_launcherRevealedAt-action));
         if (action && isolatedTest()) m_desktop->latency.append(*m_launcherRevealedAt - action);
         if (m_window->property("seasonalPending").toBool())
             m_launcher->setSeasonalPromptPending(true);
@@ -841,8 +902,7 @@ void App::hideClipboard(bool)
 {
     if (!m_clipWindow || m_clipboard->dragging()) return;
     if (m_clipboard->pinned() && m_clipWindow->isVisible()) {
-        using Layer = LayerShellQt::Window;
-        Layer::get(m_clipWindow)->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        layerfocus::Handoff::relinquish(m_clipWindow);
         paste::activate(m_clipboard->target());
     } else m_clipWindow->hide();
 }
@@ -857,5 +917,5 @@ void App::clipboardPinnedChanged()
     if (m_clipWindow && m_clipWindow->isVisible()) applyLayer(m_clipWindow, true);
 }
 
-void FilePreview::setTextExtensions(QStringList value) { m_textExtensions = std::move(value); }
+
 }

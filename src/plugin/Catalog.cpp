@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "BundledPlugins.h"
+#endif
 #include "Catalog.h"
 
 #include "ChangeWatcher.h"
@@ -44,7 +47,7 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
         const QString manifestPath = info.filePath() + u"/plugin.json"_s;
 #ifdef __linux__
         if (source == Entry::Source::Bundled && m_userDir.isEmpty() &&
-            (info.fileName() != u"winshun.capture" || info.isSymLink() || QFileInfo(manifestPath).isSymLink()))
+            !bundled::file(manifestPath))
             continue;
 #endif
         if (!QFileInfo::exists(manifestPath))
@@ -60,6 +63,12 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
             entry.error = u"文件夹叫 %1，manifest 里的 id 是 %2：两者要一样"_s.arg(entry.id, entry.manifest->id);
             entry.manifest.reset();
         }
+#ifdef __linux__
+        if (source == Entry::Source::Bundled && m_userDir.isEmpty() && entry.manifest && entry.manifest->runtime && bundled::executable(entry).isEmpty()) {
+            entry.error = u"随包插件的程序缺失或安装路径无效，请重新安装。"_s;
+            entry.manifest.reset();
+        }
+#endif
         out.push_back(std::move(entry));
     }
 }

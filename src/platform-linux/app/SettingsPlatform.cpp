@@ -34,15 +34,24 @@ bool taskbar::SearchBox::supported() { return false; }
 
 #include "tapName.inc"
 #include "tapActions.inc"
-QString SettingsEditor::clipboardDoubleTapProblem() const { return tr("Linux 版暂不支持双击键"); }
-QString SettingsEditor::recordClipboardDoubleTap(int, int)
+QString SettingsEditor::clipboardDoubleTapProblem() const
 {
-    unsupported("SettingsEditor::recordClipboardDoubleTap");
-    return clipboardDoubleTapProblem();
+    if (m_settings.clipboardDoubleTap.isEmpty()) return {};
+    if (m_settings.clipboardTapKey().isEmpty()) return tr("这个键已经在快捷键页使用，请换一个。");
+    if (tapkey::family(m_settings.clipboardDoubleTap).isEmpty()) return tr("KDE 支持双击 Ctrl、Alt 或 Shift。");
+    return {};
+}
+QString SettingsEditor::recordClipboardDoubleTap(int key, int)
+{
+    const auto name=key==Qt::Key_Control ? u"ctrl"_s : key==Qt::Key_Alt ? u"alt"_s : key==Qt::Key_Shift ? u"shift"_s : QString();
+    if (name.isEmpty()) return tr("KDE 支持双击 Ctrl、Alt 或 Shift。");
+    if (m_settings.doubleCtrl && name==m_settings.doubleTapKey) return tr("这个键已经在快捷键页使用，请换一个。");
+    setClipboardDoubleTap(name);
+    return {};
 }
 #include "doubleKey.inc"
 void SettingsEditor::setDoubleCtrlKey(const QString&) { unsupported("SettingsEditor::setDoubleCtrlKey"); }
-void SettingsEditor::setClipboardDoubleTap(const QString&) { unsupported("SettingsEditor::setClipboardDoubleTap"); }
+#include "clipboardTap.inc"
 
 QString SettingsEditor::pickClipboardImportFile()
 {

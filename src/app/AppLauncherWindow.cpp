@@ -569,12 +569,11 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
 #ifdef __linux__
     if (m_clipWindow && m_clipWindow->isVisible()) hideClipboard(false);
     if (!launcherShown()) m_launcherTarget = paste::foreground();
-    const QString query = asked;
 #endif
-#ifdef _WIN32
     const bool mayFill = asked.isEmpty() && !avoid && !asPanel && !(m_launcher->pinned() && launcherShown());
     const QString query = mayFill ? copiedJustNow() : asked;
     const bool filled = asked.isEmpty() && !query.isEmpty();
+#ifdef _WIN32
     // show()/activation and forceActiveFocus() emit signals synchronously.
     // They may call deliverTyping before handleShown selects the old words
     // or caretRequested places the caret; replay then loses the first key.
@@ -783,11 +782,7 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     m_launcher->handleShown(cloakedReveal); // selects all that is typed; defers cold background refresh while cloaked
     if (!cloakedReveal)
         QMetaObject::invokeMethod(m_window, "presentNumberHints");
-#ifdef _WIN32
     if (!query.isEmpty() && !filled) // typed for the user (a folder, --query): words go after it
-#else
-    if (!query.isEmpty())
-#endif
         emit m_launcher->caretRequested(static_cast<int>(query.size()), false);
 #ifdef _WIN32
     if (m_triggers)

@@ -20,25 +20,21 @@ bool rejectCopy(int action, Launcher& launcher)
 void Clipboard::confirmCopy(bool ok)
 {
     m_encodingCopy = false;
+    m_copySequence.reset();
     if (auto reply = std::exchange(m_copyReply, {})) reply(ok);
 }
 
-void Clipboard::confirmedCopy(std::function<void()> begin, std::function<void(bool)> reply)
+void Clipboard::confirmedCopy(std::function<void()> begin, std::function<void(bool)> reply, std::optional<DWORD> sequence)
 {
     if (m_pasting || m_writeAnnounced || m_copyReply || !m_watcher || !m_watcher->running()) {
         reply(false);
         return;
     }
+    m_copySequence=sequence;
     m_copyReply = std::move(reply);
     begin();
     m_encodingCopy = m_writeAnnounced && !m_pasting && bool(m_copyReply);
     if (!m_pasting && !m_encodingCopy) confirmCopy(false);
-}
-
-void Clipboard::startTypeText(QString, std::vector<qint64>)
-{
-    unsupported("Clipboard::startTypeText");
-    failPaste(tr("Linux 版暂不支持模拟输入"));
 }
 
 void Clipboard::sendLan(int)

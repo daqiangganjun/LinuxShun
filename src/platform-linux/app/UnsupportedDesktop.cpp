@@ -98,21 +98,9 @@ auto http::proxyFacts() -> QJsonObject
     return {};
 }
 
-auto http::get(const QString &, const QList<std::pair<QString, QString>> &, int, qsizetype, Session, const Progress &) -> Response
-{
-    unsupported("http::get");
-    return {.error = ERROR_NOT_SUPPORTED};
-}
-
 auto http::download(const QString &, const QList<std::pair<QString, QString>> &, int, qint64, const Sink &, int) -> Response
 {
     unsupported("http::download");
-    return {.error = ERROR_NOT_SUPPORTED};
-}
-
-auto http::stream(const QString &, const QList<std::pair<QString, QString>> &, int, const Sink &) -> Response
-{
-    unsupported("http::stream");
     return {.error = ERROR_NOT_SUPPORTED};
 }
 
@@ -224,22 +212,6 @@ auto shell::runsAsShellUser() -> bool
 }
 
 
-void shell::openUrlWith(const QString &, const QString &)
-{
-    unsupported("shell::openUrlWith");
-}
-
-
-auto shell::installedBrowsers() -> std::vector<InstalledBrowser>
-{
-    unsupported("shell::installedBrowsers");
-    return {};
-}
-
-
-
-
-
 void shell::emptyRecycleBin(std::function<void (const QString &)> done)
 {
     unsupported("shell::emptyRecycleBin");
@@ -288,24 +260,6 @@ auto captureForWindow(QWindow *, std::function<bool ()>) -> std::unique_ptr<Shor
 {
     unsupported("captureForWindow");
     return {};
-}
-
-auto windowsearch::snapshot(Own) -> SearchResults
-{
-    unsupported("windowsearch::snapshot");
-    return {};
-}
-
-auto windowsearch::matching(const SearchResults &, const QString &, bool) -> SearchResults
-{
-    unsupported("windowsearch::matching");
-    return {};
-}
-
-auto windowsearch::activate(const SearchResult &) -> Activation
-{
-    unsupported("windowsearch::activate");
-    return Activation::Refused;
 }
 
 } // namespace ws

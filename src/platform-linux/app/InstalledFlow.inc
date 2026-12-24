@@ -129,7 +129,7 @@ if (mode == "installed") {
     VERIFY(!app.m_settingsEditor->indexScopeStatus().isEmpty());
     VERIFY(app.m_settingsEditor->indexFolder() == Settings::dataDir() + u"/index"_s);
     VERIFY(!app.m_index->property("storageError").toBool() && app.m_settingsEditor->indexFolderProblem().isEmpty());
-    VERIFY(app.m_settingsEditor->plugins()->count() == 1);
+    VERIFY(app.m_settingsEditor->plugins()->count() >= 1 && app.m_settingsEditor->plugins()->hasPlugin(plugin));
     app.m_settingsEditor->plugins()->showSettings(plugin);
     waitMs(900);
     VERIFY(image(u"11-settings"_s));

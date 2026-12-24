@@ -36,9 +36,11 @@ mode=quit
 if [[ $3 == keys ]]; then start_keys; mode=service; fi
 "$helper" >"$WORK/peer.log" 2>&1 &
 peer=$!
-trap 'kill "$peer" 2>/dev/null || true; stop_keys' EXIT
+trap 'kill "$peer" 2>/dev/null || true; if [[ -n ${runner:-} ]]; then kill "$runner" 2>/dev/null || true; fi; stop_keys' EXIT
 wait_flag ready
-WINSHUN_APP_TEST="clipboard-$mode" timeout 25 "$bin" --profile "$WORK/profile" --background &
+timeout_cmd=(timeout 25)
+if [[ $3 == term ]]; then timeout_cmd=(); fi
+WINSHUN_APP_TEST="clipboard-$mode" "${timeout_cmd[@]}" "$bin" --profile "$WORK/profile" --background &
 runner=$!
 wait_flag bound
 if [[ $3 == keys ]]; then
@@ -49,7 +51,13 @@ if [[ $3 == keys ]]; then
     touch "$WORK/restart"
     wait_flag rebound
 fi
-"$bin" --profile "$WORK/profile" --quit
+if [[ $3 == term ]]; then
+    kill -TERM "$runner"
+    wait "$runner"
+    runner=
+else
+    "$bin" --profile "$WORK/profile" --quit
+fi
 [[ ! -e $WORK/profile/meta-v.json ]]
 busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 plasmashell show-on-mouse-pos Plasma Clipboard | grep -q 268435542
-wait "$runner"
+if [[ $3 != term ]]; then wait "$runner"; runner=; fi

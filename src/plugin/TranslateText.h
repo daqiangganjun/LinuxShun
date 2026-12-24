@@ -1,4 +1,8 @@
 #pragma once
+#ifdef __linux__
+#include <memory>
+#include <cstdint>
+#endif
 
 // A text translated by the plugins that say they translate (GitHub #191,
 // #340): what translate_text answers the plugin that asked (the capture's
@@ -39,6 +43,11 @@ QJsonArray dictionaryLines(const Items& items, int most = 6);
 // (its `wordLookup` command, when it has one) what the dictionary says of the
 // text, for an answer that is "ok": {"dictionary": [lines]} when it knows it;
 // the translation does not wait for it more than a moment.
+#ifdef _WIN32
 void translateText(Host& host, const QString& text, std::function<void(QJsonObject)> done, bool dictionary = false);
+#else
+void translateText(Host& host, const QString& text, std::function<void(QJsonObject)> done, bool dictionary=false,
+                   std::shared_ptr<std::uint64_t> call={});
+#endif
 
 } // namespace ws::plugin

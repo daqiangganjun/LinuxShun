@@ -1,5 +1,6 @@
 #pragma once
 #include <QLocalServer>
+#include <QCommandLineParser>
 #include <QProcess>
 #include <QLockFile>
 #include <memory>
@@ -7,6 +8,8 @@
 
 int linuxPreviewMain(int, char**);
 namespace ws {
+void addDesktopOptions(QCommandLineParser&);
+std::optional<QString> desktopCommand(const QCommandLineParser&);
 int watchCompositor(int, char**);
 bool previewRequested(int, char**);
 void prepareGraphics(int, char**);

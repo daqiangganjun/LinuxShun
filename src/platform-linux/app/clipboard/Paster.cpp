@@ -1,5 +1,8 @@
 #include "platform/Paster.h"
 #include "Settings.h"
+#include "Query.h"
+#include "platform/WindowSearch.h"
+#include <QMutex>
 #include "Diagnostics.h"
 #include "ProfileSafety.h"
 #include "Unsupported.h"
@@ -22,6 +25,7 @@
 #include <QUuid>
 #include <linux/input-event-codes.h>
 #include <libei.h>
+#include <xkbcommon/xkbcommon.h>
 
 using namespace Qt::StringLiterals;
 namespace ws { void showDesktopError(const QString&); }
@@ -73,7 +77,8 @@ public:
         emit changed();
         ask(u"CreateSession"_s, {{u"session_handle_token"_s,handle()}});
     }
-    bool send(bool insert, bool terminal)
+#include "TypeKeys.inc"
+    bool send(bool insert, bool terminal, bool copy=false)
     {
         if (!sender) return false;
         dispatch();
@@ -86,8 +91,8 @@ public:
         };
         if (!insert) key(KEY_LEFTCTRL,true);
         if (insert || terminal) key(KEY_LEFTSHIFT,true);
-        key(insert ? KEY_INSERT : KEY_V,true);
-        key(insert ? KEY_INSERT : KEY_V,false);
+        key(copy ? KEY_C : insert ? KEY_INSERT : KEY_V,true);
+        key(copy ? KEY_C : insert ? KEY_INSERT : KEY_V,false);
         if (insert || terminal) key(KEY_LEFTSHIFT,false);
         if (!insert) key(KEY_LEFTCTRL,false);
         ei_device_stop_emulating(device);
@@ -194,6 +199,10 @@ private:
         ei_dispatch(sender);
         while (auto* event = ei_get_event(sender)) {
             switch (ei_event_get_type(event)) {
+            case EI_EVENT_KEYBOARD_MODIFIERS:
+                group=ei_event_keyboard_get_xkb_group(event);
+                lockedMods=ei_event_keyboard_get_xkb_mods_locked(event);
+                break;
             case EI_EVENT_SEAT_ADDED:
                 ei_seat_bind_capabilities(ei_event_get_seat(event),EI_DEVICE_CAP_KEYBOARD,nullptr);
                 break;
@@ -282,13 +291,48 @@ QObject* settings() { return keyboard; }
 bool screenLocked() { return keyboard && keyboard->locked; }
 bool authorized() { return keyboard && keyboard->available() && !screenLocked(); }
 
+QMutex tasksMutex;
+SearchResults tasks;
+void refreshTasks()
+{
+    SearchResults rows;
+    if (manager) for (auto* window : manager->windows()) {
+        if (!window->isValid() || window->skipTaskbar() || window->title().isEmpty() || window->uuid().isEmpty()) continue;
+        auto id=targets.key(window);
+        if (!id) {
+            id=++nextId;
+            targets.insert(id,window);
+            QObject::connect(window,&QObject::destroyed,[id]{targets.remove(id);});
+        }
+        SearchResult row;
+        row.name=window->title();
+        row.app=AppKind::Window;
+        row.windowHandle=id;
+        row.windowProcess=window->pid();
+        row.target=window->appId()+u".desktop"_s;
+        row.path=u"winshun-window:"_s+QString::fromLatin1(window->uuid());
+        if (window->isActive()) rows.prepend(std::move(row));
+        else rows.append(std::move(row));
+        if (rows.size()==256) break;
+    }
+    QMutexLocker lock(&tasksMutex);
+    tasks=std::move(rows);
+}
 void watchWindows(QObject* parent, wl_display* display)
 {
     keyboard = new Keyboard(parent);
     auto* registry = new Registry(parent);
     QObject::connect(registry,&Registry::plasmaWindowManagementAnnounced,registry,[registry](quint32 id, quint32 version) {
         manager = registry->createPlasmaWindowManagement(id,version,registry);
+        QObject::connect(manager,&PlasmaWindowManagement::windowCreated,registry,[registry](PlasmaWindow* window) {
+            QObject::connect(window,&PlasmaWindow::titleChanged,registry,refreshTasks);
+            QObject::connect(window,&PlasmaWindow::appIdChanged,registry,refreshTasks);
+            QObject::connect(window,&PlasmaWindow::skipTaskbarChanged,registry,refreshTasks);
+            QObject::connect(window,&PlasmaWindow::unmapped,registry,refreshTasks,Qt::QueuedConnection);
+            refreshTasks();
+        });
         QObject::connect(manager,&PlasmaWindowManagement::activeWindowChanged,registry,[] {
+            refreshTasks();
             auto* front=manager->activeWindow();
             if (front && front->pid()!=QCoreApplication::applicationPid() && front->uuid()!=lastExternal) {
                 lastExternal=front->uuid();
@@ -302,6 +346,27 @@ void watchWindows(QObject* parent, wl_display* display)
 }
 
 quint64 focusEpoch() { return epoch; }
+void typeText(QObject* parent,HWND target,QString text,std::function<bool()> valid,std::function<void(bool)> done)
+{
+    if (!authorized() || !isForeground(target)) return done(false);
+    auto strokes=keyboard->strokes(text);
+    if (strokes.empty()) return done(false);
+    auto* clock=new QTimer(parent);
+    QObject::connect(clock,&QTimer::timeout,clock,[=,i=0,stamp=epoch]() mutable {
+        const bool ok=valid() && authorized() && epoch==stamp && isForeground(target)
+            && !modifiersDown() && keyboard->stroke(strokes.at(i));
+        if (!ok || ++i==strokes.size()) {
+            clock->stop();
+            clock->deleteLater();
+            done(ok);
+        }
+    });
+    clock->start(10);
+}
+bool copySelection(HWND target)
+{
+    return authorized() && target && isForeground(target) && !modifiersDown() && keyboard->send(false,false,true);
+}
 bool fullscreen() { return manager && manager->activeWindow() && manager->activeWindow()->isFullscreen(); }
 bool sending() { return lastKeys.isValid() && lastKeys.elapsed()<150; }
 HWND foreground()
@@ -357,6 +422,33 @@ bool sendPasteKeys(HWND target, std::span<const std::wstring> apps)
         u"terminal"_s,u"gnome-terminal"_s,u"xfce4-terminal"_s,u"tilix"_s,u"foot"_s,u"ghostty"_s,u"ptyxis"_s};
     lastKeys.start();
     return keyboard->send(insert,terminals.contains(name));
+}
+}
+namespace ws::windowsearch {
+#include "windowMatching.inc"
+SearchResults snapshot(Own own)
+{
+    QMutexLocker lock(&paste::tasksMutex);
+    auto rows=paste::tasks;
+    lock.unlock();
+    if (own==Own::Excluded) rows.removeIf([](const auto& row){return row.windowProcess==QCoreApplication::applicationPid();});
+    return rows;
+}
+bool current(const SearchResult& row)
+{
+    QMutexLocker lock(&paste::tasksMutex);
+    return row.isWindow() && std::ranges::any_of(paste::tasks,[&](const auto& w){
+        return w.windowHandle==row.windowHandle && w.path==row.path && w.windowProcess==row.windowProcess;
+    });
+}
+Activation activate(const SearchResult& row)
+{
+    if (!current(row)) return Activation::Gone;
+    auto* window=paste::targets.value(row.windowHandle).data();
+    if (!window || !window->isValid()) return Activation::Gone;
+    if (paste::screenLocked()) return Activation::Refused;
+    window->requestActivate();
+    return Activation::Switched;
 }
 }
 #include "Paster.moc"

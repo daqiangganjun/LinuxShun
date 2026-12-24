@@ -1838,15 +1838,21 @@ void Settings::load()
             }
             webShortcuts = legacy ? readWebShortcuts(s, defaults, webSuggestions) : defaults;
             QJsonArray legacyCommands;
+#ifdef _WIN32
             QFile userManifest(QDir(dataDir()).filePath(u"plugins/winshun.web/plugin.json"_s));
             if (userManifest.open(QIODevice::ReadOnly) && userManifest.size() <= (1 << 20)) {
                 const auto object = QJsonDocument::fromJson(userManifest.readAll()).object();
                 if (!object.contains(u"runtime"_s) && object.value(u"id"_s).toString() == webplugin::kId)
                     legacyCommands = object.value(u"commands"_s).toArray();
             }
+#endif
             webplugin::mergeLegacyCommands(webShortcuts, config, legacyCommands);
             webplugin::store(config, webShortcuts, webSuggestions, webFallback, webBrowser);
+#ifdef _WIN32
             config.enabled = !firstRun || legacy || config.enabled;
+#else
+            if (!s.contains(u"Plugin.winshun.web/Enabled"_s)) config.enabled=true;
+#endif
             if (config.enabled && config.confirmed.isEmpty())
                 config.confirmed = {u"none"_s}; // URL-only; the migration adds no permission.
         }

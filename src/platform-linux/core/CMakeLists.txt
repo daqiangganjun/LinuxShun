@@ -1,4 +1,4 @@
-set(core_files IndexService IndexFolder Crawler ContentIndexer DocExtractor SearchEngine ContentIndex ContentScanner FileText PasteFile Download FileIndex LinkPage WebSuggest Unc WebDav ClipStore ContentDetails ContentPattern ContentReport DiagnosticLog Favorites
+set(core_files MissingFiles ArchiveTree IndexService IndexFolder Crawler ContentIndexer DocExtractor SearchEngine ContentIndex ContentScanner FileText PasteFile Download FileIndex LinkPage WebSuggest Unc WebDav ClipStore ContentDetails ContentPattern ContentReport DiagnosticLog Favorites
     FuzzyMatch HiddenFolders History KeyChord NameSearch PathText Pinyin PinyinTable ProxyAddress
     Query QueryHistory Release RunLine SeasonalTheme SecretText SettingsMatch ShareWidth SwitchCommand
     SyntaxSpans TextUtil WebShortcut WinShunUri WorkerPool Wtf8)
@@ -59,7 +59,8 @@ target_include_directories(wscore PUBLIC . PRIVATE ${repo}/third_party/zstd)
 target_link_libraries(wscore PRIVATE zstd_full)
 target_sources(wscore PRIVATE ExtractProcess.cpp ContentRead.cpp)
 add_executable(WinShunExtract ExtractMain.cpp)
-target_link_libraries(WinShunExtract PRIVATE wsextract)
+target_include_directories(WinShunExtract SYSTEM PRIVATE "${repo}/build/deps/kde/usr/include")
+target_link_libraries(WinShunExtract PRIVATE wsextract -l:libarchive.so.13)
 set_target_properties(WinShunExtract index_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
 add_dependencies(wscore WinShunExtract)
 

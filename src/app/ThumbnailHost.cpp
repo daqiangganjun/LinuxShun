@@ -2,7 +2,9 @@
 
 #include "DiagnosticLog.h"
 #include "DocExtractor.h"
+#ifdef _WIN32
 #include "ShellPixels.h"
+#endif
 #include "ThumbnailProtocol.h"
 #include "Win32Util.h"
 
@@ -11,9 +13,16 @@
 #include <QHash>
 #include <QMutex>
 #include <QSet>
+#ifdef _WIN32
 
 #include <windows.h>
+#else
+#include "PreviewPlatform.h"
+#include <QThreadPool>
+#endif
+#ifdef _WIN32
 #include <shlwapi.h>
+#endif
 
 #include <algorithm>
 #include <condition_variable>
@@ -48,19 +57,23 @@ constexpr std::uint32_t kMaxSide = 2560; // what is taken of a larger thumbnail 
 // One run of the process: it ends with it.
 struct Connection {
     std::uint64_t generation = 0;
+#ifdef _WIN32
     win32::UniqueHandle job; // closing it ends the process
     win32::UniqueHandle pipe; // our end, overlapped
     win32::UniqueHandle writeEvent;
+#endif
     bool ending = false; // ended by us (idle, close(), stuck): no fault of a handler's
     bool crashTold = false; // it said which handler crashed
     int stuck = 0; // requests it did not answer in time
     std::map<std::uint32_t, QString> making; // the types of the requests not answered yet, by id (callers may have given up)
 
+#ifdef _WIN32
     ~Connection()
     {
         if (job.valid())
             ::TerminateJobObject(job.get(), 1);
     }
+#endif
 };
 
 struct Pending {
@@ -119,6 +132,7 @@ bool Host::startLocked()
             qWarning().noquote() << u"Thumbnail handlers: their process ended %1 times this run; no more thumbnails made by them"_s.arg(kMostStarts);
         return false;
     }
+#ifdef _WIN32
     const auto failed = [this](const char* step) {
         m_retryStartAt = Clock::now() + kRetryStart;
         qWarning().noquote() << u"Thumbnail handlers: their process did not start (%1, error %2)"_s.arg(QLatin1StringView(step)).arg(::GetLastError());
@@ -183,10 +197,15 @@ bool Host::startLocked()
         return failed("AssignProcessToJobObject");
     }
     ::ResumeThread(info.hThread);
+#else
+    auto connection=std::make_shared<Connection>();
+#endif
     ++m_starts;
     connection->generation = ++m_generation;
     m_connection = connection;
+#ifdef _WIN32
     std::thread([this, connection] { read(connection); }).detach();
+#endif
     if (!std::exchange(m_watching, true))
         std::thread([this] { watchIdle(); }).detach();
     return true;
@@ -194,6 +213,7 @@ bool Host::startLocked()
 
 bool Host::writeLocked(Connection& connection, const QString& path, std::uint32_t id, int px)
 {
+#ifdef _WIN32
     const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
     thumbproto::Request request;
     request.id = id;
@@ -215,6 +235,9 @@ bool Host::writeLocked(Connection& connection, const QString& path, std::uint32_
         return false;
     }
     return ::GetOverlappedResult(connection.pipe.get(), &overlapped, &written, FALSE) && written == bytes.size();
+#else
+#include "LinuxThumbnail.inc"
+#endif
 }
 
 Result Host::make(const QString& path, int px, const std::function<bool()>& cancelled, std::chrono::milliseconds wait)
@@ -268,6 +291,7 @@ Result Host::make(const QString& path, int px, const std::function<bool()>& canc
     return std::move(pending.result);
 }
 
+#ifdef _WIN32
 void Host::read(std::shared_ptr<Connection> connection)
 {
     const win32::UniqueHandle event(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
@@ -339,6 +363,7 @@ void Host::read(std::shared_ptr<Connection> connection)
     const std::lock_guard lock(m_mutex);
     endedLocked(connection);
 }
+#endif
 
 void Host::refuseLocked(const QString& type, const QString& why)
 {
@@ -352,7 +377,11 @@ void Host::refuseLocked(const QString& type, const QString& why)
 void Host::endLocked(const std::shared_ptr<Connection>& connection)
 {
     connection->ending = true;
+#ifdef _WIN32
     ::TerminateJobObject(connection->job.get(), 1); // its reader sees the pipe break
+#else
+    endedLocked(std::shared_ptr<Connection>(connection));
+#endif
     if (m_connection == connection)
         m_connection.reset();
 }
@@ -428,6 +457,7 @@ bool typeHasHandler(const QString& path)
         if (const auto it = known.constFind(type); it != known.cend())
             return *it;
     }
+#ifdef _WIN32
     const std::wstring extension = L'.' + type.toStdWString();
     bool has = false;
     for (const wchar_t* interfaceId : {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{BB2E617C-0920-11d1-9A0B-00C04FC2D6C1}"}) {
@@ -435,6 +465,9 @@ bool typeHasHandler(const QString& path)
         DWORD size = static_cast<DWORD>(std::size(handler));
         has = has || ::AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_SHELLEXTENSION, extension.c_str(), interfaceId, handler, &size) == S_OK;
     }
+#else
+    const bool has=linuxThumbnailType(type);
+#endif
     const QMutexLocker lock(&mutex);
     known.insert(type, has);
     return has;

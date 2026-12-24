@@ -18,6 +18,8 @@ namespace ws {
 namespace {
 QReadWriteLock iconLock;
 QHash<QString, QString> icons;
+QHash<QString,QString> gameNames;
+QHash<QString,QString> programs;
 QString takeString(char* p)
 {
     auto string = QString::fromUtf8(p);
@@ -50,7 +52,7 @@ AppList applications(const std::stop_token& stop)
     const auto locale = QLocale().name();
     GList* all = g_app_info_get_all();
     AppList apps;
-    QHash<QString, QString> names;
+    QHash<QString, QString> names, games, binaries;
     for (auto* node = all; node; node = node->next) {
         if (stop.stop_requested()) break;
         auto* info = G_APP_INFO(node->data);
@@ -75,12 +77,22 @@ AppList applications(const std::stop_token& stop)
             }
         }
         entry.program = QFileInfo(QString::fromUtf8(g_app_info_get_executable(info))).fileName().toUtf8().toStdString();
+        const auto id=entry.id.chopped(8);
+        const auto binary=QString::fromStdString(entry.program);
+        binaries[id]=binary;
+        const auto categories=QString::fromUtf8(g_desktop_app_info_get_categories(item));
+        if (categories.split(u';').contains(u"Game")) {
+            games[id]=entry.id;
+            games[binary]=entry.id;
+        }
         names[entry.id] = takeString(g_desktop_app_info_get_string(item, "Icon"));
         apps.push_back(std::move(entry));
     }
     g_list_free_full(all, g_object_unref);
     QWriteLocker lock(&iconLock);
     icons.swap(names);
+    programs.swap(binaries);
+    gameNames.swap(games);
     return apps;
 }
 
@@ -130,6 +142,18 @@ PlaceList settings(const std::stop_token& stop)
     add(u"winshun/recycle-bin"_s, QCoreApplication::translate("ws::FavoritesSettings","回收站"),u"user-trash"_s,u"trash:/"_s);
     return places;
 }
+}
+bool inhibitDoubleTap(const QString& source,bool fullscreen,bool skipFull,bool skipGames,const QStringList& excluded)
+{
+    if (fullscreen && skipFull) return true;
+    QReadLocker lock(&iconLock);
+    const auto id=source.endsWith(u".desktop") ? source.chopped(8) : source;
+    const auto program=programs.value(id);
+    if (skipGames && (id.startsWith(u"steam_app_") || gameNames.contains(id)
+        || (!program.isEmpty() && gameNames.contains(program)))) return true;
+    for (const auto& name : {source,id,id.section(u'.',-1),program})
+        if (!name.isEmpty() && excluded.contains(name,Qt::CaseInsensitive)) return true;
+    return false;
 }
 QString desktopIcon(const QString& id)
 {

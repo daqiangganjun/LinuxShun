@@ -55,16 +55,22 @@
 
 namespace ws {
 QList<std::pair<QString, QString>> favoriteKeywords(const Favorites& favorites);
+constexpr QLatin1StringView kCommandKeysOwner(":commands");
+const plugin::Command* commandOf(const plugin::Catalog&,const QString&,const QString&);
+QString shortcutRuns(const plugin::Catalog&,const QString&,const QString&);
 struct Desktop {
     IndexDesktop index;
+    QList<QByteArray> events;
+    void note(const char* name,int value);
     QHash<QString, std::shared_ptr<std::atomic<bool>>> translations;
+    QHash<QString,std::function<void()>> translatorCalls;
     void cancelTranslations();
     std::unique_ptr<KStatusNotifierItem> tray;
     QMenu* menu = nullptr;
     QHash<int, QAction*> shortcuts;
     QHash<int, QString> errors;
     QHash<int, QString> registered;
-    std::unique_ptr<ModifierInput> taps;
+    std::unique_ptr<ModifierInput> taps, clipTaps;
     quint64 firstPress = 0;
     QTimer retry;
     quint64 revealSerial = 0;

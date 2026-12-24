@@ -12,8 +12,12 @@
 #include <QScreen>
 #include <QWindow>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <commctrl.h>
+#else
+#include <QResizeEvent>
+#endif
 
 #include <algorithm>
 #include <utility>
@@ -38,15 +42,18 @@ QList<SavedWindowSize*> g_all;
 // Qt rounds it). Qt hears of each size in the sizing loop a moment later, so
 // QWindow::size may still be the one before as the loop ends. Its client area:
 // what Qt counts as the window (all of ours, framed by WindowFrame).
+#ifdef _WIN32
 QSize logicalSize(HWND hwnd, const QWindow& window)
 {
     RECT client {};
     ::GetClientRect(hwnd, &client);
     return (QSizeF(client.right, client.bottom) / window.devicePixelRatio()).toSize();
 }
+#endif
 
 } // namespace
 
+#ifdef _WIN32
 struct SavedWindowSize::Hook {
     static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR data)
     {
@@ -81,6 +88,7 @@ struct SavedWindowSize::Hook {
         return ::DefSubclassProc(hwnd, message, wParam, lParam);
     }
 };
+#endif
 
 SavedWindowSize::SavedWindowSize(QString file, QString group, QObject* parent)
     : QObject(parent)
@@ -105,8 +113,10 @@ SavedWindowSize::SavedWindowSize(QString file, QString group, QObject* parent)
 SavedWindowSize::~SavedWindowSize()
 {
     g_all.removeOne(this);
+#ifdef _WIN32
     if (m_hwnd)
         ::RemoveWindowSubclass(reinterpret_cast<HWND>(m_hwnd), &Hook::proc, 0);
+#endif
 }
 
 void SavedWindowSize::setRemembering(bool on)
@@ -161,28 +171,40 @@ void SavedWindowSize::setWindow(QWindow* window)
     m_window = window;
     m_default = m_ownerPlaced ? QSize() : window->size();
     m_wanted = m_saved.isEmpty() ? m_default : m_saved;
+#ifdef _WIN32
     hook(); // first: a window not made yet gets its first handle here, no new one to hook again
+#endif
     window->installEventFilter(this);
     connect(window, &QWindow::windowStateChanged, this, &SavedWindowSize::stateChanged);
 }
 
+#ifdef _WIN32
 void SavedWindowSize::hook()
 {
     m_hwnd = m_window->winId();
     ::SetWindowSubclass(reinterpret_cast<HWND>(m_hwnd), &Hook::proc, 0, reinterpret_cast<DWORD_PTR>(this));
 }
+#endif
 
 bool SavedWindowSize::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched != m_window)
         return QObject::eventFilter(watched, event);
     // Qt made the window a new native one: the old handle took the subclass with it.
+#ifdef _WIN32
     if (event->type() == QEvent::PlatformSurface
         && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated
         && m_window->winId() != m_hwnd) {
         m_sizing = false;
         hook();
     }
+#else
+    if (event->type()==QEvent::Resize && m_window->isExposed() && !(m_window->windowStates() & kNotNormal)
+        && (!m_ownerPlaced || m_window->property("userResize").toBool())) {
+        const auto* resize=static_cast<QResizeEvent*>(event);
+        sized(resize->oldSize(),resize->size());
+    }
+#endif
     // Maximized as Windows shows it (SW_SHOWMAXIMIZED), told just before:
     // told while it was hidden, Qt took any resize of the hidden window (a
     // frame restyled) for one restored, and the window opened at its size.
@@ -216,10 +238,12 @@ void SavedWindowSize::placeOn(QScreen* screen, bool restoreMaximized)
         m_window->setWindowStates(Qt::WindowNoState);
         // Only hidden (the settings window), Windows has it maximized still, and
         // Qt would add the frame hanging over the screen's edges to its size.
+#ifdef _WIN32
         if (m_window->handle()) {
             const HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
             ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_MAXIMIZE);
         }
+#endif
         if (wasMaximized && !screen)
             screen = m_window->screen();
     }
@@ -234,7 +258,11 @@ void SavedWindowSize::placeOn(QScreen* screen, bool restoreMaximized)
     // position alone, Qt takes the size for one it scaled itself: made at 200%
     // and opened next at 150%, the window came out too wide for good, its
     // contents laid out for another width (docs/pitfalls.md).
+#ifdef _WIN32
     win::moveToMonitorOf(m_window, screen->geometry().center());
+#else
+    if (!m_window->isVisible()) m_window->setScreen(screen);
+#endif
     const QRect area = screen->availableGeometry();
     const QSize size = fit(m_wanted, m_window->minimumSize(), area.size());
     m_window->setGeometry(QRect(area.center() - QPoint(size.width() / 2, size.height() / 2), size));

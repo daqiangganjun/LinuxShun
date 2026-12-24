@@ -73,6 +73,26 @@
             CHECK_CLIP(hidden() && send(u"keys"_s).isEmpty());
             CHECK_CLIP(send(u"normal"_s)==u"ok" && until([]{return !paste::fullscreen();}));
             CHECK_CLIP(clip->holdToStep());
+            CHECK_CLIP(send(u"consume-0"_s)==u"ok" && input(u"cancel-v"_s));
+            waitMs(450);
+            CHECK_CLIP(send(u"inserted"_s).isEmpty() && send(u"keys"_s).isEmpty());
+            app.hideClipboard();
+            CHECK_CLIP(until(focus));
+            QFile marker(work+u"/monitor-called"_s);
+            const auto before=QFileInfo(marker).lastModified();
+            QTimer armed;
+            armed.setInterval(4);
+            QObject::connect(&armed,&QTimer::timeout,&armed,[&] {
+                if (!shown() || !clip->holding() || !app.m_clipWindow->property("receivedFocus").toBool()) return;
+                if (QFile(work+u"/step-armed"_s).open(QIODevice::WriteOnly|QIODevice::NewOnly)) armed.stop();
+            });
+            armed.start();
+            CHECK_CLIP(input(u"cancel-mapped"_s));
+            waitMs(300);
+            CHECK_CLIP(!clip->holding() && QFileInfo(marker).lastModified()==before);
+            CHECK_CLIP(send(u"inserted"_s).isEmpty() && send(u"keys"_s).isEmpty());
+            app.hideClipboard();
+            CHECK_CLIP(until(focus));
             CHECK_CLIP(send(u"consume-0"_s)==u"ok" && input(u"custom-hold"_s));
             CHECK_CLIP(until([&]{return hidden() && send(u"inserted"_s)==u"one";}));
             return true;

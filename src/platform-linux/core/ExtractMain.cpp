@@ -1,5 +1,6 @@
 #include "Extract.h"
 #include "Render.h"
+#include "ArchiveList.h"
 #include <cstdio>
 #include <cstdlib>
 #include <sys/stat.h>
@@ -25,6 +26,9 @@ int main(int argc, char** argv)
             payload = doctext::serialize(text);
         break;
     }
+    case extractproto::kListMagic:
+        response.status=listArchive(limit,payload);
+        break;
     case extractproto::kTableMagic: {
         tableproto::Workbook workbook;
         response.status = extract::extractTable(source, options, workbook);

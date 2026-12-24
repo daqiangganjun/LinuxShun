@@ -13,12 +13,34 @@ if (mode == "tools") {
     auto call = [&](int tag,QStringView name,QJsonObject args) {
         auto it=std::ranges::find(observed,name,&plugin::Host::AppTool::name);
         if (it==observed.end()) return false;
-        it->run(u"winshun.capture"_s,{},args,[results,tag](Result result) { (*results)[tag].append(std::move(result)); });
+        it->run(u"winshun.capture"_s,work,args,[results,tag](Result result) { (*results)[tag].append(std::move(result)); });
         return true;
     };
     auto done = [&](int tag,bool success) {
         return results->value(tag).size()==1 && results->value(tag).first().isError!=success;
     };
+    auto count = [&]{return app.m_clipStore->clips().size();};
+    const auto oldCount=count();
+    app.m_clipWatcher->ignoreNext();
+    VERIFY(call(8,u"clipboard_copy",{{u"text"_s,u"ignored"_s}}) && until([&]{return done(8,true);}));
+    VERIFY(count()==oldCount);
+    const auto file=work+u"/image.wimg"_s;
+    QImage pixels(1500,1100,QImage::Format_ARGB32_Premultiplied);
+    pixels.fill(Qt::green);
+    const QJsonObject args{{u"file"_s,file},{u"copy"_s,true},{u"screenshot"_s,true}};
+    app.m_clipWatcher->ignoreNext();
+    VERIFY(capture::writeClipboardImageFile(file,pixels) && call(9,u"clipboard_add_image",args));
+    VERIFY(until([&]{return done(9,true);}) && count()==oldCount && !results->value(9).first().structured.value(u"kept"_s).toBool());
+    VERIFY(call(10,u"clipboard_copy",{{u"text"_s,u"remembered"_s}}) && until([&]{return done(10,true);}));
+    VERIFY(count()==oldCount+1);
+    VERIFY(capture::writeClipboardImageFile(file,pixels) && call(11,u"clipboard_add_image",args));
+    bool replaced = false;
+    app.m_clipWatcher->write({.text=u"new copy"_s},[&](auto n){replaced=n.has_value();});
+    VERIFY(until([&]{return done(11,true);}) && results->value(11).first().structured.value(u"superseded"_s).toBool());
+    VERIFY(replaced);
+    bool correct=false;
+    app.m_clipWatcher->readPlainText([&](auto text){correct=text==u"new copy"_s;});
+    VERIFY(until([&]{return correct;}));
     VERIFY(call(1,u"formula_model",{}) && done(1,true) && !results->value(1).first().structured.isEmpty());
     VERIFY(call(2,u"formula_model",{{u"action"_s,u"other"_s}}) && done(2,false));
     VERIFY(call(3,u"clipboard_copy_entry",{{u"id"_s,-1}}) && done(3,false));

@@ -115,6 +115,10 @@
 
 #else
 #include "Desktop.h"
+#include "SavedWindowSize.h"
+#include "FilePreview.h"
+#include "ThumbnailProvider.h"
+#include "ContentPane.h"
 #include "clipboard/Restore.h"
 #include <QQmlContext>
 #include "AiSettings.h"
@@ -346,9 +350,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         if (!m_settingsQml) {
             m_settingsQml = std::make_unique<QQmlEngine>();
             m_settingsQml->addImageProvider(u"fileicon"_s, new FileIconProvider);
-#ifdef _WIN32
             m_settingsQml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
-#endif
         }
 #ifdef __linux__
         m_settingsQml->rootContext()->setContextProperty(u"linuxPaste"_s, paste::settings());
@@ -376,16 +378,17 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         editor->setWindow(window);
         editor->setPlaces(m_places.get()); // Windows' settings, when its search finds none of its own
         connect(editor, &SettingsEditor::edited, this, &App::settingsEdited);
-#ifdef _WIN32
         editor->setMonitor(m_health.get());
         connect(editor, &SettingsEditor::giveBackMemoryRequested, this, &App::giveMemoryBack);
+#ifdef __linux__
+        connect(editor,&SettingsEditor::diagnosticsExportRequested,this,[this]{exportDiagnostics();});
 #endif
         connect(editor, &SettingsEditor::pagesWentAway, this, &App::settingsPagesWentAway);
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyRecordingHotkey);
         editor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
         editor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
-#ifdef _WIN32
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
+#ifdef _WIN32
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
 #endif
         // Queued: the recorder that sent the keys stops first, then its list is made again.
@@ -400,8 +403,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             return true;
         });
         connect(editor, &SettingsEditor::explorerRestartRequested, this, &App::restartExplorer);
-        connect(editor, &SettingsEditor::copySoundRequested, this, &CopySound::play);
 #endif
+        connect(editor, &SettingsEditor::copySoundRequested, this, &CopySound::play);
         connect(editor, &SettingsEditor::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); }, Qt::QueuedConnection);
         connect(editor, &SettingsEditor::featureRequested, this, &App::tryFeature, Qt::QueuedConnection);
@@ -639,10 +642,10 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         win::setDarkFrame(window, isDarkMode()); // likewise guardDarkFrames, every window of ours
         // Centred on the screen under the mouse, at the size its user left it,
         // the last run too (GitHub #401); a double click on an edge: 920 × 720 again.
+#endif
         m_settingsSize = new SavedWindowSize(statePath(), u"Settings"_s, window);
         m_settingsSize->setWindow(window);
         m_settingsSize->placeOn();
-#endif
         connect(window, &QWindow::visibleChanged, this, [this, window](bool visible) {
             if (!visible) {
 #ifdef _WIN32
@@ -684,8 +687,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // On the screen under the mouse again, at its user's size within it;
         // maximized it stays maximized, where it was (as Windows' own windows
         // reopen), never minimized.
-        m_settingsSize->placeOn();
 #endif
+        m_settingsSize->placeOn();
     }
     // Cheap, and on the first page or the next: before the first frame.
     m_settingsEditor->setHistoryCount(static_cast<int>(m_history->items().size()) + m_launcher->queryHistoryCount());

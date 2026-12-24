@@ -89,6 +89,8 @@ Result sendPasteKeys(HWND target, Guard* guard = nullptr, InputSender send = &::
 void watchWindows(QObject* parent, wl_display* display);
 HWND foreground();
 bool fullscreen();
+bool copySelection(HWND target);
+void typeText(QObject*, HWND, QString, std::function<bool()>, std::function<void(bool)>);
 quint64 focusEpoch();
 bool sending();
 bool screenLocked();

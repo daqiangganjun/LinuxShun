@@ -11,6 +11,9 @@
     }
     return current;
 #include "index/shared/FolderStatus_ScheduledVerify.inc"
+    const ShareScan time{property("scheduled").toBool(),property("scanFrom").toInt(),property("scanUntil").toInt()};
+    if (!time.allows(QTime::currentTime().msecsSinceStartOfDay()/60000)) return;
+#include "index/shared/FolderStatus_Due.inc"
     if (!m_running.load())
 #include "index/shared/FolderStatus_Backoff.inc"
 #include "index/shared/FolderStatus_SetFolderStates.inc"

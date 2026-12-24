@@ -10,6 +10,8 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QKeyEvent>
@@ -208,7 +210,7 @@ public:
     Qt::KeyboardModifiers mods;
     int delay=-1;
     QByteArray lastMarker;
-    QString savedText;
+    QString savedText,copyWords;
     void dragEnterEvent(QDragEnterEvent* event) override { if (event->mimeData()->hasUrls()) event->acceptProposedAction(); }
     void dropEvent(QDropEvent* event) override
     {
@@ -225,6 +227,8 @@ public:
         portal.key=[this](int code,bool down) {
             if (code==KEY_LEFTCTRL) mods.setFlag(Qt::ControlModifier,down);
             if (code==KEY_LEFTSHIFT) mods.setFlag(Qt::ShiftModifier,down);
+            if (code==KEY_C && down && mods==Qt::ControlModifier && isActiveWindow() && !copyWords.isEmpty())
+                qApp->clipboard()->setText(copyWords);
             if (delay<0 || (code!=KEY_V && code!=KEY_INSERT) || !down || !isActiveWindow()) return;
             QTimer::singleShot(delay,this,[this,code,held=mods] {
                 if (!isActiveWindow() || !field.hasFocus()) return;
@@ -277,6 +281,28 @@ public slots:
             delay=op.mid(8).toInt();
             return u"ok"_s;
         }
+        if (op == u"primary") { cb->setText(u"selected words"_s,QClipboard::Selection); return u"ok"_s; }
+        if (op == u"fallback") {
+            cb->clear(QClipboard::Selection);
+            copyWords=u"fallback words"_s;
+            return u"ok"_s;
+        }
+        if (op == u"empty-selection") { copyWords.clear(); cb->clear(QClipboard::Selection); return u"ok"_s; }
+        if (op == u"password-selection") {
+            auto* mime=new QMimeData;
+            mime->setText(u"masked"_s);
+            mime->setData(u"application/x-kde-passwordManagerHint"_s,"secret");
+            cb->setMimeData(mime,QClipboard::Selection);
+            return u"ok"_s;
+        }
+        if (op == u"rich-copy") {
+            auto* mime=new QMimeData;
+            mime->setText(u"original"_s);
+            mime->setData(u"application/x-test-rich"_s,"extra");
+            cb->setMimeData(mime);
+            return u"ok"_s;
+        }
+        if (op == u"rich-match") return cb->text()==u"original" && cb->mimeData()->data(u"application/x-test-rich"_s)=="extra" ? u"ok"_s : u"no"_s;
         if (op == u"inserted") return field.toPlainText();
         if (op == u"fullscreen") { showFullScreen(); return u"ok"_s; }
         if (op == u"normal") { showNormal(); return u"ok"_s; }
@@ -401,6 +427,22 @@ int main(int argc, char** argv)
         || qEnvironmentVariable("XDG_RUNTIME_DIR") != work + u"/run"_s || qEnvironmentVariable("HOME") != work+u"/home"_s
         || !qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").startsWith(u"unix:path="_s+work+u"/run/bus"_s)) return 2;
     signal(SIGPIPE,SIG_IGN);
+    if (argc==2 && QByteArrayView(argv[1])=="--test-plugin") {
+        QFile input;
+        if (!input.open(stdin,QIODevice::ReadOnly)) return 3;
+        while (true) {
+            const auto line=input.readLine();
+            if (line.isEmpty()) break;
+            auto obj=QJsonDocument::fromJson(line).object();
+            if (!obj.contains(u"id"_s)) continue;
+            QJsonObject response{{u"jsonrpc"_s,u"2.0"_s},{u"id"_s,obj[u"id"_s]},{u"result"_s,QJsonObject{}}};
+            puts(QJsonDocument(response).toJson(QJsonDocument::Compact).constData());
+            if (obj[u"method"_s].toString()==u"initialize")
+                puts(R"({"jsonrpc":"2.0","method":"winshun/settings/update","params":{"settings":{"model":"background","zhipuKey":"reject"}}})");
+            fflush(stdout);
+        }
+        return 0;
+    }
     QApplication app(argc,argv);
     app.setDesktopFileName(u"org.linuxshun.source"_s);
     Peer peer;

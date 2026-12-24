@@ -77,6 +77,10 @@ struct Transfer {
     virtual ~Transfer() = default;
     virtual void receive(const QByteArray&, int) = 0;
     virtual void publish(Formats) = 0;
+    virtual void clear() = 0;
+    virtual void receivePrimary(const QByteArray&,int) = 0;
+    QList<QByteArray> primaryTypes;
+    quint64 primaryNumber=0;
     QList<QByteArray> types;
 };
 template<class P,class State> struct Control final : Transfer {
@@ -87,6 +91,7 @@ template<class P,class State> struct Control final : Transfer {
     typename P::Manager* manager;
     Device* device;
     Offer* current = nullptr;
+    Offer* primary = nullptr;
     QMap<Offer*,QList<QByteArray>> offered;
     QMap<Source*,Formats> sources;
     Source* active = nullptr;
@@ -103,6 +108,7 @@ template<class P,class State> struct Control final : Transfer {
                         auto& list = static_cast<Control*>(ptr)->offered[o];
                         if (list.size() <= 512) list.append(name);
                         auto* self = static_cast<Control*>(ptr);
+                        if (self->primary == o) self->primaryTypes=list;
                         if (self->current == o) {
                             self->types = list;
                             self->owner->lateFormat();
@@ -122,7 +128,13 @@ template<class P,class State> struct Control final : Transfer {
                 auto* self = static_cast<Control*>(ptr);
                 self->owner->finished();
             },
-            [](void* ptr, Device*, Offer* offer) { static_cast<Control*>(ptr)->discard(offer); }};
+            [](void* ptr, Device*, Offer* offer) {
+                auto* self=static_cast<Control*>(ptr);
+                self->discard(self->primary);
+                self->primary=offer;
+                self->primaryTypes=self->offered.value(offer);
+                ++self->primaryNumber;
+            }};
         P::listen(device, &listener, this);
     }
     void discard(Offer* offer)
@@ -139,6 +151,11 @@ template<class P,class State> struct Control final : Transfer {
     void receive(const QByteArray& type, int fd) override
     {
         if (current) P::receive(current, type.constData(), fd);
+    }
+    void clear() override { P::select(device,nullptr); }
+    void receivePrimary(const QByteArray& type,int fd) override
+    {
+        if (primary) P::receive(primary,type.constData(),fd);
     }
     void publish(Formats data) override
     {

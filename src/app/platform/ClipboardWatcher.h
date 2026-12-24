@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __linux__
+class QWindow;
+#endif
 
 #include "ClipImage.h"
 #include "ClipStore.h"
@@ -158,6 +161,11 @@ public:
 #ifdef __linux__
     DWORD sequence() const;
     void ignoreNext();
+    bool consumeIgnore();
+    void selectedWords(std::function<void(QString)> done);
+    void holdShortcuts(QWindow* window);
+    void selectedFiles(std::function<void(QStringList)> done);
+    void readSelection(bool files,std::function<void(QString)> done,bool copy=true);
     void restoreAfterPaste(DWORD sequence, HWND destination);
     void writeGuarded(ClipWrite data, DWORD number, bool restore, std::function<bool()> valid,
         std::function<void(std::optional<DWORD>)> done);

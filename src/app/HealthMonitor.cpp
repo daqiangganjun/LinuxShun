@@ -13,8 +13,13 @@
 #include <cmath>
 #include <cwchar>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#else
+#include <QThread>
+#include <sys/resource.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -26,12 +31,22 @@ constexpr double kMb = 1024.0 * 1024.0;
 
 bool named(const memory::Process& p, const wchar_t* exe)
 {
+#ifdef _WIN32
     return ::_wcsicmp(p.exe, exe) == 0;
+#else
+    auto name=QString::fromWCharArray(exe);
+    if (name.endsWith(u".exe")) name.chop(4);
+    return name==QString::fromWCharArray(p.exe);
+#endif
 }
 
 bool document(const memory::Process& p)
 {
+#ifdef _WIN32
     return ::_wcsnicmp(p.exe, L"WinShunExtract", 14) == 0;
+#else
+    return wcsncmp(p.exe,L"WinShunExtract",14)==0;
+#endif
 }
 
 // The words for a program of Win顺's in the list of processes.
@@ -137,6 +152,7 @@ QJsonObject HealthMonitor::snapshot(Blocks fileIndex, std::uint64_t fileIndexTab
         {u"kept_set_mb"_s, tenths(keptSet)}, // what a giving back leaves; in memory now: parts_mb.kept
     };
     { // What grows when something leaks, and since when: this process's own counts.
+#ifdef _WIN32
         const HANDLE self = ::GetCurrentProcess();
         QJsonObject counters;
         DWORD handles = 0;
@@ -162,6 +178,14 @@ QJsonObject HealthMonitor::snapshot(Blocks fileIndex, std::uint64_t fileIndexTab
             counters[u"read_mb"_s] = tenths(static_cast<double>(io.ReadTransferCount));
             counters[u"write_mb"_s] = tenths(static_cast<double>(io.WriteTransferCount));
         }
+#else
+        QJsonObject counters;
+        struct rusage info{};
+        if (getrusage(RUSAGE_SELF,&info)==0) {
+            counters[u"peak_working_set_mb"_s]=tenths(info.ru_maxrss*1024.0);
+            counters[u"page_faults"_s]=qint64(info.ru_majflt+info.ru_minflt);
+        }
+#endif
         out[u"main_counters"_s] = counters;
     }
     double main = static_cast<double>(m.total); // the map's own total, should the look fail
@@ -216,7 +240,11 @@ HealthMonitor::HealthMonitor(Sources sources, QObject* parent)
     : QObject(parent)
     , m_sources(std::move(sources))
 {
+#ifdef _WIN32
     m_processors = std::max<unsigned>(1, ::GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+#else
+    m_processors=std::max(1,QThread::idealThreadCount());
+#endif
     m_fine.setInterval(kFineMs);
     connect(&m_fine, &QTimer::timeout, this, &HealthMonitor::take);
     m_soon.setSingleShot(true);

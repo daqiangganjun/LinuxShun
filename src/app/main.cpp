@@ -475,6 +475,7 @@ int main(int argc, char* argv[])
 #else
     const QCommandLineOption capture(u"capture"_s, u"Start a screenshot with the resident host or standalone capture."_s);
     parser.addOptions({background, toggle, query, quit, settings, settingsAt, profile, capture});
+    ws::addDesktopOptions(parser);
 #endif
     parser.process(app);
 #ifdef _WIN32
@@ -600,6 +601,9 @@ int main(int argc, char* argv[])
         qWarning("Fonts: only %d C runtime streams; with many fonts installed, text may turn into boxes", _getmaxstdio());
 
 #else
+    const auto action=ws::desktopCommand(parser);
+    if (!action) { qCritical("Invalid desktop action or arguments"); return 2; }
+    app.setProperty("desktopCommand",*action);
     ws::Instance instance;
     const auto result = instance.acquire(parser.value(profile), parser.isSet(quit), parser.isSet(toggle),
         parser.isSet(settings), parser.value(settingsAt), parser.value(query), parser.isSet(background), parser.isSet(capture));
@@ -625,6 +629,9 @@ int main(int argc, char* argv[])
         ws::App application;
         ws::App::StartOptions options;
         options.background = parser.isSet(background);
+#ifdef __linux__
+        if (!action->isEmpty()) options.background=true;
+#endif
 #ifdef _WIN32
         options.setupPage = parser.isSet(setupPage);
 #endif

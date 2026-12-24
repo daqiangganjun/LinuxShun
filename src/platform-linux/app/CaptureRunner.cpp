@@ -1,4 +1,6 @@
 #include "Runner.h"
+#include "BundledPlugins.h"
+#include <QDeadlineTimer>
 #include <QCoreApplication>
 #include <QVariant>
 #include <QFileInfo>
@@ -39,16 +41,13 @@ bool Runner::start(QString* error)
 std::uint64_t Runner::launch(const Spec& spec)
 {
     const auto id = m_nextInstance++;
-    const auto path = QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s;
-    const QFileInfo exe(path);
-    if (!running() || spec.exe != path || spec.args != QStringList{u"--plugin"_s}
-        || !exe.isFile() || !exe.isExecutable() || exe.canonicalFilePath() != path
-        || spec.strict || spec.elevated || (m_child && m_child->process.state() != QProcess::NotRunning)) {
-        QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"launch"_s, EACCES, u"invalid capture executable"_s, path); });
+    const auto path = spec.exe;
+    if (!running() || spec.elevated || path.isEmpty() ||
+        bundled::program(spec.cwd, QFileInfo(spec.cwd).fileName(), QFileInfo(path).fileName()) != path) {
+        QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"launch"_s, EACCES, u"invalid bundled executable"_s, path); });
         return id;
     }
-    m_child = std::make_unique<Child>();
-    auto* child = m_child.get();
+    auto* child = (m_children[id] = std::make_unique<Child>()).get();
     child->id = id;
     auto* process = &child->process;
     auto env = QProcessEnvironment::systemEnvironment();
@@ -62,7 +61,7 @@ std::uint64_t Runner::launch(const Spec& spec)
     connect(process, &QProcess::started, this, [this,id,process] { emit started(id, process->processId()); });
     connect(process, &QProcess::errorOccurred, this, [this,id,path](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
-            QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"exec"_s, ENOEXEC, {}, path); });
+            QTimer::singleShot(0, this, [this,id,path] { m_children.erase(id); emit failed(id, u"exec"_s, ENOEXEC, {}, path); });
     });
     auto drain = [this,child,id] {
         child->output += child->process.readAllStandardOutput();
@@ -104,32 +103,37 @@ std::uint64_t Runner::launch(const Spec& spec)
         const auto report = child->tail;
         const bool tooLong = child->overlong;
         QTimer::singleShot(0, this, [this,id,code,status,report,tooLong] {
+            m_children.erase(id);
             emit instanceExited(id, status == QProcess::CrashExit ? 128 + code : code, report, tooLong);
         });
     });
+    if (!spec.stdinOpen) process->setStandardInputFile(QProcess::nullDevice());
     process->start(path, spec.args);
     return id;
 }
 void Runner::send(std::uint64_t instance, const QByteArray& bytes)
 {
-    if (m_child && instance == m_child->id && m_child->process.write(bytes + '\n') < 0)
-        m_child->process.kill();
+    if (auto it=m_children.find(instance); it!=m_children.end() && it->second->process.write(bytes + '\n') < 0)
+        it->second->process.kill();
 }
 void Runner::stop(std::uint64_t instance)
 {
-    if (m_child && instance == m_child->id) m_child->process.kill();
+    if (auto it=m_children.find(instance); it!=m_children.end()) it->second->process.kill();
 }
 void Runner::shutdown()
 {
     if (std::exchange(m_stopping, true)) return;
-    if (m_child) {
-        auto& process = m_child->process;
-        disconnect(&process,nullptr,this,nullptr);
-        if (process.state() != QProcess::NotRunning) {
-            process.closeWriteChannel();
-            if (!process.waitForFinished(1500)) { process.kill(); process.waitForFinished(1000); }
-        }
+    QDeadlineTimer deadline(1500);
+    for (auto& [id,child] : m_children) {
+        disconnect(&child->process,nullptr,this,nullptr);
+        child->process.closeWriteChannel();
     }
+    for (auto& [id,child] : m_children) {
+        auto& process = child->process;
+        if (process.state() != QProcess::NotRunning && !process.waitForFinished(int(deadline.remainingTime())))
+            process.kill();
+    }
+    m_children.clear();
     m_ready = false;
 }
 }

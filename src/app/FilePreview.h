@@ -154,7 +154,11 @@ public:
         bool inPlace() const { return text || !message.isEmpty(); }
         bool same(const Item& other) const
         {
+#ifdef _WIN32
             return path.compare(other.path, Qt::CaseInsensitive) == 0 && text == other.text && message == other.message
+#else
+            return path==other.path && text==other.text && message==other.message
+#endif
                 && words == other.words;
         }
     };

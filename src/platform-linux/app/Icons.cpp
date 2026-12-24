@@ -135,7 +135,7 @@ QImage FileIconProvider::fileIcon(const QString& path, int px)
 QString FileIconProvider::folderIconUrl(const QString&) { return iconUrl({}, true); }
 QString FileIconProvider::commandIconUrl(const QString& cmd, const QString&, const QString&, bool) { return iconUrl(cmd, false); }
 QString FileIconProvider::thumbnailUrl(const QString& path) { return iconUrl(path, false); }
-QImage FileIconProvider::thumbnail(const QString&, int, bool) { unsupported("FileIconProvider::thumbnail"); return {}; }
+
 QString FileIconProvider::appIconUrl(const QString& id, bool, bool) { return u"image://fileicon/"_s + desktopIcon(id); }
 QString FileIconProvider::placeIconUrl(const QString& name, bool)
 {

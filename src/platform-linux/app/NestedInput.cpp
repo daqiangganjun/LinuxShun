@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QDeadlineTimer>
 #include <QFileInfo>
 #include <QThread>
 #include <chrono>
@@ -144,10 +145,10 @@ int main(int argc, char** argv)
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTSHIFT, 0);
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
     } else if (mode == "clip-modifier") key(KEY_LEFTCTRL,620);
-    else if (mode == "clip-preview") {
+    else if (mode == "clip-preview" || mode=="preview-key") {
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 1);
         pause(30);
-        key(KEY_P);
+        key(mode=="preview-key" ? KEY_U : KEY_P);
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 0);
     } else if (mode == "clip-drag") {
         auto move = [&](int x, int y) {
@@ -162,10 +163,20 @@ int main(int argc, char** argv)
         move(445,390);
         move(410,400);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
-    } else if (mode == "meta-v" || mode == "rapid-v" || mode == "hold-v") {
+    } else if (mode == "cancel-mapped" || mode == "cancel-v" || mode == "meta-v" || mode == "rapid-v" || mode == "hold-v") {
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTMETA, 1);
         pause(15);
         key(KEY_V, 12);
+        if (mode == "cancel-v" || mode=="cancel-mapped") {
+            if (mode=="cancel-mapped") {
+                const auto marker=qEnvironmentVariable("WORK")+u"/step-armed"_s;
+                QDeadlineTimer deadline(2000);
+                while (!deadline.hasExpired() && !QFileInfo::exists(marker)) pause(4);
+                if (deadline.hasExpired()) return 11;
+            } else pause(120);
+            key(KEY_V, 3);
+            key(KEY_ESC, 3);
+        }
         if (mode == "hold-v") {
             pause(250);
             key(KEY_V);
@@ -179,13 +190,14 @@ int main(int argc, char** argv)
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTMETA, 0);
     }
     else if (mode == "zebra") { key(KEY_Z); key(KEY_E); key(KEY_B); key(KEY_R); key(KEY_A); }
+    else if (mode=="double-shift") { key(KEY_LEFTSHIFT); pause(75); key(KEY_LEFTSHIFT); }
     else if (mode == "letter") key(KEY_Z);
     else if (mode == "away") {
         org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(30), wl_fixed_from_int(24));
         pause(35);
     }
-    else if (mode == "left" || mode == "right") {
-        org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(mode == "left" ? 400 : 2050), wl_fixed_from_int(300));
+    else if (mode == "left" || mode == "right" || mode=="outside") {
+        org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(mode=="outside" ? 1408 : mode == "left" ? 400 : 2050), wl_fixed_from_int(300));
         pause(20);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
         pause(20);

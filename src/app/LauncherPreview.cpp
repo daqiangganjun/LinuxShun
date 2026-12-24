@@ -224,10 +224,6 @@ void Launcher::closePanelPreview()
 
 void Launcher::togglePreview(int row)
 {
-#ifdef __linux__
-    flash(tr("Linux 版暂不支持文件预览"));
-    return;
-#endif
     dropServerWait(); // a server still being waited for no longer matters (Space, Alt+P: not through trigger)
     if (!m_preview)
         return;

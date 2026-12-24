@@ -178,6 +178,18 @@ void Store::setValue(const QString& key, const QVariant& value)
     m_values.insert(key.toCaseFolded(), {key, value});
     write(m_file, [key, value](QSettings& settings) { settings.setValue(key, value); });
 }
+bool Store::contains(const QString& key) const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_values.contains(key.toCaseFolded());
+}
+void Store::remove(const QString& key)
+{
+    QMutexLocker lock(&m_mutex);
+    const auto path = key.toCaseFolded();
+    m_values.removeIf([&](auto item) { return item.key() == path || item.key().startsWith(path + u'/'); });
+    write(m_file, [key](QSettings& settings) { settings.remove(key); });
+}
 QVariant Store::value(const QString& key, const QVariant& fallback) const
 {
     QMutexLocker lock(&m_mutex);

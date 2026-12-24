@@ -37,7 +37,7 @@ apps=$work/home/.local/share/applications
 mkdir -p "$apps" home/.config/menus
 cp /etc/xdg/menus/plasma-applications.menu home/.config/menus/applications.menu
 printf '[Desktop Entry]\nType=Application\nName=Clipboard source\nExec=%s/tools/clipboard_fixture\n' "$work" >"$apps/org.linuxshun.source.desktop"
-if [[ $mode == installed-readers ]]; then
+if [[ $mode == installed-readers || $mode == installed-commands ]]; then
     mkdir -m 700 profile/components
     cp -a "$out/capture/components/ppocr-v6-ort1.30.0-linux-x64" profile/components/
 fi
@@ -74,6 +74,9 @@ Automatic=false
 UsageReport=false
 INI
 printf '[Capture]\nHotkey=Ctrl+Alt+A\nOcrHotkey=Ctrl+Alt+J\nPinKeep=false\nHistoryCount=0\n' >profile/plugins/winshun.capture.data/capture.ini
+if [[ $mode == installed-commands ]]; then
+    printf 'Line=true\n' >>profile/plugins/winshun.capture.data/capture.ini
+fi
 status=0
 NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --height 900" "$port/nested-session.sh" "$work" bash -euc '
     export LANG="$1" LC_ALL="$1" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
@@ -93,7 +96,12 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
         trap "kill $peer 2>/dev/null || true; wait $peer 2>/dev/null || true" EXIT
         for i in {1..100}; do [[ ! -f "$WORK/ready" ]] || break; sleep .05; done
         [[ -f "$WORK/ready" ]]
-        "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --background
+        if [[ $2 == installed-commands ]]; then
+            "$WORK/tools/nested_input" snapshot
+            "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --pin "$WORK/desktop.png"
+        else
+            "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --background
+        fi
         if [[ $2 == installed-clip ]]; then
             [[ ! -e "$WORK/profile/meta-v.json" ]]
             busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 plasmashell show-on-mouse-pos Plasma Clipboard | grep -q 268435542
@@ -122,6 +130,10 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
 ' run "${LANG:-C.UTF-8}" "$mode" >runtime.log 2>&1 || status=$?
 cat runtime.log
 if [[ -f profile/plugins.log ]]; then tail -24 profile/plugins.log; fi
+if [[ $mode == installed-commands ]]; then
+    mkdir -p "$out/screens-host2"
+    if compgen -G "screens/*.png" >/dev/null; then cp screens/*.png "$out/screens-host2/"; fi
+fi
 mkdir -p "$out/screens-e2e"
 if compgen -G "screens/*.png" >/dev/null; then cp screens/*.png "$out/screens-e2e/"; fi
 ((status==0)) || exit "$status"

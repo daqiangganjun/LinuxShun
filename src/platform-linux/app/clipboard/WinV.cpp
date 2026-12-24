@@ -6,6 +6,8 @@
 #include <QDBusReply>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QDeadlineTimer>
+#include <QScopedValueRollback>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -21,11 +23,13 @@ bool plasma(const QStringList& id)
 {
     return id.size() == 4 && (id[0] == u"plasmashell" || id[0] == u"klipper") && id[1] == u"show-on-mouse-pos";
 }
+QDeadlineTimer* returning=nullptr;
 QDBusMessage call(const QString& method, QVariantList args)
 {
     auto msg = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s,u"/kglobalaccel"_s,u"org.kde.KGlobalAccel"_s,method);
     msg.setArguments(args);
-    return QDBusConnection::sessionBus().call(msg,QDBus::Block,1000);
+    if (returning && returning->hasExpired()) return {};
+    return QDBusConnection::sessionBus().call(msg,QDBus::Block,returning ? int(qBound<qint64>(1LL,returning->remainingTime(),500LL)) : 1000);
 }
 std::optional<Keys> read(const QStringList& id)
 {
@@ -68,6 +72,8 @@ void detach(Desktop& desktop)
 
 bool giveBack(Desktop* desktop)
 {
+    QDeadlineTimer deadline(1500);
+    QScopedValueRollback limit(returning,&deadline);
     if (!profile::safeFile(journal())) return false;
     QFile file(journal());
     if (!file.exists()) return true;

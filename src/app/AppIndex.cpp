@@ -64,6 +64,9 @@ using namespace std::chrono_literals;
 
 #else
 #include "Desktop.h"
+#include "IndexFolder.h"
+#include "ProfileSafety.h"
+#include <QStorageInfo>
 using namespace Qt::StringLiterals;
 #endif
 namespace ws {
@@ -73,6 +76,9 @@ using namespace appparts;
 
 namespace {
 
+#else
+namespace {
+#endif
 // '/' separated and cleaned, as IndexService keeps it.
 QString folderPath(const QString& path)
 {
@@ -81,9 +87,17 @@ QString folderPath(const QString& path)
 
 bool sameFolder(const QString& a, const QString& b)
 {
+#ifdef _WIN32
     return folderPath(a).compare(folderPath(b), Qt::CaseInsensitive) == 0;
+#else
+    return folderPath(a)==folderPath(b);
+#endif
 }
 
+#ifdef __linux__
+}
+#endif
+#ifdef _WIN32
 // "D:\" for "D:/...", else nothing.
 QString driveRoot(const QString& folder)
 {
@@ -288,11 +302,15 @@ QString App::startIndexFolder()
     return m_indexDir;
 }
 
+#endif
 void App::applyIndexFolder()
 {
     // Not before the snapshot has been read (the worker would wait for the
     // move, and stopWorker() for the worker): stateChanged() comes then.
     // After a move, indexMoved() looks again.
+#ifdef __linux__
+    if (m_validatingIndex || !m_index || m_desktop->stopping) return;
+#endif
     const IndexService::State state = m_index->state();
     if (state == IndexService::State::Idle || state == IndexService::State::Loading || m_index->moving()
         || m_settings.indexFolder == m_indexFolder)
@@ -304,6 +322,7 @@ void App::applyIndexFolder()
         refreshIndexFolder();
         return;
     }
+#ifdef _WIN32
     const QString native = QDir::toNativeSeparators(to);
     const bool toDefault = sameFolder(to, Settings::dataDir());
     QString problem = toDefault ? QString() : indexFolderProblem(to);
@@ -331,10 +350,36 @@ void App::applyIndexFolder()
     m_indexFolderProblem.clear();
     m_index->moveTo(to);
     refreshIndexFolder();
+#else
+    m_validatingIndex=true;
+    m_indexMoveFolder=m_settings.indexFolder;
+    m_indexMoveDir=to;
+    m_indexMoveProgress=0;
+    m_indexFolderProblem.clear();
+    refreshIndexStatus();
+    const auto old=m_indexDir;
+    const auto current=m_indexMoveFolder;
+    QMetaObject::invokeMethod(m_desktop->index.context,[this,old,current,to] {
+        auto problem=indexFolderProblem(to);
+        const auto parent=QFileInfo(to).absolutePath();
+        if (problem.isEmpty() && !sameFolder(old,to)) {
+            const auto disk=QStorageInfo(parent);
+            if (!disk.isValid() || disk.isReadOnly() || disk.bytesAvailable()<qint64(indexfolder::size(old))+(64LL<<20))
+                problem=tr("请检查磁盘是否可写、是否有足够的可用空间。");
+        }
+        QMetaObject::invokeMethod(this,[this,current,problem,to]{
+            if (!m_index || m_desktop->stopping) return;
+            if (current!=m_settings.indexFolder) { m_validatingIndex=false; applyIndexFolder(); return; }
+            if (!problem.isEmpty()) { m_validatingIndex=false; indexMoveFailed(current,problem); return; }
+            QMetaObject::invokeMethod(m_index.get(),[index=m_index.get(),to]{index->moveTo(to);},Qt::QueuedConnection);
+        },Qt::QueuedConnection);
+    },Qt::QueuedConnection);
+#endif
 }
 
 QString App::indexFolderProblem(const QString& folder) const
 {
+#ifdef _WIN32
     // On a disk built into this computer: "D:/...".
     if (driveRoot(folder).isEmpty())
         return tr("%1 不在这台电脑的硬盘上").arg(QDir::toNativeSeparators(folder));
@@ -350,25 +395,44 @@ QString App::indexFolderProblem(const QString& folder) const
     default:
         return tr("%1 盘不能存放索引，请选择这台电脑硬盘上的文件夹").arg(folder.left(1).toUpper());
     }
+#else
+    const QFileInfo dest(folder);
+    const auto parent=dest.absolutePath();
+    if (!folder.startsWith(u'/') || folder==u"/" || folder==Settings::dataDir() || dest.isSymLink()
+        || QFileInfo(parent).canonicalFilePath()!=parent || (dest.exists() && (!profile::ownedDirectory(folder)
+            || !QDir(folder).isEmpty(QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot))))
+        return tr("请选择自己的空目录，不能是符号链接或已有数据的目录。");
+    return {};
+#endif
 }
 
 void App::indexMoved(int error)
 {
+#ifdef __linux__
+    m_validatingIndex=false;
+#endif
     if (error == ERROR_CANCELLED)
         return; // Win顺 is closing
     if (error == 0) {
         const QString from = std::exchange(m_indexDir, m_indexMoveDir);
         m_indexFolder = m_indexMoveFolder;
+#ifdef _WIN32
         if (!sameFolder(from, Settings::dataDir()))
             QDir().rmdir(from); // a folder of its own, empty now
+#else
+        m_desktop->index.directory=m_indexDir;
+        m_desktop->index.debounce.start();
+#endif
         refreshIndexFolder(true);
         if (!m_settingsWindow || !m_settingsWindow->isVisible()) {
             m_messages->showNotification(
                 tr("索引已经移好"), tr("现在存放在 %1").arg(QDir::toNativeSeparators(m_indexDir)));
         }
     } else {
+#ifdef _WIN32
         if (m_indexMoveMadeDir)
             QDir().rmdir(m_indexMoveDir); // made for the move (and empty again)
+#endif
         indexMoveFailed(m_indexMoveFolder,
             tr("没能把索引移到 %1：%2")
                 .arg(QDir::toNativeSeparators(m_indexMoveDir), qt_error_string(error).trimmed()));
@@ -385,7 +449,11 @@ void App::indexMoveFailed(const QString& attempted, const QString& problem)
     if (m_settings.indexFolder == attempted) {
         m_settings.indexFolder = m_indexFolder;
         m_settings.save();
+#ifdef _WIN32
         m_indexOptionsApply.start(); // the folder left out of searches goes back too
+#else
+        m_desktop->index.debounce.start();
+#endif
         if (m_settingsEditor)
             m_settingsEditor->setSettings(m_settings);
     }
@@ -399,6 +467,7 @@ void App::refreshIndexFolder(bool measure)
 {
     if (!m_settingsEditor)
         return;
+#ifdef _WIN32
     if (measure) {
         m_indexBytes = indexfolder::size(m_indexDir);
         m_indexOnHardDisk = indexfolder::onSpinningDisk(m_indexDir) == true;
@@ -414,8 +483,12 @@ void App::refreshIndexFolder(bool measure)
     if (m_indexOnHardDisk) // nothing to choose: a hint, not a warning (IndexService::prewarmSoon)
         state.note = tr("这是机械硬盘：文件名搜索不受影响；内容索引会在后台预读进内存，硬盘休眠后第一次内容搜索可能要等它转起来");
     m_settingsEditor->setIndexFolderState(state);
+#else
+    refreshIndexStatus();
+#endif
 }
 
+#ifdef _WIN32
 void App::applyIndexAccess()
 {
     const bool elevated = integrity::processElevated();

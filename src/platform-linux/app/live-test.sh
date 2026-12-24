@@ -16,6 +16,11 @@ if [[ ${4:-desktop} =~ ^(focus|stress)$ ]]; then
     sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Shift+F9' "$work/profile/WinShun/WinShun.ini"
     sed -i '/^\[Clipboard\]/a Hotkey=Ctrl+Shift+F8' "$work/profile/WinShun/WinShun.ini"
 fi
+if [[ ${4:-desktop} == preview2 ]]; then
+    cp "$port/../../tests/data/clipboard-oriented.jpg" "$work/owned/picture.jpg"
+    cp "$port/../../resources/sounds/copy.wav" "$work/owned/audio.wav"
+    ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x200:rate=10 -t 3 -an -threads 1 -codec:v mpeg4 "$work/owned/movie.mp4"
+fi
 if [[ ${4:-desktop} == config ]]; then
     mkdir -p "$work/dotfiles/WinShun"
     ln -s "$work/dotfiles" "$work/home/.config"
@@ -25,6 +30,7 @@ fi
 mkdir -p "$work/tools" "$work/home/.config/menus"
 cat > "$work/tools/kitty" <<'SH'
 #!/usr/bin/env bash
+if [[ "$*" == "-- pkexec --keep-cwd /bin/bash -i" ]]; then touch "$WORK/admin-terminal"; fi
 printf '%s|%s' "$PWD" "$#" > "$WORK/terminal"
 SH
 chmod +x "$work/tools/kitty"
@@ -142,6 +148,11 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     fi
 ' run "$bin" "${3:-1}" "${4:-desktop}" "$port/app" "${LANG:-C.UTF-8}" >"$work/runtime.log" 2>&1 || status=$?
 cat "$work/runtime.log"
+if [[ ${4:-desktop} == preview2 || ${4:-desktop} == host2 ]]; then
+    screens=$(dirname "$bin")/../screens-host2
+    mkdir -p "$screens"
+    for f in "$work"/*.png; do [[ ! -f $f ]] || cp "$f" "$screens/"; done
+fi
 if [[ ${4:-desktop} == fallback ]]; then grep -q "OpenGL context unavailable" "$work/runtime.log" || exit 1; fi
 ((status == 0)) || exit "$status"
 if grep -Eq 'qrc:.*(\.qml:|QML )|QQml.*failed' "$work/runtime.log"; then exit 1; fi

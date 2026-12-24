@@ -67,6 +67,9 @@ struct Asking {
     std::vector<Catalog::Translator> translators;
     std::function<void(QJsonObject)> done;
     bool dictionary = false;
+#ifdef __linux__
+    std::shared_ptr<std::uint64_t> call=std::make_shared<std::uint64_t>(0);
+#endif
     QJsonObject first; // the first one's answer: what stands when none translates
 
     // The translation `answer`, with what the translator's dictionary says of
@@ -86,6 +89,9 @@ struct Asking {
             self->done(std::move(a));
         };
         QTimer::singleShot(kDictionaryMs, self->host, [end, answer] { end(answer); });
+#ifdef __linux__
+        *self->call=
+#endif
         self->host->callCommand(translator.pluginId, translator.lookupCommandId, self->text, 12,
             [end, answer](bool ok, const Items& items, const QString&) {
                 QJsonObject a = answer;
@@ -104,6 +110,9 @@ struct Asking {
             return;
         }
         const Catalog::Translator t = self->translators[i];
+#ifdef __linux__
+        *self->call=
+#endif
         self->host->callCommand(t.pluginId, t.commandId, self->text, 4,
             [self, i, t](bool ok, const Items& items, const QString& error) {
                 const QJsonObject answer = translationAnswer(ok, items, error);
@@ -121,10 +130,18 @@ struct Asking {
 
 } // namespace
 
+#ifdef _WIN32
 void translateText(Host& host, const QString& text, std::function<void(QJsonObject)> done, bool dictionary)
+#else
+void translateText(Host& host, const QString& text, std::function<void(QJsonObject)> done, bool dictionary,
+                   std::shared_ptr<std::uint64_t> call)
+#endif
 {
     const std::vector<Catalog::Translator> installed = host.catalog().translators();
     auto asking = std::make_shared<Asking>(Asking {&host, text, {}, std::move(done), dictionary, {}});
+#ifdef __linux__
+    asking->call=call ? call : std::make_shared<std::uint64_t>(0);
+#endif
     for (const Catalog::Translator& t : installed) {
         if (host.catalog().enabled(t.pluginId))
             asking->translators.push_back(t);

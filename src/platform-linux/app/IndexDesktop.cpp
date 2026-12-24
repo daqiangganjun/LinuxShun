@@ -39,8 +39,8 @@ class IdleMonitor final : public QObject {
         }
         if (!self.seat || !self.service || self.observer) return;
         static constexpr ext_idle_notification_v1_listener listener {
-            [](void* p, auto*) { *static_cast<IdleMonitor*>(p)->since = qint64(steadyMs()) - 1000; },
-            [](void* p, auto*) { *static_cast<IdleMonitor*>(p)->since = 0; }};
+            [](void* p, auto*) { *static_cast<IdleMonitor*>(p)->since = qint64(steadyMs()) - 1000; qApp->setProperty("desktopIdleSince",qulonglong(steadyMs()-1000)); },
+            [](void* p, auto*) { *static_cast<IdleMonitor*>(p)->since = 0; qApp->setProperty("desktopIdleSince",{}); }};
         self.observer = ext_idle_notifier_v1_get_idle_notification(self.service,1000,self.seat);
         ext_idle_notification_v1_add_listener(self.observer, &listener, &self);
         qApp->setProperty("idleConnected",true);
@@ -260,7 +260,7 @@ void IndexDesktop::update(QObject* app, IndexService* service, const Settings& s
             qWarning("Cannot lower scanner priority (errno %d)",errno);
         auto mounts=readVolumes(path);
         auto next=selectRoots(options,settings,mounts);
-        QMetaObject::invokeMethod(app,[this,app,service,gui,options=std::move(options),mounts=std::move(mounts),next=std::move(next),updated]() mutable {
+        QMetaObject::invokeMethod(app,[this,app,service,gui,settings,options=std::move(options),mounts=std::move(mounts),next=std::move(next),updated]() mutable {
             if (!context) return;
             debounce.setInterval(220);
             refreshing=false;
@@ -276,7 +276,10 @@ void IndexDesktop::update(QObject* app, IndexService* service, const Settings& s
                 app->setProperty("rootRevision",app->property("rootRevision").toInt()+1);
             }
             const bool first=!std::exchange(started,true);
-            QMetaObject::invokeMethod(service,[service,first,refresh,options=std::move(options)]() mutable {
+            QMetaObject::invokeMethod(service,[service,first,refresh,settings,options=std::move(options)]() mutable {
+                service->setProperty("scanFrom",settings.networkScanFrom);
+                service->setProperty("scanUntil",settings.networkScanUntil);
+                service->setProperty("scheduled",settings.networkScanScheduled);
                 if (first) service->startWithRoots(std::move(options));
                 else {
                     service->setOptions(std::move(options));
@@ -337,7 +340,8 @@ void App::refreshIndexStatus()
         storage.folder = tr("本次会话的临时目录");
     } else if (m_index->storageFailed()) storage.problem = tr("文件索引未保存，请检查磁盘空间和目录权限。");
     else if (content.storageError) storage.problem = tr("内容索引保存失败，请检查磁盘空间和权限。");
-    storage.note = tr("Linux 版暂不支持移动索引。");
+    storage.moveProgress=m_validatingIndex ? m_indexMoveProgress : -1;
+    if (!m_indexFolderProblem.isEmpty()) storage.problem=m_indexFolderProblem;
     if (const auto last = m_index->lastSavedMs())
         storage.note += tr(" 上次成功保存：%1").arg(QDateTime::fromMSecsSinceEpoch(last).toString(Qt::ISODate));
     editor->setIndexFolderState(storage);

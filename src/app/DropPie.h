@@ -2,7 +2,17 @@
 
 #include "PieGeometry.h"
 #include "platform/ComWorker.h"
+#ifdef _WIN32
 #include "platform/PieDrop.h"
+#else
+#include <windows.h>
+struct IDataObject;
+namespace ws::piedrop { class FileOperations; }
+namespace ws {
+inline constexpr DWORD DROPEFFECT_NONE=0, DROPEFFECT_COPY=1, DROPEFFECT_MOVE=2, DROPEFFECT_LINK=4;
+inline constexpr DWORD MK_CONTROL=8, MK_SHIFT=4;
+}
+#endif
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -82,7 +92,11 @@ struct FavoriteRequest;
 // is under it. It covers the work area of the screen the pie is on, so that
 // a column comes without the window changing while it is seen (that shows a
 // frame of the old picture moved).
+#ifdef _WIN32
 class DropPie : public QObject, private piedrop::Handler {
+#else
+class DropPie : public QObject {
+#endif
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Provided by the application")
@@ -185,7 +199,9 @@ public:
     void previewPicking(POINT pt, const std::vector<std::wstring>& paths);
     // ... and the drop target the window has, for the preview to drag a data
     // object of its own over it as OLE would (--drop-pie-sources).
+#ifdef _WIN32
     IDropTarget* dropSite() { return takeDropSite() ? m_target.Get() : nullptr; }
+#endif
     void setFavoriteSink(FavoriteSink sink) { m_favoriteSink = std::move(sink); }
 
     // For files and folders on disk chosen already, at `pt` (a hotkey's,
@@ -202,7 +218,9 @@ public:
     // every page, the middle, the line under them, the columns, with room for
     // their shadows. The window covers the work area; a preview cuts this out.
     QRectF drawnRect() const;
+#ifdef _WIN32
     bool dropReady() const noexcept { return m_hwnd && m_target; }
+#endif
 
     // From the listener thread (KeyListener::Callbacks): during an OLE drag
     // at `pt` (physical pixels), whose source has captured the mouse with
@@ -308,10 +326,12 @@ private:
     };
 
     // piedrop::Handler, on the GUI thread
+#ifdef _WIN32
     DWORD dragEnter(IDataObject* data, DWORD keys, POINT pt, DWORD allowed) override;
     DWORD dragOver(DWORD keys, POINT pt, DWORD allowed) override;
     void dragLeave() override;
     DWORD drop(IDataObject* data, DWORD keys, POINT pt, DWORD allowed) override;
+#endif
 
     void onSummoned(POINT pt, HWND captureWindow, DWORD sourcePid);
     void open(POINT pt);
@@ -385,7 +405,9 @@ private:
     SystemCatalog* m_places;
     QPointer<QQuickWindow> m_window;
     HWND m_hwnd = nullptr; // the window's, as registered for drops
+#ifdef _WIN32
     Microsoft::WRL::ComPtr<piedrop::DropTarget> m_target;
+#endif
 
     std::vector<Folder> m_folders; // every favorite folder, a page of eight at a time (pie::pageSlice)
     QSet<QString> m_missing; // case-folded paths of local folders found missing

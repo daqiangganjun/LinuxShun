@@ -1,6 +1,10 @@
 #include "ArchiveTree.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <QCollator>
+#endif
 
 #include <algorithm>
 #include <memory>
@@ -29,10 +33,14 @@ std::wstring wide(std::string_view utf8)
 {
     if (utf8.empty())
         return {};
+#ifdef _WIN32
     std::wstring out(utf8.size(), L'\0');
     const int n = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), static_cast<int>(out.size()));
     out.resize(static_cast<std::size_t>(std::max(n, 0)));
     return out;
+#else
+    return QString::fromUtf8(utf8.data(),utf8.size()).toStdWString();
+#endif
 }
 
 // As the file list orders names: by the user's language (pinyin for Chinese),
@@ -41,12 +49,22 @@ std::wstring wide(std::string_view utf8)
 // letters, so the order is a total one.
 int compareWide(const std::wstring& a, const std::wstring& b)
 {
+#ifdef _WIN32
     const int r = ::CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS | SORT_STRINGSORT, a.data(), static_cast<int>(a.size()),
         b.data(), static_cast<int>(b.size()), nullptr, nullptr, 0);
     if (r == CSTR_LESS_THAN)
         return -1;
     if (r == CSTR_GREATER_THAN)
         return 1;
+#else
+    thread_local const QCollator collator=[]{
+        QCollator value;
+        value.setNumericMode(true);
+        value.setCaseSensitivity(Qt::CaseInsensitive);
+        return value;
+    }();
+    if (const int r=collator.compare(QString::fromStdWString(a),QString::fromStdWString(b)); r) return r;
+#endif
     return a.compare(b);
 }
 

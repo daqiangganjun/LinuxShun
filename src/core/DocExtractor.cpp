@@ -572,8 +572,8 @@ DocExtractor::Rendered DocExtractor::renderFile(
 DocExtractor::Listed DocExtractor::listArchive(
     std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
 {
-#ifdef _WIN32
     Listed result;
+#ifdef _WIN32
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
     FILE_BASIC_INFO basic {};
@@ -585,6 +585,13 @@ DocExtractor::Listed DocExtractor::listArchive(
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
     if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
         return result;
+#else
+    if (cancelled && cancelled()) return {.retry=true};
+    posix::Input file(path,cancelled);
+    struct stat info {};
+    if (!file.stat(info,cancelled) || info.st_size<=0) return result;
+    struct { qint64 QuadPart; } size {info.st_size};
+#endif
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
     // The process stays for the next one: a list is made of small strings.
@@ -600,10 +607,6 @@ DocExtractor::Listed DocExtractor::listArchive(
     else
         result.status = extractproto::Status::Failed;
     return result;
-#else
-    unsupported("DocExtractor::listArchive");
-    return {.status = extractproto::Status::Unsupported};
-#endif
 }
 
 DocExtractor::TableResult DocExtractor::extractTableFile(

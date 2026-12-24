@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <wrl/client.h>
 
@@ -16,6 +17,10 @@ struct ID3D11DeviceContext;
 struct ID3D11Texture2D;
 struct IMFDXGIDeviceManager;
 struct IMFMediaEngine;
+#else
+class QMediaPlayer;
+class QAudioOutput;
+#endif
 
 namespace ws {
 
@@ -92,8 +97,10 @@ protected:
     void geometryChange(const QRectF& now, const QRectF& before) override;
 
 private:
+#ifdef _WIN32
     friend class VideoEngineNotify;
     void onEngineEvent(quint64 generation, DWORD event);
+#endif
     void updateActive();
     bool open();
     void close();
@@ -117,6 +124,7 @@ private:
     QPointer<QQuickWindow> m_window;
     QTimer m_tick;
 
+#ifdef _WIN32
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> m_manager;
@@ -125,6 +133,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Texture2D> m_staging; // ...read back from here
     QSize m_targetSize;
     VideoEngineNotify* m_notify = nullptr;
+#else
+    QMediaPlayer* m_engine=nullptr;
+    QAudioOutput* m_output=nullptr;
+#endif
 };
 
 } // namespace ws

@@ -1,10 +1,21 @@
 #include "MissingFiles.h"
 
+#ifdef _WIN32
 #include "Win32Util.h"
+#else
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <sys/stat.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
+#endif
 
 #include <QTimer>
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 
@@ -46,12 +57,28 @@ MissingFiles::Mode MissingFiles::modeOf(QStringView name)
 
 MissingFiles::Disk MissingFiles::Disk::windows()
 {
+#ifdef _WIN32
     return {
         .driveType = [](const std::wstring& root) -> std::uint32_t { return ::GetDriveTypeW(root.c_str()); },
         .lookUp = [](const std::wstring& path) -> std::uint32_t {
             return ::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES ? ERROR_SUCCESS : ::GetLastError();
         },
     };
+#else
+    return {.lookUp=[](const std::wstring& name) -> std::uint32_t {
+        const auto path=QString::fromStdWString(name);
+        if (!path.startsWith(u'/') || path.contains(QChar::Null) || QDir::cleanPath(path)!=path) return EINVAL;
+        // 仅在主目录同一永久文件系统且父目录可确认时判缺失。离线卷和虚拟文件系统保持未知。
+        if (!path.startsWith(QDir::homePath()+u'/')) return EAGAIN;
+        const auto parent=QFile::encodeName(QFileInfo(path).absolutePath());
+        struct stat home{},dir{},st{};
+        struct statfs fs{};
+        if (stat(QFile::encodeName(QDir::homePath()),&home) || stat(parent,&dir) || home.st_dev!=dir.st_dev
+            || statfs(parent,&fs) || (fs.f_type!=EXT4_SUPER_MAGIC && fs.f_type!=BTRFS_SUPER_MAGIC
+                && fs.f_type!=XFS_SUPER_MAGIC && fs.f_type!=TMPFS_MAGIC && fs.f_type!=OVERLAYFS_SUPER_MAGIC)) return EAGAIN;
+        return ::lstat(QFile::encodeName(path),&st)==0 ? 0 : errno;
+    }};
+#endif
 }
 
 MissingFiles::Judge::Judge(Disk disk)
@@ -61,6 +88,7 @@ MissingFiles::Judge::Judge(Disk disk)
 
 MissingFiles::Presence MissingFiles::Judge::file(const QString& path)
 {
+#ifdef _WIN32
     // Drive letters only: a share that does not answer would hold the pass
     // for half a minute.
     const std::optional<char16_t> letter = driveLetter(path);
@@ -75,8 +103,13 @@ MissingFiles::Presence MissingFiles::Judge::file(const QString& path)
     default: // not allowed to look, the drive not ready, ...
         return Presence::Unknown;
     }
+#else
+    const auto result=m_disk.lookUp(path.toStdWString());
+    return !result ? Presence::Present : result==ENOENT ? Presence::Gone : Presence::Unknown;
+#endif
 }
 
+#ifdef _WIN32
 bool MissingFiles::Judge::driveAnswers(char16_t letter)
 {
     std::optional<bool>& answers = m_drives[letter - u'A'];
@@ -92,6 +125,7 @@ bool MissingFiles::Judge::driveAnswers(char16_t letter)
     return *answers;
 }
 
+#endif
 bool MissingFiles::Judge::allGone(const QStringList& paths)
 {
     return !paths.isEmpty()

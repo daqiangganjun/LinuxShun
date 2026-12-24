@@ -1,6 +1,20 @@
 #include "Desktop.h"
+#include "FilePreview.h"
+#include "DropPie.h"
+#include "PiePlatform.h"
+#include "platform/PageRead.h"
+#include "PluginGallery.h"
+#include "HealthMonitor.h"
+#include "MissingFiles.h"
+#include "platform/WindowSearch.h"
+#include <QtCore/private/qzipreader_p.h>
+#include "ThumbnailHost.h"
+#include "VideoView.h"
+#include "miniz.h"
+#include "PictureWrite.h"
 #include "McpTools.h"
 #include <QFileDialog>
+#include <QPainter>
 #include <QDesktopServices>
 #include "platform/ContentOpen.h"
 #include "Crawler.h"
@@ -100,6 +114,7 @@ void startTestTray()
         qFatal("Cannot register test tray");
 }
 namespace {
+#include "docFixtures.inc"
 void waitMs(int ms)
 {
     QEventLoop loop;
@@ -174,6 +189,8 @@ public:
 #define VERIFY(test) do { if (!(test)) { qCritical() << "Desktop test failed" << __LINE__ << #test << w << w->isVisible() << w->isActive() << w->size() << qApp->focusWindow() << launcher->query() << launcher->results()->count() << d.shortcuts.keys() << d.errors; return false; } } while (false)
         const auto mode = qgetenv("WINSHUN_APP_TEST");
 #include "ToolFlow.inc"
+#include "HostFlow.inc"
+#include "PreviewFlow.inc"
 #include "FocusFlow.inc"
 #include "InstalledMedia.inc"
 #include "InstalledFlow.inc"
@@ -511,6 +528,9 @@ public:
         QFile terminal(work + u"/terminal"_s);
         VERIFY(until([&]{ return terminal.size()>0; }) && terminal.open(QIODevice::ReadOnly));
         VERIFY(terminal.readAll() == terminalFolder.toUtf8() + "|0");
+        terminal.close();
+        VERIFY(success([&](auto done) { shell::openTerminalIn(u"kitty"_s, {}, terminalFolder, done,true); }));
+        VERIFY(until([&]{return QFileInfo::exists(work+u"/admin-terminal"_s);}));
         VERIFY(success([&](auto done) { shell::recycle({owned.fileName()}, nullptr, done); }));
         const auto raw = work.toUtf8() + "/mixed-\\#\n\xff.txt";
         const auto encoded = posix::text(raw.toStdString());

@@ -68,16 +68,4 @@ ShortcutCapture::~ShortcutCapture() = default;
 
 SoundClip::SoundClip(QObject* parent) : QObject(parent), m_failed(true) { unsupported("SoundClip::SoundClip"); }
 SoundClip::~SoundClip() = default;
-VideoView::VideoView(QQuickItem* parent) : QQuickItem(parent), m_status(Failed) { unsupported("VideoView::VideoView"); }
-VideoView::~VideoView() = default;
-void VideoView::itemChange(ItemChange change, const ItemChangeData& data) { QQuickItem::itemChange(change, data); }
-void VideoView::geometryChange(const QRectF& now, const QRectF& before) { QQuickItem::geometryChange(now, before); }
-
-FilePreview::FilePreview(QObject* parent) : FilePreview(u"preview"_s, false, parent) {}
-FilePreview::FilePreview(QString scheme, bool embedded, QObject* parent)
-    : QObject(parent), m_imageScheme(std::move(scheme)), m_embedded(embedded)
-{
-    unsupported("FilePreview::FilePreview");
-}
-FilePreview::~FilePreview() = default;
 } // namespace ws

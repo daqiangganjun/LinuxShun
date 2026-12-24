@@ -85,7 +85,8 @@ index_block(Options_SetScope [=[    m_options.folders = std::move(folders);]=] [
 #include "index/Options.inc"]=])
 index_block(FolderStatus_ScheduledVerify [=[}
 
-void IndexService::verifyFolder(const std::wstring& path)]=] [=[    if (m_running.load())]=])
+void IndexService::verifyFolder(const std::wstring& path)]=] [=[    // Not while a pass is under way]=])
+index_block(FolderStatus_Due [=[    // Not while a pass is under way]=] [=[    if (m_running.load())]=])
 index_block(FolderStatus_Backoff [=[        launch(Pass::Volumes);
 }
 
