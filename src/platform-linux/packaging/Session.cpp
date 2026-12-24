@@ -1,5 +1,6 @@
 #include "Session.h"
 #include "PackageConfig.h"
+#include "../integration/Accessibility.h"
 #include "Settings.h"
 #include "IndexService.h"
 #include "platform/IniStore.h"
@@ -77,6 +78,8 @@ void listen(QObject* app, Settings* settings, IndexService* index, std::function
                         if (!client || client->state() != QLocalSocket::ConnectedState || deadline.hasExpired()) return;
                         if (error) return answer(client, error);
                         if (!ini::flush(0ms)) return answer(client, "SETTINGS");
+                        if (command=="remove\n" && !integration::accessibility().release())
+                            return answer(client,"ACCESSIBILITY");
                         if (!release()) return answer(client, "SHORTCUT");
                         QStringList args{u"wait"_s, QString::number(getpid())};
                         if (!Settings::profile().isEmpty()) args << u"--profile"_s << Settings::profile();

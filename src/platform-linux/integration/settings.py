@@ -103,4 +103,53 @@ edit('else if (index === 1) window.editor.dialogBarSuggestClipboard = on','')
 for key, index in (('Favorites',2),('Recent',3)):
     edit(f'dialogBarSuggest{key}) list.push({index})',f'dialogBarSuggest{key}) list.push({index-1})')
     edit(f'index === {index}) window.editor.dialogBarSuggest{key}',f'index === {index-1}) window.editor.dialogBarSuggest{key}')
+permission = '''                SettingRow {
+                    title: qsTr("允许读取 Dolphin 选中项和文件对话框")
+                    description: DesktopOptions.accessProblem || qsTr("打开后会启用 KDE 的辅助功能，部分程序可能略微变慢。关闭时会保留原本已开启的辅助功能。")
+                    ToggleSwitch {
+                        objectName: "accessSwitch"
+                        dpr: window.dpr
+                        checked: DesktopOptions.access
+                        onToggled: on => DesktopOptions.access = on
+                    }
+                }
+
+'''
+for section, name in (('文件管理器整合','dolphinAccessSwitch'),('对话框联动','dialogAccessSwitch')):
+    start = body.index(f'title: qsTr("{section}")')
+    pos = body.index('                SettingRow {',start)
+    body = body[:pos] + permission.replace('accessSwitch',name) + body[pos:]
+
+# 右键菜单只需要文件参数，和读取选区的权限分开。
+start = body.index('                SettingRow { // GitHub #637\n                    id: spacePreviewRow')
+end = body.index('                SettingRow { // GitHub #691',start)
+shortcut = body[start:end]
+menu = '''                SettingRow {
+                    title: qsTr("Dolphin 右键“预览（Win顺）”")
+                    description: qsTr("直接预览右键选中的文件，无需开启辅助功能。")
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        checked: DesktopOptions.previewMenu
+                        onToggled: on => DesktopOptions.previewMenu = on
+                    }
+                }
+
+'''
+edit(shortcut,menu)
+after = body.index('                SettingRow {',body.index('objectName: "dolphinAccessSwitch"'))
+body = body[:after]+shortcut+body[after:]
+hint = 'qsTr("请先开启上方的“允许读取 Dolphin 选中项和文件对话框”。")'
+edit('id: spacePreviewRow\n','id: spacePreviewRow\n                    enabled: DesktopOptions.access\n')
+edit('title: qsTr("Ctrl+G 跳转到文件夹")','enabled: DesktopOptions.access\n                    title: qsTr("Ctrl+G 跳转到文件夹")')
+edit('qsTr("Dolphin 预览文件")','qsTr("在 Dolphin 中按 Ctrl+Alt+Space 预览")')
+between('                    description: qsTr("在 Dolphin 中右键预览，','                    unlocks: [spacePreviewFoldersRow',
+        '                    description: DesktopOptions.access ? qsTr("选中文件后按 Ctrl+Alt+Space。Wayland 不监听单独的空格键，预览不会改动剪贴板。") : '+hint+'\n')
+edit('description: qsTr("仅在识别出的 KDE 和 GTK 文件对话框中启用。请开启桌面辅助功能，并在剪贴板设置授权自动粘贴所需的键盘权限。")',
+     'description: DesktopOptions.access ? qsTr("仅在识别出的 KDE 和 GTK 文件对话框中启用。还需在剪贴板设置中授权自动粘贴所用的键盘权限。") : '+hint)
+for key in ('spacePreview','dialogJump'):
+    edit('checked: window.editor.'+key+'\n','checked: DesktopOptions.access && window.editor.'+key+'\n')
+    edit('shown: window.editor.'+key+'\n','shown: DesktopOptions.access && window.editor.'+key+'\n')
+edit('destination: window.editor.spacePreview ?','destination: !DesktopOptions.access ? qsTr("需先允许读取选中项") : window.editor.spacePreview ?')
+edit('spacePreviewKey: window.editor.spacePreview ?', 'spacePreviewKey: DesktopOptions.access && window.editor.spacePreview ?')
+edit('只管按空格打开','只影响预览快捷键')
 path.write_text(body)

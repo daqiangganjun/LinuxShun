@@ -24,7 +24,7 @@ RUNTIME = '''qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-worker
 qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-window
 qml6-module-qtquick-layouts qml6-module-qtquick-effects qml6-module-qtquick-shapes
 libqt6sql6-sqlite qt6-svg-plugins qt6-wayland qt6-qpa-plugins ca-certificates pkexec openssl
-python3 python3-gi gir1.2-atspi-2.0 at-spi2-core apt hicolor-icon-theme'''.split()
+python3 at-spi2-core apt hicolor-icon-theme'''.split()
 
 
 def output(*args, **kw):
@@ -142,7 +142,7 @@ def stage_package(work, out, dest, name, version):
     subprocess.run([cmake, '--install', out, '--prefix', '/usr'], check=True,
                    env=dict(os.environ, DESTDIR=str(stage), LD_LIBRARY_PATH=str(cmake.parents[1]/'lib/x86_64-linux-gnu')))
     libs = prefix/'lib/linuxshun'
-    files = [prefix/'bin'/prog for prog in PROGRAMS] + [libs/'libpdfium.so']
+    files = [prefix/'bin'/prog for prog in PROGRAMS] + [libs/'access-worker', libs/'libpdfium.so']
     control = stage/'DEBIAN'
     control.mkdir()
     if hashlib.sha256(files[-1].read_bytes()).hexdigest() != 'e995a89f11d48605a79a0e44f101ca3a621e5c3ef9ee311a1405e03b44dc5b19':
@@ -169,7 +169,7 @@ def stage_package(work, out, dest, name, version):
         if item.is_dir():
             item.chmod(0o755)
             continue
-        item.chmod(0o755 if item.parent.name == 'bin' or item.name in ('package-session','login','install-update') else 0o644)
+        item.chmod(0o755 if item.parent.name == 'bin' or item.name in ('package-session','login','install-update','access-worker') else 0o644)
         sums.append(hashlib.md5(item.read_bytes(), usedforsecurity=False).hexdigest() + '  ' + str(item.relative_to(stage)))
     (control/'md5sums').write_text('\n'.join(sums) + '\n')
     depends = dependencies(work, files)

@@ -43,6 +43,7 @@ for dir in /usr /etc/xdg /var/lib/dpkg; do
 done
 if [[ $1 == --setup ]]; then
     ln -s /system/bin/* /usr/bin/
+    ln -s /system/libexec /usr/libexec
     mkdir -p /usr/share/dbus-1
     cp /system/share/dbus-1/session.conf /usr/share/dbus-1/
     export XDG_DATA_DIRS=/usr/share:/system/share
@@ -84,6 +85,9 @@ wait_new() {
 install_deb /input/old.deb
 [[ $(version) == "$old" && -L $entry && -z $(pid) ]]
 [[ $(WinShun --version) == "WinShun $old" ]]
+[[ -x /usr/lib/linuxshun/access-worker && ! -e /usr/lib/linuxshun/access.py ]]
+ldd -r /usr/lib/linuxshun/access-worker >access-worker.ldd
+! grep -E 'not found|undefined symbol|/build/' access-worker.ldd || exit 1
 for tool in WinShun WinShunCapture WinShunExtract WinShunClipboard; do
     ldd -r "/usr/bin/$tool" >"$tool.ldd"
     ! grep -E 'not found|undefined symbol|/build/' "$tool.ldd" || exit 1
@@ -111,9 +115,24 @@ echo 'sample' >search/doc.txt
 component=linuxshun_$(printf '%s' "$WORK/profile/WinShun/WinShun.ini" | sha256sum | cut -c1-16)
 shortcut() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 "$component" open6 "" ""; }
 original() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 plasmashell show-on-mouse-pos Plasma Clipboard; }
+/usr/libexec/dconf-service >dconf.log 2>&1 &
+dconf=$!
+/usr/libexec/at-spi-bus-launcher --launch-immediately >access.log 2>&1 &
+access=$!
+access_is() {
+    for _ in {1..80}; do
+        [[ $(busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled 2>/dev/null) == "b $1" ]] && return
+        sleep .05
+    done
+    echo "Unexpected accessibility state" >&2
+    return 1
+}
+access_is false
+mkdir -p "$XDG_CONFIG_HOME/WinShun"
+printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/WinShun/integration.ini"
 "$WORK/clipboard_fixture" >fixture.log 2>&1 &
 peer=$!
-trap 'kill "$peer" 2>/dev/null || true; wait "$peer" || true' EXIT
+trap 'kill "$peer" "$dconf" "$access" 2>/dev/null || true; wait "$peer" "$dconf" "$access" || true' EXIT
 for _ in {1..100}; do [[ ! -f ready ]] || break; sleep .05; done
 [[ -f ready ]]
 owner=$(original)
@@ -125,6 +144,7 @@ echo "Shortcut before start: $before"
 first=$!
 wait_new
 [[ $first == "$current" ]]
+access_is true
 for _ in {1..140}; do [[ ! -s profile/index/index.bin ]] || break; sleep .05; done
 for _ in {1..120}; do [[ $(shortcut) != *" 268435542 "* ]] || break; sleep .05; done
 bound=$(shortcut)
@@ -150,6 +170,7 @@ echo 'Rejected upgrades kept the original process, version and Meta+V binding'
 install_deb /input/new.deb
 wait_new "$first"
 second=$current
+access_is true
 [[ $(version) == "$new" && ! -e /proc/$first && -s profile/index/index.bin ]]
 [[ $(WinShun --version) == "WinShun $new" ]]
 for _ in {1..100}; do [[ $(shortcut) != "$bound" ]] || break; sleep .05; done
@@ -169,7 +190,20 @@ sha256sum -c installed.sha
 [[ $(version) == "$new" ]]
 wait_new "$second"
 echo 'Failed upgrade left the previous version running'
-dpkg --no-triggers --remove linuxshun
+access_is true
+for _ in {1..100}; do [[ $(shortcut) != "$bound" ]] || break; sleep .05; done
+[[ $(shortcut) == "$bound" && $(original) == "$released" ]]
+# 回滚后重新启动的实例可能尚在核对快照。只接受这一种安全拒绝。
+for attempt in {1..10}; do
+    if dpkg --no-triggers --remove linuxshun >removal.log 2>&1; then cat removal.log; break; fi
+    cat removal.log >&2
+    grep -Fq "PID $current, UID 0, save confirmation: index refresh in progress" removal.log
+    [[ $attempt != 10 && $(pid) == "$current" && $(shortcut) == "$bound" ]]
+    access_is true
+    sleep .25
+done
+access_is false
+echo 'Removal restored the original KDE accessibility setting'
 echo "Shortcut after removal: $(shortcut)"
 [[ $(shortcut) == "$before" && $(original) == "$owner" && ! -f profile/meta-v.json ]]
 echo "Restored Meta+V and Meta+F8: $(original)"

@@ -1,9 +1,12 @@
 #include "Bridge.h"
+#include "Accessibility.h"
+#include "Probe.h"
 #include "Desktop.h"
 #include "DesktopSearch.h"
 #include "Suggestions.h"
 #include "platform/Paster.h"
 #include <QDBusConnection>
+#include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
@@ -41,17 +44,29 @@ bool menu(const QString& command, bool enabled)
     return overrideEntry(u"/kio/servicemenus/linuxshun-"_s + command + u".desktop"_s,enabled);
 }
 
+bool previewMenuEnabled() { return QSettings(optionsFile(),QSettings::IniFormat).value(u"previewMenu"_s,true).toBool(); }
+
 class Options : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool ocr READ ocr WRITE enable NOTIFY changed)
+    Q_PROPERTY(bool previewMenu READ previewMenu WRITE enablePreviewMenu NOTIFY changed)
+    Q_PROPERTY(bool access READ access WRITE allowAccess NOTIFY changed)
+    Q_PROPERTY(QString accessProblem READ accessProblem NOTIFY changed)
 public:
+    Options() { connect(&accessibility(),&Accessibility::changed,this,&Options::changed); }
+    bool access() const { return accessibility().enabled(); }
+    QString accessProblem() const { return accessibility().problem(); }
+    void allowAccess(bool on) { accessibility().setEnabled(on); }
+    bool previewMenu() const { return previewMenuEnabled(); }
+    void enablePreviewMenu(bool on) { apply(u"previewMenu"_s,u"show-preview"_s,on); }
     bool ocr() const { return ocrEnabled(); }
-    void enable(bool on)
+    void enable(bool on) { apply(u"ocr"_s,u"read-text"_s,on); }
+    void apply(const QString& option,const QString& action,bool on)
     {
         QSettings file(optionsFile(), QSettings::IniFormat);
-        file.setValue(u"ocr"_s,on);
+        file.setValue(option,on);
         file.sync();
-        if (file.status() != QSettings::NoError || !menu(u"read-text"_s,on))
+        if (file.status() != QSettings::NoError || !menu(action,on))
             showDesktopError(tr("Dolphin 菜单设置无法保存，请检查配置目录权限。"));
         emit changed();
     }
@@ -77,6 +92,11 @@ public:
     std::function<void(QString)> command;
     QHash<QString,QString> programs;
 public slots:
+    bool AccessibilityEnabled() const { return accessibility().enabled(); }
+    void RequestAccessibility()
+    {
+        if (!paste::screenLocked() && !AccessibilityEnabled()) command(u"settings:integration,3"_s);
+    }
     void Open(const QString& text)
     {
         if (!paste::screenLocked()) command(text.isEmpty() ? u"show"_s : u"query:"_s + text.left(1024));
@@ -123,6 +143,7 @@ public:
     std::function<QQmlEngine*()> engine;
     QPointer<QQuickWindow> window;
     QVariantList entries;
+    Probe probe{this};
     Front target;
     QJsonObject dialog;
     quint64 generation = 0;
@@ -139,7 +160,7 @@ public:
             ok &= menu(u"pin"_s,s.explorerPinPicture);
             ok &= menu(u"hang"_s,s.explorerHangPicture);
             ok &= menu(u"read-text"_s,ocrEnabled());
-            ok &= menu(u"show-preview"_s,s.spacePreview);
+            ok &= menu(u"show-preview"_s,previewMenuEnabled());
             ok &= overrideEntry(u"/applications/org.linuxshun.URL.desktop"_s,s.uriProtocol);
             if (!ok) showDesktopError(tr("Dolphin 或链接菜单写入失败，请检查用户配置和数据目录权限。"));
         }
@@ -151,7 +172,7 @@ public:
             focus();
         }
     }
-    bool same() const { return !desktop->stopping && target.pid > 0 && front() == target && !paste::screenLocked(); }
+    bool same() const { return accessibility().enabled() && !desktop->stopping && target.pid > 0 && front() == target && !paste::screenLocked(); }
     bool matches(const QJsonObject& result) const
     {
         return !result.isEmpty() && dialog.value(u"window"_s) == result.value(u"window"_s)
@@ -160,38 +181,26 @@ public:
     void inspect(QJsonObject args, std::function<void(QJsonObject)> done)
     {
         if (!same()) return;
-        auto* process = new QProcess(this);
-        const auto stamp = generation;
+        const auto stamp=generation;
         args.insert(u"pid"_s,target.pid);
-        connect(process,&QProcess::finished,this,[this,process,stamp,done](int code) {
-            const auto bytes = process->readAllStandardOutput();
-            process->deleteLater();
-            if (stamp == generation && same()) done(code ? QJsonObject{} : QJsonDocument::fromJson(bytes).object());
+        probe.request(std::move(args),[this,stamp,done=std::move(done)](QJsonObject result) {
+            if (stamp==generation && same()) done(std::move(result));
         });
-        connect(process,&QProcess::errorOccurred,this,[this,process,stamp,done](QProcess::ProcessError error) {
-            if (error != QProcess::FailedToStart) return;
-            process->deleteLater();
-            if (stamp == generation && same()) done({});
-        });
-        QTimer::singleShot(2000,process,[process]{ if (process->state()!=QProcess::NotRunning) process->kill(); });
-        process->start(u"/usr/bin/python3"_s,{u"-I"_s,u"-B"_s,root()+u"/lib/linuxshun/access.py"_s});
-        process->write(QJsonDocument(args).toJson(QJsonDocument::Compact));
-        process->closeWriteChannel();
     }
     void focus()
     {
         const auto current = front();
         // layer-shell 独占键盘期间，KWin 仍可能报告原对话框或暂时没有活动窗口。
-        if ((visible() || returning) && (!current.pid || current == target)
+        const bool allowed=accessibility().enabled() && !paste::screenLocked() && !desktop->stopping;
+        if (allowed && (visible() || returning) && (!current.pid || current == target)
             && paste::authorized() && panel->settings->dialogJump) {
             if (!current.pid) desktop->unbind(82);
-            else if (!visible() && !desktop->shortcuts.contains(82)) discover(false,false);
+            else if (!visible() && !desktop->shortcuts.contains(82)) discover(false,QDeadlineTimer(0));
             return;
         }
         ++generation;
         returning=false;
-        for (auto* probe : findChildren<QProcess*>(Qt::FindDirectChildrenOnly))
-            if (probe->state()!=QProcess::NotRunning) probe->kill();
+        probe.cancel(!allowed);
         copying = false;
         desktop->unbind(82);
         desktop->unbind(83);
@@ -199,23 +208,28 @@ public:
         if (visible()) dismiss();
         target = current;
         dialog = {};
-        if (!target.pid || target.pid == QCoreApplication::applicationPid() || target.id.contains(u"kscreenlocker")
-            || desktop->stopping || target.id == u"org.kde.plasmashell") return;
-        const bool dolphin = target.id.contains(u"dolphin",Qt::CaseInsensitive);
+        if (!allowed || !target.pid || target.pid == QCoreApplication::applicationPid()
+            || target.id.contains(u"kscreenlocker") || target.id == u"org.kde.plasmashell") return;
+        const bool dolphin = !target.transient && (target.id == u"org.kde.dolphin" || target.id == u"dolphin");
+        const bool portal = target.id == u"org.freedesktop.impl.portal.desktop.kde"
+            || target.id == u"xdg-desktop-portal-kde" || target.id == u"org.kde.xdg-desktop-portal-kde";
+        if (!dolphin && !portal && !target.transient) return;
         if (dolphin ? !panel->settings->spacePreview : !panel->settings->dialogJump || !paste::authorized()) return;
-        QTimer::singleShot(130,this,[this,stamp=generation,dolphin] {
-            if (stamp == generation && same()) discover(dolphin,true);
+        // KWin 激活和 AT-SPI 注册并不同步，先试一次，只为尚未就绪的窗口留出时间。
+        QTimer::singleShot(0,this,[this,stamp=generation,dolphin,until=QDeadlineTimer(250)] {
+            if (stamp == generation && same()) discover(dolphin,until);
         });
     }
-    void discover(bool dolphin, bool retry)
+    void discover(bool dolphin,QDeadlineTimer until)
     {
-        inspect({},[this,dolphin,retry](QJsonObject result) {
+        inspect({},[this,dolphin,until](QJsonObject result) {
             if (result.isEmpty()) {
-                if (retry) QTimer::singleShot(460,this,[this,dolphin,stamp=generation] {
-                    if (stamp == generation && same()) discover(dolphin,false);
+                if (!until.hasExpired()) QTimer::singleShot(20,this,[this,dolphin,until,stamp=generation] {
+                    if (stamp == generation && same()) discover(dolphin,until);
                 });
                 return;
             }
+            if (!result.contains(u"kind"_s)) return;
             dialog = result;
             if (dolphin && result.value(u"kind"_s).toString() == u"dolphin") {
                 if (!desktop->bind(83,u"Ctrl+Alt+Space"_s,[this]{preview();}))
@@ -247,7 +261,12 @@ public:
         if (visible() || moving || !same() || !paste::authorized() || !panel->settings->dialogJump) return;
         moving = true;
         const auto& settings=*panel->settings;
-        QJsonObject request{{u"folders"_s,settings.dialogBarSuggestOpen}};
+        QJsonObject request;
+        if (settings.dialogBarSuggestOpen) {
+            QJsonArray managers;
+            for (auto pid : dolphinProcesses()) managers.append(pid);
+            request.insert(u"folders"_s,managers);
+        }
         if (settings.dialogBarSuggestRecent && settings.recordHistory)
             request.insert(u"recent"_s,QJsonArray::fromStringList(panel->history->items().mid(0,40)));
         inspect(request,[this](QJsonObject result) {
@@ -316,10 +335,10 @@ public:
     }
     Q_INVOKABLE void hideColumn(QQuickWindow* menu) { menu->hide(); }
     Q_INVOKABLE void dismiss() { emit hideRequested(); }
-    void failure()
+    void failure(const char* stage)
     {
         moving=false;
-        qWarning("File dialog navigation interrupted");
+        qWarning("File dialog navigation interrupted at %s",stage);
         if (!same()) focus();
         showDesktopError(tr("文件对话框焦点已变更或缺少辅助功能、键盘权限，已停止跳转。"));
     }
@@ -331,33 +350,43 @@ public:
         QTimer::singleShot(160,this,[this,path,stamp=generation] {
             if (stamp!=generation) return;
             returning=false;
-            if (!same() || !path.startsWith(u'/') || path.contains(u'\n') || path.contains(u'\r')) return failure();
+            if (!same() || !path.startsWith(u'/') || path.contains(u'\n') || path.contains(u'\r')) return failure("focus");
             inspect({{u"directory"_s,path}},[this,path](QJsonObject result) {
-                if (!matches(result) || !chord(target,KEY_L)) return failure();
-                QTimer::singleShot(140,this,[this,path,stamp=generation] {
+                if (!matches(result) || !chord(target,KEY_L)) return failure("location shortcut");
+                auto folder=QDir::cleanPath(path);
+                if (!folder.endsWith(u'/')) folder+=u'/';
+                enterFolder(folder,generation,QDeadlineTimer(800));
+            });
+        });
+    }
+    void enterFolder(const QString& folder,quint64 stamp,QDeadlineTimer until)
+    {
+        QTimer::singleShot(40,this,[this,folder,stamp,until] {
+            if (stamp!=generation) return;
+            if (!same() || !paste::authorized()) return failure("edit permission");
+            if (paste::modifiersDown()) {
+                if (until.hasExpired()) return failure("modifier release");
+                return enterFolder(folder,stamp,until);
+            }
+            auto edit=dialog;
+            edit.insert(u"text"_s,folder);
+            inspect(edit,[this,folder,stamp,until](QJsonObject changed) {
+                // 只有还没找到地址框、尚未写入时才等下一次，绝不重发按键或覆盖输入。
+                if (changed.value(u"waiting"_s).toBool() && !until.hasExpired())
+                    return enterFolder(folder,stamp,until);
+                if (!matches(changed)) return failure("location confirmation");
+                if (!chord(target,KEY_ENTER)) return failure("enter key");
+                moving=changed.contains(u"field"_s);
+                if (!moving) return;
+                QTimer::singleShot(300,this,[this,stamp,changed] {
                     if (stamp!=generation) return;
-                    if (!same() || !paste::authorized() || paste::modifiersDown()) return failure();
-                    auto edit=dialog;
-                    auto folder=QDir::cleanPath(path);
-                    if (!folder.endsWith(u'/')) folder+=u'/';
-                    edit.insert(u"text"_s,folder);
-                    inspect(edit,[this](QJsonObject changed) {
-                        if (!matches(changed) || !chord(target,KEY_ENTER)) return failure();
+                    if (!same() || !paste::authorized()) return failure("filename focus");
+                    auto restore=dialog;
+                    restore.insert(u"text"_s,changed.value(u"filename"_s));
+                    restore.insert(u"restore"_s,changed.value(u"field"_s));
+                    inspect(restore,[this](QJsonObject reply) {
                         moving=false;
-                        const auto previous=changed.value(u"filename"_s).toString();
-                        if (!changed.contains(u"field"_s)) return;
-                        moving=true;
-                        QTimer::singleShot(300,this,[this,stamp=generation,previous,changed] {
-                            if (stamp!=generation) return;
-                            if (!same() || !paste::authorized()) return failure();
-                            auto restore=dialog;
-                            restore.insert(u"text"_s,previous);
-                            restore.insert(u"restore"_s,changed.value(u"field"_s));
-                            inspect(restore,[this](QJsonObject reply) {
-                                moving=false;
-                                if (!matches(reply)) showDesktopError(tr("原文件名未能还原，请检查另存为文件名。"));
-                            });
-                        });
+                        if (!matches(reply)) showDesktopError(tr("原文件名未能还原，请检查另存为文件名。"));
                     });
                 });
             });
@@ -385,6 +414,7 @@ void attach(App* app, QTimer* reload, Desktop* desktop, Settings* settings, AppC
     auto bus=QDBusConnection::sessionBus();
     if (bus.registerService(u"org.linuxshun.Search"_s))
         bus.registerObject(u"/Search"_s,panel,QDBusConnection::ExportAllSlots);
+    QObject::connect(&accessibility(),&Accessibility::changed,jump,&Jump::focus);
     QObject::connect(reload,&QTimer::timeout,jump,&Jump::update,Qt::QueuedConnection);
     QTimer::singleShot(0,jump,[jump] {
         jump->update();

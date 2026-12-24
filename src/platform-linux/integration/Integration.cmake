@@ -1,7 +1,8 @@
 set(integration "${port}/integration")
 set(adapted "${generated}/integration")
 set_source_files_properties("${integration}/Integration.cpp" "${adapted}/Desktop.cpp" "${adapted}/Paster.cpp" TARGET_DIRECTORY WinShun PROPERTIES INCLUDE_DIRECTORIES "${integration};${adapted};${port}/app/clipboard")
-target_sources(WinShun PRIVATE "${integration}/Integration.cpp")
+target_sources(WinShun PRIVATE "${integration}/Integration.cpp" "${integration}/Accessibility.cpp"
+    "${integration}/Accessibility.h" "${integration}/Probe.cpp")
 function(integration_copy file)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
     file(READ "${file}" text)
@@ -23,7 +24,7 @@ port_patch("bool send(bool insert, bool terminal)" "bool send(bool insert, bool 
 port_patch("if (!insert) key(KEY_LEFTCTRL," "if (!insert && nav!=KEY_ENTER) key(KEY_LEFTCTRL,")
 port_patch("key(insert ? KEY_INSERT : KEY_V," "key(nav ? nav : insert ? KEY_INSERT : KEY_V,")
 port_patch("locked = on;" "locked = on; emit changed();")
-file(CONFIGURE OUTPUT "${adapted}/Paster.cpp" CONTENT "#include \"Bridge.h\"\n${body}\n#include \"Focus.inc\"\n" @ONLY)
+file(CONFIGURE OUTPUT "${adapted}/Paster.cpp" CONTENT "#include \"Accessibility.h\"\n#include \"Bridge.h\"\n${body}\n#include \"Focus.inc\"\n" @ONLY)
 
 target_sources(WinShun PRIVATE "${adapted}/Paster.cpp" "${adapted}/Desktop.cpp")
 
@@ -32,26 +33,36 @@ port_patch("inline QString suggestionPath(QString path)\n{" "inline QString sugg
 file(CONFIGURE OUTPUT "${adapted}/Suggestions.h" CONTENT "${body}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${integration}/settings.py")
 execute_process(COMMAND python3 "${integration}/settings.py" "${generated}/app/linux/SettingsWindow.qml" COMMAND_ERROR_IS_FATAL ANY)
-configure_file("${integration}/access.py" "${generated}/lib/linuxshun/access.py" COPYONLY)
-install(FILES "${integration}/access.py" DESTINATION lib/linuxshun)
+add_executable(access_worker "${integration}/AccessWorker.cpp")
+target_link_libraries(access_worker PRIVATE Qt6::Core Qt6::DBus)
+set_target_properties(access_worker PROPERTIES OUTPUT_NAME access-worker RUNTIME_OUTPUT_DIRECTORY "${generated}/lib/linuxshun")
+add_dependencies(WinShun access_worker)
+install(TARGETS access_worker RUNTIME DESTINATION lib/linuxshun)
 install(DIRECTORY "${integration}/plasma/" DESTINATION share/plasma/plasmoids/org.linuxshun.search)
 install(SCRIPT "${integration}/Install.cmake")
 
 # 仅测试进程把模拟门户收到的键报告给隔离合成器的输入夹具。
 integration_copy("${port}/app/clipboard/Fixture.cpp")
+port_patch("    Peer peer;" [=[    if (argc==2 && QByteArrayView(argv[1]).startsWith("chooser-"))
+        return chooser(QByteArrayView(argv[1])=="chooser-save");
+    Peer peer;]=])
+port_patch("    Portal portal;" "    Portal portal;\n    WindowChecks windows{this};")
+port_patch("        auto* cb = qApp->clipboard();" [=[        if (op==u"switch" || op==u"measure") {
+            windows.start(op);
+            return u"ok"_s;
+        }
+        auto* cb = qApp->clipboard();]=])
 port_patch("portal.key=[this](int code,bool down) {" [=[portal.key=[this](int code,bool down) {
-            if (qEnvironmentVariableIsSet("LINUXSHUN_ROUTE_TEST") && down && (code==KEY_L || code==KEY_ENTER)) {
-                QFile log(qEnvironmentVariable("WORK") + u"/keys.log"_s);
-                const auto keys = code==KEY_L && mods.testFlag(Qt::ControlModifier) ? u"29+38"_s : u"28"_s;
-                if (log.open(QIODevice::WriteOnly|QIODevice::Append)) log.write(keys.toLatin1()+'\n');
-                QProcess::startDetached(QCoreApplication::applicationDirPath()+u"/nested_input"_s,{u"integration:"_s+keys});
-            }]=])
+            if (qEnvironmentVariableIsSet("LINUXSHUN_ROUTE_TEST") && down)
+                windows.key(code,mods.testFlag(Qt::ControlModifier));]=])
 port_patch("        if (op == u\"read\")" [=[        if (op == u"owns-clipboard") return cb->ownsClipboard() ? u"yes"_s : u"no"_s;
         if (op == u"read")]=])
-file(CONFIGURE OUTPUT "${adapted}/Fixture.cpp" CONTENT "#include <QProcess>\n${body}" @ONLY)
+file(CONFIGURE OUTPUT "${adapted}/Fixture.cpp" CONTENT "#include \"WindowChecks.h\"\n${body}" @ONLY)
 set_property(TARGET clipboard_fixture PROPERTY SOURCES "${adapted}/Fixture.cpp")
-target_include_directories(clipboard_fixture PRIVATE "${port}/app/clipboard")
-foreach(test IN ITEMS settings guard dolphin images plasma kde save gtk gtks gtk4 gtk4s portal portals)
+target_include_directories(clipboard_fixture PRIVATE "${port}/app/clipboard" "${integration}/tests"
+    "${repo}/build/deps/kde/usr/include/KWayland")
+target_link_libraries(clipboard_fixture PRIVATE -l:libKWaylandClient.so.6)
+foreach(test IN ITEMS settings consent restart reader ordinary cold guard dolphin images plasma kde save gtk gtks gtk4 gtk4s portal portals)
     add_test(NAME integration_${test} COMMAND bash "${integration}/tests/live.sh" "${generated}" "${test}")
     set_tests_properties(integration_${test} PROPERTIES TIMEOUT 30)
 endforeach()

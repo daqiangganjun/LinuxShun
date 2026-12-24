@@ -9,7 +9,12 @@ create = gtk.gtk_file_chooser_dialog_new
 create.argtypes = [c_char_p,c_void_p,c_int,c_char_p]
 create.restype = c_void_p
 save = sys.argv[1] == 'gtk4s'
-win = c_void_p(create(b'File chooser', None, int(save), b'Cancel', -6, b'Select', -3, None))
+gtk.gtk_window_new.restype = c_void_p
+parent = c_void_p(gtk.gtk_window_new())
+gtk.gtk_window_present(parent)
+while not gtk.gtk_window_is_active(parent):
+    gtk.g_main_context_iteration(None,1)
+win = c_void_p(create(b'File chooser', parent, int(save), b'Cancel', -6, b'Select', -3, None))
 if save:
     gtk.gtk_file_chooser_set_current_name(win, b'save-this.txt')
 gtk.gtk_window_present(win)

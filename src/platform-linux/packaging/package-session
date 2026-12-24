@@ -31,6 +31,7 @@ ERRORS = {
     b'SETTINGS': 'settings write failed (locked file, permissions or disk space)',
     b'INDEX': 'index snapshot write failed (permissions or disk space)',
     b'BUSY': 'index refresh in progress',
+    b'ACCESSIBILITY': 'could not restore the KDE accessibility setting',
     b'SHORTCUT': 'could not restore Meta+V',
     b'RESTART': 'could not start session helper',
 }
