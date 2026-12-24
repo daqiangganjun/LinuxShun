@@ -5,7 +5,12 @@
 #include <QWindow>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <dwmapi.h>
+#else
+#include "Devices.h"
+#include "EditorDevices.h"
+#endif
 
 #include <algorithm>
 #include <vector>
@@ -117,6 +122,7 @@ struct WindowPrograms {
     DWORD own = 0;
 };
 
+#ifdef _WIN32
 BOOL CALLBACK collectWindow(HWND window, LPARAM parameter)
 {
     auto* found = reinterpret_cast<WindowPrograms*>(parameter);
@@ -148,12 +154,16 @@ BOOL CALLBACK collectWindow(HWND window, LPARAM parameter)
     return TRUE;
 }
 
+#endif
 } // namespace
 
 GestureEditor::GestureEditor(QObject* parent)
     : QObject(parent)
     , m_rules(this)
 {
+#ifdef __linux__
+    desktop::watchPrograms(this);
+#endif
     m_saveLater.setSingleShot(true);
     m_saveLater.setInterval(0);
     connect(&m_saveLater, &QTimer::timeout, this, &GestureEditor::saveRules);
@@ -410,6 +420,12 @@ bool GestureEditor::accept(QStringList& pending, QString& heard, const QString& 
 
 void GestureEditor::applyState(const QJsonObject& state, bool first)
 {
+#ifdef __linux__
+    if (state.contains(u"mouse")) m_mouse=state.value(u"mouse").toString();
+    if (state.contains(u"pointer")) m_pointer=state.value(u"pointer").toBool();
+    if (state.contains(u"keyboard")) m_keyboard=state.value(u"keyboard").toBool();
+    emit deviceChanged();
+#endif
     if (state.contains(u"rules"_s)) {
         std::optional<std::vector<gestures::Rule>> parsed = gestures::parseRules(state.value(u"rules"_s).toString().toStdString());
         std::vector<gestures::Rule> rules = parsed ? std::move(*parsed) : gestures::defaultRules();
@@ -898,6 +914,12 @@ QString GestureEditor::wheelTrigger(bool ctrl, bool shift, bool alt, bool up) co
 
 QString GestureEditor::normalizeProgram(const QString& text) const
 {
+#ifdef __linux__
+    if (text.contains(u'/') || text.endsWith(u".desktop")) {
+        auto list=gestures::programList(wstr(desktop::programId(text.trimmed())));
+        return list.empty()?QString():qstr(list.front());
+    }
+#endif
     const std::vector<std::wstring> list = gestures::programList(wstr(text));
     return list.empty() ? QString() : qstr(list.front());
 }
@@ -970,8 +992,12 @@ void GestureEditor::restoreDefaults()
 QStringList GestureEditor::visiblePrograms() const
 {
     WindowPrograms found;
+#ifdef _WIN32
     found.own = ::GetCurrentProcessId();
     ::EnumWindows(&collectWindow, reinterpret_cast<LPARAM>(&found));
+#else
+    found.names=desktop::programs();
+#endif
     found.names.sort();
     return found.names;
 }

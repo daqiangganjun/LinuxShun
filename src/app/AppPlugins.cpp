@@ -98,6 +98,8 @@
 #include <QBuffer>
 #include <QImageReader>
 #include "NativePath.h"
+#include <QDesktopServices>
+#include <QRegularExpression>
 #include "AiSettings.h"
 #include "ProfileSafety.h"
 #include "Host.h"
@@ -867,7 +869,6 @@ void App::setUpAppTools()
 #else
 #include "TranslationTool.inc"
 #endif
-#ifdef _WIN32
     // 识别文字并网页搜索: Win顺's default web search.
     tools.push_back({u"web_search"_s, plugin::Permission::WinshunOpen,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
@@ -876,7 +877,12 @@ void App::setUpAppTools()
                 done(toolError(u"text is empty"_s));
                 return;
             }
+#ifdef _WIN32
             if (!openWebSearch(text)) {
+#else
+            const auto url=QUrl(selectedWordsUrl(m_settings.webShortcuts,text));
+            if ((url.scheme()!=u"https" && url.scheme()!=u"http") || !QDesktopServices::openUrl(url)) {
+#endif
                 if (m_messages)
                     m_messages->showNotification(tr("网页搜索插件未启用"),
                         tr("请在设置 → 插件中安装并启用网页搜索，并添加要搜索的网站。"), [this] { showWebSettings(); });
@@ -884,6 +890,7 @@ void App::setUpAppTools()
             } else
                 done({});
         }});
+#ifdef _WIN32
     // Shut down, restart, sleep or hibernate the computer (system:power, 0.41.0;
     // the gestures plugin): `action` is shutdown, restart, sleep or hibernate.
     // A plugin's token has no shutdown privilege, so Win顺 does it, and forces
@@ -919,6 +926,7 @@ void App::setUpAppTools()
                     QMetaObject::invokeMethod(this, [done, state] { done({QJsonObject {{u"state"_s, state}}}); }, Qt::QueuedConnection);
                 });
         }});
+#endif
     // A function of the screenshot plugin for a mouse gesture (winshun:open;
     // the gestures plugin 2.8): `item` as its `cap` list names it ("start"
     // 开始截图, "last" 贴图, "ocr" 识别屏幕文字), done as Enter on its row.
@@ -946,7 +954,6 @@ void App::setUpAppTools()
                 done({QJsonObject {{u"state"_s, u"ok"_s}}});
             }
         }});
-#endif
     // GitHub #225: open_item opens files and folders only, so a link the
     // screenshot plugin read (a QR code) did nothing. Web and mail links,
     // as a plugin row's open allows them, with the user's normal rights.
@@ -1158,19 +1165,13 @@ void App::createPluginHost()
 #else
     options.dataRoot = dataDir + u"/plugins"_s;
     options.bundledPluginDir = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins"_s);
-    const auto data = options.dataRoot + u"/winshun.capture.data"_s;
     const auto safeDirectory = [](const QString& path) {
         const QFileInfo info(path);
         return !info.isSymLink() && (!info.exists() || profile::ownedDirectory(path));
     };
-    if (!safeDirectory(options.dataRoot) || !safeDirectory(data) || !profile::safeFile(data + u"/capture.ini"_s)
-        || !profile::safeFile(dataDir + u"/plugins.log"_s)) {
-        qWarning("Unsafe capture data directory or log path");
-        QTimer::singleShot(0, this, [] { showDesktopError(tr("截图插件已停用，请检查配置目录的权限和符号链接。")); });
-        return;
-    }
-    if (!QFileInfo::exists(options.bundledPluginDir + u"/winshun.capture/plugin.json"_s)) {
-        qWarning("Bundled capture manifest is missing");
+    if (!safeDirectory(options.dataRoot) || !profile::safeFile(dataDir + u"/plugins.log"_s)) {
+        qWarning("Unsafe plugin data root or log");
+        QTimer::singleShot(0,this,[]{showDesktopError(tr("插件已停用，请检查插件目录和日志的权限及符号链接。"));});
         return;
     }
 #endif
@@ -1343,6 +1344,31 @@ void App::createPluginHost()
     }
 #else
     m_pluginKeyRelay->setDesktop(m_desktop.get());
+    connect(m_pluginHost.get(),&plugin::Host::settingsUpdateRequested,this,[this](const QString& id,const QJsonObject& values) {
+        const auto* entry=m_pluginHost->catalog().find(id);
+        if (!entry || !entry->manifest) return;
+        auto& settings=m_settings.pluginConfig(id).settings;
+        const auto before=settings;
+        for (const auto& [key,text]:plugin::secrets::acceptedUpdate(*entry->manifest,values))
+            plugin::secrets::store(id,*entry->manifest,key,text,settings);
+        if (settings==before) return;
+        if (!m_settings.saveChecked()) {
+            settings=before;
+            qWarning()<<"Cannot persist plugin settings for"<<id;
+            showDesktopError(tr("插件设置保存失败，请检查配置目录权限和剩余空间。"));
+            return;
+        }
+        m_pluginHost->setPluginSettings(id,plugin::secrets::settingsOf(id,*entry->manifest,settings));
+        if (m_settingsEditor) m_settingsEditor->setSettings(m_settings);
+    });
+    const auto gesturesId=u"winshun.gestures"_s;
+    const auto* gestures=m_pluginHost->catalog().find(gesturesId);
+    if (gestures && gestures->manifest && !m_settings.plugin(gesturesId)) {
+        auto& config=m_settings.pluginConfig(gesturesId);
+        config.enabled=true;
+        config.confirmed=gestures->manifest->permissions.names();
+        m_settings.save();
+    }
     const auto* capture = m_pluginHost->catalog().find(kScreenshotPlugin);
     if (capture && capture->manifest && !m_settings.plugin(kScreenshotPlugin)) {
         auto& config = m_settings.pluginConfig(kScreenshotPlugin.toString());
@@ -1760,7 +1786,7 @@ void App::applyPlugins()
     QHash<QString, QStringList> confirmed;
     for (const PluginConfig& c : m_settings.plugins) {
 #ifdef __linux__
-        if (c.id != kScreenshotPlugin) continue;
+        if (c.id != kScreenshotPlugin && c.id != u"winshun.gestures") continue;
 #endif
         if (c.enabled)
             enabled.insert(c.id);

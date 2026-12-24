@@ -26,6 +26,12 @@ class GestureEditor : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("Made by the plugin")
     Q_PROPERTY(ws::gestureseditor::RulesModel* rules READ rules CONSTANT)
+#ifdef __linux__
+    Q_PROPERTY(QString mouse READ mouse NOTIFY deviceChanged)
+    Q_PROPERTY(bool pointer READ pointer NOTIFY deviceChanged)
+    Q_PROPERTY(bool keyboard READ keyboard NOTIFY deviceChanged)
+    Q_PROPERTY(QVariantList devices READ devices NOTIFY deviceChanged)
+#endif
     Q_PROPERTY(bool chinese READ chinese NOTIFY chineseChanged)
     // Counts every change of the rules: a binding that reads it reads them again.
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
@@ -55,6 +61,22 @@ class GestureEditor : public QObject {
     Q_PROPERTY(QStringList taken READ taken NOTIFY takenChanged)
 
 public:
+#ifdef __linux__
+    QString mouse() const {return m_mouse;}
+    bool keyboard() const {return m_keyboard;}
+    QVariantList devices() const;
+    Q_INVOKABLE void chooseMouse(const QString& id);
+    Q_INVOKABLE void enableKeyboard(bool on);
+    Q_INVOKABLE void refreshDevices(){emit deviceChanged();}
+    bool pointer() const {return m_pointer;}
+    Q_INVOKABLE void enablePointer(bool enabled);
+    Q_SIGNAL void retryMouse();
+    Q_SIGNAL void deviceChanged();
+private:
+    QString m_mouse;
+    bool m_keyboard=false,m_pointer=false;
+public:
+#endif
     explicit GestureEditor(QObject* parent = nullptr);
 
     RulesModel* rules() { return &m_rules; }

@@ -1,5 +1,7 @@
 #include "Runner.h"
+#include "../gestures/HostPulse.h"
 #include <QCoreApplication>
+#include <QDir>
 #include <QVariant>
 #include <QFileInfo>
 #include <QProcess>
@@ -12,6 +14,7 @@ using namespace Qt::StringLiterals;
 namespace ws::plugin {
 struct Runner::Child {
     QProcess process;
+    HostPulse pulse;
     QByteArray output, errors;
     QStringList tail;
     quint64 id = 0;
@@ -39,30 +42,44 @@ bool Runner::start(QString* error)
 std::uint64_t Runner::launch(const Spec& spec)
 {
     const auto id = m_nextInstance++;
-    const auto path = QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s;
+    const auto base = QCoreApplication::applicationDirPath();
+    const auto path = spec.exe;
+    const bool gestures = path == QDir::cleanPath(base + u"/../lib/linuxshun/plugins/winshun.gestures/WinShunGestures"_s);
+    const auto allowed = path == base + u"/WinShunCapture"_s || gestures;
+    const bool active = std::ranges::any_of(m_children,[&](const auto& child) {
+        return child->process.program()==path && child->process.state()!=QProcess::NotRunning;
+    });
     const QFileInfo exe(path);
-    if (!running() || spec.exe != path || spec.args != QStringList{u"--plugin"_s}
+    if (!running() || !allowed || spec.args != QStringList{u"--plugin"_s}
         || !exe.isFile() || !exe.isExecutable() || exe.canonicalFilePath() != path
-        || spec.strict || spec.elevated || (m_child && m_child->process.state() != QProcess::NotRunning)) {
-        QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"launch"_s, EACCES, u"invalid capture executable"_s, path); });
+        || spec.strict || spec.elevated || active) {
+        QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"launch"_s, EACCES, u"invalid bundled executable"_s, path); });
         return id;
     }
-    m_child = std::make_unique<Child>();
-    auto* child = m_child.get();
+    auto* child = m_children.emplace_back(std::make_unique<Child>()).get();
     child->id = id;
     auto* process = &child->process;
     auto env = QProcessEnvironment::systemEnvironment();
     for (const auto& [key,value] : spec.env) env.insert(key, value);
+    if (gestures && !child->pulse.attach(env,*process)) {
+        m_children.pop_back();
+        QTimer::singleShot(0,this,[this,id,path]{emit failed(id,u"pulse"_s,EMFILE,{},path);});
+        return id;
+    }
     process->setProcessEnvironment(env);
     process->setWorkingDirectory(spec.cwd);
     const auto owner = getpid();
-    process->setChildProcessModifier([owner] {
+    process->setChildProcessModifier([owner,fd=child->pulse.inherited()] {
+        if (fd>=0 && fcntl(fd,F_SETFD,0)) _exit(125);
         if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != owner) _exit(125);
     });
     connect(process, &QProcess::started, this, [this,id,process] { emit started(id, process->processId()); });
     connect(process, &QProcess::errorOccurred, this, [this,id,path](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
-            QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"exec"_s, ENOEXEC, {}, path); });
+            QTimer::singleShot(0, this, [this,id,path] {
+                std::erase_if(m_children,[id](const auto& c){return c->id==id;});
+                emit failed(id, u"exec"_s, ENOEXEC, {}, path);
+            });
     });
     auto drain = [this,child,id] {
         child->output += child->process.readAllStandardOutput();
@@ -104,6 +121,7 @@ std::uint64_t Runner::launch(const Spec& spec)
         const auto report = child->tail;
         const bool tooLong = child->overlong;
         QTimer::singleShot(0, this, [this,id,code,status,report,tooLong] {
+            std::erase_if(m_children,[id](const auto& c){return c->id==id;});
             emit instanceExited(id, status == QProcess::CrashExit ? 128 + code : code, report, tooLong);
         });
     });
@@ -112,18 +130,18 @@ std::uint64_t Runner::launch(const Spec& spec)
 }
 void Runner::send(std::uint64_t instance, const QByteArray& bytes)
 {
-    if (m_child && instance == m_child->id && m_child->process.write(bytes + '\n') < 0)
-        m_child->process.kill();
+    for (auto& child : m_children)
+        if (instance==child->id && child->process.write(bytes + '\n')<0) child->process.kill();
 }
 void Runner::stop(std::uint64_t instance)
 {
-    if (m_child && instance == m_child->id) m_child->process.kill();
+    for (auto& child : m_children) if (instance==child->id) child->process.kill();
 }
 void Runner::shutdown()
 {
     if (std::exchange(m_stopping, true)) return;
-    if (m_child) {
-        auto& process = m_child->process;
+    for (auto& child : m_children) {
+        auto& process = child->process;
         disconnect(&process,nullptr,this,nullptr);
         if (process.state() != QProcess::NotRunning) {
             process.closeWriteChannel();

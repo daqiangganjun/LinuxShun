@@ -21,6 +21,12 @@ inline constexpr std::array kSavedNumbers {"brightnessStep", "cornerDelay"};
 inline winshun::Json savedValues(const winshun::Json& message)
 {
     winshun::Json values = winshun::Json::Object {};
+#ifdef __linux__
+    if (message["mouse"].isString() && message["mouse"].toString().size()<=1500)
+        values.set("mouse",message["mouse"].toString());
+    if (message["pointer"].isBool()) values.set("pointer",message["pointer"].toBool());
+    if (message["keyboard"].isBool()) values.set("keyboard",message["keyboard"].toBool());
+#endif
     for (const char* key : kSavedTexts) {
         if (message[key].isString())
             values.set(key, message[key].toString());

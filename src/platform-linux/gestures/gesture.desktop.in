@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LinuxShun Gestures
+Name[zh_CN]=Win顺 鼠标手势
+Exec="@executable@"
+Icon=org.linuxshun.WinShun
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

@@ -585,6 +585,14 @@ public:
     SessionResult onButtonDown(MouseButton btn, int x, int y, int startDistance, int stroke, bool eligible,
         const Settings& settings, const Context& context, bool activeStillDown = true);
     SessionResult onButtonUp(MouseButton btn, int x, int y);
+#ifdef __linux__
+    SessionResult heldMotion()
+    {
+        if (m_state!=State::Held) return {};
+        m_startDistance=0;
+        return onMove(m_downX,m_downY);
+    }
+#endif
     SessionResult onMove(int x, int y);
     SessionResult onWheel(int delta, bool hasWheelRules, const Settings& settings, const Context& context);
     SessionResult onHoldTimer();

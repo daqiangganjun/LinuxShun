@@ -58,6 +58,10 @@ struct Translation {
 // What the engine asks of Win顺. Called on the window thread, except where
 // it says so; those that wait for Win顺 are given a thread of their own.
 struct EngineOptions {
+#ifdef __linux__
+    std::function<void(const std::wstring&)> status;
+    std::function<void()> keyboardDenied,pointerDenied;
+#endif
     std::function<void(const std::string&)> log;
     std::function<void()> showSearch; // Win顺's search box, shown or hidden
     std::function<void(const std::wstring& target)> open;
@@ -118,6 +122,10 @@ public:
     static LRESULT CALLBACK mouseProc(int code, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 
+#ifdef __linux__
+    void device(std::string id,bool keyboard,bool pointer);
+    void cancelInput();
+#endif
 private:
     struct Shared {
         Settings settings;
@@ -140,6 +148,9 @@ private:
         std::optional<POINT> from; // where a gesture began, a mouse action's place; none: at
         Context context;
         std::wstring words; // the words selected there, for an action on them
+#ifdef __linux__
+        unsigned revision=0;
+#endif
         bool wordsRead = false; // asked for with a copy allowed already: none means none
         bool onlyWithWords = false; // its rule is for words selected, not seen yet (ruleFor)
     };
@@ -323,8 +334,10 @@ private:
     ULONG_PTR m_gdiplus = 0;
     Cards m_cards;
     EdgeMark m_edgeMark;
+#ifdef _WIN32
     BlackScreen m_black;
     Brightness m_brightness; // after the windows it tells: gone before them
+#endif
 };
 
 } // namespace gestures

@@ -65,6 +65,9 @@ public:
     // count reaching 0: done(true). One at a time: a new one cancels the last
     // (done(false)).
     void confirm(POINT at, ConfirmIcon icon, const std::wstring& title, const std::wstring& now, int seconds, std::function<void(bool)> done);
+#ifdef __linux__
+    void cancelConfirm();
+#endif
     bool confirming() const;
 
     // A bubble by `at`, waiting for a translation ("正在翻译…", drawn by

@@ -176,6 +176,7 @@ public:
 #include "ToolFlow.inc"
 #include "FocusFlow.inc"
 #include "InstalledMedia.inc"
+#include "../gestures/HostTest.inc"
 #include "InstalledFlow.inc"
 #include "ReviewFlow.inc"
         if (mode.startsWith("clipboard")) return clipboard(app, mode);

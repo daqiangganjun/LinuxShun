@@ -2,6 +2,7 @@
 #include "platform/Paster.h"
 #include "Unsupported.h"
 #include "Control.h"
+#include "GestureTransfer.h"
 #include "CaptureRules.h"
 #include "Holding.h"
 #include "Exports.h"
@@ -378,6 +379,21 @@ struct ClipboardWatcher::State : QObject {
         wl_display_flush(display);
         job->ready.release();
     }
+    QByteArray gestureRestore;
+    bool gestureOffer()
+    {
+        if (transfer->types.isEmpty()) return false;
+        // 只有紧跟临时写入且标记配对的还原才免记。下一次正常复制仍可被忽略。
+        const auto expected=std::exchange(gestureRestore,{});
+        for (const auto& type:transfer->types) {
+            if (!expected.isEmpty() && type==expected) return true;
+            if (gestureTransfer::matches(type,gestureTransfer::temporary)) {
+                gestureRestore=gestureTransfer::restored+type.right(32);
+                return true;
+            }
+        }
+        return false;
+    }
     bool ignored=false;
     bool privateOffer=false;
     QString source;
@@ -390,6 +406,7 @@ struct ClipboardWatcher::State : QObject {
         privateOffer=false;
         own=live && transfer->types.contains(marker);
         if (own) {
+            gestureRestore.clear();
             if (ack.isActive()) complete(true);
             return;
         }
@@ -400,7 +417,7 @@ struct ClipboardWatcher::State : QObject {
         publishedFiles.reset();
         current.clear();
         if (transfer->types.isEmpty()) emptyAt=revision;
-        ignored=initial || !options.record || QGuiApplication::clipboard()->ownsClipboard()
+        ignored=gestureOffer() || initial || !options.record || QGuiApplication::clipboard()->ownsClipboard()
             || (!transfer->types.isEmpty() && std::exchange(skip,false));
         source=paste::source();
         if (!ignored) lateFormat();

@@ -26,6 +26,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <signal.h>
+#include <sys/stat.h>
 #endif
 
 #include <algorithm>
@@ -925,7 +926,14 @@ QString Host::dataDirFor(const Entry& e)
         && !labelLow(dir))
         log(u"%1: 无法给 %2 打低完整性标签"_s.arg(e.id, dir));
 #else
-    if (!QFileInfo(dir).isDir() || QFileInfo(dir).canonicalFilePath() != dir) return {};
+    struct stat st{};
+    if (QFileInfo(dir).canonicalFilePath()!=dir || lstat(QFile::encodeName(dir),&st) ||
+        !S_ISDIR(st.st_mode) || st.st_uid!=getuid()) return {};
+    if (e.id==u"winshun.capture") {
+        if (lstat(QFile::encodeName(dir+u"/capture.ini"_s),&st)) {
+            if (errno!=ENOENT) return {};
+        } else if (!S_ISREG(st.st_mode) || st.st_uid!=getuid() || st.st_nlink!=1) return {};
+    }
 #endif
     return dir;
 }
@@ -1477,14 +1485,16 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.env = launch->env;
     spec.env += runtime.env;
 #else
-    const auto trusted = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins/winshun.capture"_s);
-    if (e.id != u"winshun.capture" || e.source != Entry::Source::Bundled || dir != trusted
+    const bool gestures = e.id == u"winshun.gestures";
+    const auto trusted = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins/"_s + e.id);
+    if ((!gestures && e.id != u"winshun.capture") || e.source != Entry::Source::Bundled || dir != trusted
         || QFileInfo(dir).canonicalFilePath() != trusted || runtime.mode != RunMode::Resident
         || QFileInfo(dir + u"/plugin.json"_s).isSymLink()) {
-        if (error) *error = u"Only the bundled capture plugin is supported on Linux"_s;
+        if (error) *error = u"Only bundled plugins are supported on Linux"_s;
         return {};
     }
-    spec.exe = appDir + u"/WinShunCapture"_s;
+    spec.exe = gestures ? QDir::cleanPath(appDir + u"/../lib/linuxshun/plugins/winshun.gestures/WinShunGestures"_s)
+                        : appDir + u"/WinShunCapture"_s;
     spec.cwd = dir;
     spec.args = {u"--plugin"_s};
 #endif
@@ -1492,7 +1502,7 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     const QString dataDir = dataDirFor(e);
 #ifdef __linux__
     if (dataDir.isEmpty()) {
-        if (error) *error = u"Unsafe capture data directory"_s;
+        if (error) *error = u"Unsafe plugin directory or settings file. Check ownership and symbolic links"_s;
         return {};
     }
 #endif

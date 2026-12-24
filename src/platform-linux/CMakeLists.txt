@@ -72,6 +72,7 @@ add_subdirectory(capture)
 add_subdirectory(app)
 add_subdirectory(preview)
 add_subdirectory(plugins)
+add_subdirectory(gestures)
 include(Integration.cmake)
 include(ParallelTests.cmake)
 # 对含有实际不变量的核心代码保留断言。

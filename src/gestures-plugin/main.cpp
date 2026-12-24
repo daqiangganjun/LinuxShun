@@ -8,6 +8,10 @@
 // pauses them.
 
 #include "winshun.h"
+#ifdef __linux__
+#include "Entry.h"
+#undef slots
+#endif
 
 #include "EditorHost.h"
 #include "EditorStub.h"
@@ -143,6 +147,12 @@ public:
             m_stopping = true;
         }
         m_editor.reset();
+#ifdef __linux__
+        {
+            std::unique_lock lock(m_workersMutex);
+            m_workersDone.wait(lock,[this]{return m_activeWorkers==0;});
+        }
+#endif
         m_engine.reset();
         std::unique_lock lock(m_workersMutex);
         m_workersDone.wait(lock, [this] { return m_activeWorkers == 0; });
@@ -156,14 +166,23 @@ protected:
         keepOldSettings(settings());
         keepWordsSwitch(settings());
         gestures::EngineOptions o;
+#ifdef __linux__
+        o.status = [this](const std::wstring& message) { status(winshun::utf8(message),-1,"warn"); };
+        o.pointerDenied = [this] { updateSettings(Json::Object {{"pointer",false}}); };
+        o.keyboardDenied = [this] { updateSettings(Json::Object {{"keyboard",false}}); };
+#endif
         o.log = [this](const std::string& text) { log("info", text); };
         o.showSearch = [this] { showSearch(); };
         o.screenshot = [this](const std::string& item) { screenshot(item); };        o.open = [this](const std::wstring& target) { open(target); };
+#ifdef _WIN32
         o.run = [this](const std::wstring& line, const std::wstring& words, bool hidden, bool admin) {
             spawnWorker([this, line = winshun::utf8(line), words = winshun::utf8(words), hidden, admin] {
                 runLine(line, words, hidden, admin);
             });
         };
+#else
+        o.run=desktop::command;
+#endif
         o.findInWinShun = [this](const std::wstring& words) { askHost("show_launcher", Json::Object {{"text", winshun::utf8(words)}}); };
         o.webSearch = [this](const std::wstring& words) { askHost("web_search", Json::Object {{"text", winshun::utf8(words)}}); };
         o.translate = [this](const std::wstring& words, std::function<void(gestures::Translation)> done) {
@@ -174,13 +193,18 @@ protected:
         };
         o.translateSetup = [this] { askHost("translate_text", Json::Object {{"setup", true}}); };
         o.copy = [this](const std::wstring& words) {
+#ifdef _WIN32
             spawnWorker([this, text = winshun::utf8(words)] {
                 const Json answer = tool("clipboard_copy", Json::Object {{"text", text}}, &m_stopping);
                 if (answer.has("error"))
                     log("warning", "clipboard_copy: " + answer["error"]["message"].toString());
             });
+#else
+            if (!desktop::publishText(words)) notifyUser("剪贴板写入失败，请检查 Wayland 数据控制接口。");
+#endif
         };
         o.selectedText = [this](HWND root, bool copy) -> gestures::Selected {
+#ifdef _WIN32
             Json arguments = Json::Object {{"window", static_cast<double>(reinterpret_cast<std::uintptr_t>(root))}};
             if (copy)
                 arguments.set("copy", true); // a Win顺 before 0.42.0 does not know it: UI Automation only
@@ -190,6 +214,9 @@ protected:
                 return {};
             }
             return {winshun::wide(answer["text"].toString()), !answer["readable"].isBool() || answer["readable"].toBool()};
+#else
+            return desktop::selection(root,copy);
+#endif
         };
         // Which of the rules' shortcuts another program holds (the engine's window thread): the
         // settings window says so on their rows, the one open now and one opened later.
@@ -215,18 +242,29 @@ protected:
         m_engine = std::make_unique<gestures::Engine>(std::move(o));
         m_engine->configure(settingsFrom(settings()), look());
         if (!dataDir().empty()) {
+#ifdef _WIN32
             ::CreateDirectoryW(winshun::wide(dataDir()).c_str(), nullptr);
             m_pauseFile = winshun::wide(dataDir()) + L"\\paused";
             if (::GetFileAttributesW(m_pauseFile.c_str()) != INVALID_FILE_ATTRIBUTES)
+#else
+            m_pauseFile=winshun::wide(dataDir()+"/paused");
+            if (desktop::paused(m_pauseFile))
+#endif
                 m_engine->setPaused(true);
         }
         m_engine->start();
+#ifdef __linux__
+        m_engine->device(settings()["mouse"].toString(),settings()["keyboard"].toBool(),settings()["pointer"].toBool());
+#endif
 
         // The settings window (设置 on the card): its own process, started when wanted (EditorHost.h).
         gestures::EditorHost::Hooks hooks;
         hooks.log = [this](const std::string& text) { log("info", text); };
         // What it changed (on its reader thread): kept by Win顺, which sends the merged settings back.
         hooks.save = [this](Json values) { updateSettings(std::move(values)); };
+#ifdef __linux__
+        hooks.retry=[] {desktop::retryMouse();};
+#endif
         hooks.pause = [this](bool paused) { setPaused(paused); };
         // The engine leaves its windows alone: a right drag there is for drawing the gesture it records.
         hooks.own = [this](DWORD pid) {
@@ -247,6 +285,9 @@ protected:
     {
         if (m_engine)
             m_engine->configure(settingsFrom(s), look());
+#ifdef __linux__
+        if (m_engine) m_engine->device(s["mouse"].toString(),s["keyboard"].toBool(),s["pointer"].toBool());
+#endif
         if (m_editor)
             m_editor->update(editorState(s));
     }
@@ -270,6 +311,12 @@ protected:
         m_stopping = true;
         if (m_editor)
             m_editor->close(); // before the engine goes: it is told to leave the window's process alone
+#ifdef __linux__
+        {
+            std::unique_lock lock(m_workersMutex);
+            m_workersDone.wait(lock,[this]{return m_activeWorkers==0;});
+        }
+#endif
         if (m_engine)
             m_engine->stop();
     }
@@ -298,6 +345,10 @@ protected:
                                  : "Used " + count + " time(s) since WinShun started · hold still, then drag, for a plain drag · Enter to pause";
             status.icon = kPauseIcon;
         }
+#ifdef __linux__
+        if (!paused && settings()["mouse"].toString().empty())
+            status.subtitle=zh?"请在手势设置的常规页选择鼠标":"Choose a mouse in General first";
+#endif
         items.push_back(status);
         int n = 0;
         for (const gestures::Rule& rule : s.rules) {
@@ -330,6 +381,7 @@ private:
             return;
         m_engine->setPaused(pause);
         if (!m_pauseFile.empty()) {
+#ifdef _WIN32
             if (pause) {
                 if (const HANDLE f = ::CreateFileW(m_pauseFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
                     f != INVALID_HANDLE_VALUE)
@@ -337,6 +389,9 @@ private:
             } else {
                 ::DeleteFileW(m_pauseFile.c_str());
             }
+#else
+            desktop::pauseFile(m_pauseFile,pause);
+#endif
         }
         if (m_editor)
             m_editor->pausedChanged(pause);
@@ -350,6 +405,11 @@ private:
         Json state = Json::Object {};
         state.set("rules", gestures::rulesJson(g.rules));
         state.set("buttons", gestures::formatTriggerButtons(g.buttons));
+#ifdef __linux__
+        state.set("mouse",s["mouse"].toString());
+        state.set("keyboard",s["keyboard"].toBool());
+        state.set("pointer",s["pointer"].toBool());
+#endif
         state.set("exclude", s["exclude"].toString());
         state.set("trail", g.trail);
         state.set("hints", g.hints);
@@ -557,10 +617,12 @@ private:
 
     void letWinShunToTheFront()
     {
+#ifdef _WIN32
         DWORD pid = 0;
         if (const HWND window = ::FindWindowW(kMessageWindow, nullptr))
             ::GetWindowThreadProcessId(window, &pid);
         ::AllowSetForegroundWindow(pid ? pid : ASFW_ANY);
+#endif
     }
 
     // 截图, 贴图, 识别文字: the screenshot plugin's, started by Win顺 (which
@@ -598,6 +660,7 @@ private:
     // Win顺 before 0.85.0 cannot.
     void open(const std::wstring& target)
     {
+#ifdef _WIN32
         spawnWorker([this, t = winshun::utf8(target)] {
             const bool web = gestures::isWebAddress(winshun::wide(t));
             const bool fullPath = (t.size() >= 3 && t[1] == ':' && (t[2] == '\\' || t[2] == '/')) || t.rfind("\\\\", 0) == 0;
@@ -612,6 +675,9 @@ private:
                 notifyUser((chinese() ? "鼠标手势没能打开 " : "The gesture could not open ") + t);
             }
         });
+#else
+        desktop::open(target);
+#endif
     }
 
     // A command line run by Win顺 (run_line); waits for its answer, so on a
@@ -657,6 +723,7 @@ private:
 
 } // namespace
 
+#ifdef _WIN32
 int main()
 {
     // The settings window's start (EditorStub.cpp), none of the plugin's: before anything is set up here.
@@ -665,4 +732,9 @@ int main()
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Gestures plugin;
     return plugin.serve();
+#else
+int main(int argc,char** argv)
+{
+    return desktop::run(argc,argv,[]{return Gestures().serve();});
+#endif
 }

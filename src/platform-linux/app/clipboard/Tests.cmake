@@ -14,7 +14,7 @@ clipboard_test(tst_clipbackup ${app}/ClipBackupFiles.cpp ${app}/BackupFiles.cpp 
 clipboard_test(tst_clipfiles ${app}/ClipFiles.cpp)
 clipboard_test(tst_clipimport ${app}/ClipImport.cpp ${app}/CopyQFiles.cpp ${app}/ClipImage.cpp ${app}/ClipImportJob.cpp)
 target_compile_definitions(tst_clipimport PRIVATE WINSHUN_TEST_DATA="${repo}/tests/data")
-add_executable(clipboard_fixture clipboard/Fixture.cpp)
+add_executable(clipboard_fixture clipboard/Fixture.cpp "${port}/RemoteInputFixture.h")
 target_include_directories(clipboard_fixture SYSTEM PRIVATE "${kde}/include/libei-1.0" "${kde}/include/KF6/KGlobalAccel")
 target_link_libraries(clipboard_fixture PRIVATE wscapture -l:libeis.so.1 -l:libKF6GlobalAccel.so.6)
 add_dependencies(WinShun clipboard_fixture)

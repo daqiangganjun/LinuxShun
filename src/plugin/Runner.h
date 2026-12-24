@@ -120,7 +120,7 @@ private:
     HANDLE m_job = nullptr;
 #else
     struct Child;
-    std::unique_ptr<Child> m_child;
+    std::vector<std::unique_ptr<Child>> m_children;
 #endif
     DWORD m_pid = 0;
     bool m_ready = false;

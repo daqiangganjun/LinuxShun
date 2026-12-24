@@ -387,6 +387,7 @@ void PluginSettings::setHost(plugin::Host* host)
     // the plugin hears settingsChanged for a change (App::applyPlugins), and
     // nothing for what it had already, so two sides cannot answer each other
     // without end.
+#ifdef _WIN32
     connect(host, &plugin::Host::settingsUpdateRequested, this, [this](const QString& id, const QJsonObject& values) {
         const plugin::Entry* entry = m_host->catalog().find(id);
         if (!entry || !entry->manifest)
@@ -400,6 +401,9 @@ void PluginSettings::setHost(plugin::Host* host)
         m_editor->commit();
         rebuild();
     });
+#else
+    connect(host,&plugin::Host::settingsUpdateRequested,this,[this]{rebuild();});
+#endif
     connect(&host->catalog(), &plugin::Catalog::changed, this, &PluginSettings::rebuild);
     connect(host, &plugin::Host::traced, this,
         [this](const QString& pluginId, const QString& direction, const QString& summary, const QString& detail, int elapsedMs) {
@@ -457,7 +461,7 @@ void PluginSettings::setDeveloperMode(bool on)
 {
 #ifdef __linux__
     unsupported("PluginSettings::setDeveloperMode");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     if (m_editor->m_settings.pluginDeveloperMode == on)
@@ -1308,7 +1312,7 @@ void PluginSettings::installFromFolder()
 {
 #ifdef __linux__
     unsupported("PluginSettings::installFromFolder");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     afterTheHandler([this] {
@@ -1323,7 +1327,7 @@ void PluginSettings::installFromArchive()
 {
 #ifdef __linux__
     unsupported("PluginSettings::installFromArchive");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     afterTheHandler([this] {
@@ -1338,7 +1342,7 @@ void PluginSettings::install(const QString& given)
 {
 #ifdef __linux__
     unsupported("PluginSettings::install");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包截图插件。"));
+    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
     return;
 #endif
     afterTheHandler([this, given] { installFrom(given, {}, {}); });

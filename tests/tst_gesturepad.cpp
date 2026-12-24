@@ -6,6 +6,10 @@
 // And what the window saves (GestureEditor) is what the plugin keeps
 // (EditorWire.h).
 #include "EditorWire.h"
+#ifdef __linux__
+#include <QTemporaryDir>
+#include <QDir>
+#endif
 #include "GestureEditor.h"
 #include "PadReader.h"
 
@@ -241,6 +245,61 @@ private slots:
         QVERIFY(allRowsAreRight());
     }
 
+#ifdef __linux__
+    void linuxDeviceSettings()
+    {
+        using ws::gestureseditor::GestureEditor;
+        QFile file(QString::fromUtf8(GESTURES_MANIFEST));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QMap<QString,QString> types;
+        for (const auto& setting:QJsonDocument::fromJson(file.readAll()).object().value(u"settings").toArray())
+            types[setting.toObject().value(u"key").toString()]=setting.toObject().value(u"type").toString();
+        GestureEditor editor,restored;
+        QSignalSpy changes(&editor,&GestureEditor::saveRequested);
+        editor.chooseMouse(u"synthetic|device"_s);
+        editor.enableKeyboard(true);
+        editor.enablePointer(true);
+        editor.setAltDrag(true);
+        QCOMPARE(changes.size(),4);
+        QJsonObject values;
+        for (auto args:changes) {
+            auto line=args.first().toJsonObject();
+            auto parsed=winshun::Json::parse(QJsonDocument(line).toJson().toStdString());
+            QVERIFY(parsed);
+            auto saved=gestures::savedValues(*parsed);
+            for (auto key:line.keys()) {
+                auto item=saved[key.toStdString()];
+                QCOMPARE(types.value(key),item.isString()?u"text"_s:u"bool"_s);
+                if (item.isString()) values[key]=QString::fromStdString(item.toString());
+                else {QVERIFY(item.isBool());values[key]=item.toBool();}
+            }
+        }
+        restored.applyState(values,true);
+        QCOMPARE(restored.mouse(),editor.mouse());
+        QVERIFY(restored.keyboard() && restored.pointer() && restored.altDrag());
+        QVERIFY(restored.normalizeProgram(u"/does-not-exist/no-such-binary"_s).isEmpty());
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto binary=dir.filePath(u"demo"_s);
+        QFile program(binary);
+        QVERIFY(program.open(QIODevice::WriteOnly));
+        QVERIFY(program.setPermissions(QFile::ExeOwner | QFile::ReadOwner));
+        program.close();
+        auto apps=dir.filePath(u"applications"_s);
+        QVERIFY(QDir().mkpath(apps));
+        QFile entry(apps+u"/org.test.demo.desktop"_s);
+        QVERIFY(entry.open(QIODevice::WriteOnly));
+        entry.write("[Desktop Entry]\nType=Application\nExec="+binary.toUtf8()+" %U\n");
+        entry.close();
+        auto old=qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME",dir.path().toUtf8());
+        auto id=restored.normalizeProgram(binary);
+        qputenv("XDG_DATA_HOME",old);
+        QCOMPARE(id,u"org.test.demo"_s);
+        QCOMPARE(restored.normalizeProgram(entry.fileName()),id);
+    }
+
+#endif
     void everyWritableSettingOfTheWindowIsKept()
     {
         using ws::gestureseditor::GestureEditor;

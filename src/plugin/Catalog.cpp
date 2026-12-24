@@ -44,7 +44,7 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
         const QString manifestPath = info.filePath() + u"/plugin.json"_s;
 #ifdef __linux__
         if (source == Entry::Source::Bundled && m_userDir.isEmpty() &&
-            (info.fileName() != u"winshun.capture" || info.isSymLink() || QFileInfo(manifestPath).isSymLink()))
+            ((info.fileName() != u"winshun.capture" && info.fileName() != u"winshun.gestures") || info.isSymLink() || QFileInfo(manifestPath).isSymLink()))
             continue;
 #endif
         if (!QFileInfo::exists(manifestPath))
