@@ -5,7 +5,11 @@
 
 #include "CaptureSettings.h"
 #include "FeatureWords.h"
+#ifdef _WIN32
 #include "FileHold.h"
+#else
+#include "TestHold.h"
+#endif
 #include "FileNameTemplate.h"
 #include "GameGuard.h"
 #include "KeyPresses.h"
@@ -57,7 +61,12 @@ void writeByHand(const QString& file, const QByteArray& key, const QByteArray& v
     QVERIFY(f.open(QIODevice::ReadOnly));
     QByteArray text = f.readAll();
     f.close();
+#ifdef _WIN32
     const qsizetype at = text.indexOf(key + '=');
+#else
+    const qsizetype at = text.indexOf(QByteArray("\n") + key + '=') + 1;
+    QVERIFY(at > 0);
+#endif
     QVERIFY(at >= 0);
     qsizetype end = text.indexOf('\n', at);
     // The line keeps its \r\n: true -> false must change the file's size, as

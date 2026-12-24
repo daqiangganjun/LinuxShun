@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LinuxShun Capture
+Name[zh_CN]=LinuxShun 截图
+Exec="@executable@" --capture
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Utility;
+StartupNotify=false
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

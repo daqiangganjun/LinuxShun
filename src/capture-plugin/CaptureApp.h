@@ -5,8 +5,10 @@
 #include "PinHistory.h"
 #include "PrintScreen.h"
 #include "SmartRedact.h"
+#ifdef Q_OS_WIN
 #include "platform/HotPages.h"
 #include "platform/UiStall.h"
+#endif
 
 #include <QImage>
 #include <QFileSystemWatcher>
@@ -75,6 +77,26 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
+#ifdef Q_OS_LINUX
+    friend class CaptureFlow;
+    friend class DesktopRuntime;
+    void unavailable(const char* name);
+    void outputError(const QString& reason);
+    bool outputFailed = false;
+    bool encodingPin = false;
+    QList<QPair<quint64, quint64>> encodeQueue;
+    void encodeNextPin();
+    bool quitting = false;
+    bool standalone = false;
+    bool idle() const;
+    void localCommand(const QStringList& args);
+    void copyLocal(const QImage& image, const QByteArray& project, const QString& origin,
+        std::function<void(bool)> done = {});
+    void copyAttachment(const QImage& image, const QByteArray& project);
+    void saveEdit(const QImage& image, const QString& path, bool source);
+    void configureEditor(capture::CaptureEditor* editor);
+    void configureSettings(QQuickWindow* window);
+#endif
 private:
     void requested(const QJsonValue& id, const QString& method, const QJsonObject& params);
     void notified(const QString& method, const QJsonObject& params);
@@ -199,7 +221,11 @@ private:
     // `read`: the picture's lines of text if they have been read already (Capture::Callbacks::Read).
     // `quiet`: heard already (shutter()), so Win顺 does not sound the copy too.
     void copyImage(const QImage& image, const QByteArray& project, bool copy, bool screenshot, const QString& imageOrigin = {},
+#ifdef Q_OS_WIN
         const std::optional<QList<capture::RedactLine>>& read = {}, bool quiet = false);
+#else
+        const std::optional<QList<capture::RedactLine>>& read = {}, bool quiet = false, std::function<void(bool)> done = {});
+#endif
     // 截图时响快门声 (GitHub #727): made if wanted; whether it was.
     bool shutter();
     void copyText(const QString& text);
@@ -224,20 +250,26 @@ private:
     CaptureSettings m_settings;
     QQmlEngine m_qml;
     HWND m_window = nullptr;
+#ifdef Q_OS_WIN
     std::unique_ptr<IdleTrim> m_idleTrim;
     // The pages a capture needs, read back ahead at the next one (HotPages).
     std::shared_ptr<HotPages> m_hotPages = std::make_shared<HotPages>();
     bool m_recordPages = false; // this capture is the first since the working set was emptied
     // While a capture is up: what this thread and the others were in when it stopped answering.
     std::unique_ptr<UiStallWatch> m_stallWatch;
+#endif
     std::unique_ptr<capture::Capture> m_capture;
     std::unique_ptr<capture::PinManager> m_pins;
     std::unique_ptr<capture::CaptureEditor> m_editor;
+#ifdef Q_OS_WIN
     std::unique_ptr<PresenterHost> m_presenter;
     std::unique_ptr<LineHost> m_line;
+#endif
     std::unique_ptr<WindowFrame> m_editFrame;
     QPointer<QQuickWindow> m_editWindow;
+#ifdef Q_OS_WIN
     std::unique_ptr<capture::CaptureOcr> m_captureOcr;
+#endif
     int m_quickOcrTicket = 0; // the latest quick OCR request
     int m_translateTicket = 0; // the latest translateInPlace: an older one's answers are dropped
     std::shared_ptr<std::atomic<bool>> m_translateCancel; // cancels superseded translateInPlace scans on m_captureOcr
@@ -246,7 +278,9 @@ private:
     double m_quickOcrDpr = 1.0;
     std::unique_ptr<WindowFrame> m_bubbleFrame;
     QPointer<QQuickWindow> m_bubbleWindow;
+#ifdef Q_OS_WIN
     std::unique_ptr<OcrBubbleWatch> m_bubbleWatch;
+#endif
     std::unique_ptr<WindowFrame> m_keyHintFrame;
     QPointer<QQuickWindow> m_keyHintWindow;
     QTimer m_keyHintTimer; // the hint goes when the second press no longer counts
@@ -259,10 +293,14 @@ private:
     QPoint m_ocrPlaced; // where that put it: moved since, it stays
     bool m_ocrPlacePending = false; // placed again once its words (its height) are read
     bool m_resumeOcr = false; // the original picture waits while the settings window installs OCR
+#ifdef Q_OS_WIN
     std::unique_ptr<capture::CaptureFormula> m_captureFormula;
+#endif
     std::unique_ptr<WindowFrame> m_formulaFrame;
     QPointer<QQuickWindow> m_formulaWindow;
+#ifdef Q_OS_WIN
     std::unique_ptr<CaptureCollage> m_collage;
+#endif
     std::unique_ptr<WindowFrame> m_collageFrame;
     QPointer<QQuickWindow> m_collageWindow;
     QTimer m_collageKeep; // its layout written down once the user has stopped changing it
@@ -275,7 +313,9 @@ private:
     capture::PinWindow* m_groupPromptMovePin = nullptr;
     bool m_persistingPinGroups = false;
     std::optional<bool> m_pinKeepLooked; // applyPinKeep: the folder was looked at for this setting
+#ifdef Q_OS_WIN
     std::unique_ptr<RawClicks> m_clicks; // while a recording shows the clicks
+#endif
     QStringList m_reportedHotkeys; // what Win顺 was told it holds (applyHotkeys)
     std::optional<QString> m_reportedCaptureKey; // and as the command "capture"'s own
     bool m_hostHotkeys = false;
@@ -283,8 +323,10 @@ private:
     QTimer m_guardWatch; // 再按一次, 不响应: whether a game is in front, while either is the choice (applyHotkeys)
     bool m_keysLetGo = false; // the capture hotkeys (with 不响应 also the pins', the presenter's keys alone) are not held now: the game in front gets those keys
     bool m_presenterSeen = false; // whether the presenter was open as the keys were last applied (the presenter's key stays held while it is)
+#ifdef Q_OS_WIN
     std::unique_ptr<RawKeys> m_rawKeys; // 再按一次 with the keys let go: their presses, heard without holding them
     std::unique_ptr<RegistryWatch> m_printScreenWatch; // while PrtScn is wanted; gone before the value is put back
+#endif
     printscreen::RetakeLimit m_retakes;
     bool m_retakesStopped = false; // another program keeps putting the value back: until the next apply()
     std::jthread m_pinSaver;

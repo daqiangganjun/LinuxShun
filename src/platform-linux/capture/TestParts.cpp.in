@@ -1,0 +1,18 @@
+#include "CaptureSurfaceProtocol.h"
+#include "PinImage.h"
+#include <QTest>
+
+namespace pin = ws::captureplugin::pinimage;
+using namespace Qt::StringLiterals;
+using namespace ws::capsurface;
+
+class PortableTest : public QObject {
+    Q_OBJECT
+    QImage m_image{32, 24, QImage::Format_ARGB32_Premultiplied};
+    static constexpr int VK_ESCAPE = 27;
+private slots:
+    void initTestCase() { m_image.fill(QColor(220, 60, 30)); }
+@slots@
+};
+QTEST_MAIN(PortableTest)
+#include "tst_@name@.moc"

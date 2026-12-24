@@ -107,6 +107,7 @@ private slots:
     // Auto-OCR on pin: quiet background scan, brief ready pill when text exists,
     // direct I-beam cursor (Alt overrides to move), Ctrl+A / Ctrl+C / T / Esc /
     // Shift+C instant cached copy, and cache lifecycle across rotate/collapse/Tab.
+#ifdef _WIN32
     void autoOcrDirectSelectionAndCache()
     {
         const DPI_AWARENESS_CONTEXT was = ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -275,6 +276,7 @@ private slots:
         }
     }
 
+#endif
     // 截图翻译 (GitHub #191): the translation over the original, the original its other side.
     void translationAndItsOtherSide()
     {
@@ -302,7 +304,11 @@ private slots:
         QVERIFY(pin.hasOtherSide() && !pin.translationShown());
         QCOMPARE(pin.image(), original);
         QCOMPARE(pin.pictureRect(), place);
+#ifdef _WIN32
         ::SendMessageW(pin.hwnd(), WM_KEYDOWN, VK_TAB, 0); // Tab turns it over
+#else
+        pin.showOtherSide();
+#endif
         QVERIFY(pin.translationShown());
         QCOMPARE(pin.image(), translated);
         QCOMPARE(pin.revision(), revision); // turning it over is not another picture
@@ -310,7 +316,11 @@ private slots:
         pin.flip(true); // another picture now: one side
         QVERIFY(!pin.hasOtherSide() && !pin.translationShown() && pin.translatedWords().isEmpty());
         QVERIFY(pin.revision() != revision);
+#ifdef _WIN32
         ::SendMessageW(pin.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+#else
+        pin.showOtherSide();
+#endif
         QVERIFY(!pin.translationShown());
         QVERIFY(pin.setTranslation(translated, QStringLiteral("again"), pin.revision()));
         pin.rotate(true);

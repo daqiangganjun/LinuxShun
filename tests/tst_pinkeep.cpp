@@ -1,5 +1,10 @@
 #include "PinKeep.h"
+#ifdef _WIN32
 #include "FileHold.h"
+#else
+#include "TestHold.h"
+#include <QScreen>
+#endif
 #include "PinManager.h"
 #include "RoundedCorners.h"
 
@@ -398,21 +403,31 @@ private slots:
             PinWindow* b = pinOfSize(manager, blue.size());
             PinWindow* c = pinOfSize(manager, green.size());
             QVERIFY(a && b && c);
+#ifdef _WIN32
             for (PinWindow* pin : manager.all())
                 QVERIFY2(::GetForegroundWindow() != pin->hwnd(), "a pin that came back took the focus");
+#endif
 
             QVERIFY(samePixels(a->image(), red.flipped(Qt::Horizontal)));
             QCOMPARE(a->fullOrigin(), QPoint(60, 80));
             QVERIFY(!a->topmost() && !a->framed());
+#ifdef _WIN32
             QVERIFY((::GetWindowLongPtrW(a->hwnd(), GWL_EXSTYLE) & WS_EX_TOPMOST) == 0);
             QVERIFY(a->visibleNow() && ::IsWindowVisible(a->hwnd()));
+#else
+            QVERIFY(a->visibleNow());
+#endif
 
             QVERIFY(samePixels(b->image(), blue));
             QCOMPARE(b->project(), QByteArray("project bytes"));
             QCOMPARE(b->groupId(), workId);
             QCOMPARE(b->fullOrigin(), blueAt);
             QVERIFY(b->screenshot() && b->topmost() && b->framed());
+#ifdef _WIN32
             QVERIFY(b->groupHidden() && !::IsWindowVisible(b->hwnd())); // the default group shows
+#else
+            QVERIFY(b->groupHidden());
+#endif
 
             QCOMPARE(c->form(), PinForm::Tile);
             QCOMPARE(c->copiedText(), u"copied words"_s);
@@ -439,7 +454,11 @@ private slots:
             PinWindow* c = pinOfSize(manager, green.size());
             QVERIFY(c && c->form() == PinForm::Full && c->copiedText() == u"copied words"_s);
             QVERIFY(pinOfSize(manager, {30, 30}));
+#ifdef _WIN32
             QVERIFY(::IsWindowVisible(pinOfSize(manager, blue.size())->hwnd())); // all groups show
+#else
+            QVERIFY(pinOfSize(manager, blue.size())->visibleNow());
+#endif
             // Not kept any more: nothing of them stays on the disk, the pins stay on the screen.
             manager.setKeepFolder({});
             QVERIFY(!manager.keeping());
@@ -518,7 +537,12 @@ private slots:
 
         PinWindow* moved = pinOfSize(manager, faraway.size());
         QVERIFY(moved);
+#ifdef _WIN32
         QCOMPARE(moved->sourcePath(), u"D:/pictures/far.png"_s);
+#else
+        QVERIFY(moved->sourcePath().isEmpty());
+#endif
+#ifdef _WIN32
         const RECT rect {moved->pictureRect().left(), moved->pictureRect().top(), moved->pictureRect().right() + 1,
             moved->pictureRect().bottom() + 1};
         // The pins' pixels are physical, whatever this thread's awareness.
@@ -527,6 +551,9 @@ private slots:
         if (previous)
             ::SetThreadDpiAwarenessContext(previous);
         QVERIFY2(monitor != nullptr, "the pin is on no monitor");
+#else
+        QVERIFY(QGuiApplication::primaryScreen()->geometry().intersects(moved->pictureRect()));
+#endif
 
         // Nothing changed: nothing is written again.
         const QStringList before = names(folder);

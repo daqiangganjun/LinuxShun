@@ -292,6 +292,11 @@ public:
     QRect menuButton() const;
 
 private:
+#ifdef Q_OS_LINUX
+    friend class PinSurface;
+    int keyPressed(int key, Qt::KeyboardModifiers modifiers);
+    std::unique_ptr<class PinSurface> m_surface;
+#endif
     enum class ReadState { Unread, Reading, Ready };
     enum class PillKind { None, AutoReady, Reading, PickHint, SelectionHint, Copied, CopiedAll, NoText };
     struct EncodeJob {

@@ -290,13 +290,21 @@ private slots:
         PinManager manager(std::move(cb));
         PinWindow* pin = manager.pin(sampleImage(Qt::blue), {80, 80});
         QVERIFY(pin != nullptr);
+#ifdef _WIN32
         pin->setSourcePath(u"C:\\work\\report.jpg"_s);
+#else
+        pin->setSourcePath(u"/work/report.jpg"_s);
+#endif
 
         // 1) "保存为 PDF…" selects PDF filter (index 1) and keeps source stem ("report.pdf").
         menuPickText = u"保存为 PDF…"_s;
         ws::shell::g_lastSaveCall = {};
         ws::shell::g_saveReturn = u"C:\\out\\report.pdf"_s;
+#ifdef _WIN32
         ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
+#else
+        QTest::keyClick(reinterpret_cast<QWindow*>(pin->hwnd()), Qt::Key_Menu);
+#endif
 
         bool foundPdfItem = false;
         for (const auto& item : lastMenu) {
@@ -318,7 +326,11 @@ private slots:
         menuPickText = u"另存为…"_s;
         ws::shell::g_lastSaveCall = {};
         ws::shell::g_saveReturn = u"C:\\out\\report.jpg"_s;
+#ifdef _WIN32
         ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
+#else
+        QTest::keyClick(reinterpret_cast<QWindow*>(pin->hwnd()), Qt::Key_Menu);
+#endif
         QCOMPARE(ws::shell::g_lastSaveCall.fileName, u"report.jpg"_s);
         QCOMPARE(ws::shell::g_lastSaveCall.filters.size(), std::size_t(5));
         QCOMPARE(ws::shell::g_lastSaveCall.defaultIndex, 2);
@@ -351,7 +363,11 @@ private slots:
         QVERIFY(pin != nullptr);
         const auto open = [&](const QString& choose) {
             pick = choose;
+#ifdef _WIN32
             ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
+#else
+        QTest::keyClick(reinterpret_cast<QWindow*>(pin->hwnd()), Qt::Key_Menu);
+#endif
         };
         const auto opacityMenu = [&]() -> const ws::shell::MenuItem* {
             const auto at = std::ranges::find(lastMenu, u"ph:drop-half"_s, &ws::shell::MenuItem::glyph);
@@ -378,7 +394,12 @@ private slots:
         QCOMPARE(pin->opacity(), 0.6);
 
         // A notch of Ctrl+wheel up: 70 %, between two steps, and checked there.
+#ifdef _WIN32
         ::SendMessageW(pin->hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, WHEEL_DELTA), MAKELPARAM(100, 100));
+#else
+        QWheelEvent wheel({}, {}, {}, {0, 120}, Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(reinterpret_cast<QWindow*>(pin->hwnd()), &wheel);
+#endif
         QCOMPARE(pin->opacity(), 0.7);
         open({});
         menu = opacityMenu();

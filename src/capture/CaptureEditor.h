@@ -367,6 +367,14 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
+#ifdef Q_OS_LINUX
+public:
+    std::function<void(bool)> pendingOutput(std::function<void()> onSuccess = {});
+private:
+    bool m_writing = false;
+    std::function<void()> m_writeCommit;
+    quint64 m_outputTicket = 0;
+#endif
 private:
     using Origin = editview::Origin;
 

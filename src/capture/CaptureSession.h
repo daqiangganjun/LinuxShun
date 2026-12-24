@@ -645,6 +645,12 @@ signals:
     void windowsOnlyChanged(bool on); // Tab, or the setting: [Capture] WindowsOnly
     void hoverAnimationChanged();
 
+#ifdef Q_OS_LINUX
+public:
+    using Input = std::pair<int, QPoint>;
+    std::function<Input(int, QPointF)> mapInput;
+    Input inputAt(int screen, qreal x, qreal y) const;
+#endif
 private:
     // Annotating: a drawing, moving or reshaping gesture of the model's is
     // under way. Not Adjusting: the toolbar stays (it steps aside by itself).

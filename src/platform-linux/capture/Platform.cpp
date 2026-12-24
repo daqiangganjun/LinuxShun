@@ -1,0 +1,254 @@
+#include "Platform.h"
+#include "Desktop.h"
+#include "WindowFrame.h"
+#include "Capture.h"
+#include "WaylandOverlay.h"
+#include "Protocol.h"
+#include "SavedWindowSize.h"
+#include "platform/IniStore.h"
+#include <QProcess>
+#include <QUuid>
+#include "AnnotationCanvas.h"
+#include "AnnotationFormat.h"
+#include "CaptureImage.h"
+#include "DiagnosticLog.h"
+#include "CapturePointer.h"
+#include "Clipboard.h"
+#include "Phosphor.h"
+#include "PhosphorGlyph.h"
+#include "QrCode.h"
+#include "RoundedCorners.h"
+#include "StyleHook.h"
+#include "SystemTheme.h"
+#include "UiFont.h"
+#include "Unsupported.h"
+#include <LayerShellQt/Window>
+#include <QApplication>
+#include <QJsonDocument>
+#include <QMouseEvent>
+#include <QQmlComponent>
+#include <QStyleHints>
+
+using namespace Qt::StringLiterals;
+namespace ws::captureplugin {
+using namespace capture;
+using Layer = LayerShellQt::Window;
+
+void registerCaptureTypes()
+{
+    QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+    QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+    observeClipboard();
+    WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+    qmlRegisterTypesAndRevisions<SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
+        CaptureImage, CaptureLoupe, CapturePointer, CaptureScreen, CaptureSession, CaptureSettings,
+        AnnotationModel, AnnotationCanvas, CaptureEditor>("WinShun", 1);
+}
+
+void playShutter()
+{
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED"))
+        return;
+    QFile wav(u":/sounds/shutter.wav"_s);
+    if (!wav.open(QIODevice::ReadOnly)) {
+        qWarning("Shutter sample not available");
+        return;
+    }
+    auto* player = new QProcess(qApp);
+    QObject::connect(player, &QProcess::errorOccurred, player, [player] {
+        qWarning("Cannot play shutter sound. Check paplay and the audio service");
+        player->deleteLater();
+    });
+    QObject::connect(player, &QProcess::finished, player, &QObject::deleteLater);
+    player->start(u"/usr/bin/paplay"_s, QStringList());
+    player->write(wav.readAll());
+    player->closeWriteChannel();
+}
+
+QString nextTransfer(const QString& root, quint64 serial)
+{
+    return QDir(root).filePath(u"out/%1-%2-%3"_s.arg(QCoreApplication::applicationPid()).arg(serial)
+        .arg(QUuid::createUuid().toString(QUuid::Id128)));
+}
+
+void removeHandoff(const QString& file, const QString& data)
+{
+    const QFileInfo info(file);
+    const QString root = QDir(data).canonicalPath();
+    if (!root.isEmpty() && !info.isSymLink() && info.suffix() == u"wsproj" &&
+        info.canonicalPath() == root + u"/out"_s)
+        QFile::remove(file);
+}
+
+void CaptureApp::outputError(const QString& reason)
+{
+    outputFailed = true;
+    if (std::ranges::all_of(reason, [](QChar c) { return c.unicode() < 128; }))
+        qWarning().noquote() << "Capture error:" << reason;
+    else
+        qWarning("Capture output unavailable");
+    diagnostics::record(u"capture-linux"_s, {{u"stage"_s, u"output"_s}});
+    if (!standalone)
+        notify(tr("截图失败"), reason);
+}
+
+void CaptureApp::configureSettings(QQuickWindow* window)
+{
+    auto* card = window->findChild<QQuickItem*>(u"captureOptions"_s);
+    if (!card)
+        return;
+    auto update = [card] {
+        for (auto* row : card->findChildren<QQuickItem*>()) {
+            if (row->metaObject()->indexOfProperty("description") < 0 || row->metaObject()->indexOfProperty("controlRoom") < 0)
+                continue;
+            const QString key = row->property("key").toString();
+            const QString id = row->property("keyId").toString();
+            const auto title = row->property("title").toString();
+            const bool guarded = row->findChild<QQuickItem*>(u"captureGuardedKeysTabs"_s);
+            const bool later = key.startsWith(u"captureSmart") || key.startsWith(u"captureLine") ||
+                key.startsWith(u"captureOcr") || key == u"captureHdrFile" || key == u"capturePinAutoOcr" ||
+                id == u"Cursor" || id == u"Long" || id == u"Record" || id == u"Collage" || id == u"Hang" ||
+                id.startsWith(u"PinOcr") || id == u"PinFormula" || id == u"PinCollage" || id == u"PinHang" ||
+                id == u"PinTextPick" || (title.contains(u"识别") && key != u"captureControlsUia") ||
+                title.contains(u"录屏") || title.contains(u"晾衣绳") || title.contains(u"翻译") || title.contains(u"演示") ||
+                row->findChild<QQuickItem*>(u"captureSmartWords"_s);
+            if (guarded || later) {
+                row->setEnabled(false);
+                row->setOpacity(0.55);
+                row->setProperty("description", guarded ? tr("Linux 暂不支持在游戏或全屏应用中让出快捷键") : tr("Linux 版暂未实现此功能"));
+            } else if (key == u"captureControlsUia") {
+                row->setProperty("description", tr("从冻结画面识别元素。关闭后只框选窗口，不读取系统辅助功能树。"));
+            } else if (key == u"captureCursor") {
+                row->setProperty("description", tr("取图时包含鼠标指针，截图后不能切换"));
+            }
+        }
+    };
+    auto* timer = new QTimer(card);
+    timer->setSingleShot(true);
+    timer->setInterval(0);
+    connect(timer, &QTimer::timeout, card, update);
+    connect(card, SIGNAL(currentGroupChanged()), timer, SLOT(start()));
+    connect(card, &QQuickItem::heightChanged, timer, qOverload<>(&QTimer::start));
+    connect(window, &QWindow::visibleChanged, timer, qOverload<>(&QTimer::start));
+    timer->start();
+}
+
+void configureWindowHooks(CaptureEditor::Hooks& hooks)
+{
+    hooks.window.pinMode = [](QQuickWindow* w, bool pin) {
+        if (!pin && !w->property("pinLayer").toBool())
+            return;
+        w->setProperty("pinLayer", true);
+        auto* layer = Layer::get(w);
+        layer->setLayer(pin ? Layer::LayerOverlay : Layer::LayerTop);
+        layer->setAnchors(pin ? Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft : Layer::Anchors());
+        layer->setExclusiveZone(-1);
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+        layer->setScope(u"linuxshun-editor"_s);
+        if (!pin)
+            layer->setMargins({});
+    };
+    hooks.window.show = [](QQuickWindow* w) {
+        if (w->property("pinLayer").toBool())
+            Layer::get(w)->setScreen(w->screen());
+        w->show();
+    };
+    hooks.window.nativeRect = [](QQuickWindow* w) {
+        for (const auto& o : currentOutputs()) {
+            if (o.screen == w->screen()) {
+                QPoint p = o.pixels.topLeft();
+                if (w->property("pinLayer").toBool()) {
+                    const auto margins = Layer::get(w)->margins();
+                    p += QPoint(margins.left(), margins.top()) * o.scale;
+                }
+                return QRect(p, w->size() * o.scale);
+            }
+        }
+        return QRect();
+    };
+    hooks.window.moveTo = [](QQuickWindow* w, QPoint at) {
+        const auto out = nearest(currentOutputs(), at);
+        const auto pos = (at - out.pixels.topLeft()) / out.scale;
+        Layer::get(w)->setMargins({pos.x(), pos.y(), 0, 0});
+    };
+}
+
+void CaptureApp::configureEditor(CaptureEditor* editor)
+{
+    connect(editor, &CaptureEditor::openChanged, this, [this, editor] {
+        if (m_editFrame)
+            m_editFrame->setFixedSize(editor->pinMode());
+    });
+}
+}
+
+namespace ws::capture {
+std::function<void(bool)> CaptureEditor::pendingOutput(std::function<void()> onSuccess)
+{
+    const auto ticket = ++m_outputTicket;
+    m_writing = true;
+    if (m_window)
+        m_window->contentItem()->setEnabled(false);
+    auto finish = [self = QPointer<CaptureEditor>(this), ticket, onSuccess](bool ok) {
+        if (!self || ticket != self->m_outputTicket || !self->m_writing)
+            return;
+        self->m_writing = false;
+        if (self->m_window)
+            self->m_window->contentItem()->setEnabled(true);
+        auto commit = std::exchange(self->m_writeCommit, {});
+        if (!ok) {
+            self->showNotice(tr("输出失败，编辑内容已保留，请检查写入权限或宿主连接"));
+            return;
+        }
+        if (commit)
+            commit();
+        if (onSuccess)
+            onSuccess();
+        self->m_owner = {};
+        self->close();
+    };
+    QTimer::singleShot(15000, this, [finish] { finish(false); });
+    return finish;
+}
+}
+
+namespace ws {
+static bool rememberSize = true;
+SavedWindowSize::SavedWindowSize(QString file, QString group, QObject* parent)
+    : QObject(parent), m_file(std::move(file)), m_group(std::move(group)) {}
+SavedWindowSize::~SavedWindowSize() = default;
+void SavedWindowSize::setRemembering(bool on) { rememberSize = on; }
+bool SavedWindowSize::remembering() { return rememberSize; }
+void SavedWindowSize::setWindow(QWindow* window)
+{
+    m_window = window;
+    m_default = window->size();
+    m_wanted = ini::Store::of(m_file).value(m_group + u"/Size"_s, m_default).toSize();
+    window->installEventFilter(this);
+}
+void SavedWindowSize::placeOn(QScreen*, bool)
+{
+    if (rememberSize && m_window && m_wanted.isValid())
+        m_window->resize(m_wanted.boundedTo(m_window->screen()->availableSize()));
+}
+bool SavedWindowSize::eventFilter(QObject* target, QEvent* event)
+{
+    if (target == m_window && event->type() == QEvent::Hide && rememberSize && m_window->windowState() == Qt::WindowNoState) {
+        m_wanted = m_window->size();
+        ini::Store::of(m_file).setValue(m_group + u"/Size"_s, m_wanted);
+    }
+    return false;
+}
+}
+
+void ws::captureplugin::CaptureApp::encodeNextPin()
+{
+    while (!encodeQueue.isEmpty()) {
+        const auto [id, generation] = encodeQueue.takeFirst();
+        const auto* entry = m_pinHistory.find(id);
+        if (entry && entry->generation == generation && !entry->image.isNull()) {
+            encodeHistoryAsync(id, generation, entry->image);
+            return;
+        }
+    }
+}

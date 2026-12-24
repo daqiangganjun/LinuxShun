@@ -23,6 +23,9 @@ namespace ws::capture {
 // once: a window like Explorer has dozens, and nobody points at most windows.
 class WindowSnapshot {
 public:
+#ifdef Q_OS_LINUX
+    explicit WindowSnapshot(std::vector<QRect> frames = {}) : m_rects(std::move(frames)) {}
+#endif
     // `overlays`: the capture's own overlay windows, never listed.
     static WindowSnapshot take(const std::vector<HWND>& overlays = {});
     // The class of a Win顺 window that is part of the capture (a pin, the

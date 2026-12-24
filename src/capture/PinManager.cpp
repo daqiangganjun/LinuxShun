@@ -2,6 +2,11 @@
 
 #include "PictureWrite.h"
 #include "platform/Shell.h"
+#ifdef Q_OS_LINUX
+#include "Desktop.h"
+#include <QGuiApplication>
+#include <QCursor>
+#endif
 
 #include <QDateTime>
 #include <QDebug>
@@ -297,6 +302,17 @@ void PinManager::setWatching()
 
 void PinManager::watch()
 {
+#ifdef Q_OS_LINUX
+    const bool ctrl = QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
+    const auto outputs = currentOutputs();
+    const auto pos = QCursor::pos();
+    for (const auto& output : outputs) {
+        if (!output.logical.contains(pos))
+            continue;
+        for (const auto& p : m_pins)
+            p->updateReachable(ctrl, output.pixels.topLeft() + output.local(pos), p.get() == m_menuPin);
+    }
+#else
     const bool ctrl = (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     // The pins' pixels are physical whatever the thread's awareness.
     const DPI_AWARENESS_CONTEXT previous = ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -308,6 +324,7 @@ void PinManager::watch()
         if (!p->groupHidden())
             p->updateReachable(ctrl, QPoint(cursor.x, cursor.y), p.get() == m_menuPin);
     }
+#endif
 }
 
 void PinManager::closeAll()
@@ -609,6 +626,12 @@ void PinManager::syncHints()
         const std::vector<PinKeyRow> rows = pinKeyRows(m_keys, ocr, pin->hasOtherSide(), pin->translationShown(), canHang());
         const PinKeyCard::Look look = m_callbacks.keyCardLook ? m_callbacks.keyCardLook()
                                                               : PinKeyCard::Look::fallback(m_callbacks.dark && m_callbacks.dark());
+#ifdef Q_OS_LINUX
+        if (!m_card)
+            m_card = std::make_unique<PinKeyCard>();
+        const auto area = nearest(currentOutputs(), pin->pictureRect().center()).pixels;
+        shown = m_card->show(rows, area, pin->pictureRect(), pin->dpr(), look);
+#else
         MONITORINFO monitor {};
         monitor.cbSize = sizeof monitor;
         if (::GetMonitorInfoW(::MonitorFromWindow(pin->hwnd(), MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -618,6 +641,7 @@ void PinManager::syncHints()
             shown = m_card->show(rows, QRect(w.left, w.top, w.right - w.left, w.bottom - w.top), pin->pictureRect(),
                 pin->dpr(), look);
         }
+#endif
     }
     if (!shown)
         m_card.reset(); // its window and pixels go with it
@@ -1050,6 +1074,10 @@ pinkeep::State keptState(const PinWindow& pin)
 std::vector<QRect> workAreas()
 {
     std::vector<QRect> areas;
+#ifdef Q_OS_LINUX
+    for (const auto& output : currentOutputs())
+        areas.push_back(output.pixels);
+#else
     const DPI_AWARENESS_CONTEXT previous = ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     ::EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
         MONITORINFO info {sizeof info};
@@ -1061,6 +1089,7 @@ std::vector<QRect> workAreas()
     }, reinterpret_cast<LPARAM>(&areas));
     if (previous)
         ::SetThreadDpiAwarenessContext(previous);
+#endif
     return areas;
 }
 
@@ -1257,7 +1286,11 @@ void PinManager::bringBack(const pinkeep::Item& item, pinkeep::Content content)
     }
     if (!content.text.isEmpty())
         pin->setCopiedText(std::move(content.text));
+#ifdef Q_OS_LINUX
+    if (isWritableSourceFile(state.sourcePath, QFileInfo(m_store->folder()).absolutePath()))
+#else
     if (!state.sourcePath.isEmpty())
+#endif
         pin->setSourcePath(state.sourcePath);
     if (!content.translated.isNull() && pin->setTranslation(content.translated, content.words, pin->revision())
         && !state.translationShown)

@@ -72,7 +72,11 @@ public:
 
 private:
     // On the writing thread: the shot's folder, then the ones over the limit.
+#ifdef Q_OS_WIN
     static void write(const QString& folder, const HistoryShot& shot);
+#else
+    static bool write(const QString& folder, const HistoryShot& shot);
+#endif
     static void prune(const QString& folder, int limit, const QString& replaces);
 
     QString m_folder;

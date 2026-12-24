@@ -1,4 +1,7 @@
 #include "CaptureEditor.h"
+#ifdef Q_OS_LINUX
+#include "Unsupported.h"
+#endif
 
 #include "AnnotationFormat.h"
 #include "AnnotationStyles.h"
@@ -122,7 +125,9 @@ void CaptureEditor::attach(QQuickWindow* window)
     connect(window, &QWindow::widthChanged, this, &CaptureEditor::updateScale);
     connect(window, &QWindow::heightChanged, this, &CaptureEditor::updateScale);
     connect(window, &QWindow::screenChanged, this, &CaptureEditor::updateScale);
+#ifdef Q_OS_WIN
     connect(window, &QQuickWindow::devicePixelRatioChanged, this, &CaptureEditor::updateScale);
+#endif
     // Hidden outside the controller: the picture and the document go as for Esc.
     connect(window, &QWindow::visibleChanged, this, [this](bool visible) {
         if (!visible && m_open)
@@ -138,6 +143,10 @@ void CaptureEditor::attach(QQuickWindow* window)
 
 bool CaptureEditor::eventFilter(QObject* watched, QEvent* event)
 {
+#ifdef Q_OS_LINUX
+    if (watched == m_window && event->type() == QEvent::DevicePixelRatioChange)
+        updateScale();
+#endif
     if (watched == m_window && event->type() == QEvent::Close) {
         // Reused with its native frame: Alt+F4 must empty and hide it like
         // the title bar, keeping the HWND that WindowFrame is attached to.
@@ -1194,6 +1203,17 @@ void CaptureEditor::act(int action)
 {
     if (!m_open || m_choosingSave)
         return;
+#ifdef Q_OS_LINUX
+    if (m_writing)
+        return;
+    switch (static_cast<Action>(action)) {
+    case Action::Hang: case Action::Collage: case Action::Ocr: case Action::OcrTable: case Action::Formula:
+        unsupported("editor action: clothesline, collage or recognition");
+        showNotice(tr("Linux 版暂未实现此功能，编辑内容已保留"));
+        return;
+    default: break;
+    }
+#endif
     switch (static_cast<Action>(action)) {
     case Action::Copy:
         done();
@@ -1232,10 +1252,20 @@ void CaptureEditor::act(int action)
         if (image.isNull())
             break;
         const QByteArray project = packProject();
+#ifdef Q_OS_LINUX
+        m_writeCommit = [this, image, project, toSource] {
+            if (toSource && fromPin() && m_pin.alive && m_pin.alive() && m_pin.replace)
+                m_pin.replace(image, project);
+            if (m_hooks.record)
+                m_hooks.record(image, project);
+        };
+#endif
         if (toSource) {
             // Keep the backing pin in sync with what was just saved back to disk.
+#ifdef Q_OS_WIN
             if (fromPin() && m_pin.alive && m_pin.alive() && m_pin.replace)
                 m_pin.replace(image, project);
+#endif
             if (m_pin.saveSource)
                 m_pin.saveSource(image, path);
             else if (m_hooks.saveSource)
@@ -1245,9 +1275,14 @@ void CaptureEditor::act(int action)
         } else if (m_hooks.save) {
             m_hooks.save(image, path);
         }
+#ifdef Q_OS_WIN
         if (m_hooks.record)
             m_hooks.record(image, project);
         close();
+#else
+        if (!m_writing)
+            showNotice(tr("未保存，请检查目标文件和写入权限"));
+#endif
         break;
     }
     case Action::Pin: {
@@ -1364,7 +1399,11 @@ void CaptureEditor::done()
         const QImage image = m_model.composed();
         if (image.isNull())
             break; // end() tells the owner nothing came of it
+#ifdef Q_OS_WIN
         const OwnerTarget owner = std::exchange(m_owner, {});
+#else
+        const OwnerTarget owner = m_owner;
+#endif
         if (owner.finished)
             owner.finished(image, packProject(true));
         break;
@@ -1372,6 +1411,10 @@ void CaptureEditor::done()
     case editview::Exit::Close:
         break;
     }
+#ifdef Q_OS_LINUX
+    if (m_writing)
+        return;
+#endif
     close();
 }
 
@@ -1379,6 +1422,10 @@ void CaptureEditor::done()
 
 void CaptureEditor::close()
 {
+#ifdef Q_OS_LINUX
+    if (m_writing)
+        return;
+#endif
     end();
     hideWindow();
 }
@@ -1387,6 +1434,11 @@ void CaptureEditor::close()
 void CaptureEditor::end()
 {
     if (m_open) {
+#ifdef Q_OS_LINUX
+        ++m_outputTicket;
+        m_writing = false;
+        m_writeCommit = {};
+#endif
         qInfo() << "Editor: closed";
         m_model.commitPending();
         if (m_model.stylesChanged() && m_hooks.stylesChanged)

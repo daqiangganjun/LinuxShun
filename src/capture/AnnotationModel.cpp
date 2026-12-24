@@ -1,4 +1,7 @@
 #include "AnnotationModel.h"
+#ifdef Q_OS_LINUX
+#include "Unsupported.h"
+#endif
 #include <QLineF>
 
 #include "Align.h"
@@ -3885,6 +3888,13 @@ void AnnotationModel::smartRedact()
 {
     if (!active())
         return;
+#ifdef Q_OS_LINUX
+    if (!d->smart.hooks.scan) {
+        unsupported("OCR for smart redaction");
+        emit notice(tr("Linux 版暂未实现智能打码，请手动涂抹或框选"));
+        return;
+    }
+#endif
     commitPending();
     Private::Smart& s = d->smart;
     if (!s.ready) {

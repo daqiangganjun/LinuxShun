@@ -162,7 +162,14 @@ CaptureOptions CaptureOptions::load(const QString& file, std::chrono::millisecon
 {
     const CaptureOptions d;
     CaptureOptions o;
+#ifdef Q_OS_LINUX
+    if (!ini::flush(file, patience) || fileHeld(file.toStdWString(), patience)) {
+        o.unread = true;
+        return o;
+    }
+#else
     ini::flush(file, std::chrono::seconds(3)); // what save() asked for, read back
+#endif
     const bool held = fileHeld(QDir::toNativeSeparators(file).toStdWString(), patience);
     QSettings s(file, QSettings::IniFormat);
     if (held || s.status() == QSettings::AccessError) {
@@ -433,6 +440,12 @@ void CaptureOptions::writeTo(QSettings& s) const
     }
 }
 
+#ifdef Q_OS_LINUX
+CaptureSettings::~CaptureSettings()
+{
+    ini::flush(m_file, std::chrono::seconds(5));
+}
+#endif
 CaptureSettings::CaptureSettings(QString file, QObject* parent)
     : QObject(parent)
     , m_file(std::move(file))
@@ -596,6 +609,14 @@ QString CaptureSettings::setCaptureKey(const QString& id, int key, int modifiers
     QKeyCombination candidate(mods, Qt::Key(key));
     // The pin window hears keys (PinWindow: virtual keys), so Shift+1 is Shift
     // and 1 there, not "!": the key under the finger, found by its scan code.
+#ifdef Q_OS_LINUX
+    if (a->context == capture::KeyContext::PinWindow && key < 128 && mods.testFlag(Qt::ShiftModifier)) {
+        const int digit = QStringLiteral(")!@#$%^&*(").indexOf(QChar(key));
+        if (digit >= 0)
+            candidate = QKeyCombination(mods, Qt::Key(Qt::Key_0 + digit));
+    }
+#endif
+#ifdef Q_OS_WIN
     if (a->context == capture::KeyContext::PinWindow && !capture::keys::pinCanHear(key) && scanCode > 0) {
         const UINT vk = ::MapVirtualKeyW(UINT(scanCode) & 0xFF, MAPVK_VSC_TO_VK);
         const QKeyCombination heard = capture::CaptureKeys::fromVirtualKey(vk, mods.testFlag(Qt::ControlModifier),
@@ -603,6 +624,7 @@ QString CaptureSettings::setCaptureKey(const QString& id, int key, int modifiers
         if (heard.key() != Qt::Key_unknown)
             candidate = QKeyCombination(heard.keyboardModifiers() | (mods & Qt::MetaModifier), heard.key());
     }
+#endif
     if (const auto why = m_options.keys.problem(a->action, candidate))
         return *why;
     if (const QString why = hotkeyConflict(candidate, true, a->action); !why.isEmpty())

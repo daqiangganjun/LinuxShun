@@ -5,17 +5,30 @@
 
 #include "../app/UiLanguage.h"
 #include "CaptureApp.h"
+#ifdef Q_OS_WIN
 #include "CapturePreview.h"
 #include "DiagnosticLog.h"
+#else
+#include "Platform.h"
+#include "DiagnosticLog.h"
+#include <QApplication>
+#include <QStandardPaths>
+#endif
 #include "Phosphor.h"
+#ifdef Q_OS_WIN
 #include "QmlRuntime.h"
 #include "PluginShell.h"
 #include "PluginWindow.h"
+#endif
 #include "Protocol.h"
+#ifdef Q_OS_WIN
 #include "RecordingWorker.h"
+#endif
 #include "SystemTheme.h"
 #include "WindowFrame.h"
+#ifdef Q_OS_WIN
 #include "platform/ClipboardTextMime.h"
+#endif
 #include "platform/IniStore.h"
 #include "platform/WindowEffects.h"
 
@@ -35,6 +48,7 @@
 
 using namespace Qt::StringLiterals;
 
+#ifdef Q_OS_WIN
 namespace {
 
 // Qt's D3D11 swap chain waits up to a second at the start of every frame
@@ -87,9 +101,22 @@ extern "C" __declspec(dllexport) int winshunCaptureMain(const wchar_t* appDirNam
         PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
     ::SetProcessInformation(::GetCurrentProcess(), ProcessPowerThrottling, &throttling, sizeof throttling);
 
+#else
+int main(int argc, char** argv)
+{
+    using namespace ws::captureplugin;
+    DesktopRuntime runtime;
+    if (const auto result = runtime.prepare(argc, argv))
+        return *result;
+    const bool standalone = runtime.standalone();
+#endif
     // The host's initialize first: how Win顺 draws (its renderer, its look).
     QByteArray rest;
+#ifdef Q_OS_WIN
     const std::optional<QJsonObject> first = ws::captureplugin::Protocol::readFirst(&rest);
+#else
+    const auto first = standalone ? runtime.initialize() : Protocol::readFirst(&rest);
+#endif
     if (!first || first->value(u"method"_s).toString() != u"initialize") {
         std::fputs("winshun.capture: the first message was not initialize\n", stderr);
         return 2;
@@ -100,6 +127,7 @@ extern "C" __declspec(dllexport) int winshunCaptureMain(const wchar_t* appDirNam
         appearance.insert(u"locale"_s, params.value(u"locale"_s).toString(u"zh"_s));
     const bool software = appearance.value(u"renderer"_s).toString() == u"software";
 
+#ifdef Q_OS_WIN
     QCoreApplication::setLibraryPaths({appDir}); // platforms\qwindows.dll and the rest, Win顺's
     // The font engine as Win顺 has it (main.cpp): FreeType, GDI for the software renderer.
     qputenv("QT_QPA_PLATFORM", software ? "windows:fontengine=gdi" : "windows:fontengine=freetype");
@@ -114,31 +142,58 @@ extern "C" __declspec(dllexport) int winshunCaptureMain(const wchar_t* appDirNam
     QGuiApplication app(argc, argv);
     ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
     qunsetenv("QT_QPA_PLATFORM");
+#else
+    if (software)
+        qputenv("QT_QUICK_BACKEND", "software");
+    QApplication app(argc, argv);
+    app.setApplicationName(u"WinShunCapture"_s);
+    app.setDesktopFileName(u"org.linuxshun.capture"_s);
+    const QString appDir = app.applicationDirPath();
+    registerCaptureTypes();
+#endif
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
     QGuiApplication::setQuitOnLastWindowClosed(false);
+#ifdef Q_OS_WIN
     QGuiApplication::clipboard()->blockSignals(true); // see main.cpp: no reading the clipboard on every change
     QQuickWindow::setGraphicsApi(software ? QSGRendererInterface::Software : QSGRendererInterface::Direct3D11);
+#endif
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     ws::SystemTheme::setBackdropAvailable(!software && ws::win::backdropSupported());
     // UI and icon fonts (Alibaba PuHuiTi + Phosphor) are loaded lazily by
     // CaptureApp::ensureUiFonts() on first UI use so an unused background run
     // avoids mapping font files and building FreeType caches.
+#ifdef Q_OS_WIN
     ws::WindowFrame::setIcon(u"image://winshunicon/app"_s);
 
     const QString dataDir = params.value(u"dataDir"_s).toString(qEnvironmentVariable("WS_DATA_DIR"));
+#else
+    ws::WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+    const auto dataDir = runtime.profile(params);
+    if (const auto result = runtime.claim(dataDir))
+        return *result;
+#endif
     ws::diagnostics::initialize(dataDir); // the capture's journal (capture-stall, long-capture), in its own folder
 
     ws::captureplugin::Protocol protocol(rest);
+#ifdef Q_OS_WIN
     ws::captureplugin::setShellProtocol(&protocol);
+#endif
     ws::captureplugin::CaptureApp capture(protocol, appDir, dataDir);
+#ifdef Q_OS_WIN
     capture.engine().addImageProvider(u"winshunicon"_s, new ws::pluginwindow::AppIcon(appDir + u"/WinShun.exe"_s));
     protocol.respond(first->value(u"id"_s), QJsonObject {{u"protocolVersion"_s, u"1"_s}, {u"name"_s, u"winshun.capture"_s}});
+#else
+    runtime.attach(capture);
+    if (!standalone)
+        protocol.respond(first->value(u"id"_s), QJsonObject{{u"protocolVersion"_s, u"1"_s}, {u"name"_s, u"winshun.capture"_s}});
+#endif
     capture.start(appearance, params.value(u"capabilities"_s).toObject().value(u"hostHotkeys"_s).toBool());
     const int code = app.exec();
     ws::ini::flush(std::chrono::seconds(5)); // capture.ini, state.ini: written on their own thread
     return code;
 }
 
+#ifdef Q_OS_WIN
 // A preview (CapturePreview.h): WinShunCapture.exe --preview-… with
 // --app-dir <Win顺's folder>, for checking the capture without Win顺.
 extern "C" __declspec(dllexport) int winshunCapturePreview(const wchar_t* appDirName)
@@ -170,3 +225,4 @@ extern "C" __declspec(dllexport) int winshunCapturePreview(const wchar_t* appDir
     ws::phosphor::loadFonts();
     return preview::run(args);
 }
+#endif

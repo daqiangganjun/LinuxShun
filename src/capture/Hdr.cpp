@@ -137,7 +137,11 @@ QImage mapScRgbToSdr(const std::uint16_t* pixels, int width, int height, int row
     const bool roll = brightest > 1.0f + 1e-4f;
     // The roll-off's white point, in units of the room above the knee.
     const float wp = (brightest - knee) / (1.0f - knee);
+#ifdef Q_OS_LINUX
+    const auto channel = [scale, kMaxFiniteHalf](std::uint16_t raw) noexcept -> float {
+#else
     const auto channel = [scale](std::uint16_t raw) noexcept -> float {
+#endif
         const float v = halfToFloat(raw);
         if (std::isnan(v) || v <= 0.0f)
             return 0.0f;

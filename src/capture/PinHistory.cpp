@@ -46,7 +46,11 @@ void PinHistory::setMaxBytes(std::size_t bytes)
 // capture of 3 monitors (100 MB) would push every other entry out.
 std::size_t PinHistory::entryBytes(const PinHistoryEntry& entry)
 {
+#ifdef Q_OS_WIN
     return static_cast<std::size_t>(entry.png.size()) + static_cast<std::size_t>(entry.project.size());
+#else
+    return std::size_t(entry.png.size() + entry.project.size() + entry.image.sizeInBytes());
+#endif
 }
 
 std::size_t PinHistory::totalBytes() const
@@ -81,8 +85,14 @@ quint64 PinHistory::record(PinHistoryEntry entry)
                 existing.createdMs = entry.createdMs;
                 existing.closedMs = entry.closedMs;
                 ++existing.generation;
+#ifdef Q_OS_WIN
                 prune();
                 return existing.id;
+#else
+                const auto id = existing.id;
+                prune();
+                return id;
+#endif
             }
         }
     }

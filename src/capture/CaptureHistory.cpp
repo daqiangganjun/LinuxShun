@@ -1,4 +1,7 @@
 #include "CaptureHistory.h"
+#ifdef Q_OS_LINUX
+#include "HistoryFiles.h"
+#endif
 
 #include "AnnotationFormat.h"
 #include "AnnotationRender.h"
@@ -87,14 +90,27 @@ void CaptureHistory::setLimit(int count)
     }
 }
 
+#ifdef Q_OS_LINUX
+static QStringList idsIn(const QString& folder)
+{
+    QStringList names = QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    names.removeIf([](const QString& name) { return !historyName(name); });
+    std::ranges::sort(names, newerFirst);
+    return names;
+}
+#endif
 QStringList CaptureHistory::ids() const
 {
     if (!enabled())
         return {};
+#ifdef Q_OS_LINUX
+    return idsIn(m_folder);
+#else
     QStringList names = QDir(m_folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     names.removeIf([](const QString& n) { return n.endsWith(kPart); });
     std::ranges::sort(names, newerFirst);
     return names;
+#endif
 }
 
 void CaptureHistory::add(HistoryShot shot, const QString& replaces)
@@ -105,10 +121,19 @@ void CaptureHistory::add(HistoryShot shot, const QString& replaces)
                                 replaces, onWritten = m_onWritten]() mutable {
         if (before.joinable())
             before.join();
+#ifdef Q_OS_WIN
         ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
         try {
+#ifdef Q_OS_WIN
             write(folder, shot);
             prune(folder, limit, replaces);
+#else
+            if (write(folder, shot))
+                prune(folder, limit, replaces);
+            else
+                qWarning("Capture history publish failed; previous frames retained");
+#endif
         } catch (...) {
         }
         shot = {}; // release full-screen QImages before notifying IdleTrim
@@ -117,47 +142,98 @@ void CaptureHistory::add(HistoryShot shot, const QString& replaces)
     });
 }
 
+#ifdef Q_OS_WIN
 void CaptureHistory::write(const QString& folder, const HistoryShot& shot)
+#else
+bool CaptureHistory::write(const QString& folder, const HistoryShot& shot)
+#endif
 {
+#ifdef Q_OS_WIN
     QDir dir(folder);
+#else
+    HistoryRoot root(folder, true);
+    if (!root.valid())
+        return false;
+    QDir dir = root.dir();
+#endif
     const QString part = shot.id + kPart;
+#ifdef Q_OS_LINUX
+    if (!historyName(shot.id) || !dir.mkdir(part)) {
+#else
     if (!dir.mkpath(part)) {
+#endif
+#ifdef Q_OS_WIN
         qWarning().noquote() << "Capture history: cannot make" << dir.filePath(part);
         return;
+#else
+        return false;
+#endif
     }
     const QDir into(dir.filePath(part));
+#ifdef Q_OS_LINUX
+    auto cleanup = qScopeGuard([&] { discardFrame(dir, part, true); });
+#endif
     QJsonArray screens;
     for (std::size_t i = 0; i < shot.screens.size(); ++i) {
         const HistoryShot::Screen& s = shot.screens[i];
         const QString file = QString::number(i) + u".png"_s;
         // Opaque: written as RGB (a third smaller than RGBA), read back in its own format.
+#ifdef Q_OS_WIN
         QImageWriter writer(into.filePath(file), "png");
+#else
+        QFile pixels(into.filePath(file));
+        if (!pixels.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return false;
+        QImageWriter writer(&pixels, "png");
+#endif
         writer.setQuality(kPngQuality);
         const QImage opaque = s.image.hasAlphaChannel() ? s.image.convertToFormat(QImage::Format_RGB32) : s.image;
         if (!writer.write(opaque)) {
+#ifdef Q_OS_WIN
             qWarning().noquote() << "Capture history: cannot write" << into.filePath(file) << writer.errorString();
             QDir(into).removeRecursively();
             return;
+#else
+            return false;
+#endif
         }
+#ifdef Q_OS_LINUX
+        if (!pixels.flush())
+            return false;
+#endif
         screens.append(QJsonObject {{u"rect"_s, rectJson(s.rect)}, {u"dpr"_s, s.dpr}, {u"file"_s, file},
             {u"format"_s, static_cast<int>(s.image.format())}});
     }
     if (!shot.document.isEmpty()) {
         QSaveFile doc(into.filePath(u"doc.json"_s));
         if (!doc.open(QIODevice::WriteOnly) || doc.write(shot.document) != shot.document.size() || !doc.commit())
+#ifdef Q_OS_WIN
             qWarning().noquote() << "Capture history: cannot write the annotations of" << shot.id;
+#else
+            return false;
+#endif
     }
     QJsonObject meta {{u"version"_s, kVersion}, {u"screens"_s, screens}, {u"screen"_s, shot.screen},
         {u"selection"_s, rectJson(shot.selection)}};
     if (shot.spans)
         meta.insert(u"spans"_s, true);
     QSaveFile file(into.filePath(u"meta.json"_s));
+#ifdef Q_OS_WIN
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(meta).toJson(QJsonDocument::Compact)) < 0
         || !file.commit()) {
+#else
+    const auto bytes = QJsonDocument(meta).toJson(QJsonDocument::Compact);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+#endif
+#ifdef Q_OS_WIN
         qWarning().noquote() << "Capture history: cannot write" << file.fileName() << file.errorString();
         QDir(into).removeRecursively();
         return;
+#else
+        return false;
+#endif
     }
+#ifdef Q_OS_WIN
     // Windows does not rename a folder while another program has a file in
     // it open without sharing delete: the virus scanner reading the picture
     // just written, for a moment. Tried again a while (this is the writing
@@ -176,11 +252,33 @@ void CaptureHistory::write(const QString& folder, const HistoryShot& shot)
         return;
     qWarning().noquote() << u"Capture history: cannot finish %1 (still held open after %2 ms)"_s.arg(into.path()).arg(waited);
     QDir(into).removeRecursively();
+#else
+    if (!root.publish(part, shot.id))
+        return false;
+    cleanup.dismiss();
+    return true;
+#endif
 }
 
 void CaptureHistory::prune(const QString& folder, int limit, const QString& replaces)
 {
+#ifdef Q_OS_WIN
     const QDir dir(folder);
+#else
+    HistoryRoot root(folder, false);
+    if (!root.valid())
+        return;
+    const QDir dir = root.dir();
+#endif
+#ifdef Q_OS_LINUX
+    for (const auto& part : dir.entryList({u"*.part"_s}, QDir::Dirs | QDir::NoSymLinks))
+        discardFrame(dir, part);
+    QStringList names = idsIn(dir.path());
+    if (names.removeAll(replaces))
+        discardFrame(dir, replaces);
+    for (qsizetype i = limit; i < names.size(); ++i)
+        discardFrame(dir, names[i]);
+#else
     QStringList names = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& name : names) {
         if (name.endsWith(kPart) || (!replaces.isEmpty() && name == replaces)) // a write cut short, or taken again
@@ -190,10 +288,15 @@ void CaptureHistory::prune(const QString& folder, int limit, const QString& repl
     std::ranges::sort(names, newerFirst);
     for (qsizetype i = limit; i < names.size(); ++i)
         QDir(dir.filePath(names[i])).removeRecursively();
+#endif
 }
 
 std::optional<HistoryShot> CaptureHistory::read(const QString& folder, const QString& id)
 {
+#ifdef Q_OS_LINUX
+    if (!historyName(id) || !validFrame(QDir(folder), id))
+        return std::nullopt;
+#endif
     const QDir dir(QDir(folder).filePath(id));
     QFile file(dir.filePath(u"meta.json"_s));
     if (!file.open(QIODevice::ReadOnly))

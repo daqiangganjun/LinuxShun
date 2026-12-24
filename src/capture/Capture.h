@@ -4,16 +4,24 @@
 #include "CaptureDiagnostics.h"
 #include "CaptureHistory.h"
 #include "CaptureSession.h"
+#ifdef Q_OS_WIN
 #include "CaptureSurfaceBridge.h"
+#endif
 #include "CaptureTools.h"
 #include "CountdownWindow.h"
 #include "DisplayPulse.h"
 #include "Grabber.h"
 #include "GraphicsLoss.h"
+#ifdef Q_OS_WIN
 #include "LongCapture.h"
+#else
+#include "DeferredCapture.h"
+#endif
 #include "PictureElements.h"
 #include "PinManager.h"
+#ifdef Q_OS_WIN
 #include "Recorder.h"
+#endif
 #include "SizePresets.h"
 #include "UiaProbe.h"
 #include "WindowSnapshot.h"
@@ -27,8 +35,10 @@
 #include <QTimer>
 
 #include <windows.h>
+#ifdef Q_OS_WIN
 #include <d3d11.h>
 #include <wrl/client.h>
+#endif
 
 #include <chrono>
 #include <functional>
@@ -151,11 +161,16 @@ public:
         // Leases a protected UIAccess Band-2 DWM mirror surface from Win顺's
         // service so the overlay covers a full-screen Band-8 Store app without
         // exiting full screen. Optional: without it, falls back to Win+Shift+Enter.
+#ifdef Q_OS_WIN
         CaptureSurfaceBridge::OpenFn openCaptureSurface;
         CaptureSurfaceBridge::CloseFn closeCaptureSurface;
         // How the annotation reads the selection's text and what it hides
         // (SmartRedact.h): 智能打码 and its pre-scan.
         Recorder::Hooks recording;
+#endif
+#ifdef Q_OS_LINUX
+        std::function<void(const QImage&, const QByteArray&)> attachment;
+#endif
         SmartHooks smart;
         // The pins (the app's: they outlive the capture's pictures, and a
         // file can be pinned with the capture off). Made when first asked for.
@@ -316,7 +331,9 @@ public:
         m_release.setInterval(idle);
     }
     // Windows got short of memory: the empty device goes as well.
+#ifdef Q_OS_WIN
     void releaseStandby() { m_standby.Reset(); }
+#endif
 
     // 贴上最近一次截图 (the tray menu). When PinHistory is enabled the app
     // already keeps a compressed history and never calls pinLast(), so the
@@ -341,6 +358,17 @@ public:
     // GUI thread; saved() tells how it went.
     void save(const QImage& image, const QString& path = {}, std::shared_ptr<const HdrPixels> hdr = {});
 
+#ifdef Q_OS_LINUX
+    friend class WaylandOverlay;
+    friend class ws::captureplugin::CaptureApp;
+    void cancelAll();
+    friend class ws::captureplugin::CaptureFlow;
+    friend class ws::captureplugin::DesktopRuntime;
+    void recover(const QImage& image, const QByteArray& project, QPoint origin);
+    void publish(CaptureSession::Action action, QImage picture, QByteArray project, QPoint origin,
+        QString captureHistoryId, QString savePath, double dpr, const QRect& rect, bool file);
+    std::unique_ptr<WaylandOverlay> platform;
+#endif
 private:
     enum class State { Idle, Waiting, Showing, ChoosingSave, Closing };
     struct Overlay {
@@ -389,18 +417,22 @@ private:
     void fullScreenTick(); // m_fullScreen out of full screen: then show()
     void putBackTick(); // the overlays gone: m_fullScreen back into full screen
     void exitFullScreenTick(); // a Band-1 result (pin/OCR/long/record) needs m_fullScreen out of Band 8
+#ifdef Q_OS_WIN
     void stopSurface();
     void onSurfaceReady(const std::vector<HWND>& surfaceHwnds);
     void onSurfaceFailed(const QString& reason, unsigned long error);
     void onSurfaceClosedExternally(capsurface::CloseReason reason);
     Recorder& recorder();
     LongCapture& longCapture(); // made the first time
+#endif
     void tickCountdown();
     void fireCountdown();
     void captureCursorPatches(); // reversible ~4-16 KB patch per intersecting monitor (#758)
     void setCursorShown(bool on);
     void askUia(std::size_t window, QPoint point); // the hover is in top-level window `window`
+#ifdef Q_OS_WIN
     void uiaAnswered(const UiaProbe::Answer& answer);
+#endif
     // CaptureSession::Windows::elements, from the picture shown on the monitor there.
     std::vector<QRect> elementsAt(const QRect& area, QPoint point);
     // Diagnostics (CaptureDiagnostics.h): a tick every 50 ms while the overlay
@@ -458,7 +490,9 @@ private:
     bool m_hdrFile = false;
     bool m_detectElements = true;
     std::unique_ptr<ElementReader> m_elements; // made with the first question of a capture
+#ifdef Q_OS_WIN
     std::unique_ptr<UiaProbe> m_uia; // made with the first question of a capture
+#endif
     UiaGate m_uiaGate;
     int m_uiaLogged = 0;
     std::set<quintptr> m_uiaChromiumSkipped; // windows already logged as skipped
@@ -498,7 +532,9 @@ private:
     bool m_builtAtHotkey = false; // this capture made its overlays (none prewarmed): the diagnostics
     bool m_graphicsMade = false; // this capture made the overlays' graphics devices again: the diagnostics
     bool m_driverKept = false; // with the driver still loaded: the diagnostics
+#ifdef Q_OS_WIN
     Microsoft::WRL::ComPtr<ID3D11Device> m_standby; // while the overlays have none: releaseOverlayGraphics
+#endif
     HWND m_flyout = nullptr; // the Start menu or a shell flyout in front at the hotkey, closing
     HMONITOR m_flyoutMonitor = nullptr;
     // Task View (Win+Tab) or its kind in front at the hotkey (win::isShellView):
@@ -524,7 +560,9 @@ private:
     int m_putBackSent = 0; // switches sent to put it back
     qint64 m_putBackSentMs = 0; // the last, on m_fullScreenClock
     qint64 m_putBackReadyMs = -1; // since when it has had the foreground with the keys up
+#ifdef Q_OS_WIN
     std::unique_ptr<CaptureSurfaceBridge> m_surface;
+#endif
     bool m_keepLast = true;
     QImage m_last; // the last capture taken (copied, saved, pinned, read), for 贴上最近一次截图
     QPoint m_lastOrigin; // where it was, physical
@@ -569,8 +607,10 @@ private:
     // Whether the screen (its vertical blanks) and the desktop (its
     // compositions) went on beating through a stall: "vblank_gap_ms" and
     // "dwm_gap_ms" in "capture-stall", the longest of the capture in "capture".
+#ifdef Q_OS_WIN
     DisplayPulse m_pulse;
     DisplayPulse::Gaps m_pulseLongest;
+#endif
     QJsonObject m_pointerFacts; // read at show()
     QJsonObject m_cursorShown; // the pointer over the overlay, the first time seen
     QJsonObject m_cursorDragging; // and the first time seen while dragging

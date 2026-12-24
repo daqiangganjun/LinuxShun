@@ -5,6 +5,9 @@
 #include <QJsonValue>
 #include <QObject>
 #include <QString>
+#ifdef Q_OS_LINUX
+#include <QSocketNotifier>
+#endif
 
 #include <functional>
 #include <map>
@@ -44,6 +47,11 @@ signals:
     void closed(); // stdin ended: Win顺 has gone
 
 private:
+#ifdef Q_OS_LINUX
+    QSocketNotifier* writer = nullptr;
+    QByteArray output;
+    void flush();
+#endif
     void received(const QByteArray& line);
     void write(const QJsonObject& message);
 

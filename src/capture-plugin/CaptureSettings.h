@@ -259,6 +259,9 @@ class CaptureSettings : public QObject {
 
 public:
     explicit CaptureSettings(QString file, QObject* parent = nullptr);
+#ifdef Q_OS_LINUX
+    ~CaptureSettings() override;
+#endif
 
     const CaptureOptions& options() const { return m_options; }
     // A change made elsewhere (the capture's styles, the recording panel's choices).

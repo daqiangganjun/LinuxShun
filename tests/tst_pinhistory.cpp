@@ -195,6 +195,7 @@ private slots:
         history.setMaxBytes(2000);
         const quint64 x = history.record({.png = QByteArray(1200, 'x'), .createdMs = 500});
         const quint64 y = history.record({.image = solidImage({64, 64}, Qt::red), .createdMs = 600});
+#ifdef Q_OS_WIN
         QCOMPARE(history.count(), 2);
         QCOMPARE(history.totalBytes(), std::size_t {1200});
         history.setEncodedPng(y, history.generationOf(y), QByteArray(200, 'y'));
@@ -207,6 +208,17 @@ private slots:
         QVERIFY(history.find(y) != nullptr);
         QVERIFY(history.find(z) != nullptr);
         QCOMPARE(history.totalBytes(), std::size_t {1100});
+#else
+        QCOMPARE(history.count(), 1);
+        QVERIFY(!history.find(x));
+        QCOMPARE(history.totalBytes(), std::size_t(64 * 64 * 4));
+        history.setEncodedPng(y, history.generationOf(y), QByteArray(200, 'y'));
+        QCOMPARE(history.totalBytes(), std::size_t(200));
+        const auto z = history.record({.image = solidImage({16, 16}, Qt::blue), .createdMs = 700});
+        QCOMPARE(history.totalBytes(), std::size_t(1224));
+        history.setEncodedPng(z, history.generationOf(z), QByteArray(900, 'z'));
+        QCOMPARE(history.totalBytes(), std::size_t(1100));
+#endif
     }
 
     void deduplicatesCaptureHistoryIdAndLooksUpClipboard()

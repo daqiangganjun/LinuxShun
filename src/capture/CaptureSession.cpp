@@ -27,8 +27,13 @@ CaptureScreen::CaptureScreen(int index, QObject* parent)
 
 void CaptureScreen::setGeometry(const QRect& rect, qreal dpr, QSize logicalWindow)
 {
+#ifdef Q_OS_LINUX
+    const qreal scaleX = rect.width() > 0 ? qreal(logicalWindow.width()) / rect.width() : 1;
+    const qreal scaleY = rect.height() > 0 ? qreal(logicalWindow.height()) / rect.height() : 1;
+#else
     const qreal scaleX = 1.0 / bufferScale(logicalWindow.width(), dpr);
     const qreal scaleY = 1.0 / bufferScale(logicalWindow.height(), dpr);
+#endif
     if (rect == m_rect && dpr == m_dpr && scaleX == m_scaleX && scaleY == m_scaleY)
         return;
     m_rect = rect;
@@ -2769,30 +2774,61 @@ void CaptureSession::removeSizePreset(int index)
     emit sizePresetsEdited();
 }
 
+#ifdef Q_OS_LINUX
+CaptureSession::Input CaptureSession::inputAt(int screen, qreal x, qreal y) const
+{
+    if (mapInput)
+        return mapInput(screen, {x, y});
+    if (const auto* s = screenAt(screen))
+        return {screen, QPoint(qRound(x / s->scaleX()), qRound(y / s->scaleY()))};
+    return {-1, {}};
+}
+
+#endif
 void CaptureSession::mouseMoved(int screen, qreal x, qreal y)
 {
+#ifdef Q_OS_WIN
     if (const CaptureScreen* s = screenAt(screen))
         pointerMove(screen, QPoint(toPhysical(x, s->dpr()), toPhysical(y, s->dpr())), QGuiApplication::keyboardModifiers());
+#else
+    const auto [index, pixel] = inputAt(screen, x, y);
+    pointerMove(index, pixel, QGuiApplication::keyboardModifiers());
+#endif
 }
 
 void CaptureSession::mousePressed(int screen, qreal x, qreal y, int button)
 {
+#ifdef Q_OS_WIN
     if (const CaptureScreen* s = screenAt(screen)) {
         pointerPress(screen, QPoint(toPhysical(x, s->dpr()), toPhysical(y, s->dpr())), static_cast<Qt::MouseButton>(button),
             QGuiApplication::keyboardModifiers());
     }
+#else
+    const auto [index, pixel] = inputAt(screen, x, y);
+    pointerPress(index, pixel, Qt::MouseButton(button), QGuiApplication::keyboardModifiers());
+#endif
 }
 
 void CaptureSession::mouseReleased(int screen, qreal x, qreal y, int button)
 {
+#ifdef Q_OS_WIN
     if (const CaptureScreen* s = screenAt(screen))
         pointerRelease(screen, QPoint(toPhysical(x, s->dpr()), toPhysical(y, s->dpr())), static_cast<Qt::MouseButton>(button));
+#else
+    const auto [index, pixel] = inputAt(screen, x, y);
+    pointerRelease(index, pixel, Qt::MouseButton(button));
+#endif
 }
 
 void CaptureSession::mouseDoubleClicked(int screen, qreal x, qreal y)
 {
+#ifdef Q_OS_WIN
     if (const CaptureScreen* s = screenAt(screen))
         doubleClick(screen, QPoint(toPhysical(x, s->dpr()), toPhysical(y, s->dpr())));
+#else
+    const auto [index, pixel] = inputAt(screen, x, y);
+    doubleClick(index, pixel);
+#endif
 }
 
 void CaptureSession::mouseLeft(int screen)
@@ -2809,8 +2845,13 @@ void CaptureSession::mouseLeft(int screen)
 
 void CaptureSession::mouseOverTools(int screen, qreal x, qreal y)
 {
+#ifdef Q_OS_WIN
     if (const CaptureScreen* s = screenAt(screen))
         pointerOverTools(screen, QPoint(toPhysical(x, s->dpr()), toPhysical(y, s->dpr())), QGuiApplication::keyboardModifiers());
+#else
+    const auto [index, pixel] = inputAt(screen, x, y);
+    pointerOverTools(index, pixel, QGuiApplication::keyboardModifiers());
+#endif
 }
 
 void CaptureSession::wheeled(int screen, qreal x, qreal y, int angleDeltaY, int angleDeltaX, int modifiers)
@@ -2823,7 +2864,12 @@ void CaptureSession::wheeled(int screen, qreal x, qreal y, int angleDeltaY, int 
         : (mods & (Qt::AltModifier | Qt::ShiftModifier)) ? angleDeltaX : 0;
     if (!s || delta == 0)
         return;
+#ifdef Q_OS_WIN
     wheelAngle(screen, QPoint(toPhysical(x, s->dpr()), toPhysical(y, s->dpr())), delta, QDateTime::currentMSecsSinceEpoch(), mods);
+#else
+    const auto [index, pixel] = inputAt(screen, x, y);
+    wheelAngle(index, pixel, delta, QDateTime::currentMSecsSinceEpoch(), mods);
+#endif
 }
 
 bool CaptureSession::keyPressed(int key, int modifiers, bool autoRepeat)

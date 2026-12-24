@@ -1185,8 +1185,10 @@ void PinWindow::resetTextInteraction()
     m_picked.clear();
     m_pickBand = {};
     clearPill();
+#ifdef Q_OS_WIN
     if (m_hwnd && ::GetCapture() == m_hwnd)
         ::ReleaseCapture();
+#endif
 }
 
 void PinWindow::invalidateLines()
@@ -1219,8 +1221,10 @@ void PinWindow::setAutoOcr(bool on)
             m_picked.clear();
             if (m_pillKind == PillKind::AutoReady || m_pillKind == PillKind::SelectionHint)
                 clearPill();
+#ifdef Q_OS_WIN
             if (m_hwnd && ::GetCapture() == m_hwnd)
                 ::ReleaseCapture();
+#endif
             render();
         }
     }
@@ -1356,8 +1360,10 @@ void PinWindow::endTextPick()
     }
     if (!m_copyAllWhenReady)
         clearPill();
+#ifdef Q_OS_WIN
     if (m_hwnd && ::GetCapture() == m_hwnd)
         ::ReleaseCapture();
+#endif
     render();
     refreshCursor();
 }
@@ -1373,8 +1379,10 @@ void PinWindow::clearSelection()
     m_pickBand = {};
     if (m_pillKind == PillKind::SelectionHint || m_pillKind == PillKind::AutoReady)
         clearPill();
+#ifdef Q_OS_WIN
     if (m_hwnd && ::GetCapture() == m_hwnd)
         ::ReleaseCapture();
+#endif
     render();
 }
 
