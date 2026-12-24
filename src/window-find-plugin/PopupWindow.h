@@ -1,8 +1,13 @@
+#ifdef __linux__
+#include <string>
+#endif
 #pragma once
 
 #include "FocusWatch.h"
 #include "Matcher.h"
+#ifdef _WIN32
 #include "UiaScanner.h"
+#endif
 
 #include <windows.h>
 

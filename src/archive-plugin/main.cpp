@@ -30,6 +30,12 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#ifdef __linux__
+#include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <sys/resource.h>
+#endif
 
 using winshun::Item;
 using winshun::Items;
@@ -66,13 +72,21 @@ const char* const kPrograms[] = {"exe", "com", "scr", "bat", "cmd", "ps1", "psm1
 
 std::string fileName(std::string_view path)
 {
+#ifdef __linux__
+    const std::size_t slash = path.find_last_of("/\\");
+#else
     const std::size_t slash = path.find_last_of('\\');
+#endif
     return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
 }
 
 std::string folderOf(std::string_view path)
 {
+#ifdef __linux__
+    const std::size_t slash = path.find_last_of("/\\");
+#else
     const std::size_t slash = path.find_last_of('\\');
+#endif
     return slash == std::string_view::npos ? std::string() : std::string(path.substr(0, slash));
 }
 
@@ -89,10 +103,15 @@ bool endsWithFolded(std::string_view text, std::string_view end)
 
 std::string expand(const std::string& text)
 {
+#ifdef __linux__
+    if (text == "~" || text.starts_with("~/")) return QDir::homePath().toStdString() + text.substr(1);
+    return text;
+#else
     const std::wstring w = winshun::wide(text);
     wchar_t out[2048];
     const DWORD n = ::ExpandEnvironmentStringsW(w.c_str(), out, 2048);
     return n > 0 && n <= 2048 ? winshun::utf8(out) : text;
+#endif
 }
 
 std::string thousands(std::size_t n)
@@ -199,8 +218,12 @@ Config configOf(const Json& settings)
     while (start <= folders.size()) {
         const std::size_t end = std::min(folders.find(';', start), folders.size());
         std::string folder = expand(winshun::trim(folders.substr(start, end - start)));
+#ifdef __linux__
+        while (folder.size() > 1 && folder.back() == '/')
+#else
         std::ranges::replace(folder, '/', '\\');
         while (folder.size() > 3 && folder.back() == '\\')
+#endif
             folder.pop_back();
         if (!folder.empty())
             config.folders.push_back(std::move(folder));
@@ -219,11 +242,42 @@ protected:
 
     void initialized() override
     {
+#ifdef __linux__
+        m_data = winshun::fsPath(dataDir());
+        if (!m_data.is_absolute() || m_data == m_data.root_path())
+            throw std::runtime_error("Invalid archive data directory");
+#else
         m_data = std::filesystem::path(winshun::wide(dataDir()));
+#endif
         std::error_code ignored;
         // What was taken out for the last session's previews and opens.
+#ifdef __linux__
+        // 只清上次由插件缓存的普通文件，跳过链接和未知目录。
+        for (auto name : {"preview", "opened"}) {
+            auto root = m_data / name;
+            if (std::filesystem::is_symlink(root, ignored)) continue;
+            for (auto& dir : std::filesystem::directory_iterator(root, ignored)) {
+                auto leaf = dir.path().filename().string();
+                if (leaf.size() != 16 || leaf.find_first_not_of("0123456789abcdef") != std::string::npos ||
+                    dir.is_symlink(ignored) || !dir.is_directory(ignored)) continue;
+                const auto marker = dir.path() / ".linuxshun-member";
+                if (std::filesystem::is_symlink(marker, ignored) || !std::filesystem::is_regular_file(marker, ignored)
+                    || std::filesystem::file_size(marker, ignored) > 255) continue;
+                std::ifstream record(marker, std::ios::binary);
+                std::string cached;
+                if (!std::getline(record, cached) || cached.empty() || cached == "." || cached == ".."
+                    || cached.find('/') != std::string::npos || cached.find('\0') != std::string::npos) continue;
+                auto file = dir.path() / cached;
+                if (!std::filesystem::is_symlink(file, ignored) && std::filesystem::is_regular_file(file, ignored))
+                    std::filesystem::remove(file, ignored);
+                std::filesystem::remove(marker, ignored);
+                std::filesystem::remove(dir.path(), ignored);
+            }
+        }
+#else
         std::filesystem::remove_all(m_data / L"preview", ignored);
         std::filesystem::remove_all(m_data / L"opened", ignored);
+#endif
         m_index.load(indexFile());
         // The archive being read when the process last ended, if it ended in
         // the middle of one (a crash in the reader, the memory limit): not
@@ -286,7 +340,11 @@ protected:
         Where where;
         for (const char* key : {"folder", "contentPick"}) {
             if (std::string folder = q.filters[key].toString(); !folder.empty()) {
+#ifdef __linux__
+                while (folder.size() > 1 && folder.back() == '/')
+#else
                 while (folder.size() > 3 && folder.back() == '\\')
+#endif
                     folder.pop_back();
                 where.folders.push_back(std::move(folder));
             }
@@ -322,7 +380,11 @@ protected:
         const std::string member = data["member"].toString();
         if (archivePath.empty())
             return {winshun::effect::keep()};
+#ifdef __linux__
+        if (!QFileInfo(QString::fromStdString(archivePath)).isFile()) {
+#else
         if (::GetFileAttributesW(winshun::wide(archivePath).c_str()) == INVALID_FILE_ATTRIBUTES) {
+#endif
             wake(); // moved or deleted since it was read: the next pass forgets it
             return {winshun::effect::notify(zh("这个压缩包已经不在原来的位置了", "The archive is no longer where it was")), winshun::effect::keep()};
         }
@@ -334,13 +396,21 @@ protected:
         if (data["folder"].toBool())
             return {winshun::effect::notify(zh("这是压缩包里的文件夹：按 Enter 打开压缩包查看", "A folder inside the archive: Enter opens the archive")), winshun::effect::keep()};
         const std::string own = fileName(member);
+#ifdef __linux__
+        if (among(kPrograms, extensionOf(own)) || extensionOf(own) == "desktop" || extensionOf(own) == "appimage")
+#else
         if (among(kPrograms, extensionOf(own)))
+#endif
             return {winshun::effect::notify(zh("程序和脚本不从这里直接运行：按 Enter 打开压缩包，解压后再用", "Programs and scripts are not run from here: Enter opens the archive")), winshun::effect::keep()};
         std::string problem;
         const auto target = takeOut(L"opened", archivePath, member, static_cast<std::size_t>(data["index"].toInt()), kOpenBytes, 8'000ms, problem);
         if (!target)
             return {winshun::effect::notify(problem), winshun::effect::keep()};
+#ifdef __linux__
+        return {winshun::effect::openPath(target->string()), winshun::effect::hide()};
+#else
         return {winshun::effect::openPath(winshun::utf8(target->wstring())), winshun::effect::hide()};
+#endif
     }
 
     // The content pane and the preview window on one of the rows: the member
@@ -366,7 +436,11 @@ protected:
         const auto target = takeOut(L"preview", archivePath, member, static_cast<std::size_t>(data["index"].toInt()), kPreviewBytes, 4'000ms, problem);
         if (!target)
             return Json(Json::Object {{"text", head + "\n" + problem}});
+#ifdef __linux__
+        return Json(Json::Object {{"file", target->string()}, {"text", head}});
+#else
         return Json(Json::Object {{"file", winshun::utf8(target->wstring())}, {"text", head}});
+#endif
     }
 
 private:
@@ -381,7 +455,11 @@ private:
 
     std::string zh(const char* cn, const char* en) const { return chinese() ? cn : en; }
 
+#ifdef __linux__
+    std::wstring indexFile() const { return winshun::wide((m_data / "archives.bin").string()); }
+#else
     std::wstring indexFile() const { return (m_data / L"archives.bin").wstring(); }
+#endif
 
     // Which archive is being read, kept in a file while it is: its size,
     // its time and its path, a line each.
@@ -428,7 +506,13 @@ private:
     Item row(const Hit& hit) const
     {
         const std::string own = fileName(hit.member);
+#ifdef __linux__
+        std::string memberPath = hit.member;
+        std::ranges::replace(memberPath, '\\', '/');
+        const std::string inner = folderOf(memberPath);
+#else
         const std::string inner = folderOf(hit.member);
+#endif
         // At the archive's top: its path alone (a bare "\" after it read as cut short).
         std::string subtitle = inner.empty() ? hit.archive : hit.archive + " › " + inner;
         if (hit.locked)
@@ -436,7 +520,11 @@ private:
         Item item("m" + hex(hashOf(hit.archive + "\n" + hit.member)), own, std::move(subtitle));
         const std::string type = extensionOf(own);
         item.withIcon(hit.folder ? "ph:folder" : type.empty() ? "ph:file" : "ext:" + type)
+#ifdef __linux__
+            .withCopy(hit.archive + "/" + memberPath)
+#else
             .withCopy(hit.archive + "\\" + hit.member)
+#endif
             .withDetails()
             .withData(Json::Object {{"archive", hit.archive}, {"member", hit.member}, {"index", static_cast<long long>(hit.index)},
                 {"size", static_cast<long long>(hit.size)}, {"folder", hit.folder}, {"locked", hit.locked}});
@@ -536,14 +624,31 @@ private:
         std::size_t index, std::uint64_t maxBytes, std::chrono::milliseconds time, std::string& problem)
     {
         std::error_code failed;
+#ifdef __linux__
+        const auto root = m_data / winshun::utf8(kind);
+        const auto folder = root / hex(hashOf(archivePath + "\n" + member));
+        auto leaf = safeName(fileName(member));
+        if (leaf == ".linuxshun-member") leaf += ".txt";
+        const auto target = folder / leaf;
+        if (std::filesystem::is_symlink(root, failed) || std::filesystem::is_symlink(folder, failed)
+            || std::filesystem::is_symlink(target, failed) || target.filename() == "." || target.filename() == "..") {
+            problem = zh("缓存路径不是普通文件，请检查插件数据目录", "Check the plugin cache path for links");
+            return std::nullopt;
+        }
+#else
         const std::filesystem::path folder = m_data / kind / winshun::wide(hex(hashOf(archivePath + "\n" + member)));
         const std::filesystem::path target = folder / winshun::wide(safeName(fileName(member)));
+#endif
         // The same archive as when it was taken out before: that copy.
         const auto entry = m_index.find(archivePath);
         const std::string stamp = entry ? std::to_string(entry->size) + "," + std::to_string(entry->modified) : std::string();
         {
             const std::lock_guard lock(m_takenMutex);
+#ifdef __linux__
+            if (const auto it = m_taken.find(winshun::wide(target.string())); it != m_taken.end() && it->second == stamp && std::filesystem::exists(target, failed))
+#else
             if (const auto it = m_taken.find(target.wstring()); it != m_taken.end() && it->second == stamp && std::filesystem::exists(target, failed))
+#endif
                 return target;
         }
         std::filesystem::create_directories(folder, failed);
@@ -552,11 +657,22 @@ private:
         limits.time = time;
         limits.canceled = &m_stopFlag;
         std::string why;
+#ifdef __linux__
+        const Taken taken = take(winshun::wide(archivePath), member, index, winshun::wide(target.string()), limits, &why);
+#else
         const Taken taken = take(winshun::wide(archivePath), member, index, target.wstring(), limits, &why);
+#endif
         switch (taken) {
         case Taken::Done: {
             const std::lock_guard lock(m_takenMutex);
+#ifdef __linux__
+            QSaveFile record(QString::fromStdString((folder / ".linuxshun-member").string()));
+            if (!record.open(QIODevice::WriteOnly) || record.write(QByteArray::fromStdString(leaf)) != qint64(leaf.size()) || !record.commit())
+                winshun::debug("Cannot mark the cached archive member");
+            m_taken[winshun::wide(target.string())] = stamp;
+#else
             m_taken[target.wstring()] = stamp;
+#endif
             m_kept.push_back(target);
             m_keptBytes += std::filesystem::file_size(target, failed);
             // The oldest go once there are too many (their rows ask again when shown again).
@@ -567,7 +683,11 @@ private:
                 if (!failed)
                     m_keptBytes -= std::min<std::uint64_t>(m_keptBytes, size);
                 std::filesystem::remove(old, failed);
+#ifdef __linux__
+                m_taken.erase(winshun::wide(old.string()));
+#else
                 m_taken.erase(old.wstring());
+#endif
             }
             return target;
         }
@@ -633,7 +753,11 @@ private:
     void run()
     {
         // Lowest I/O and CPU priority: reading archives never gets in the way.
+#ifdef __linux__
+        setpriority(PRIO_PROCESS, 0, 10);
+#else
         ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+#endif
         auto next = std::chrono::steady_clock::now();
         for (;;) {
             {
@@ -851,8 +975,18 @@ int takeTool(const std::wstring& file, const std::wstring& member, const std::ws
 
 } // namespace wsarchive
 
+#ifdef __linux__
+int main(int argc, char** input)
+{
+    std::setlocale(LC_CTYPE, "");
+    std::vector<std::wstring> arguments;
+    for (int i = 0; i < argc; ++i) arguments.push_back(winshun::wide(input[i]));
+    std::vector<const wchar_t*> argv;
+    for (const auto& arg : arguments) argv.push_back(arg.c_str());
+#else
 int wmain(int argc, wchar_t** argv)
 {
+#endif
     // The last argument of each, optional: the code page of names that do not say theirs.
     const auto codePage = [&](int at) { return argc > at ? static_cast<unsigned>(std::wcstoul(argv[at], nullptr, 10)) : 0u; };
     if ((argc == 3 || argc == 4) && std::wstring_view(argv[1]) == L"--list")

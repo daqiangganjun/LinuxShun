@@ -1,6 +1,12 @@
 #include "Expander.h"
 
+#ifdef __linux__
+#include <QString>
 #include <windows.h>
+constexpr DWORD LCMAP_UPPERCASE = 1, LCMAP_LOWERCASE = 2;
+#else
+#include <windows.h>
+#endif
 
 #include <algorithm>
 
@@ -30,6 +36,10 @@ std::wstring_view trimmed(std::wstring_view text)
 
 std::wstring mapped(std::wstring_view text, DWORD how)
 {
+#ifdef __linux__
+    auto value = QString::fromWCharArray(text.data(), text.size());
+    return (how == LCMAP_UPPERCASE ? value.toUpper() : value.toLower()).toStdWString();
+#else
     if (text.empty())
         return {};
     std::wstring out(text.size(), L'\0');
@@ -39,6 +49,7 @@ std::wstring mapped(std::wstring_view text, DWORD how)
         return std::wstring(text);
     out.resize(static_cast<std::size_t>(n));
     return out;
+#endif
 }
 
 std::wstring upper(std::wstring_view text) { return mapped(text, LCMAP_UPPERCASE); }
@@ -76,7 +87,11 @@ bool notTyped(wchar_t c)
 
 bool isWordChar(wchar_t c)
 {
+#ifdef __linux__
+    return c == L'_' || QChar::isLetterOrNumber(char32_t(c));
+#else
     return c == L'_' || ::IsCharAlphaNumericW(c);
+#endif
 }
 
 Phrases parse(std::wstring_view setting)
@@ -198,7 +213,11 @@ std::size_t codePoints(std::wstring_view text)
 {
     std::size_t n = 0;
     for (std::size_t i = 0; i < text.size(); ++i) {
+#ifdef __linux__
+        if (QChar::isHighSurrogate(text[i]) && i + 1 < text.size() && QChar::isLowSurrogate(text[i + 1]))
+#else
         if (IS_HIGH_SURROGATE(text[i]) && i + 1 < text.size() && IS_LOW_SURROGATE(text[i + 1]))
+#endif
             ++i;
         ++n;
     }

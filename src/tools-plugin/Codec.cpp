@@ -1,7 +1,15 @@
 #include "Codec.h"
 
 #include <windows.h>
+#ifdef __linux__
+#include "Time.h"
+#include <QFile>
+#include <QCryptographicHash>
+#include <QUuid>
+#include <map>
+#else
 #include <bcrypt.h>
+#endif
 
 #include <cmath>
 #include <cstdio>
@@ -43,6 +51,26 @@ std::string toHex(const unsigned char* bytes, std::size_t n)
     return out;
 }
 
+#ifdef __linux__
+class Hasher {
+    std::unique_ptr<QCryptographicHash> hash;
+public:
+    explicit Hasher(const std::string& algorithm)
+    {
+        using H = QCryptographicHash;
+        static const std::map<std::string,H::Algorithm> ids{{"md5",H::Md5},{"sha1",H::Sha1},
+            {"sha256",H::Sha256},{"sha384",H::Sha384},{"sha512",H::Sha512}};
+        if (auto id = ids.find(algorithm); id != ids.end()) hash = std::make_unique<H>(id->second);
+    }
+    bool valid() const { return bool(hash); }
+    bool feed(const void* data, size_t length)
+    {
+        hash->addData(QByteArrayView(static_cast<const char*>(data),length));
+        return true;
+    }
+    std::string finish() { return hash->result().toHex().toStdString(); }
+};
+#else
 const wchar_t* algorithmId(const std::string& algorithm)
 {
     if (algorithm == "md5")
@@ -100,6 +128,7 @@ private:
     BCRYPT_HASH_HANDLE m_hash = nullptr;
     std::vector<unsigned char> m_digest;
 };
+#endif
 
 constexpr std::int64_t kTicksPerSecond = 10000000; // FILETIME: 100 ns
 constexpr std::int64_t kEpochTicks = 116444736000000000; // 1970-01-01 in FILETIME
@@ -271,6 +300,20 @@ std::string hashHex(const std::string& algorithm, const std::string& bytes)
 std::string hashFileHex(const std::string& algorithm, const std::wstring& path, std::uint64_t maxBytes, bool* tooLarge)
 {
     *tooLarge = false;
+#ifdef __linux__
+    QFile file(QString::fromStdWString(path));
+    Hasher hash(algorithm);
+    if (!hash.valid() || !file.open(QIODevice::ReadOnly)) return {};
+    std::uint64_t total = 0;
+    while (!file.atEnd()) {
+        auto chunk = file.read(65536);
+        if (chunk.isEmpty()) return {};
+        total += chunk.size();
+        if (total > maxBytes) { *tooLarge = true; return {}; }
+        hash.feed(chunk.data(),chunk.size());
+    }
+    return hash.finish();
+#else
     const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file == INVALID_HANDLE_VALUE)
@@ -298,10 +341,14 @@ std::string hashFileHex(const std::string& algorithm, const std::wstring& path, 
     }
     ::CloseHandle(file);
     return out;
+#endif
 }
 
 std::string uuid4()
 {
+#ifdef __linux__
+    return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+#else
     unsigned char bytes[16];
     if (::BCryptGenRandom(nullptr, bytes, sizeof bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
         // The system RNG is always there; should it not be, the time and
@@ -314,12 +361,17 @@ std::string uuid4()
     bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3F) | 0x80); // variant 1
     const std::string hex = toHex(bytes, 16);
     return hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20, 12);
+#endif
 }
 
 Moment now()
 {
     FILETIME ft;
+#ifdef __linux__
+    GetSystemTimeAsFileTime(&ft);
+#else
     ::GetSystemTimePreciseAsFileTime(&ft);
+#endif
     return momentOf(ft);
 }
 

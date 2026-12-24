@@ -2,6 +2,9 @@
 // Win顺 keeps plugins apart instead of running it inside its plugin host.
 
 #include "Tools.h"
+#ifdef __linux__
+#include "PluginIo.h"
+#endif
 
 int main()
 {

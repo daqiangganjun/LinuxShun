@@ -4,6 +4,12 @@
 #include "Messages.h"
 #include "Win.h"
 
+#ifdef __linux__
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QProcess>
+#include <QUrl>
+#else
 #include <ole2.h> // before exdisp.h: WIN32_LEAN_AND_MEAN keeps it out of windows.h
 
 #include <exdisp.h>
@@ -13,9 +19,11 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#endif
 
 namespace ws::cli {
 
+#ifdef _WIN32
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -128,6 +136,7 @@ bool sameText(std::wstring_view a, std::wstring_view b)
 }
 
 } // namespace
+#endif
 
 bool processElevated()
 {
@@ -135,6 +144,9 @@ bool processElevated()
     // nothing is opened for real (WS_TEST_OPEN): an environment variable cannot turn the safeguard off.
     if (const std::wstring forced = environment(L"WS_TEST_ELEVATED"); !forced.empty() && !environment(L"WS_TEST_OPEN").empty())
         return forced != L"0";
+#ifdef __linux__
+    return geteuid() == 0 || getuid() != geteuid();
+#else
     HANDLE token = nullptr;
     if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
         return false;
@@ -142,6 +154,7 @@ bool processElevated()
     TOKEN_ELEVATION elevation {};
     DWORD size = 0;
     return ::GetTokenInformation(token, TokenElevation, &elevation, sizeof elevation, &size) && elevation.TokenIsElevated != 0;
+#endif
 }
 
 Result<void> openPath(const std::wstring& path, bool reveal, bool asUser)
@@ -149,13 +162,24 @@ Result<void> openPath(const std::wstring& path, bool reveal, bool asUser)
     const bool throughExplorer = asUser && !reveal && processElevated();
     // The tests': what would be done, written to this file.
     if (const std::wstring record = environment(L"WS_TEST_OPEN"); !record.empty()) {
+#ifdef __linux__
+        QFile file(QString::fromStdWString(record));
+#else
         const Handle file(::CreateFileW(record.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+#endif
         const std::string line = utf8((reveal ? L"reveal " : throughExplorer ? L"user-open " : L"open ") + path + L"\n");
+#ifdef __linux__
+        if (!file.open(QIODevice::Append) || file.write(line.data(),line.size()) != qint64(line.size()))
+#else
         DWORD written = 0;
         if (!file || !::WriteFile(file.get(), line.data(), static_cast<DWORD>(line.size()), &written, nullptr))
+#endif
             return Failure {Exit::Failed, fmt(msg::kOpenFailed, path, systemMessage(::GetLastError()))};
         return {};
     }
+#ifdef __linux__
+#include "Open.inc"
+#else
     // The shell wants COM (and no DDE) on the thread that asks it.
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     Result<void> result;
@@ -190,10 +214,15 @@ Result<void> openPath(const std::wstring& path, bool reveal, bool asUser)
     if (SUCCEEDED(com))
         ::CoUninitialize();
     return result;
+#endif
 }
 
 bool isWinShunImage(std::wstring_view image, std::wstring_view wsExe, std::wstring_view installed)
 {
+#ifdef __linux__
+    auto file=QString::fromWCharArray(image.data(),image.size());
+    return file == QFileInfo(QString::fromWCharArray(wsExe.data(),wsExe.size())).dir().filePath(QStringLiteral("WinShun"));
+#else
     const std::size_t slash = image.find_last_of(L'\\');
     if (slash == std::wstring_view::npos)
         return false;
@@ -205,10 +234,14 @@ bool isWinShunImage(std::wstring_view image, std::wstring_view wsExe, std::wstri
     if (!binFolder.empty() && sameText(imageFolder, folderOf(binFolder)))
         return true;
     return !installed.empty() && sameText(imageFolder, installed);
+#endif
 }
 
 std::wstring installedFolder()
 {
+#ifdef __linux__
+    return QFileInfo(QString::fromStdWString(modulePath())).absolutePath().toStdWString();
+#else
     // The installer's uninstall entry (its AppId, installer/WinShun.iss).
     constexpr wchar_t kKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{C582F95C-EAF2-4AF2-961D-E35C4506652A}_is1";
     for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
@@ -218,6 +251,7 @@ std::wstring installedFolder()
             return folder;
     }
     return {};
+#endif
 }
 
 Result<void> checkWinShunServes(const pipe::LineClient& client)
@@ -225,6 +259,13 @@ Result<void> checkWinShunServes(const pipe::LineClient& client)
     const DWORD pid = client.serverProcessId();
     if (pid == 0)
         return Failure {Exit::Failed, std::wstring(tr(msg::kServerUnknown))};
+#ifdef __linux__
+    if (!pipe::sameImage(pid,pipe::sibling(u"WinShun"))) {
+        const auto image=QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
+        if (image.isEmpty()) return Failure {Exit::Failed, std::wstring(tr(msg::kServerUnknown))};
+        return Failure {Exit::Failed, fmt(msg::kNotWinShun,image.toStdWString())};
+    }
+#else
     const Handle process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
     wchar_t image[MAX_PATH * 2] {};
     DWORD size = static_cast<DWORD>(sizeof image / sizeof image[0]);
@@ -232,6 +273,7 @@ Result<void> checkWinShunServes(const pipe::LineClient& client)
         return Failure {Exit::Failed, std::wstring(tr(msg::kServerUnknown))};
     if (!isWinShunImage(std::wstring_view(image, size), modulePath(), installedFolder()))
         return Failure {Exit::Failed, fmt(msg::kNotWinShun, std::wstring_view(image, size))};
+#endif
     return {};
 }
 

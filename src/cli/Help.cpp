@@ -26,14 +26,22 @@ constexpr Text kNotes {
     L"-- 之后的一切都是查询词，选项要写在 -- 前面（ws -n 5 -- recent）。\n"
     L"结果写到 stdout，提示写到 stderr（以 ws: 开头）。\n"
     L"退出码：0 有结果，1 没有结果，2 用法不对，3 Win顺 没在运行，4 设置里没开放（连接或剪贴板），5 索引还没好，6 路径看不到，7 其他错误，130 Ctrl+C。\n"
+#ifdef __linux__
+    L"Linux 下默认使用 UTF-8，--encoding utf16 输出 UTF-16LE。\n"
+#else
     L"PowerShell：在 profile 里加 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()，ws 的输出就一直是 UTF-8。\n"
+#endif
     L"每个命令的用法：ws help <命令>",
     L"Quote the query (bash turns * into file names first). When the first word is a command's name, write ws find <word> "
     L"or ws -- <word>; after -- everything is the query, so the options go before it (ws -n 5 -- recent).\n"
     L"Results go to stdout, hints to stderr (starting with ws:).\n"
     L"Exit codes: 0 found, 1 nothing found, 2 wrong usage, 3 WinShun not running, 4 not allowed in WinShun's settings (the "
     L"connection or the clipboard), 5 the index is not ready, 6 the path cannot be seen, 7 other errors, 130 Ctrl+C.\n"
+#ifdef __linux__
+    L"Linux uses UTF-8 by default. Use --encoding utf16 for UTF-16LE.\n"
+#else
     L"PowerShell: put [Console]::OutputEncoding = [Text.UTF8Encoding]::new() in your profile and ws writes UTF-8 there too.\n"
+#endif
     L"One command's usage: ws help <command>"};
 constexpr Text kShort {
     L"ws：在命令行里用 Win顺 搜索\n"

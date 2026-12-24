@@ -51,6 +51,10 @@ std::string readFile(const std::string& path);
 struct Browsers {
     bool chrome = true;
     bool edge = true;
+#ifdef __linux__
+    bool chromium = true;
+    bool brave = true;
+#endif
 };
 
 // The files of these names (each with its leading backslash) in every

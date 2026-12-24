@@ -8,7 +8,15 @@
 
 #include "winshun.h"
 
+#ifdef __linux__
+#include "Expander.h"
+#include <algorithm>
+#include "Unsupported.h"
+#include <QDir>
+#include <QFile>
+#else
 #include "Engine.h"
+#endif
 
 #include <memory>
 #include <string>
@@ -32,6 +40,7 @@ expander::Phrases phrasesOf(const Json& s)
     return expander::parse(winshun::wide(s["phrases"].toString()));
 }
 
+#ifdef _WIN32
 expander::Settings settingsFrom(const Json& s)
 {
     expander::Settings out;
@@ -41,6 +50,7 @@ expander::Settings settingsFrom(const Json& s)
     out.excluded = expander::programList(winshun::wide(s["exclude"].toString()));
     return out;
 }
+#endif
 
 // The text on one line: its lines with ↵ between them, cut short.
 std::wstring oneLine(std::wstring_view text)
@@ -101,6 +111,15 @@ protected:
 
     void initialized() override
     {
+#ifdef __linux__
+        unsupported("Wayland global text monitoring");
+        if (!dataDir().empty()) {
+            QDir data(QString::fromStdString(dataDir()));
+            data.mkpath(QStringLiteral("."));
+            m_pauseFile = data.filePath(QStringLiteral("paused"));
+            m_paused = QFile::exists(m_pauseFile);
+        }
+#else
         expander::EngineOptions o;
         o.log = [this](const std::string& text) { log("warning", text); };
         m_engine = std::make_unique<expander::Engine>(std::move(o));
@@ -112,8 +131,10 @@ protected:
                 m_engine->setPaused(true);
         }
         m_engine->start();
+#endif
     }
 
+#ifdef _WIN32
     void settingsChanged(const Json& s) override
     {
         if (m_engine)
@@ -125,13 +146,18 @@ protected:
         if (m_engine)
             m_engine->stop();
     }
+#endif
 
     Items query(const Query& q) override
     {
         const bool zh = chinese();
         const expander::Phrases phrases = phrasesOf(settings());
+#ifdef __linux__
+        const bool paused = m_paused;
+#else
         const bool paused = m_engine && m_engine->paused();
         const bool instant = settings()["instant"].isBool() && settings()["instant"].toBool();
+#endif
         Items items;
 
         Item status("status", "");
@@ -146,11 +172,16 @@ protected:
             status.open = Json::Object {{"url", "winshun:settings"}};
         } else {
             const std::string count = std::to_string(phrases.list.size());
+#ifdef __linux__
+            status.title = zh ? "搜索缩写后按 Enter 展开 · " + count + " 条" : "Search and press Enter to expand · " + count;
+            status.subtitle = zh ? "Wayland 下不监听键盘 · Enter 暂停" : "No global key monitoring on Wayland · Enter to pause";
+#else
             const std::string done = std::to_string(m_engine ? m_engine->expanded() : 0);
             status.title = zh ? (instant ? "打完缩写就换成内容 · " : "打出缩写再按空格或标点，就换成内容 · ") + count + " 条"
                               : (instant ? "An abbreviation becomes its text as it is typed · " : "Type an abbreviation, then a space or punctuation · ") + count;
             status.subtitle = zh ? "Win顺 启动后展开了 " + done + " 次 · 展开后马上按退格可以撤回 · Enter 暂停"
                                  : "Expanded " + done + " time(s) since WinShun started · Backspace right after takes it back · Enter to pause";
+#endif
             status.icon = kPauseIcon;
         }
         items.push_back(status);
@@ -168,16 +199,39 @@ protected:
             row.open = Json::Object {{"url", "winshun:settings"}};
             items.push_back(row);
         }
+#ifdef __linux__
+        const auto match = expander::find(phrases.list, winshun::wide(q.text));
+#endif
         for (const expander::Phrase& p : phrases.list) {
             if (!filter.empty() && lowered(p.abbreviation).find(filter) == std::wstring::npos && lowered(p.text).find(filter) == std::wstring::npos)
                 continue;
+#ifdef __linux__
+            const auto& text = match && match->phrase == &p ? match->text : p.text;
+            const bool paste = capabilities()["paste"].toBool();
+            Item row("phrase-" + std::to_string(p.line), winshun::utf8(p.abbreviation + L"  →  " + oneLine(text)),
+                paused ? (zh ? "已暂停，请先恢复" : "Paused. Resume first") :
+                paste ? (zh ? "Enter 粘贴展开内容" : "Enter to paste") :
+                        (zh ? "Enter 复制，回到目标窗口后按 Ctrl+V" : "Enter to copy, then Ctrl+V in the target window"));
+            row.valid = !paused;
+            row.icon = kIcon;
+            row.data = Json::Object {{"text", winshun::utf8(text)}};
+            row.copy = winshun::utf8(text);
+#else
             Item row("phrase-" + std::to_string(p.line), winshun::utf8(p.abbreviation + L"  →  " + oneLine(p.text)),
                      zh ? "Enter 复制内容" : "Enter to copy the text");
             row.icon = kIcon;
             row.data = Json::Object {{"text", winshun::utf8(p.text)}};
             row.copy = winshun::utf8(p.text); // Ctrl+C as well
+#endif
             items.push_back(row);
         }
+#ifdef __linux__
+        if (!filter.empty() && !paused && items.size() > 1) {
+            auto first = std::ranges::find_if(items, [](const Item& r) { return r.id.starts_with("phrase-"); });
+            if (match) first = std::ranges::find(items, "phrase-" + std::to_string(match->phrase->line), &Item::id);
+            if (first != items.end()) std::rotate(items.begin(), first, items.end());
+        }
+#endif
         return items;
     }
 
@@ -186,6 +240,16 @@ protected:
         const bool zh = chinese();
         winshun::Effects effects;
         const std::string id = a.item["id"].toString();
+#ifdef __linux__
+        if (id == "status") {
+            const bool pause = !m_paused;
+            if (!m_pauseFile.isEmpty()) {
+                QFile file(m_pauseFile);
+                if (pause ? !file.open(QIODevice::WriteOnly) : !file.remove())
+                    return {winshun::effect::notify(zh ? "无法保存暂停状态，请检查数据目录权限" : "Check write access to the data directory")};
+            }
+            m_paused = pause;
+#else
         if (id == "status" && m_engine) {
             const bool pause = !m_engine->paused();
             m_engine->setPaused(pause);
@@ -198,26 +262,43 @@ protected:
                     ::DeleteFileW(m_pauseFile.c_str());
                 }
             }
+#endif
             effects.push_back(winshun::effect::notify(pause ? (zh ? "缩写展开已暂停" : "Text expander paused")
                                                             : (zh ? "缩写展开已恢复" : "Text expander resumed")));
         } else if (id.rfind("phrase-", 0) == 0) {
+#ifdef __linux__
+            if (m_paused) return {winshun::effect::notify(zh ? "缩写展开已暂停" : "Text expander paused")};
+            const auto text = a.item["data"]["text"].toString();
+            if (capabilities()["paste"].toBool())
+                return {winshun::effect::hide(), Json::Object{{"type","paste"},{"text",text},{"exclude",settings()["exclude"]}}};
+            effects.push_back(winshun::effect::copy(text));
+            effects.push_back(winshun::effect::notify(zh ? "已复制，请在目标窗口按 Ctrl+V" : "Copied. Press Ctrl+V in the target window"));
+#else
             effects.push_back(winshun::effect::copy(a.item["data"]["text"].toString()));
             effects.push_back(winshun::effect::notify(zh ? "已复制" : "Copied"));
+#endif
         }
         effects.push_back(winshun::effect::hide());
         return effects;
     }
 
 private:
+#ifdef __linux__
+    bool m_paused = false;
+    QString m_pauseFile;
+#else
     std::unique_ptr<expander::Engine> m_engine;
     std::wstring m_pauseFile; // <dataDir>\paused: there while paused (survives a restart)
+#endif
 };
 
 } // namespace
 
 int main()
 {
+#ifdef _WIN32
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
     Expander plugin;
     return plugin.serve();
 }

@@ -21,10 +21,14 @@
 #include "winshun.h"
 
 #include "Engine.h"
+#ifdef __linux__
+#include "DolphinTabs.h"
+#else
 #include "Keeper.h"
 #include "ReopenKey.h"
 
 #include <shlobj.h>
+#endif
 
 #include <cstdlib>
 #include <ctime>
@@ -46,6 +50,7 @@ constexpr const char* kRestoreIcon = "glyph:U+E81C"; // History
 
 // The Windows build (RtlGetVersion does not lie to a program without a
 // manifest), 0 when it cannot be read.
+#ifdef _WIN32
 unsigned windowsBuild()
 {
     using Fn = LONG(WINAPI*)(OSVERSIONINFOW*);
@@ -109,6 +114,7 @@ std::string ago(long long seconds, bool zh)
                             : std::to_string(minutes / (60 * 24)) + (zh ? " 天" : " d");
     return zh ? amount + "前关掉" : "closed " + amount + " ago";
 }
+#endif
 
 tabs::Settings settingsFrom(const Json& s)
 {
@@ -118,7 +124,9 @@ tabs::Settings settingsFrom(const Json& s)
     if (s["reuse"].isBool())
         out.reuse = s["reuse"].toBool();
     out.target = s["target"].toString() == "first" ? tabs::Target::First : tabs::Target::Recent;
+#ifdef _WIN32
     out.windowsFor = tabs::programList(winshun::wide(s["windowsFor"].toString()));
+#endif
     return out;
 }
 
@@ -134,6 +142,10 @@ protected:
 
     void initialized() override
     {
+#ifdef __linux__
+        m_engine = std::make_unique<tabs::DolphinTabs>(QString::fromStdString(dataDir()));
+        configure(settings(),true);
+#else
         // Explorer has no tabs before Windows 11 22H2: the new-tab command does
         // nothing there, and waiting for a tab would only keep every new
         // window hidden for seconds. Touch nothing, as if not installed.
@@ -182,25 +194,34 @@ protected:
                 [this](const std::string& text) { log("info", text); });
             m_reopenKey->setEnabled(reopenKeyOn(settings()));
         }
+#endif
     }
 
     void settingsChanged(const Json& s) override
     {
+#ifdef __linux__
+        configure(s,false);
+#else
         if (m_engine)
             m_engine->configure(settingsFrom(s));
         if (m_keeper)
             m_keeper->setReopenWithExplorer(s["reopen"].toBool());
         if (m_reopenKey)
             m_reopenKey->setEnabled(reopenKeyOn(s));
+#endif
     }
 
     void shuttingDown() override
     {
+#ifdef __linux__
+        m_engine.reset();
+#else
         m_reopenKey.reset(); // first: it asks the keeper
         if (m_keeper)
             m_keeper->stop(); // first: it may be holding the engine
         if (m_engine)
             m_engine->stop();
+#endif
     }
 
     Items query(const Query& q) override
@@ -209,31 +230,60 @@ protected:
         const bool zh = chinese();
         const bool on = settingsFrom(settings()).merge;
         const bool paused = m_engine && m_engine->paused();
+#ifdef _WIN32
         const int merged = m_engine ? m_engine->merged() : 0;
+#endif
         Items items;
         Item status("status", "");
+#ifdef __linux__
+        if (!m_engine || !m_engine->problem.isEmpty()) {
+            status.title = zh ? "无法设置 Dolphin 标签页" : "Cannot configure Dolphin tabs";
+            status.subtitle = m_engine ? m_engine->problem.toStdString() : "Not initialized";
+#else
         if (m_unsupported) {
             status.title = zh ? "资源管理器标签页需要 Windows 11 22H2 或更新" : "Explorer tabs need Windows 11 22H2 or newer";
             status.subtitle = zh ? "这台电脑上不会生效，新开的文件夹窗口照常是窗口" : "Not active on this computer: folder windows stay windows";
+#endif
             status.icon = kIcon;
             status.valid = false;
         } else if (!on) {
             status.title = zh ? "新开的文件夹窗口不并成标签页" : "New folder windows stay windows";
+#ifdef __linux__
+            status.subtitle = zh ? "在插件设置里打开 Dolphin 标签页合并" : "Enable merging in plugin settings";
+#else
             status.subtitle = zh ? "在设置 → 插件 → 资源管理器标签页里打开" : "Turn it on in Settings → Plugins → Explorer tabs";
+#endif
             status.icon = kIcon;
             status.valid = false;
         } else if (paused) {
+#ifdef __linux__
+            status.title = zh ? "Dolphin 标签页已暂停" : "Dolphin tabs paused";
+#else
             status.title = zh ? "资源管理器标签页已暂停" : "Explorer tabs paused";
+#endif
             status.subtitle = zh ? "Enter 恢复：新开的文件夹窗口再并成标签页" : "Enter to resume: new folder windows become tabs again";
             status.icon = kPlayIcon;
         } else {
             status.title = zh ? "新开的文件夹窗口会并成标签页" : "New folder windows become tabs";
+#ifdef __linux__
+            status.subtitle = zh ? "Dolphin 合并外部请求，Ctrl+N 新建窗口 · Enter 暂停" :
+                "Dolphin handles external requests. Ctrl+N for a new window · Enter to pause";
+#else
             const std::string count = std::to_string(merged);
             status.subtitle = zh ? "Win顺 启动后已并入 " + count + " 个 · 按住 Ctrl+Shift 打开就是新窗口 · Enter 暂停"
                                  : count + " merged since WinShun started · hold Ctrl+Shift for a window · Enter to pause";
+#endif
             status.icon = kPauseIcon;
         }
         items.push_back(status);
+#ifdef __linux__
+        if (m_engine && m_engine->canRestore()) {
+            Item row("restore",zh?"打开上次的标签页":"Reopen the previous tabs",
+                zh?"由 Dolphin 恢复保存的会话":"Use Dolphin's saved session");
+            row.icon = kRestoreIcon;
+            items.push_back(row);
+        }
+#else
         // "Last time" is the window closed last (GitHub #567); with none
         // closed since (or all of them open again), what the logon before left.
         // The windows open when the last logon ended are among the closed ones
@@ -260,6 +310,7 @@ protected:
             earlier.icon = kRestoreIcon;
             items.push_back(earlier);
         }
+#endif
         return items;
     }
 
@@ -267,6 +318,13 @@ protected:
     {
         winshun::Effects effects;
         const std::string id = a.item["id"].toString();
+#ifdef __linux__
+        if (!m_engine || a.action!="default") return {};
+        if (id == "restore") {
+            if (!m_engine->restore())
+                return {winshun::effect::notify(chinese()?"Dolphin 未保存会话或已打开":"No saved session or Dolphin already running")};
+        } else if (id == "status" && settingsFrom(settings()).merge) {
+#else
         if ((id == "restore" || id.starts_with("closed:")) && a.action == "default" && m_keeper) {
             // 0: what the logon before left; else the closed entry of that time.
             long long at = 0;
@@ -281,8 +339,13 @@ protected:
             if (!m_keeper->restoring())
                 m_keeper->restore(at);
         } else if (id == "status" && a.action == "default" && m_engine) {
+#endif
             const bool zh = chinese();
             const bool pause = !m_engine->paused();
+#ifdef __linux__
+            if (!m_engine->pause(pause))
+                return {winshun::effect::notify(m_engine->problem.toStdString())};
+#else
             m_engine->setPaused(pause);
             if (!m_pauseFile.empty()) {
                 if (pause) {
@@ -292,6 +355,7 @@ protected:
                 } else
                     ::DeleteFileW(m_pauseFile.c_str());
             }
+#endif
             if (pause)
                 effects.push_back(winshun::effect::notify(zh ? "已暂停：新开的文件夹窗口照常是窗口，直到你恢复"
                                                              : "Paused: folder windows stay windows until you resume"));
@@ -303,19 +367,39 @@ protected:
     }
 
 private:
+#ifdef __linux__
+    void configure(const Json& s,bool startup)
+    {
+        m_engine->apply(settingsFrom(s),s["reopen"].toBool(),s["restore"].toBool(),startup,chinese());
+        if (!m_engine->problem.isEmpty()) status(m_engine->problem.toStdString(),-1,"error");
+        else status("");
+    }
+    std::unique_ptr<tabs::DolphinTabs> m_engine;
+#else
     std::unique_ptr<tabs::Engine> m_engine;
     std::unique_ptr<tabs::Keeper> m_keeper; // after the engine: gone before it
     std::unique_ptr<tabs::ReopenKey> m_reopenKey; // after the keeper: gone before it
     bool m_unsupported = false; // Explorer here has no tabs (before Windows 11 22H2)
     std::wstring m_pauseFile; // <dataDir>\paused: there while paused (survives a restart)
+#endif
 };
 
 } // namespace
 
+#ifdef __linux__
+int main(int argc,char** argv)
+{
+    QCoreApplication app(argc,argv);
+#else
 int main()
 {
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
     ExplorerTabs plugin;
+#ifdef __linux__
+    const int code = plugin.serveGui();
+#else
     const int code = plugin.serve();
+#endif
     return code;
 }

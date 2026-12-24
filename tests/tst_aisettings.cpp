@@ -87,9 +87,15 @@ QJsonValue sampleFor(const aisettings::Entry& e, State& s, int variant)
         case ListKind::FileNames:
             return QJsonArray {u"~$*"_s, u"Sample*.tmp"_s};
         case ListKind::Folders:
+#ifdef __linux__
+            return QJsonArray {u"/home/user/Sample/Folder"_s};
+        case ListKind::LocalFolders: // on a disk of this PC's whatever the test machine is
+            return QJsonArray {u"/home/user/Sample/Folder"_s};
+#else
             return QJsonArray {u"D:\\Sample\\Folder"_s};
         case ListKind::LocalFolders: // on a disk of this PC's whatever the test machine is
             return QJsonArray {u"C:\\Sample\\Folder"_s};
+#endif
         case ListKind::RowActions:
             return QJsonArray {u"preview"_s, u"reveal"_s};
         }
@@ -293,6 +299,10 @@ private slots:
             if (!e.writable() || e.type == Type::WebShortcuts)
                 continue;
             for (int variant = 0; variant < 2; ++variant) {
+#ifdef __linux__
+                if (qEnvironmentVariableIsSet("WS_SETTING_VARIANT") && variant!=qEnvironmentVariableIntValue("WS_SETTING_VARIANT"))
+                    continue;
+#endif
                 State state = defaultState();
                 if (e.key == u"Launcher/FolderMenuDouble") // the last way to open it cannot go off (GitHub #196)
                     state.settings.folderMenuMiddle = true;
@@ -447,7 +457,11 @@ private slots:
         QTest::newRow("list as number") << u"Clipboard/ExcludedApps"_s << QJsonValue(5) << u"strings"_s;
         QTest::newRow("list item number") << u"Clipboard/ExcludedApps"_s << QJsonValue(QJsonArray {1}) << u"strings"_s;
         QTest::newRow("folder relative") << u"Index/ExcludedPaths"_s << QJsonValue(QJsonArray {u"Games"_s}) << u"full folder path"_s;
+#ifdef __linux__
+        QTest::newRow("folder dotdot") << u"Index/ExcludedPaths"_s << QJsonValue(QJsonArray {u"/home/user/a/../b"_s}) << u"full folder path"_s;
+#else
         QTest::newRow("folder dotdot") << u"Index/ExcludedPaths"_s << QJsonValue(QJsonArray {u"D:\\a\\..\\b"_s}) << u"full folder path"_s;
+#endif
         QTest::newRow("extension empty") << u"Content/Extensions"_s << QJsonValue(QJsonArray {u"."_s}) << u"extension"_s;
         QTest::newRow("direct access") << u"Index/Access"_s << QJsonValue(u"direct"_s) << u"restarts"_s;
         QTest::newRow("capture keyword blank") << u"Capture/Keyword"_s << QJsonValue(u" "_s) << u"empty"_s;
@@ -702,6 +716,19 @@ private slots:
         // The folders indexed (GitHub #52): putting one in shows its files,
         // taking one out does not; a network place is refused (网络共享's).
         State scoped = state;
+#ifdef __linux__
+        scoped.settings.indexFolders = {u"/home/user/Work"_s, u"/mnt/data"_s};
+        QVERIFY(makePlan(scoped, adding(u"Index/Folders"_s, u"/home/user/Other"_s), env).askAlways());
+        QVERIFY(makePlan(scoped, one(u"Index/Folders"_s, QJsonArray {u"/home/user/Work"_s, u"/home/user/Other"_s}), env).askAlways());
+        QVERIFY(!makePlan(scoped, removing(u"Index/Folders"_s, u"/home/user/Work"_s), env).askAlways());
+        QVERIFY(!makePlan(scoped, adding(u"Index/Folders"_s, u"/home/user/Work/"_s), env).changed()); // so already
+        QVERIFY(!makePlan(scoped, adding(u"Index/Folders"_s, u"/mnt/data"_s), env).changed());
+        QVERIFY(problemText(makePlan(scoped, adding(u"Index/Folders"_s, u"//nas/docs"_s), env)).contains(u"full folder path"));
+        // Changed, the list is the user's from then on, as the file will have it (#52 review).
+        QVERIFY(!scoped.settings.indexFoldersChosen);
+        QVERIFY(makePlan(scoped, adding(u"Index/Folders"_s, u"/home/user/Other"_s), env).result.settings.indexFoldersChosen);
+        QVERIFY(!makePlan(scoped, adding(u"Index/Folders"_s, u"/mnt/data"_s), env).result.settings.indexFoldersChosen);
+#else
         scoped.settings.indexFolders = {u"C:\\Work"_s, u"E:\\"_s};
         QVERIFY(makePlan(scoped, adding(u"Index/Folders"_s, u"C:\\Other"_s), env).askAlways());
         QVERIFY(makePlan(scoped, one(u"Index/Folders"_s, QJsonArray {u"C:\\Work"_s, u"C:\\Other"_s}), env).askAlways());
@@ -713,6 +740,7 @@ private slots:
         QVERIFY(!scoped.settings.indexFoldersChosen);
         QVERIFY(makePlan(scoped, adding(u"Index/Folders"_s, u"C:\\Other"_s), env).result.settings.indexFoldersChosen);
         QVERIFY(!makePlan(scoped, adding(u"Index/Folders"_s, u"E:\\"_s), env).result.settings.indexFoldersChosen);
+#endif
         QVERIFY(makePlan(scoped, one(u"Index/Scope"_s, u"folders"_s), env).askAlways()); // every change
         QVERIFY(!makePlan(scoped, one(u"Index/FolderVerifyHours"_s, 4), env).askAlways());
         QVERIFY(!makePlan(scoped, one(u"Index/FollowIndexedLinks"_s, true), env).askAlways());
@@ -801,11 +829,19 @@ private slots:
     // The same helpers as the settings window (Settings' statics) give the same items.
     void listItemsAreTheSettingsWindowsOwn()
     {
+#ifdef __linux__
+        QCOMPARE(Settings::programFileName(u"/home/user/x/KeePass"_s), u"KeePass.exe"_s);
+        QCOMPARE(Settings::excludedFolderName(u" a/b/ "_s), u"a/b"_s);
+        QCOMPARE(Settings::contentExtensionList(u"*.md, .LOG tar.gz md"_s), (QStringList {u"md"_s, u"log"_s, u"tar.gz"_s}));
+        const Plan plan = makePlan(defaultState(), adding(u"Index/ExcludedNames"_s, u"a/b/"_s), appEnv());
+        QCOMPARE(plan.result.settings.excludedNames.last(), Settings::excludedFolderName(u"a/b/"_s));
+#else
         QCOMPARE(Settings::programFileName(u"C:\\x\\KeePass"_s), u"KeePass.exe"_s);
         QCOMPARE(Settings::excludedFolderName(u" a\\b\\ "_s), u"a/b"_s);
         QCOMPARE(Settings::contentExtensionList(u"*.md, .LOG tar.gz md"_s), (QStringList {u"md"_s, u"log"_s, u"tar.gz"_s}));
         const Plan plan = makePlan(defaultState(), adding(u"Index/ExcludedNames"_s, u"a\\b\\"_s), appEnv());
         QCOMPARE(plan.result.settings.excludedNames.last(), Settings::excludedFolderName(u"a\\b\\"_s));
+#endif
     }
 
     // All or nothing, every problem named, the same key not twice.
@@ -843,8 +879,14 @@ private slots:
         QVERIFY(makePlan(state, removing(u"Clipboard/ExcludedApps"_s, u"keepass"_s), {}).askAlways());
         QVERIFY(makePlan(state, one(u"Clipboard/ExcludedApps"_s, QJsonArray()), {}).askAlways());
         QVERIFY(!makePlan(state, adding(u"Clipboard/ExcludedApps"_s, u"Other.exe"_s), {}).askAlways());
+#ifdef __linux__
+        state.settings.excludedPaths = {u"/home/user/Secret"_s};
+        QVERIFY(makePlan(state, removing(u"Index/ExcludedPaths"_s, state.settings.excludedPaths.first()), {}).askAlways());
+        QVERIFY(!makePlan(state, adding(u"Index/ExcludedPaths"_s, u"/home/user/Games"_s), {}).askAlways());
+#else
         QVERIFY(makePlan(state, removing(u"Index/ExcludedPaths"_s, state.settings.excludedPaths.first()), {}).askAlways());
         QVERIFY(!makePlan(state, adding(u"Index/ExcludedPaths"_s, u"D:\\Games"_s), {}).askAlways());
+#endif
         QVERIFY(!makePlan(state, adding(u"Index/ExcludedNames"_s, u"zzz"_s), {}).askAlways());
         // Leaving 'direct' restarts Win顺 too.
         state.settings.indexAccess = u"direct"_s;
@@ -899,7 +941,11 @@ private slots:
     {
         State state = defaultState();
         state.settings.doubleCtrlExcludedApps = {u"Game.exe"_s};
+#ifdef __linux__
+        Plan plan = makePlan(state, adding(u"Launcher/DoubleCtrlExcludedApps"_s, QJsonArray {u"GAME"_s, u"/home/user/x/Other.EXE"_s, u"other"_s}), {});
+#else
         Plan plan = makePlan(state, adding(u"Launcher/DoubleCtrlExcludedApps"_s, QJsonArray {u"GAME"_s, u"C:\\x\\Other.EXE"_s, u"other"_s}), {});
+#endif
         QVERIFY(plan.problems.isEmpty());
         QCOMPARE(plan.result.settings.doubleCtrlExcludedApps, (QStringList {u"Game.exe"_s, u"Other.EXE"_s}));
         QCOMPARE(plan.items.front().diffText, u"+ Other.EXE"_s);
@@ -907,10 +953,18 @@ private slots:
         QCOMPARE(plan.result.settings.contentExtensions, (QStringList {u"pdf"_s, u"docx"_s, u"tar.gz"_s})); // as the settings window keeps it
         plan = makePlan(state, one(u"Results/PreferredTypes"_s, QJsonArray {u"a.tar.gz"_s}), {});
         QCOMPARE(plan.result.settings.preferredTypes, (QStringList {u"gz"_s})); // this list's own rule
+#ifdef __linux__
+        plan = makePlan(state, adding(u"Index/ExcludedPaths"_s, QJsonArray {u"/home/user/Games/"_s}), {});
+        QVERIFY(plan.result.settings.excludedPaths.contains(u"/home/user/Games"_s));
+        plan = makePlan(plan.result, adding(u"Index/ExcludedPaths"_s, QJsonArray {u"/home/user/Games"_s}), {});
+        QVERIFY(!plan.changed()); // the same folder
+        QVERIFY(makePlan(plan.result, adding(u"Index/ExcludedPaths"_s, u"/home/user/games"_s), {}).changed());
+#else
         plan = makePlan(state, adding(u"Index/ExcludedPaths"_s, QJsonArray {u"d:/Games/"_s}), {});
         QVERIFY(plan.result.settings.excludedPaths.contains(u"d:\\Games"_s));
         plan = makePlan(plan.result, adding(u"Index/ExcludedPaths"_s, QJsonArray {u"D:\\games"_s}), {});
         QVERIFY(!plan.changed()); // the same folder
+#endif
         plan = makePlan(state, adding(u"Launcher/DoubleCtrl"_s, u"x"_s), {});
         QVERIFY(problemText(plan).contains(u"takes a value"));
         plan = makePlan(state, one(u"Launcher/DialogAutoJump"_s, true), {});

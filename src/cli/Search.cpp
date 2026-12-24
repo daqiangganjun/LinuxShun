@@ -240,7 +240,11 @@ Result<Exit> runLs(Context& context)
     const PathKind kindHere = pathKind(path);
     if (args.words.size() > 1 && kindHere == PathKind::None)
         return Failure {Exit::Usage, std::wstring(tr(msg::kOneFolder))};
+#ifdef __linux__
+    while (path.size() > 1 && path.back() == L'/')
+#else
     while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/'))
+#endif
         path.pop_back();
     if (kindHere == PathKind::File) // ws sees it is one: no need to ask
         return Failure {Exit::Usage, fmt(msg::kIsFile, path)};

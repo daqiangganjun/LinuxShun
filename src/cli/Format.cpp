@@ -114,6 +114,9 @@ std::vector<std::wstring> queryTerms(std::wstring_view query)
 
 std::wstring lowered(std::wstring_view text)
 {
+#ifdef __linux__
+    return QString::fromWCharArray(text.data(),text.size()).toLower().toStdWString();
+#else
     if (text.empty())
         return {};
     std::wstring out(text.size(), L'\0');
@@ -122,6 +125,7 @@ std::wstring lowered(std::wstring_view text)
     if (n != static_cast<int>(text.size()))
         return std::wstring(text);
     return out;
+#endif
 }
 
 std::vector<std::pair<std::size_t, std::size_t>> findTerms(std::wstring_view text, std::span<const std::wstring> terms)
@@ -168,6 +172,11 @@ std::size_t displayWidth(std::wstring_view text) noexcept
 
 bool isUnder(std::wstring_view path, std::wstring_view folder) noexcept
 {
+#ifdef __linux__
+    if (folder == L"/") return path.starts_with(L'/');
+    while (folder.size()>1 && folder.back()==L'/') folder.remove_suffix(1);
+    return !folder.empty() && path.starts_with(folder) && (path.size()==folder.size() || path[folder.size()]==L'/');
+#else
     while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/'))
         folder.remove_suffix(1);
     if (folder.empty() || path.size() < folder.size())
@@ -176,6 +185,7 @@ bool isUnder(std::wstring_view path, std::wstring_view folder) noexcept
         != CSTR_EQUAL)
         return false;
     return path.size() == folder.size() || path[folder.size()] == L'\\' || path[folder.size()] == L'/';
+#endif
 }
 
 } // namespace ws::cli

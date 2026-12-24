@@ -1,0 +1,112 @@
+"""仅转换 Linux 的运行入口、路径和平台提示。"""
+import json
+from pathlib import Path
+import sys
+
+source, output = map(Path, sys.argv[1:])
+manifest = json.loads(source.read_text(encoding='utf-8'))
+plugin = manifest['id']
+runtime = manifest.get('runtime')
+if runtime:
+    runtime['program'] = runtime['program'].removesuffix('.exe')
+settings = {s['key']: s for s in manifest.get('settings', [])}
+commands = {c['id']: c for c in manifest['commands']}
+
+
+def label(zh, en):
+    return dict(zh=zh, en=en)
+
+
+def replace(old, new):
+    global manifest
+    manifest = json.loads(json.dumps(manifest, ensure_ascii=False).replace(old, new))
+
+
+if plugin == 'winshun.topmost':
+    replace('Win顺 以管理员身份运行时，管理员窗口也能置顶', '需要 KDE Plasma Wayland 会话')
+    replace('With WinShun running as administrator, administrator windows can be kept on top too',
+            'Requires KDE Plasma on Wayland')
+elif plugin == 'winshun.switches':
+    settings['powerCommands']['hint'] = label('关机、重启、睡眠、休眠、锁屏、注销和关闭屏幕。除锁屏外会先确认',
+        'Shut down, restart, sleep, hibernate, lock, sign out and turn off the display. All but lock ask first')
+    settings['volumeStep']['hint'] = label('在音量行按 Alt+← / Alt+→ 每次调整的百分比',
+                                           'Percentage step for Alt+Left or Alt+Right on the volume row')
+    replace('资源管理器选项，', 'Dolphin 隐藏文件显示，')
+    replace('Explorer options and', 'hidden files in Dolphin and')
+    replace('Windows', 'Plasma')
+elif plugin == 'winshun.kill':
+    settings['showSystem']['hint'] = label('只列出当前用户的后台服务，保护桌面会话必需的进程',
+        'Include background services of the current user. Essential session processes are protected')
+    manifest['description'] = label('按名称或 PID 搜索当前用户的进程，显示内存和 CPU。Enter 请求退出，无响应时强制结束。Ctrl+Enter 包括子进程',
+        'Find your processes by name or PID, with memory and CPU usage. Enter requests exit, then forces it if needed. Ctrl+Enter includes children')
+elif plugin == 'winshun.bookmarks':
+    manifest['settings'][1:1] = [dict(key=key, type='bool', default=True, title=label('搜 '+name, 'Search '+name))
+                                  for key, name in [('chromium', 'Chromium'), ('brave', 'Brave')]]
+    manifest['permissions'][0]['files:read'] = [
+        'Chrome、Chromium、Edge、Brave、Firefox 本地书签和可选历史（含 Flatpak、Snap） / Local browser bookmarks and optional history including Flatpak and Snap']
+    for sep in ['、', ', ', ' / ']:
+        replace('Chrome'+sep+'Edge', ('Chrome'+sep+'Chromium'+sep+'Brave'+sep+'Edge'))
+elif plugin == 'winshun.archive':
+    settings['folders']['hint'] = label('用分号隔开，例如 ~/Downloads;/mnt/备份。留空查全部本地磁盘',
+        'Separate with semicolons, e.g. ~/Downloads;/mnt/backup. Empty for all local drives')
+elif plugin == 'winshun.expander':
+    manifest['description'] = label('Wayland 下不监听全局输入。输入“缩写”选择短语，按 Enter 粘贴或复制，按 Ctrl+C 复制',
+        'Wayland does not monitor global typing. Search for expander, select a phrase and press Enter to paste or copy. Ctrl+C copies')
+    commands['expander']['hint'] = label('Enter 展开所选缩写，按结果提示粘贴', 'Enter to expand. Follow the result hint to paste')
+    for key in ['instant','dropSpace']:
+        settings[key]['disabled'] = True
+        settings[key]['hint'] = label('Wayland 下不监听其他窗口输入，无法检测空格、标点或即时触发',
+            'Wayland does not expose typing in other windows. Instant and delimiter triggers are unavailable')
+    settings['exclude']['hint'] = label('由宿主自动粘贴时排除这些程序。用分号隔开，例如 code;konsole。手动复制不受影响',
+        'Exclude these programs from host auto-paste, e.g. code;konsole. Manual copy is unaffected')
+elif plugin == 'winshun.go':
+    commands['code']['run']['program'] = 'code'
+    commands['np']['run']['program'] = 'kate'
+    commands['np']['title'] = label('用 Kate 打开', 'Open in Kate')
+    dirs = {'downloads': '%XDG_DOWNLOAD_DIR%', 'desktop': '%XDG_DESKTOP_DIR%', 'documents': '%XDG_DOCUMENTS_DIR%',
+            'pictures': '%XDG_PICTURES_DIR%', 'appdata': '%XDG_DATA_HOME%', 'temp': '%TMPDIR%',
+            'startup': '%XDG_CONFIG_HOME%/autostart', 'hosts': '/etc/hosts'}
+    commands['dl']['run']['folder'] = dirs['downloads']
+    commands['desk']['run']['folder'] = dirs['desktop']
+    for item in commands['go']['run']['items']:
+        item['subtitle'] = item['open']['path'] = dirs[item['id']]
+        if item['id'] == 'appdata':
+            item['title'] = '应用数据'
+            item['match'] = '应用数据 appdata XDG_DATA_HOME'
+
+def disabled(key, zh, en, ru=None):
+    setting = settings[key]
+    setting['disabled'] = True
+    setting['hint'] = label(zh,en)
+    if ru:
+        setting['hint']['ru'] = ru
+
+if plugin == 'winshun.window-find':
+    manifest['description'] = dict(zh='按 Win+Alt+F 或输入“窗内”，用拼音或名称定位当前窗口向 AT-SPI 提供的控件',
+        en='Press Win+Alt+F or type wf to find accessible controls by name or pinyin',
+        ru='Нажмите Win+Alt+F или введите wf для поиска доступных элементов окна')
+    command = commands['window-find']
+    command['description'] = dict(zh='在上一个窗口中用拼音或名称查找控件', en='Find controls in the previous window',ru='Поиск элементов в предыдущем окне')
+    command['hint'] = dict(zh='Enter 定位，Tab 筛选，Esc 关闭',en='Enter to locate, Tab to filter, Esc to close',ru='Enter — перейти, Tab — фильтр, Esc — закрыть')
+    settings['listTyping']['default'] = False
+    settings['exclude']['default'] = ''
+    disabled('listTyping','Wayland 不提供其他窗口的输入，按快捷键后再输入拼音','Wayland does not expose typing in other windows. Use the shortcut first','Wayland не передаёт ввод из других окон')
+    disabled('exclude','仅用于列表直接打字。Wayland 下不监听其他窗口的输入','Applies only to global list typing, unavailable on Wayland','Только для прямого ввода, недоступного на Wayland')
+elif plugin == 'winshun.explorer-tabs':
+    manifest['name'] = commands['tabs']['title'] = label('Dolphin 标签页','Dolphin tabs')
+    manifest['description'] = commands['tabs']['description'] = label('让外部打开的文件夹进入现有 Dolphin 窗口，停用时还原接管的选项',
+        'Open external folders in existing Dolphin windows. Restore managed settings on shutdown')
+    settings['merge']['hint'] = label('外部请求按 Dolphin 设置合并，Ctrl+N 和 --new-window 仍新开窗口','Dolphin handles external folders. Ctrl+N and --new-window still open a window')
+    settings['reopen']['title'] = label('重新打开 Dolphin 时恢复会话','Restore the previous Dolphin session')
+    settings['reopen']['hint'] = label('使用 Dolphin 自带的记住标签页，请重开 Dolphin 使保存生效。关闭时保留原有偏好','Use Dolphin session saving. Reopen Dolphin to apply. Off leaves existing preferences intact')
+    settings['restore']['hint'] = label('登录后插件首次启动时，若已有上次的 Dolphin 会话则恢复','Restore a saved Dolphin session on the first plugin start after login')
+    disabled('target','Dolphin 自行选择已有窗口，未提供选择最早窗口的设置','Dolphin selects the destination and offers no oldest-window preference')
+    disabled('reuse','Dolphin 会自动切换到已有的同目录标签页，无法单独关闭','Dolphin always reuses an existing tab for the same location')
+    disabled('windowsFor','Dolphin 不提供按调用程序区分的设置。可用 dolphin --new-window','No per-caller preference in Dolphin. Use dolphin --new-window')
+    disabled('reopenKey','由 Dolphin 管理 Ctrl+Shift+T，可在 Dolphin 快捷键中修改。无法在此恢复已关闭的单独窗口',
+        'Dolphin manages Ctrl+Shift+T. Edit Dolphin shortcuts there. Its closed-window history is not exposed')
+
+output.parent.mkdir(exist_ok=True, parents=True)
+content = json.dumps(manifest, ensure_ascii=False, indent=2)+'\n'
+if not output.exists() or output.read_text(encoding='utf-8') != content:
+    output.write_text(content, encoding='utf-8')

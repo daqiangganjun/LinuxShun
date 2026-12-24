@@ -4,7 +4,18 @@
 #include "Calc.h"
 #include "CalcHistory.h"
 #include "ChineseAmount.h"
+#ifdef __linux__
+#include <QFile>
+#include <sys/file.h>
+struct FileHold {
+    QFile file;
+    explicit FileHold(QString path) : file(path) { if (file.open(QIODevice::ReadOnly)) flock(file.handle(), LOCK_EX); }
+    bool held() const { return file.isOpen(); }
+    void let() { file.close(); }
+};
+#else
 #include "FileHold.h"
+#endif
 #include "Codec.h"
 #include "Color.h"
 #include "Units.h"

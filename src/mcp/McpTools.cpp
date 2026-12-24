@@ -29,6 +29,12 @@
 #include <QJsonDocument>
 
 #include <windows.h>
+#ifdef __linux__
+#include "PosixPath.h"
+#include "ContentIo.h"
+#include <sys/stat.h>
+#include <QStorageInfo>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -284,11 +290,18 @@ QJsonValue isoFileTime(const FILETIME& time)
 // A file's size from the disk (folders and failures: nothing).
 std::optional<qint64> sizeOf(const QString& path)
 {
+#ifdef __linux__
+    struct stat data{};
+    posix::Fd file(posix::openPath(posix::native(path), O_PATH));
+    if (file.fd < 0 || ::fstat(file.fd,&data) || !S_ISREG(data.st_mode)) return std::nullopt;
+    return data.st_size;
+#else
     WIN32_FILE_ATTRIBUTE_DATA data {};
     if (!::GetFileAttributesExW(win32::longPath(path.toStdWString()).c_str(), GetFileExInfoStandard, &data)
         || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         return std::nullopt;
     return static_cast<qint64>((static_cast<quint64>(data.nFileSizeHigh) << 32) | data.nFileSizeLow);
+#endif
 }
 
 // What an item of a list holds besides its path, type and time.
@@ -384,10 +397,14 @@ ToolResult notFound(const QString& why)
 // relative paths full itself. "D:" alone is the drive.
 bool isFullPath(const QString& path)
 {
+#ifdef __linux__
+    return path.startsWith(u'/') && !path.contains(QChar::Null);
+#else
     const bool drive = path.size() >= 2 && path[0].isLetter() && path[0].unicode() < 128 && path[1] == u':';
     if (drive)
         return path.size() == 2 || path[2] == u'\\' || path[2] == u'/';
     return path.size() > 2 && (path[0] == u'\\' || path[0] == u'/') && (path[1] == u'\\' || path[1] == u'/');
+#endif
 }
 
 // Whether a path lies in one of the folders AI never sees (ToolHost::excluded's
@@ -395,6 +412,13 @@ bool isFullPath(const QString& path)
 // is only folded). Any thread.
 bool excludedIndexPath(const std::vector<QString>& excluded, const QString& path)
 {
+#ifdef __linux__
+    if (posix::forbidden(path.toStdWString())) return true;
+    if (std::ranges::any_of(excluded,[&](const auto& root) {
+        return path == root || root == u"/" || (path.startsWith(root) && path.size() > root.size() && path[root.size()] == u'/');
+    })) return true;
+    return false;
+#else
     if (excluded.empty())
         return false;
     const QStringView pv(path);
@@ -406,11 +430,16 @@ bool excludedIndexPath(const std::vector<QString>& excluded, const QString& path
             return true;
     }
     return false;
+#endif
 }
 
 QString nativePath(const QString& path)
 {
+#ifdef __linux__
+    return QDir::cleanPath(path);
+#else
     return QDir::toNativeSeparators(QDir::cleanPath(QString::fromStdWString(win32::expandEnvironment(path.trimmed().toStdWString()))));
+#endif
 }
 
 // A path as the index knows it: native, without a trailing separator
@@ -418,10 +447,12 @@ QString nativePath(const QString& path)
 std::wstring indexPath(const QString& path)
 {
     QString p = nativePath(path);
+#ifdef _WIN32
     while (p.size() > 2 && p.endsWith(u'\\'))
         p.chop(1);
     if (p.size() == 3 && p[1] == u':' && p[2] == u'\\')
         p.chop(1);
+#endif
     return p.toStdWString();
 }
 
@@ -608,9 +639,19 @@ void appendJsonString(QByteArray& out, QStringView s)
         }
     };
     const auto put = [&](char c) {
+#ifdef __linux__
+        if (len == static_cast<qsizetype>(sizeof(buf))) {
+            flush();
+            buf[0] = c;
+            len = 1;
+        } else {
+            buf[len++] = c;
+        }
+#else
         if (len == static_cast<qsizetype>(sizeof(buf)))
             flush();
         buf[len++] = c;
+#endif
     };
     static constexpr char kHex[] = "0123456789abcdef";
     for (qsizetype i = 0; i < n; ++i) {
@@ -771,12 +812,16 @@ bool isThisComputer(QString host)
     if (host.isEmpty() || host == u"localhost" || (ipv4 && host.startsWith(u"127.")) || host == u"::1" || host == u"[::1]"
         || host == u"0--1.ipv6-literal.net")
         return true;
+#ifdef __linux__
+    return host == QSysInfo::machineHostName().toCaseFolded();
+#else
     for (const COMPUTER_NAME_FORMAT format : {ComputerNameNetBIOS, ComputerNameDnsHostname, ComputerNameDnsFullyQualified}) {
         wchar_t name[256] {};
         DWORD size = static_cast<DWORD>(std::size(name));
         if (::GetComputerNameExW(format, name, &size) && size > 0 && host == QString::fromWCharArray(name, size).toCaseFolded())
             return true;
     }
+#endif
     return false;
 }
 
@@ -814,6 +859,7 @@ std::optional<ToolResult> pathProblem(
 // names. Empty when Windows cannot say; `exact`: nor in the long names
 // (FILE_NAME_NORMALIZED), which are what the folders AI never sees are
 // compared with.
+#ifdef _WIN32
 QString finalPathOf(HANDLE file, bool exact)
 {
     std::wstring buffer(MAX_PATH, L'\0');
@@ -855,6 +901,7 @@ bool onExcludedVolume(const BY_HANDLE_FILE_INFORMATION& info, const std::vector<
     }
     return false;
 }
+#endif
 
 // What opening a path a call names came to.
 enum class Reach {
@@ -867,16 +914,28 @@ enum class Reach {
 struct Opened {
     Reach reach = Reach::Missing;
     DWORD error = 0;
+#ifdef __linux__
+    struct File {
+        std::shared_ptr<posix::Fd> fd;
+        HANDLE get() const { return posix::handle(fd->fd); }
+    } handle;
+#else
     win32::UniqueHandle handle; // no read access: attributes, and ReOpenFile to read it
+#endif
     QString path; // the final path (finalPathOf)
     // What the caller's rights are checked on: the final path, but the path
     // given on a mapped drive. That leads to its server ("\\nas\docs\..."),
     // which Visibility asks nothing of without a root of the index there; the
     // drive is checked as any drive is (Visibility::placeOf).
     QString seen;
+#ifdef __linux__
+    struct stat info{};
+    bool isDir() const noexcept { return S_ISDIR(info.st_mode); }
+#else
     BY_HANDLE_FILE_INFORMATION info {};
 
     bool isDir() const noexcept { return (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0; }
+#endif
 };
 
 // Opens a path a call names (get_file_info, open_item, read_file_text), no
@@ -889,6 +948,18 @@ Opened openGiven(AsideContext& aside, const QString& native, const std::vector<Q
     const std::function<bool(const QString&)>& offline)
 {
     Opened opened;
+#ifdef __linux__
+    if (excludedIndexPath(excluded,native) || Visibility::placeOf(native,{}) != Visibility::Place::Local)
+        return opened;
+    aside.quiet.at(native);
+    const auto raw = posix::native(native);
+    // 不跟随符号链接。已检查的同一描述符交给文本读取器，不再按名字重开。
+    opened.handle.fd = std::make_shared<posix::Fd>(posix::openPath(raw,O_RDONLY));
+    auto fd = opened.handle.fd->fd;
+    if (fd < 0 || fstat(fd,&opened.info) || (!opened.isDir() && !S_ISREG(opened.info.st_mode))
+        || (!excluded.empty() && !opened.isDir() && opened.info.st_nlink > 1)) return opened;
+    opened.path = opened.seen = native;
+#else
     const std::wstring wide = native.toStdWString();
     const std::wstring network = unc::isUnc(wide) ? wide : unc::fromMappedDrive(wide);
     if (!network.empty() && unc::isUnc(network)
@@ -937,6 +1008,7 @@ Opened openGiven(AsideContext& aside, const QString& native, const std::vector<Q
         }
     }
     opened.seen = !unc::isUnc(wide) && !network.empty() ? native : opened.path;
+#endif
     opened.reach = Reach::Ok;
     return opened;
 }
@@ -1155,9 +1227,17 @@ void ToolHost::setPolicy(Policy policy)
         QString folder = nativePath(path);
         if (folder.isEmpty() || folder == u".")
             continue;
+#ifdef __linux__
+        if (folder.startsWith(u'/')) {
+            m_excluded.push_back(folder);
+            const auto resolved = QFileInfo(folder).canonicalFilePath();
+            if (!resolved.isEmpty() && resolved != folder) m_excluded.push_back(resolved);
+        }
+#else
         if (!folder.endsWith(u'\\'))
             folder.append(u'\\');
         m_excluded.push_back(folder.toCaseFolded());
+#endif
     }
     if (toolNames() != before)
         emit toolsChanged();
@@ -1165,12 +1245,16 @@ void ToolHost::setPolicy(Policy policy)
 
 bool ToolHost::excluded(const QString& path) const
 {
+#ifdef __linux__
+    return excludedIndexPath(m_excluded,nativePath(path));
+#else
     if (m_excluded.empty())
         return false;
     QString folded = nativePath(path).toCaseFolded();
     if (!folded.endsWith(u'\\'))
         folded.append(u'\\');
     return std::any_of(m_excluded.cbegin(), m_excluded.cend(), [&](const QString& ex) { return folded.startsWith(ex); });
+#endif
 }
 
 std::vector<std::wstring> ToolHost::remoteRoots() const
@@ -1439,12 +1523,16 @@ void ToolHost::aside(const std::shared_ptr<Call>& call, AsideWork work, std::fun
 {
     std::shared_ptr<void> token;
     if (call->token) {
+#ifdef __linux__
+        token = std::shared_ptr<void>(call->token, [](void*) {});
+#else
         HANDLE copy = nullptr;
         if (!::DuplicateHandle(::GetCurrentProcess(), call->token, ::GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
             back(failure(u"Win顺 could not check what this client may see (error %1). Try again."_s.arg(::GetLastError())));
             return;
         }
         token.reset(copy, ::CloseHandle);
+#endif
     }
     const bool encode = answer && call->encode;
     call->stop = m_workers->post([this, weak = std::weak_ptr<Call>(call), work = std::move(work), back = std::move(back), token,
@@ -1549,16 +1637,25 @@ QString ToolHost::instructions()
            "read_file_text reads one file's whole text; index_status says whether the index is ready.\n"
            "search_files query syntax: words must all match (in the name, or in a parent folder's name); Chinese "
            "names also match pinyin initials or full pinyin (bg, baogao or ndbg for 年度报告); \"quoted phrase\"; "
+#ifdef __linux__
+           "!word excludes; *.pdf and ? wildcards; ext:pdf,docx keeps only those extensions. An absolute path "
+           "such as /home/user/Projects/report lists that folder's matches "
+#else
            "!word excludes; *.pdf and ? wildcards; ext:pdf,docx keeps only those extensions; folder\\name needs a "
            "parent folder containing 'folder'; a full path such as D:\\Projects\\report lists that folder's matches "
+#endif
            "first. Results are ranked: exact names, the user's own files and recently opened items first, system "
            "and program folders last.\n"
            "Users often describe a file by what it is about rather than by its words. When a search finds nothing or "
            "not the right file, search again with synonyms, related or broader terms, shorter word stems, and both "
            "Chinese and English (报销 → 费用, 差旅, reimbursement); look at likely candidates with read_file_text "
            "before telling the user which file it is.\n"
+#ifdef __linux__
+           "Use absolute Linux paths. Symbolic links and virtual system trees are not available. Keep limits small (20–50) unless more is "
+#else
            "Paths are Windows paths; show them to the user as they are. A network path (\\\\server\\share) can be "
            "used only in a network location Win顺 indexes. Keep limits small (20–50) unless more is "
+#endif
            "needed. Tools that open files or read the clipboard history are listed only when the user allowed them "
            "in Win顺's settings. screenshot_history lists the screenshots the user took with Win顺, with the text read "
            "in them and a PNG file to look at; take_screenshot asks the user on the screen every time and waits for "
@@ -1780,6 +1877,14 @@ void ToolHost::finishContent(Lane& lane, bool complete)
                 return !r.offline && !offline(r.path) && !excludedIndexPath(excluded, r.path);
             },
             [&](const SearchResult& r) {
+#ifdef __linux__
+                // 索引片段也要执行直接读文件时的多硬链接限制。
+                if (!excluded.empty()) {
+                    posix::Fd fd(posix::openPath(posix::native(r.path),O_PATH));
+                    struct stat info{};
+                    if (fd.fd<0 || fstat(fd.fd,&info) || info.st_nlink!=1) return true;
+                }
+#endif
                 if (!aside.canRead(r.path))
                     return true;
                 if (items.size() >= limit) {
@@ -1814,7 +1919,11 @@ void ToolHost::addTools()
     search.title = u"Search file and folder names"_s;
     search.description = u"Find files and folders on this PC by name, instantly, from Win顺's index of all local drives. "
                          "Supports pinyin for Chinese names (bg or baogao for 报告), \"quoted phrases\", !exclusions, "
+#ifdef __linux__
+                         "wildcards (*.pdf), ext:pdf,docx, folder/name, and absolute paths (/home/user/Projects/report). "
+#else
                          "wildcards (*.pdf), ext:pdf,docx, folder\\name, and full paths (D:\\Projects\\report). "
+#endif
                          "Ranked by relevance (exact names and the user's own, recently opened files first) or by "
                          "modification time."_s;
     search.inputSchema = object(
@@ -1903,7 +2012,11 @@ void ToolHost::addTools()
     list.title = u"List a folder"_s;
     list.description = u"What a folder holds, from the index (instant, no disk access): folders first, then files, by name. "
                        "Only folders on indexed drives that are not excluded from indexing."_s;
+#ifdef __linux__
+    list.inputSchema = object({{u"path"_s, typed("string", u"Absolute folder path, e.g. /home/user/Projects"_s)},
+#else
     list.inputSchema = object({{u"path"_s, typed("string", u"Full path of the folder, e.g. D:\\Projects"_s)},
+#endif
                                   {u"kind"_s, choice(u"Both, files only, or folders only"_s, {u"all"_s, u"files"_s, u"folders"_s}, u"all"_s)},
                                   {u"limit"_s, integer(u"How many entries at most"_s, 1, kMaxFolder, kDefaultFolder)},
                                   {u"size"_s, sizeArgument()}},
@@ -2242,7 +2355,11 @@ void ToolHost::searchFiles(const std::shared_ptr<Call>& call)
         if (folder.isEmpty())
             continue;
         if (!isFullPath(folder))
+#ifdef __linux__
+            return finish(call, failure(u"folders must be full paths, like /home/user/Projects: "_s + folder));
+#else
             return finish(call, failure(u"folders must be full paths, like D:\\Projects or \\\\server\\share\\folder: "_s + folder));
+#endif
         if (excluded(folder))
             return finish(call, notFound(u"This folder is not visible to AI (excluded in Win顺's settings): "_s + folder));
         named.push_back(folder);
@@ -2644,7 +2761,11 @@ void ToolHost::listFolder(const std::shared_ptr<Call>& call)
                 return a.isDir;
             return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
         });
+#ifdef __linux__
+        const QString prefix = folderPath.endsWith(u'/') ? folderPath : folderPath + u'/';
+#else
         const QString prefix = folderPath.endsWith(u'\\') ? folderPath : folderPath + u'\\';
+#endif
         Budget budget(cli);
         LocalTimes times;
         QJsonArray items;
@@ -2653,7 +2774,11 @@ void ToolHost::listFolder(const std::shared_ptr<Call>& call)
             if (aside.stopped())
                 return {};
             const QString childPath = prefix + child.name;
+#ifdef __linux__
+            if (excludedIndexPath(excluded,childPath) || !aside.sees(childPath))
+#else
             if (excludedIndexPath(excluded, childPath))
+#endif
                 continue;
             ++total;
             if (items.size() >= limit || budget.cut())
@@ -2691,6 +2816,16 @@ void ToolHost::fileInfo(const std::shared_ptr<Call>& call)
         // not there: where the path led (a link's target) is what counts.
         if (opened.reach != Reach::Ok || !aside.sees(opened.seen) || !aside.canReadAttributes(opened.seen))
             return {out};
+#ifdef __linux__
+        const auto& data = opened.info;
+        const QString name = QFileInfo(path).fileName();
+        out = {{u"exists"_s,true},{u"path"_s,path},{u"name"_s,name},{u"type"_s,opened.isDir()?u"folder"_s:u"file"_s},
+            {u"created"_s,QFileInfo(path).birthTime().toString(Qt::ISODate)},
+            {u"modified"_s,isoTime(data.st_mtim.tv_sec*1000LL+data.st_mtim.tv_nsec/1000000)},
+            {u"accessed"_s,isoTime(data.st_atim.tv_sec*1000LL+data.st_atim.tv_nsec/1000000)},
+            {u"hidden"_s,name.startsWith(u'.')},{u"read_only"_s,::faccessat(opened.handle.fd->fd,"",W_OK,AT_EMPTY_PATH|AT_EACCESS)!=0},
+            {u"system"_s,false},{u"cloud_placeholder"_s,false}};
+#else
         const BY_HANDLE_FILE_INFORMATION& data = opened.info;
         const QString name = path.section(u'\\', -1);
         out = {{u"exists"_s, true}, {u"path"_s, path}, {u"name"_s, name}, {u"type"_s, opened.isDir() ? u"folder"_s : u"file"_s},
@@ -2700,8 +2835,13 @@ void ToolHost::fileInfo(const std::shared_ptr<Call>& call)
             {u"system"_s, (data.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0},
             {u"cloud_placeholder"_s,
                 (data.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0}};
+#endif
         if (!opened.isDir()) {
+#ifdef __linux__
+            out.insert(u"size"_s,qint64(data.st_size));
+#else
             out.insert(u"size"_s, static_cast<qint64>((static_cast<quint64>(data.nFileSizeHigh) << 32) | data.nFileSizeLow));
+#endif
             if (const qsizetype dot = name.lastIndexOf(u'.'); dot > 0)
                 out.insert(u"extension"_s, name.mid(dot + 1).toLower());
         }
@@ -2957,11 +3097,19 @@ void ToolHost::listDocuments(const std::shared_ptr<Call>& call)
         return finish(call, {{}, true, u"The content index is off: the user can turn it on in Win顺's settings (文件内容)."_s});
     std::vector<QString> folders; // case-folded, with a trailing separator
     for (const QString& folder : folderArgs) {
+#ifdef __linux__
+        QString f = nativePath(folder);
+#else
         QString f = nativePath(folder).toCaseFolded();
+#endif
         if (f.isEmpty())
             continue;
+#ifdef __linux__
+        if (!f.endsWith(u'/')) f.append(u'/');
+#else
         if (!f.endsWith(u'\\'))
             f.append(u'\\');
+#endif
         folders.push_back(f);
     }
     std::vector<std::string> wanted; // extensions, lower case, without the dot
@@ -3014,7 +3162,11 @@ void ToolHost::listDocuments(const std::shared_ptr<Call>& call)
                 }
                 QString path = index->path(it->entry);
                 if (!folders.empty()) {
+#ifdef __linux__
+                    const QString& folded = path;
+#else
                     const QString folded = path.toCaseFolded();
+#endif
                     if (std::ranges::none_of(folders, [&](const QString& f) { return folded.startsWith(f); }))
                         continue;
                 }
@@ -3071,11 +3223,19 @@ void ToolHost::listFiles(const std::shared_ptr<Call>& call)
         return finish(call, {{}, true, u"extensions is empty: name the file types to list, like [\"zip\", \"7z\"]."_s});
     std::vector<QString> folders; // case-folded, with a trailing separator
     for (const QString& folder : folderArgs) {
+#ifdef __linux__
+        QString f = nativePath(folder);
+#else
         QString f = nativePath(folder).toCaseFolded();
+#endif
         if (f.isEmpty())
             continue;
+#ifdef __linux__
+        if (!f.endsWith(u'/')) f.append(u'/');
+#else
         if (!f.endsWith(u'\\'))
             f.append(u'\\');
+#endif
         folders.push_back(f);
     }
 
@@ -3118,7 +3278,11 @@ void ToolHost::listFiles(const std::shared_ptr<Call>& call)
                 }
                 QString path = index->path(id);
                 if (!folders.empty()) {
+#ifdef __linux__
+                    const QString& folded = path;
+#else
                     const QString folded = path.toCaseFolded();
+#endif
                     if (std::ranges::none_of(folders, [&](const QString& f) { return folded.startsWith(f); }))
                         continue;
                 }
@@ -3205,9 +3369,14 @@ void ToolHost::indexStatus(const std::shared_ptr<Call>& call)
     if (m_policy.allowDocuments) {
         // For a plugin that works in the background (winshun.semantic with a
         // model on this computer): whether the user is at the computer.
+#ifdef __linux__
+        if (qApp->property("userIdleSeconds").isValid())
+            out.insert(u"user_idle_seconds"_s, qApp->property("userIdleSeconds").toLongLong());
+#else
         LASTINPUTINFO input {sizeof input, 0};
         if (::GetLastInputInfo(&input))
             out.insert(u"user_idle_seconds"_s, static_cast<qint64>((::GetTickCount() - input.dwTime) / 1000));
+#endif
     }
     finish(call, {out});
 }

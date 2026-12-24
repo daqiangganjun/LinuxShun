@@ -19,7 +19,11 @@ int main()
     const std::string extraFile = winshun::trim(settings["extraFile"].toString());
     // Each browser's switch, on unless turned off (GitHub #724).
     const auto on = [&](const char* key) { return !settings[key].isBool() || settings[key].toBool(); };
+#ifdef __linux__
+    const bm::Browsers browsers {on("chrome"), on("edge"), on("chromium"), on("brave")};
+#else
     const bm::Browsers browsers {.chrome = on("chrome"), .edge = on("edge")};
+#endif
     const std::vector<std::string> firefox = on("firefox")
         ? bm::placesFiles(winshun::env("APPDATA"), winshun::env("LOCALAPPDATA"))
         : std::vector<std::string>();

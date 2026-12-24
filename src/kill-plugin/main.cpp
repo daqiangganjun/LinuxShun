@@ -10,6 +10,9 @@
 // Processes.cpp's, which tests/tst_kill.cpp builds in again.
 
 #include "Processes.h"
+#ifdef __linux__
+#include "Desktop.h"
+#endif
 
 #include "winshun.h"
 
@@ -52,6 +55,10 @@ protected:
             return {winshun::effect::keep()};
         const std::uint64_t started = std::strtoull(data["started"].toString().c_str(), nullptr, 10);
         const bool children = a.action == "killTree";
+#ifdef __linux__
+        if (!a.action.empty() && a.action != "default" && a.action != "kill" && !children)
+            return {winshun::effect::notify(say("未知进程操作", "Unknown process action"))};
+#endif
         const kill::Ending ending = kill::end(pid, started, children);
         std::string said;
         switch (ending.outcome) {
@@ -66,14 +73,22 @@ protected:
             return {winshun::effect::notify(fill(say("%1 已经退出了", "%1 has already exited"), title)),
                 winshun::effect::replace(rows(a.text)), winshun::effect::keep()};
         case kill::Outcome::Denied:
+#ifdef __linux__
+            said = fill(say("没有权限结束 %1，只能结束当前用户的进程", "Cannot end %1. Check process ownership"), title);
+#else
             said = kill::factsOf(pid).reach == kill::Reach::NeedsAdmin
                 ? fill(say("要结束 %1，先以管理员身份运行 Win顺", "To end %1, run Win顺 as administrator first"), title)
                 : fill(say("%1 受 Windows 保护，结束不了", "%1 is protected by Windows and cannot be ended"), title);
+#endif
             break;
         case kill::Outcome::Critical:
+#ifdef __linux__
+            said = fill(say("%1 是当前会话必需的进程，不能结束", "%1 is required for this session"), title);
+#else
             said = fill(say("%1 是 Windows 必需的进程，结束它电脑会蓝屏，没有结束",
                             "%1 is one Windows cannot run without (ending it stops the PC with a blue screen); not ended"),
                 title);
+#endif
             break;
         case kill::Outcome::Failed:
             said = fill(say("没有结束 %1：%2", "Could not end %1: %2"), title, utf8(kill::errorText(ending.error)));
@@ -106,7 +121,11 @@ private:
             return words;
         };
         const std::vector<kill::Process> picked = kill::pick(kill::snapshot(), wide(text), s["showSystem"].toBool(),
+#ifdef __linux__
+            static_cast<std::size_t>(std::min<long long>(most, 200)), getpid(), moreWords);
+#else
             static_cast<std::size_t>(std::min<long long>(most, 200)), ::GetCurrentProcessId(), moreWords);
+#endif
 
         winshun::Items items;
         int n = 0;
@@ -115,6 +134,9 @@ private:
             const std::wstring windowTitle = titleOf(p.pid);
             const std::wstring about = description(facts.path);
             std::string subtitle = "PID " + std::to_string(p.pid) + " · " + std::to_string(p.workingSet >> 20) + " MB";
+#ifdef __linux__
+            subtitle += " · CPU " + kill::cpuUsage(p.pid) + "%";
+#endif
             if (const std::string note = reachNote(facts.reach); !note.empty())
                 subtitle += " · " + note;
             // What it is: its window, else what its program says it is, else where it is.
@@ -127,6 +149,9 @@ private:
                     .withScore(std::max(1, 90 - n))
                     .withData(winshun::Json::Object {{"pid", p.pid}, {"started", std::to_string(facts.started)},
                         {"path", utf8(facts.path)}}));
+#ifdef __linux__
+            items.back().valid = facts.reach == kill::Reach::Endable;
+#endif
             items.back().match = name + " " + std::to_string(p.pid) + " " + utf8(windowTitle) + " " + utf8(about);
             ++n;
         }
@@ -143,9 +168,15 @@ private:
     {
         switch (reach) {
         case kill::Reach::Endable: return {};
+#ifdef __linux__
+        case kill::Reach::NeedsAdmin:
+        case kill::Reach::Protected: return say("没有权限结束此进程", "Permission denied");
+        case kill::Reach::Critical: return say("当前会话必需，不能结束", "Required for this session");
+#else
         case kill::Reach::NeedsAdmin: return say("以管理员身份运行 Win顺 才能结束", "needs Win顺 run as administrator to end");
         case kill::Reach::Protected: return say("受 Windows 保护，结束不了", "protected by Windows; cannot be ended");
         case kill::Reach::Critical: return say("Windows 必需的进程，不能结束", "Windows needs it; cannot be ended");
+#endif
         }
         return {};
     }
@@ -169,8 +200,21 @@ private:
 
 } // namespace
 
+#ifdef __linux__
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    app.setDesktopFileName(QStringLiteral("org.linuxshun.kill"));
+    ws::plugins::desktop();
+#else
 int main()
 {
+#endif
     Kill plugin;
+#ifdef __linux__
+    return plugin.serveGui();
+#else
     return plugin.serve();
+#endif
 }

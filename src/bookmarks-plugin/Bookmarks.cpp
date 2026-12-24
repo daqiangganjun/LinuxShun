@@ -1,4 +1,7 @@
 #include "Bookmarks.h"
+#ifdef __linux__
+#include "Profiles.h"
+#endif
 
 #include <algorithm>
 #include <set>
@@ -137,6 +140,9 @@ std::string join(const std::vector<const std::string*>& parts)
 
 std::string lower(const std::string& s)
 {
+#ifdef __linux__
+    return QString::fromStdString(s).toLower().toStdString();
+#else
     if (s.empty())
         return {};
     const std::wstring in = winshun::wide(s);
@@ -147,6 +153,7 @@ std::string lower(const std::string& s)
         return s;
     out.resize(static_cast<std::size_t>(n));
     return winshun::utf8(out);
+#endif
 }
 
 std::string unquote(const std::string& url)
@@ -188,6 +195,13 @@ std::vector<std::string> words(const std::string& text)
 std::string browserOf(const std::string& path, bool chinese)
 {
     const std::string low = lower(path);
+#ifdef __linux__
+    if (low.find("/google-chrome/") != std::string::npos) return "Chrome";
+    if (low.find("/microsoft-edge/") != std::string::npos) return "Edge";
+    if (low.find("/firefox/") != std::string::npos) return "Firefox";
+    if (low.find("/bravesoftware/") != std::string::npos) return "Brave";
+    if (low.find("/chromium/") != std::string::npos) return "Chromium";
+#endif
     if (low.find("\\google\\chrome\\") != std::string::npos)
         return "Chrome";
     if (low.find("\\microsoft\\edge\\") != std::string::npos)
@@ -219,6 +233,9 @@ std::vector<Entry> parseFile(const std::string& content, const std::string& brow
 // Two paths that name the same file: Windows compares case-insensitively.
 static bool samePath(const std::string& a, const std::string& b)
 {
+#ifdef __linux__
+    return a == b;
+#else
     if (a.size() != b.size())
         return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -227,10 +244,15 @@ static bool samePath(const std::string& a, const std::string& b)
             return false;
     }
     return true;
+#endif
 }
 
 std::string readFile(const std::string& path)
 {
+#ifdef __linux__
+    QFile file(QString::fromStdString(path));
+    return file.open(QIODevice::ReadOnly) ? file.readAll().toStdString() : std::string();
+#else
     const HANDLE file = ::CreateFileW(winshun::wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
@@ -242,18 +264,26 @@ std::string readFile(const std::string& path)
         content.append(chunk, got);
     ::CloseHandle(file);
     return content;
+#endif
 }
 
 static bool isFile(const std::wstring& path)
 {
+#ifdef __linux__
+    return QFileInfo(QString::fromStdWString(path)).isFile();
+#else
     const DWORD attrs = ::GetFileAttributesW(path.c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+#endif
 }
 
 std::vector<std::string> profileFiles(
     const std::string& localAppData, std::initializer_list<const wchar_t*> names, Browsers browsers)
 {
     std::vector<std::string> files;
+#ifdef __linux__
+    chromiumProfiles(browsers, names, files);
+#else
     if (!localAppData.empty()) {
         const std::pair<bool, const char*> known[] {
             {browsers.chrome, "\\Google\\Chrome\\User Data"}, {browsers.edge, "\\Microsoft\\Edge\\User Data"}};
@@ -278,6 +308,7 @@ std::vector<std::string> profileFiles(
             ::FindClose(find);
         }
     }
+#endif
     return files;
 }
 

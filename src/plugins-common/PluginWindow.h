@@ -18,19 +18,27 @@
 
 #include <algorithm>
 
+#ifdef __linux__
+#include <cstdio>
+#else
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#endif
 
 namespace ws::pluginwindow {
 
 inline void writeToStderr(const QByteArray& line)
 {
+#ifdef __linux__
+    std::fwrite(line.data(), 1, line.size(), stderr);
+#else
     const HANDLE err = ::GetStdHandle(STD_ERROR_HANDLE);
     if (!err || err == INVALID_HANDLE_VALUE)
         return;
     DWORD put = 0;
     ::WriteFile(err, line.constData(), static_cast<DWORD>(line.size()), &put, nullptr);
+#endif
 }
 
 // Qt's messages to stderr, which the plugin host logs, in UTF-8: without a
@@ -43,6 +51,7 @@ inline void logToStderrAsUtf8(QtMsgType type, const QMessageLogContext& context,
         writeToStderr(qFormatLogMessage(type, context, text).toUtf8() + '\n');
 }
 
+#ifdef _WIN32
 // The program's arguments, its own name left out: the DLL has no main().
 inline QStringList arguments()
 {
@@ -55,6 +64,7 @@ inline QStringList arguments()
     }
     return result;
 }
+#endif
 
 // The program's icon in the title bars, read from an exe: Win顺's WinShun.exe.
 class AppIcon : public QQuickImageProvider {
@@ -67,6 +77,10 @@ public:
     QImage requestImage(const QString&, QSize* size, const QSize& requested) override
     {
         const int side = requested.isValid() ? std::max(requested.width(), requested.height()) : 32;
+#ifdef __linux__
+        QImage image(QStringLiteral(":/branding/logo.svg"));
+        image = image.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+#else
         HICON icon = nullptr;
         ::SHDefExtractIconW(reinterpret_cast<LPCWSTR>(m_exe.utf16()), 0, 0, &icon, nullptr, MAKELONG(side, 0));
         QImage image;
@@ -74,6 +88,7 @@ public:
             image = QImage::fromHICON(icon);
             ::DestroyIcon(icon);
         }
+#endif
         if (image.isNull()) { // none (a preview without WinShun.exe): nothing drawn, not a failure
             image = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
             image.fill(Qt::transparent);

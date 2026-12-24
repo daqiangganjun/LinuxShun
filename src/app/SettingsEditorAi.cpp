@@ -22,7 +22,11 @@ namespace {
 
 QString displayPath(const QString& path)
 {
+#ifdef __linux__
+    return QDir::cleanPath(path);
+#else
     return QString::fromStdWString(win32::expandEnvironment(QDir::toNativeSeparators(path.trimmed()).toStdWString()));
+#endif
 }
 
 } // namespace
@@ -97,7 +101,11 @@ void SettingsEditor::addMcpExcludedFolder()
 {
     const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
     const QString folder = shell::pickFolder(owner, tr("选择不让 AI 看到的文件夹"));
+#ifdef __linux__
+    if (folder.isEmpty() || mcpExcludedPaths().contains(displayPath(folder)))
+#else
     if (folder.isEmpty() || mcpExcludedPaths().contains(displayPath(folder), Qt::CaseInsensitive))
+#endif
         return;
     m_settings.mcpExcludedPaths.append(folder);
     commit();
@@ -160,8 +168,13 @@ void SettingsEditor::applySkillState(const QString& file, bool there)
 
 void SettingsEditor::refreshSkillState()
 {
+#ifdef __linux__
+    // Linux 宿主不运行 Windows 的窗口激活探针，切入客户端页时同步刷新。
+    refreshMcpClients();
+#else
     const QString file = mcpclients::skillPath();
     applySkillState(file, QFileInfo::exists(file));
+#endif
 }
 
 void SettingsEditor::connectMcpClient(const QString& id)
@@ -178,6 +191,13 @@ void SettingsEditor::connectMcpClient(const QString& id)
     });
 }
 
+#ifdef __linux__
+void SettingsEditor::copyMcpSnippet(const QString& id)
+{
+    copyText(mcpclients::snippet(id));
+    setMcpMessage(tr("已复制，请在对应客户端使用。"));
+}
+#endif
 #ifdef Q_OS_WIN
 void SettingsEditor::copyMcpSnippet(const QString& id)
 {
@@ -211,7 +231,11 @@ void SettingsEditor::setMcpMessage(const QString& message)
 
 void SettingsEditor::openMcpLog()
 {
+#ifdef __linux__
+    const QString log = Settings::dataDir()+u"/mcp.log"_s;
+#else
     const QString log = Settings::dataDir() + u"\\mcp.log"_s;
+#endif
     shell::open(QFileInfo::exists(log) ? log : Settings::dataDir());
 }
 

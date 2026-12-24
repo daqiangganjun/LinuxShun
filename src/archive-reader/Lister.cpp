@@ -9,7 +9,17 @@
 #include <string_view>
 #include <vector>
 
+#ifdef __linux__
+#include <QFile>
+#include <QSaveFile>
+#include <QLocale>
+#include <iconv.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#else
 #include <windows.h>
+#endif
 
 namespace wsarchive {
 
@@ -22,20 +32,29 @@ constexpr int kRetries = 8; // ARCHIVE_RETRY in a row
 
 std::string utf8(std::wstring_view w)
 {
+#ifdef __linux__
+    return QString::fromWCharArray(w.data(), w.size()).toStdString();
+#else
     if (w.empty())
         return {};
     const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
     std::string s(static_cast<std::size_t>(std::max(n, 0)), '\0');
     ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
     return s;
+#endif
 }
 
 bool isUtf8(std::string_view bytes)
 {
+#ifdef __linux__
+    return QByteArrayView(bytes.data(), bytes.size()).isValidUtf8();
+#else
     return bytes.empty()
         || ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0) > 0;
+#endif
 }
 
+#ifdef _WIN32
 // A path Win32 opens whatever its length.
 std::wstring openable(const std::wstring& file)
 {
@@ -45,11 +64,16 @@ std::wstring openable(const std::wstring& file)
         return L"\\\\?\\UNC\\" + file.substr(2);
     return L"\\\\?\\" + file;
 }
+#endif
 
 // The file libarchive reads from: any offset (a zip's list is at its end),
 // stopped from outside or when the time is up.
 struct Input {
+#ifdef __linux__
+    int file = -1;
+#else
     HANDLE file = INVALID_HANDLE_VALUE;
+#endif
     bool owned = true; // closed with the input (not a handle somebody else gave)
     std::vector<char> block = std::vector<char>(kBlock);
     Clock::time_point until;
@@ -58,8 +82,12 @@ struct Input {
 
     ~Input()
     {
+#ifdef __linux__
+        if (owned && file >= 0) ::close(file);
+#else
         if (owned && file != INVALID_HANDLE_VALUE)
             ::CloseHandle(file);
+#endif
     }
     bool stop()
     {
@@ -76,9 +104,16 @@ la_ssize_t readInput(struct archive* a, void* data, const void** buffer)
         archive_set_error(a, ECANCELED, "stopped");
         return -1;
     }
+#ifdef __linux__
+    ssize_t got;
+    do got = ::read(in->file, in->block.data(), in->block.size()); while (got < 0 && errno == EINTR);
+    if (got < 0) {
+        archive_set_error(a, errno, "read failed");
+#else
     DWORD got = 0;
     if (!::ReadFile(in->file, in->block.data(), static_cast<DWORD>(in->block.size()), &got, nullptr)) {
         archive_set_error(a, EIO, "read failed (%lu)", ::GetLastError());
+#endif
         return -1;
     }
     *buffer = in->block.data();
@@ -88,6 +123,11 @@ la_ssize_t readInput(struct archive* a, void* data, const void** buffer)
 la_int64_t seekInput(struct archive* a, void* data, la_int64_t offset, int whence)
 {
     auto* in = static_cast<Input*>(data);
+#ifdef __linux__
+    const auto pos = ::lseek(in->file, offset, whence);
+    if (pos < 0) archive_set_error(a, errno, "seek failed");
+    return pos;
+#else
     LARGE_INTEGER to {};
     to.QuadPart = offset;
     LARGE_INTEGER at {};
@@ -97,16 +137,24 @@ la_int64_t seekInput(struct archive* a, void* data, la_int64_t offset, int whenc
         return ARCHIVE_FATAL;
     }
     return at.QuadPart;
+#endif
 }
 
 la_int64_t skipInput(struct archive* a, void* data, la_int64_t request)
 {
     auto* in = static_cast<Input*>(data);
+#ifdef __linux__
+    struct stat st {};
+    const auto at = ::lseek(in->file, 0, SEEK_CUR);
+    if (request <= 0 || at < 0 || ::fstat(in->file, &st)) return 0;
+    const auto step = std::min<la_int64_t>(request, st.st_size - at);
+#else
     LARGE_INTEGER size {};
     LARGE_INTEGER at {};
     if (request <= 0 || !::GetFileSizeEx(in->file, &size) || !::SetFilePointerEx(in->file, {}, &at, FILE_CURRENT))
         return 0;
     const la_int64_t step = std::min<la_int64_t>(request, std::max<la_int64_t>(size.QuadPart - at.QuadPart, 0));
+#endif
     return step > 0 && seekInput(a, data, step, SEEK_CUR) >= 0 ? step : 0;
 }
 
@@ -144,6 +192,14 @@ enum class Opened { Yes, Away, Unreadable, NotArchive };
 // The file opened for reading: Yes, Away or Unreadable.
 Opened openFile(Input& in, const std::wstring& file, std::string& problem)
 {
+#ifdef __linux__
+    in.file = ::open(utf8(file).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    struct stat st {};
+    if (in.file < 0 || ::fstat(in.file, &st) || !S_ISREG(st.st_mode)) {
+        problem = "cannot open regular file";
+        return Opened::Unreadable;
+    }
+#else
     const std::wstring path = openable(file);
     const DWORD attributes = ::GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
@@ -161,6 +217,7 @@ Opened openFile(Input& in, const std::wstring& file, std::string& problem)
         problem = "cannot open (" + std::to_string(::GetLastError()) + ")";
         return Opened::Unreadable;
     }
+#endif
     return Opened::Yes;
 }
 
@@ -256,6 +313,18 @@ std::string textOf(std::string_view bytes, unsigned codePage)
 {
     if (isUtf8(bytes))
         return std::string(bytes);
+#ifdef __linux__
+    if (!codePage || codePage == 65001) codePage = QLocale::system().language() == QLocale::Chinese ? 936 : 437;
+    auto converter = iconv_open("UTF-8", ("CP" + std::to_string(codePage)).c_str());
+    if (converter == iconv_t(-1)) return std::string(bytes);
+    std::string result(bytes.size() * 4, '\0');
+    char* from = const_cast<char*>(bytes.data());
+    char* to = result.data();
+    size_t length = bytes.size(), remaining = result.size();
+    auto rc = iconv(converter, &from, &length, &to, &remaining);
+    iconv_close(converter);
+    return rc == size_t(-1) ? std::string(bytes) : result.substr(0, result.size() - remaining);
+#else
     UINT page = codePage ? codePage : ::GetACP();
     // "Use Unicode UTF-8 for worldwide language support" is on: the bytes
     // are not UTF-8, so they are of the code page the tools here wrote before.
@@ -269,6 +338,7 @@ std::string textOf(std::string_view bytes, unsigned codePage)
     std::wstring wide(static_cast<std::size_t>(n), L'\0');
     ::MultiByteToWideChar(page, 0, bytes.data(), static_cast<int>(bytes.size()), wide.data(), n);
     return utf8(wide);
+#endif
 }
 
 std::string cleanPath(std::string path, bool& folder)
@@ -386,13 +456,22 @@ Listing list(void* file, const Limits& limits, const std::function<void(Member&&
 {
     Listing out;
     Input in;
+#ifdef __linux__
+    in.file = static_cast<int>(reinterpret_cast<intptr_t>(file));
+#else
     in.file = static_cast<HANDLE>(file);
+#endif
     in.owned = false;
     in.until = Clock::now() + limits.time;
     in.canceled = limits.canceled;
     // The handle may have been read from by whoever gave it.
+#ifdef __linux__
+    if (::lseek(in.file, 0, SEEK_SET) < 0) {
+        out.problem = "cannot seek";
+#else
     if (!::SetFilePointerEx(in.file, {}, nullptr, FILE_BEGIN)) {
         out.problem = "cannot seek (" + std::to_string(::GetLastError()) + ")";
+#endif
         out.outcome = Outcome::Unreadable;
         return out;
     }
@@ -443,10 +522,16 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
             if (archive_entry_size_is_set(entry) && static_cast<std::uint64_t>(archive_entry_size(entry)) > limits.maxBytes)
                 return fail(Taken::TooLarge, "larger than the limit");
 
+#ifdef __linux__
+            QSaveFile to(QString::fromStdWString(target));
+            if (!to.open(QIODevice::WriteOnly)) return fail(Taken::Failed, "cannot create output");
+            to.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#else
             const std::wstring partial = target + L".part";
             const HANDLE to = ::CreateFileW(openable(partial).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (to == INVALID_HANDLE_VALUE)
                 return fail(Taken::Failed, "cannot write (" + std::to_string(::GetLastError()) + ")");
+#endif
             Taken taken = Taken::Done;
             std::uint64_t written = 0;
             std::vector<char> block(kBlock);
@@ -461,18 +546,28 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
                     break;
                 }
                 written += static_cast<std::uint64_t>(got);
+#ifdef _WIN32
                 DWORD put = 0;
+#endif
                 if (written > limits.maxBytes) {
                     why = "larger than the limit";
                     taken = Taken::TooLarge;
                     break;
                 }
+#ifdef __linux__
+                if (to.write(block.data(), got) != got) {
+                    why = "cannot write";
+#else
                 if (!::WriteFile(to, block.data(), static_cast<DWORD>(got), &put, nullptr) || put != static_cast<DWORD>(got)) {
                     why = "cannot write (" + std::to_string(::GetLastError()) + ")";
+#endif
                     taken = Taken::Failed;
                     break;
                 }
             }
+#ifdef __linux__
+            if (taken == Taken::Done && !to.commit()) return fail(Taken::Failed, "cannot commit output");
+#else
             ::CloseHandle(to);
             if (taken == Taken::Done
                 && !::MoveFileExW(openable(partial).c_str(), openable(target).c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -481,6 +576,7 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
             }
             if (taken != Taken::Done)
                 ::DeleteFileW(openable(partial).c_str());
+#endif
             return fail(taken, why);
         }
     }

@@ -4,6 +4,9 @@
 // placement and rendering (Note), and end-to-end JSON-RPC behavior of
 // WinShunTopmost.exe against real cross-process off-screen test windows.
 
+#ifdef __linux__
+#include "Topmost.h"
+#endif
 #include "Border.h"
 #include "Note.h"
 #include "Pins.h"
@@ -33,6 +36,7 @@ using namespace Qt::StringLiterals;
 using namespace topmost;
 
 namespace {
+#ifdef _WIN32
 
 // A top-level window of this process. Positioned off-screen when shown so tests
 // never flash over the user's desktop.
@@ -351,6 +355,7 @@ std::vector<HWND> borderStripsOf(DWORD pid, bool visibleOnly)
     return ctx.out;
 }
 
+#endif
 Facts ordinary()
 {
     Facts f;
@@ -360,6 +365,7 @@ Facts ordinary()
     return f;
 }
 
+#ifdef _WIN32
 // Drives WinShunTopmost.exe over stdio pipes with a reader thread so waiting
 // for answers never blocks on a stuck pipe.
 class PluginSession {
@@ -532,6 +538,7 @@ private:
     std::deque<QJsonObject> m_lines;
 };
 
+#endif
 } // namespace
 
 class TopmostTest : public QObject {
@@ -646,6 +653,7 @@ private slots:
         QVERIFY(!pinnable(f));
     }
 
+#ifdef _WIN32
     void factsOfARealWindow()
     {
         const TestWindow window(L"置顶测试窗口");
@@ -1033,15 +1041,18 @@ private slots:
         session.closeInput();
         QCOMPARE(session.waitExit(), DWORD(0));
     }
+#endif
 };
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--window-fixture") == 0)
             return runWindowFixture();
     }
+#endif
     TopmostTest tc;
     QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&tc, argc, argv);

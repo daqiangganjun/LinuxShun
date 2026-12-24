@@ -4,6 +4,9 @@
 #include "Pipe.h"
 #include "PipeServer.h"
 #include "Win32Util.h"
+#ifdef __linux__
+#include "Socket.h"
+#endif
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -33,7 +36,16 @@ struct McpServer::Session {
     std::map<QString, std::uint64_t> inflight; // request id (idKey) -> the host's call id
     // The client's own token (Visibility): what it may see. Invalid for
     // sessions without one: the host's default token then.
+#ifdef __linux__
+    struct {
+        HANDLE pid = nullptr;
+        bool valid() const { return pid != nullptr; }
+        HANDLE get() const { return pid; }
+        void reset(HANDLE id) { pid = id; }
+    } token;
+#else
     win32::UniqueHandle token;
+#endif
 
     // In sessions(): an AI client that said who it is. Not before (a
     // connection is nobody yet), never ws (many a minute: cliTally()).
@@ -79,8 +91,10 @@ bool McpServer::listen(const std::wstring& name, DWORD* error)
         QMetaObject::invokeMethod(this, [this, id, token] {
             if (const auto it = m_sessions.find(id); it != m_sessions.end())
                 it->second->token.reset(token);
+#ifdef _WIN32
             else if (token)
                 ::CloseHandle(token);
+#endif
         }, Qt::QueuedConnection);
     };
     callbacks.line = [this](pipe::Server::Id id, QByteArray line) {
@@ -202,6 +216,10 @@ void McpServer::handleRequest(Session& session, const QJsonValue& id, const QStr
         if (!name.isEmpty()) { // initialized again without clientInfo: the name stays
             // ws is known by its name (whatever title it gives), and logged so.
             session.cli = client.value(u"name"_s).toString() == QLatin1StringView(kCliClient);
+#ifdef __linux__
+            if (session.cli && session.token.valid())
+                session.cli = pipe::sameImage(int(intptr_t(session.token.get())), pipe::sibling(u"ws"));
+#endif
             session.client = session.cli ? QString::fromLatin1(kCliClient) : name;
             session.clientVersion = client.value(u"version"_s).toString();
         }

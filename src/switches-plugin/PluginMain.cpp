@@ -6,6 +6,9 @@
 #include <QCoreApplication>
 #include <QTranslator>
 
+#ifdef __linux__
+#include "PluginIo.h"
+#endif
 #include <windows.h>
 
 #include <atomic>
@@ -61,14 +64,20 @@ int serve(HANDLE in, HANDLE out, HANDLE err)
 } // namespace
 
 // WinShunSwitches.exe (stub.cpp): alone, on its stdin and stdout.
+#ifdef __linux__
+int main()
+#else
 extern "C" __declspec(dllexport) int __cdecl winshunSwitchesMain(const wchar_t*)
+#endif
 {
     return serve(::GetStdHandle(STD_INPUT_HANDLE), ::GetStdHandle(STD_OUTPUT_HANDLE), ::GetStdHandle(STD_ERROR_HANDLE));
 }
 
+#ifdef _WIN32
 // The plugin host: on its Qt thread, over its pipes; returns when `in` closes
 // or shutdown comes.
 extern "C" __declspec(dllexport) int __cdecl winshunSwitchesServe(HANDLE in, HANDLE out, HANDLE err)
 {
     return serve(in, out, err);
 }
+#endif

@@ -1,6 +1,11 @@
 #include "Firefox.h"
 
+#ifdef __linux__
+#include "Profiles.h"
+#include <sqlite3.h>
+#else
 #include <winsqlite/winsqlite3.h>
+#endif
 
 #include <cstring>
 #include <map>
@@ -64,6 +69,7 @@ bool startsWith(const std::string& s, const char* prefix)
     return s.compare(0, std::strlen(prefix), prefix) == 0;
 }
 
+#ifdef _WIN32
 void addProfiles(const std::wstring& root, std::vector<std::string>& files)
 {
     WIN32_FIND_DATAW found;
@@ -80,6 +86,7 @@ void addProfiles(const std::wstring& root, std::vector<std::string>& files)
     } while (::FindNextFileW(find, &found));
     ::FindClose(find);
 }
+#endif
 
 } // namespace
 
@@ -92,6 +99,9 @@ bool isPlaces(const std::string& path)
 std::vector<std::string> placesFiles(const std::string& appData, const std::string& localAppData)
 {
     std::vector<std::string> files;
+#ifdef __linux__
+    firefoxProfiles(files);
+#else
     if (!appData.empty())
         addProfiles(winshun::wide(appData + "\\Mozilla\\Firefox\\Profiles"), files);
     if (!localAppData.empty()) {
@@ -107,6 +117,7 @@ std::vector<std::string> placesFiles(const std::string& appData, const std::stri
             ::FindClose(find);
         }
     }
+#endif
     return files;
 }
 

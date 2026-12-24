@@ -6,6 +6,9 @@
 // same from the search box. Pins.cpp is the windows, Note.cpp the word said
 // on the window, Border.cpp the line round a window it keeps on top.
 
+#ifdef __linux__
+#include "Topmost.h"
+#endif
 #include "winshun.h"
 
 #include "Border.h"
@@ -47,6 +50,9 @@ class Topmost : public winshun::Plugin {
 protected:
     std::string name() const override { return "winshun.topmost"; }
 
+#ifdef __linux__
+    void hotkeysInvalidated() override { m_hotkey = "\x01"; applyHotkey(); }
+#endif
     void initialized() override
     {
         m_note = std::make_unique<topmost::Note>();
@@ -92,6 +98,14 @@ protected:
 
     Items query(const Query& q) override
     {
+#ifdef __linux__
+        if (!ws::plugins::desktop().wm) {
+            Item error("unsupported", chinese() ? "无法读取窗口，请检查 Plasma Wayland 会话及插件桌面文件" :
+                "Cannot read windows. Check the Plasma Wayland session and the installed desktop file");
+            error.valid = false;
+            return {error};
+        }
+#endif
         const bool zh = chinese();
         const std::wstring filter = topmost::lowered(winshun::wide(winshun::trim(q.text)));
         pruneMine();
@@ -216,12 +230,16 @@ private:
             say(nullptr, topmost::Tone::Problem,
                 zh ? L"已取消部分窗口置顶，仍有窗口无法修改" : L"Took some windows off the top; others could not be changed");
         else {
+#ifdef __linux__
+            say(nullptr, topmost::Tone::Problem, zh ? L"KWin 未接受取消置顶请求" : L"KWin refused to unpin the windows");
+#else
             const bool elevated = topmost::ownProcessElevated();
             say(nullptr, topmost::Tone::Problem,
                 elevated ? (zh ? L"没能取消置顶（可能是系统保护窗口或程序无响应）"
                                : L"Could not take windows off the top (protected system window or not responding)")
                          : (zh ? L"没能取消置顶（可能是管理员窗口或程序无响应）"
                                : L"Could not take windows off the top (administrator or not responding)"));
+#endif
         }
     }
 
@@ -296,6 +314,9 @@ private:
                 ::GetWindowThreadProcessId(hwnd, &pid);
                 m_mine.push_back({hwnd, pid});
                 if (bringToFront) {
+#ifdef __linux__
+                    topmost::activate(hwnd);
+#else
                     if (::IsIconic(hwnd)) {
                         ::ShowWindowAsync(hwnd, SW_RESTORE);
                         const ULONGLONG until = ::GetTickCount64() + kRestoreWaitMs;
@@ -303,6 +324,7 @@ private:
                             ::Sleep(10);
                     }
                     ::SetForegroundWindow(hwnd);
+#endif
                 }
             }
             if (m_borders && on && m_border)
@@ -320,6 +342,9 @@ private:
             say(hwnd, topmost::Tone::Problem, zh ? L"这个程序没有响应，没能改" : L"The program is not responding; nothing changed");
             log("warning", "the window's program does not answer (" + topmost::describeFacts(hwnd) + ")");
             return false;
+#ifdef __linux__
+        case topmost::Result::Elevated:
+#else
         case topmost::Result::Elevated: {
             const bool elevated = topmost::ownProcessElevated();
             say(hwnd, topmost::Tone::Problem,
@@ -330,6 +355,7 @@ private:
             log("warning", "Windows refused the change: higher integrity / UIAccess (" + topmost::describeFacts(hwnd) + ")");
             return false;
         }
+#endif
         case topmost::Result::Refused:
             say(hwnd, topmost::Tone::Problem,
                 zh ? L"这个窗口没有接受置顶更改" : L"This window did not accept the topmost change");
@@ -370,9 +396,20 @@ private:
 
 } // namespace
 
+#ifdef __linux__
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    app.setDesktopFileName(QStringLiteral("org.linuxshun.topmost"));
+    app.setQuitOnLastWindowClosed(false);
+    ws::plugins::desktop();
+    Topmost plugin;
+    return plugin.serveGui();
+#else
 int main()
 {
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Topmost plugin;
     return plugin.serve();
+#endif
 }

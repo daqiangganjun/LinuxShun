@@ -20,6 +20,15 @@
 #include "Tools.h"
 
 #include "winshun.h"
+#ifdef __linux__
+#include <QFileInfo>
+constexpr DWORD INVALID_FILE_ATTRIBUTES = ~DWORD{}, FILE_ATTRIBUTE_DIRECTORY = 16;
+static DWORD GetFileAttributesW(const wchar_t* path)
+{
+    QFileInfo info(QString::fromWCharArray(path));
+    return info.isDir() ? FILE_ATTRIBUTE_DIRECTORY : info.isFile() ? 0 : INVALID_FILE_ATTRIBUTES;
+}
+#endif
 
 #include "Calc.h"
 #include "CalcHistory.h"
@@ -79,7 +88,11 @@ protected:
 
     void initialized() override
     {
+#ifdef __linux__
+        m_sums.open(dataDir().empty() ? std::string() : dataDir() + "/calc-history.txt", std::time(nullptr));
+#else
         m_sums.open(dataDir().empty() ? std::string() : dataDir() + "\\calc-history.txt", std::time(nullptr));
+#endif
     }
 
     // Enter on a sum's result keeps the sum (CalcHistory); on a sum kept, its
@@ -460,9 +473,13 @@ private:
         std::string path = text;
         if (path.size() > 2 && path.front() == '"' && path.back() == '"')
             path = path.substr(1, path.size() - 2);
+#ifdef __linux__
+        const bool pathLike = path.starts_with('/');
+#else
         const bool drivePath = path.size() > 3 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':'
             && (path[2] == '\\' || path[2] == '/');
         const bool pathLike = drivePath || (path.size() > 2 && path.compare(0, 2, "\\\\") == 0);
+#endif
         const DWORD attributes = pathLike ? ::GetFileAttributesW(winshun::wide(path).c_str()) : INVALID_FILE_ATTRIBUTES;
         const bool exists = attributes != INVALID_FILE_ATTRIBUTES;
         if (pathLike && !exists) {

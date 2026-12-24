@@ -1,5 +1,13 @@
 #include "PopupWindow.h"
 
+#ifdef __linux__
+#include "WindowAccess.h"
+#include <QClipboard>
+#include <QInputMethod>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QTimer>
+#else
 #include "HighlightMark.h"
 #include "IdleTrim.h"
 
@@ -9,6 +17,7 @@
 #include <dwrite.h>
 #include <shellscalingapi.h>
 #include <wrl/client.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -21,18 +30,23 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace winfind {
 
 namespace {
 
+#ifdef _WIN32
 constexpr wchar_t kPopupClass[] = L"WinShunWindowFindPopup";
 constexpr UINT kMsgInvoke = WM_APP + 10;
 constexpr UINT_PTR kEditSubclassId = 0x5746; // "WF"
 constexpr UINT_PTR kPreviewTimerId = 1;
 constexpr UINT kPreviewDebounceMs = 60;
+#endif
 constexpr int kMaxVisibleRows = 8;
+#ifdef _WIN32
 
 constexpr DWORD kDwmCloak = 13;
 constexpr DWORD kDwmDarkMode = 20;
@@ -41,6 +55,7 @@ constexpr DWORD kDwmBorderColor = 34;
 
 constexpr ULONG_PTR kOwnMask = 0x57535747; // harmless 0xE8 key-up for foreground activation
 
+#endif
 struct ResolvedColors {
     std::uint32_t bg;
     std::uint32_t layer;
@@ -69,6 +84,7 @@ constexpr const wchar_t* tr(Lang lang, const wchar_t* zh, const wchar_t* en, con
     }
 }
 
+#ifdef _WIN32
 const wchar_t* defaultFontFamily(Lang lang) noexcept
 {
     return lang == Lang::Zh ? L"Microsoft YaHei UI" : L"Segoe UI";
@@ -87,6 +103,7 @@ const wchar_t* dwriteLocale(Lang lang) noexcept
     }
 }
 
+#endif
 const wchar_t* modePillLabel(Mode mode, Lang lang) noexcept
 {
     if (mode == Mode::Control)
@@ -166,6 +183,18 @@ ResolvedColors resolveColors(const Look& l) noexcept
     };
 }
 
+#ifdef __linux__
+QFont fontAt(int px)
+{
+    QFont font;
+    font.setPixelSize(px);
+    return font;
+}
+float measureTextWidth(int size, std::wstring_view text)
+{
+    return QFontMetricsF(fontAt(size)).horizontalAdvance(QString::fromWCharArray(text.data(),text.size()));
+}
+#else
 D2D1_COLOR_F d2dColor(std::uint32_t argb, float alphaMul = 1.f) noexcept
 {
     const float a = static_cast<float>((argb >> 24) & 0xFF) / 255.f * alphaMul;
@@ -266,6 +295,7 @@ float measureTextWidth(IDWriteFactory* dwrite, IDWriteTextFormat* fmt, std::wstr
     return std::ceil(m.widthIncludingTrailingWhitespace);
 }
 
+#endif
 struct ChipHit {
     Filter filter = Filter::All;
     RECT rect {};
@@ -315,7 +345,11 @@ bool shouldShowFilterBar(Mode mode, const std::vector<Target>& targets) noexcept
 
 PopupLayout computePopupLayout(const Look& look, UINT dpi, Mode mode, bool scanning,
     const std::wstring& query, const std::vector<Target>& targets, const std::vector<Match>& matches,
+#ifdef __linux__
+    int selectedRow)
+#else
     int selectedRow, IDWriteFactory* dwrite, const TextFormats& fmts)
+#endif
 {
     const float s = (static_cast<float>(dpi) / 96.f) * look.uiScale;
     const auto dp = [s](float v) -> int { return static_cast<int>(std::lround(v * s)); };
@@ -339,7 +373,11 @@ PopupLayout computePopupLayout(const Look& look, UINT dpi, Mode mode, bool scann
 
     // Dynamically measure mode pill so "Список" / "Window" / "窗内" never clips.
     const wchar_t* pillTxt = modePillLabel(mode, look.lang);
+#ifdef __linux__
+    const float pillTextW = measureTextWidth(dp(12),pillTxt);
+#else
     const float pillTextW = measureTextWidth(dwrite, fmts.badge.Get(), pillTxt);
+#endif
     const int pillW = std::max(dp(44.f), static_cast<int>(std::ceil(pillTextW)) + dp(16.f));
     L.modePillRect = {padX, pillY, padX + pillW, pillY + pillH};
 
@@ -359,7 +397,11 @@ PopupLayout computePopupLayout(const Look& look, UINT dpi, Mode mode, bool scann
         : RECT {};
 
     const int countRight = hasText ? (L.clearBtnRect.left - dp(4.f)) : (L.width - padX);
+#ifdef __linux__
+    const float countTextW = measureTextWidth(dp(12),L.countText);
+#else
     const float countTextW = measureTextWidth(dwrite, fmts.detail.Get(), L.countText);
+#endif
     const int countW = std::max(dp(24.f), static_cast<int>(std::ceil(countTextW)) + dp(6.f));
     L.countRect = {countRight - countW, 0, countRight, L.headerH};
 
@@ -392,7 +434,11 @@ PopupLayout computePopupLayout(const Look& look, UINT dpi, Mode mode, bool scann
             if (f != Filter::All && cnt == 0)
                 continue;
             std::wstring txt = std::wstring(filterChipLabel(f, look.lang)) + L" " + std::to_wstring(cnt);
+#ifdef __linux__
+            const int tw = int(std::ceil(measureTextWidth(dp(12),txt)));
+#else
             const int tw = static_cast<int>(std::ceil(measureTextWidth(dwrite, fmts.badge.Get(), txt)));
+#endif
             totalTextW += tw;
             pending.push_back(PendingChip {f, cnt, std::move(txt), tw});
         }
@@ -426,6 +472,7 @@ PopupLayout computePopupLayout(const Look& look, UINT dpi, Mode mode, bool scann
     return L;
 }
 
+#ifdef _WIN32
 void drawKindIcon(ID2D1RenderTarget* rt, Kind kind, bool checked, const D2D1_RECT_F& r,
     ID2D1SolidColorBrush* brush, float s)
 {
@@ -515,6 +562,7 @@ void drawKindIcon(ID2D1RenderTarget* rt, Kind kind, bool checked, const D2D1_REC
     }
 }
 
+#endif
 const wchar_t* footerHintFor(Lang lang, Mode mode, const std::vector<Target>& targets,
     const std::vector<Match>& matches, int selectedRow) noexcept
 {
@@ -569,6 +617,7 @@ const wchar_t* footerHintFor(Lang lang, Mode mode, const std::vector<Target>& ta
         L"Enter \u043f\u0435\u0440\u0435\u0445\u043e\u0434 \u00b7 Tab \u043e\u0431\u043b\u0430\u0441\u0442\u044c \u00b7 Esc \u0432\u044b\u0445\u043e\u0434");
 }
 
+#ifdef _WIN32
 void paintPopup(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextFormats& fmts,
     const Look& look, UINT dpi, Mode mode, Filter activeFilter, bool scanning, bool dwmRounded,
     const std::wstring& query, bool paintEditContent,
@@ -850,6 +899,7 @@ void paintPopup(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, const TextFormats
     rt->EndDraw();
 }
 
+#endif
 } // namespace
 
 std::uint32_t parseArgb(std::string_view hex) noexcept
@@ -874,6 +924,9 @@ std::uint32_t parseArgb(std::string_view hex) noexcept
     return hex.size() == 6 ? (0xFF000000u | val) : val;
 }
 
+#ifdef __linux__
+#include "FindPopup.inc"
+#else
 RenderedImage renderPopupSnapshot(const PopupSnapshot& snap)
 {
     RenderedImage out;
@@ -1905,4 +1958,5 @@ void PopupController::dismiss()
     m_impl->post([impl = m_impl.get()] { impl->hidePopup(false); });
 }
 
+#endif
 } // namespace winfind

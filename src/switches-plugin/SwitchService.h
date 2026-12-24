@@ -26,14 +26,20 @@ public:
 
 private:
     void changed(const QString& id);
+#ifdef _WIN32
     static LRESULT CALLBACK windowProc(HWND, UINT, WPARAM, LPARAM);
+#endif
     Protocol& m_protocol;
     SwitchBackends m_backends;
     QHash<QString, SwitchBackend*> m_byId;
     QSet<QString> m_changed;
     QTimer m_notify;
+#ifdef __linux__
+    bool m_power = true;
+#else
     HWND m_window = nullptr;
     HPOWERNOTIFY m_schemeNotify = nullptr; // another power plan made active
+#endif
     bool m_accepting = true;
     std::unique_ptr<ComWorker> m_worker;
 };

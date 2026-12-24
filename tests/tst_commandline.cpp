@@ -4,8 +4,13 @@
 // ones), and Claude Code's Skill installed through a stand-in ws.exe.
 #include "CommandLine.h"
 #include "McpClients.h"
+#ifdef __linux__
+#include <QCoreApplication>
+#include <algorithm>
+#else
 #include "KnownFolderOverride.h"
 #include "platform/Integrity.h"
+#endif
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -29,6 +34,7 @@ namespace cli = ws::cli;
 
 namespace {
 
+#ifdef _WIN32
 const QString kBin = u"C:\\wstest\\app\\bin"_s;
 
 // A made-up disk: the files in it, compared without regard to case.
@@ -40,32 +46,62 @@ std::function<bool(const QString&)> disk(const QStringList& files)
     return [lower](const QString& file) { return lower.contains(file.toLower()); };
 }
 
+#endif
 // A variable of this process with a value in any language (qputenv takes the
 // ANSI code page); empty removes it. _wputenv_s, not SetEnvironmentVariableW:
 // Qt reads the C runtime's copy, which only the former updates (the child
 // processes get the operating system's, which both do).
 void setEnvironment(const wchar_t* name, const QString& value)
 {
+#ifdef __linux__
+    const auto key=QString::fromWCharArray(name).toUtf8();
+    if (value.isEmpty()) qunsetenv(key.constData());
+    else qputenv(key.constData(),value.toUtf8());
+#else
     _wputenv_s(name, value.toStdWString().c_str());
+#endif
 }
 
+#ifdef _WIN32
 cli::Sources sources(const QString& system, const QString& user, const QString& recorded = {})
 {
     return {system, user, {u".COM"_s, u".EXE"_s, u".CMD"_s, u".PS1"_s}, recorded};
 }
+#endif
 
 } // namespace
 
 class TestCommandLine : public QObject {
     Q_OBJECT
 
+#ifdef _WIN32
     cli::Locations m_where; // throwaway keys, made in init() and deleted in cleanup()
     QString m_root;
 
     QString userPath() const { return cli::readValue(m_where.userRoot, m_where.userKey, L"Path").text; }
     DWORD userType() const { return cli::readValue(m_where.userRoot, m_where.userKey, L"Path").type; }
 
+#endif
 private slots:
+#ifdef __linux__
+    void pathProbe()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto original=qgetenv("PATH");
+        const auto restore=qScopeGuard([&]{ qputenv("PATH",original); });
+        qputenv("PATH",dir.path().toUtf8());
+        QVERIFY(!cli::probe().onPath());
+        const auto bin=cli::binFolder();
+        qputenv("PATH",bin.toUtf8());
+        QVERIFY(cli::probe().onPath());
+        const auto shadow=dir.filePath(u"ws"_s);
+        QVERIFY(QFile::copy(cli::wsExe(bin),shadow));
+        qputenv("PATH",dir.path().toUtf8()+":"+bin.toUtf8());
+        QCOMPARE(cli::probe().shadow,shadow);
+        QVERIFY(!cli::probe().removable);
+    }
+#else
     void init()
     {
         m_root = u"Software\\WinShunTest\\"_s + QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -573,16 +609,28 @@ private slots:
         QVERIFY(cli::hasEntry(u"C:\\A;"_s + share, share));
         QVERIFY2(timer.elapsed() < 2000, "a PATH entry on a share was asked of the file system");
     }
+#endif
 
+#ifdef __linux__
+    void clientPathsFollowXdg()
+#else
     void clientPathsFollowWindowsFolders()
+#endif
     {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const QString profile = temporary.filePath(u"迁移后的用户目录"_s);
         const QString roaming = temporary.filePath(u"迁移后的 Roaming"_s);
+#ifdef __linux__
+        const auto home=qgetenv("HOME"), configHome=qgetenv("XDG_CONFIG_HOME");
+        const auto reset=qScopeGuard([&]{qputenv("HOME",home); qputenv("XDG_CONFIG_HOME",configHome);});
+        qputenv("HOME",profile.toUtf8());
+        qputenv("XDG_CONFIG_HOME",roaming.toUtf8());
+#else
         const QString local = temporary.filePath(u"迁移后的 Local"_s);
         KnownFolderOverride folders({{&FOLDERID_Profile, profile}, {&FOLDERID_RoamingAppData, roaming}, {&FOLDERID_LocalAppData, local}});
         QVERIFY(folders.installed());
+#endif
         const QString oldProfile = qEnvironmentVariable("USERPROFILE");
         const QString oldRoaming = qEnvironmentVariable("APPDATA");
         const QString oldConfig = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
@@ -635,7 +683,11 @@ private slots:
         setEnvironment(L"USERPROFILE", u"X:\\stale-profile"_s);
         setEnvironment(L"APPDATA", u"X:\\stale-appdata"_s);
         QCOMPARE(ws::mcpclients::skillPath(), QDir::toNativeSeparators(profile + u"/.claude/skills/winshun/SKILL.md"_s));
+#ifdef __linux__
+        for (const QString& relative : {u"relative-config"_s, u"C:claude"_s, u"../claude"_s}) {
+#else
         for (const QString& relative : {u"relative-config"_s, u"C:claude"_s, u"\\claude"_s, u"/claude"_s}) {
+#endif
             setEnvironment(L"CLAUDE_CONFIG_DIR", relative);
             QVERIFY2(ws::mcpclients::skillPath().isEmpty(), qPrintable(relative));
         }
@@ -643,6 +695,7 @@ private slots:
         setEnvironment(L"CLAUDE_CONFIG_DIR", custom);
         QCOMPARE(ws::mcpclients::skillPath(), QDir::toNativeSeparators(custom + u"/skills/winshun/SKILL.md"_s));
         setEnvironment(L"CLAUDE_CONFIG_DIR", {});
+#ifdef _WIN32
         for (auto& folder : folders.folders)
             folder.path.clear();
         for (const auto& [id, path] : clients) {
@@ -650,8 +703,10 @@ private slots:
             ws::mcpclients::connect(id, this, [&](const ws::mcpclients::Result& result) { rejected = !result.ok; });
             QVERIFY(rejected);
         }
+#endif
     }
 
+#ifdef _WIN32
     // A claude that does not start (blocked, broken, gone meanwhile) is said, once.
     void claudeThatDoesNotStart()
     {
@@ -673,11 +728,14 @@ private slots:
         QVERIFY(!said.front().ok);
         QVERIFY2(said.front().message.contains(u"claude"), qPrintable(said.front().message));
     }
+#endif
 
     void claudeCodesSkill()
     {
+#ifdef _WIN32
         if (ws::integrity::processElevated())
             QSKIP("Elevated, the program would not see this test's CLAUDE_CONFIG_DIR and write into the real Claude folder");
+#endif
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const QString config = QDir::toNativeSeparators(temporary.filePath(u"配置 claude"_s));
@@ -698,7 +756,11 @@ private slots:
 
         // ws.exe in a bin folder of its own, the stand-in.
         QVERIFY(QDir().mkpath(temporary.filePath(u"bin"_s)));
+#ifdef __linux__
+        const auto ws=temporary.filePath(u"bin/ws"_s);
+#else
         const QString ws = QDir::toNativeSeparators(temporary.filePath(u"bin/ws.exe"_s));
+#endif
         QVERIFY(QFile::copy(QStringLiteral(WINSHUN_FAKE_WS), ws));
 
         struct Pending {
@@ -750,7 +812,11 @@ private slots:
         auto missing = install({});
         QVERIFY(missing->done);
         QVERIFY(!missing->result.ok);
+#ifdef __linux__
+        QVERIFY(missing->result.message.contains(u"ws"_s));
+#else
         QVERIFY(missing->result.message.contains(u"ws.exe"_s));
+#endif
     }
 };
 
