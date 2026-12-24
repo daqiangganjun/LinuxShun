@@ -1,0 +1,414 @@
+#include "Desktop.h"
+#include "AiSettings.h"
+#include "McpTools.h"
+#include "FavoritesSettings.h"
+#include "UserAppsSettings.h"
+#include "UiLanguage.h"
+#include "TrayAction.h"
+#include <QDBusServiceWatcher>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QFileInfo>
+#include <QPainter>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QStyleHints>
+
+using namespace Qt::StringLiterals;
+namespace ws {
+void showDesktopError(const QString& message)
+{
+    qWarning("Desktop operation failed");
+    if (auto* item = qApp->property("notifier").value<KStatusNotifierItem*>())
+        item->showMessage(QObject::tr("Win顺"), message, QString());
+}
+namespace {
+QString autostartPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+        + u"/autostart/"_s + instanceId() + u".desktop"_s;
+}
+
+QString quoteExec(QString text)
+{
+    text.replace(u'%', u"%%"_s);
+    for (const auto c : {u'\\', u'"', u'`', u'$'})
+        text.replace(c, u'\\' + QString(c));
+    return u'"' + text.replace(u'\\', u"\\\\"_s) + u'"';
+}
+
+QIcon menuIcon(const QString& symbol)
+{
+    const auto glyph = phosphor::resolve(symbol);
+    if (!glyph) return {};
+    QPixmap image(40, 40);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    QFont font(glyph->family);
+    font.setPixelSize(36);
+    painter.setFont(font);
+    painter.setPen(qApp->palette().color(QPalette::Text));
+    painter.drawText(image.rect(), Qt::AlignCenter, glyph->text);
+    return QIcon(image);
+}
+}
+
+bool writeAutostart(bool on)
+{
+    const auto path = autostartPath();
+    if (QFileInfo(path).isSymLink()) return false;
+    if (!on) return !QFileInfo::exists(path) || QFile::remove(path);
+    if (!QDir().mkpath(QFileInfo(path).path())) return false;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    auto cmd = quoteExec(QCoreApplication::applicationFilePath()) + u" --background"_s;
+    if (!Settings::profile().isEmpty()) cmd += u" --profile "_s + quoteExec(Settings::profile());
+    if (cmd.contains(u'\n') || cmd.contains(u'\r')) return false;
+    const auto bytes = (u"[Desktop Entry]\nType=Application\nName=Win顺\nExec="_s + cmd + u"\nTerminal=false\n"_s).toUtf8();
+    return file.write(bytes) == bytes.size() && file.commit();
+}
+bool autostart::isEnabled() { return QFileInfo(autostartPath()).isFile(); }
+std::optional<bool> autostart::lastRead() { return autostart::isEnabled(); }
+void App::setAutostart(bool on)
+{
+    if (!writeAutostart(on)) {
+        qWarning("Cannot change XDG autostart entry");
+        showDesktopError(tr("无法写入自动启动项，请检查配置目录的权限。"));
+    }
+    if (m_settingsEditor) m_settingsEditor->refreshAutostart();
+}
+
+Desktop::~Desktop()
+{
+    for (int id : shortcuts.keys()) unbind(id);
+}
+
+void Desktop::unbind(int id)
+{
+    if (auto* action = shortcuts.take(id)) {
+        KGlobalAccel::self()->removeAllShortcuts(action);
+        delete action;
+    }
+}
+bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
+{
+    if (value.isEmpty()) {
+        unbind(id);
+        registered.remove(id);
+        return true;
+    }
+    const QKeySequence key = value == u"Control" ? QKeySequence(Qt::Key_Control)
+        : value == u"Alt" ? QKeySequence(Qt::Key_Alt)
+        : value == u"Shift" ? QKeySequence(Qt::Key_Shift)
+        : QKeySequence::fromString(QString(value).replace(u"Win+"_s, u"Meta+"_s), QKeySequence::PortableText);
+    if (key.count() != 1 || key[0].key() == Qt::Key_unknown) return false;
+    auto* service = KGlobalAccel::self();
+    auto* previous = shortcuts.value(id);
+    const auto name = u"open%1"_s.arg(id);
+    const auto matches = [&](const QList<QKeySequence>& assigned) {
+        if (assigned.isEmpty() || assigned.first().isEmpty()) return false;
+        if (assigned.first() == key) return true;
+        return id == 4 && assigned.first()[0].toCombined() ==
+            (value == u"Control" ? Qt::ControlModifier : value == u"Shift" ? Qt::ShiftModifier : Qt::AltModifier);
+    };
+    if (previous && previous->data().value<QKeySequence>() == key
+        && matches(service->globalShortcut(instanceId(), name))) return true;
+    if (!KGlobalAccel::isGlobalShortcutAvailable(key, instanceId())) return false;
+    for (const auto* action : std::as_const(shortcuts))
+        if (action != previous && action->data().value<QKeySequence>() == key) return false;
+    auto* action = previous ? previous : new QAction;
+    if (!previous) {
+        action->setObjectName(name);
+        action->setProperty("componentName", instanceId());
+        action->setProperty("componentDisplayName", u"Win顺"_s);
+        action->setText(id == 5 ? u"剪贴板历史"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
+            : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 Win顺"_s);
+        QObject::connect(action, &QAction::triggered, action, std::move(callback));
+    }
+    const auto old = previous ? previous->data().value<QKeySequence>() : QKeySequence();
+    if (!service->setShortcut(action, {key}, KGlobalAccel::NoAutoloading) || !matches(service->globalShortcut(instanceId(), name))) {
+        if (previous) {
+            if (KGlobalAccel::isGlobalShortcutAvailable(old, instanceId()))
+                service->setShortcut(action, {old}, KGlobalAccel::NoAutoloading);
+        } else {
+            service->removeAllShortcuts(action);
+            delete action;
+        }
+        return false;
+    }
+    action->setData(key);
+    if (id < 100) registered.insert(id, value);
+    shortcuts.insert(id, action);
+    return true;
+}
+
+void SettingsEditor::refreshNumberKeys()
+{
+    const auto note = [this](const QString& keys) -> QString {
+        if (keys != u"ctrl" && keys != u"alt") return {};
+        if (!property("globalHotkeysAvailable").toBool()) return tr("当前会话无法检查全局快捷键");
+        const auto prefix = keys == u"ctrl" ? u"Ctrl+"_s : u"Alt+"_s;
+        QStringList held;
+        for (int i = 1; i <= 9; ++i) {
+            const auto name = prefix + QString::number(i);
+            if (!KGlobalAccel::isGlobalShortcutAvailable(QKeySequence(name))) held << name;
+        }
+        return held.isEmpty() ? QString() : tr("%1 已用作全局快捷键，无法在这里选行。").arg(held.join(u"、"_s));
+    };
+    auto launcher = note(m_settings.numberKeys);
+    auto clipboard = m_settings.clipboardNumberKeys == m_settings.numberKeys ? launcher : note(m_settings.clipboardNumberKeys);
+    if (launcher != m_numberKeysNote || clipboard != m_clipboardNumberKeysNote) {
+        m_numberKeysNote = launcher;
+        m_clipboardNumberKeysNote = clipboard;
+        emit numberKeysNoteChanged();
+    }
+}
+void SettingsEditor::refreshDoubleCtrlClash()
+{
+    if (!property("globalHotkeysAvailable").toBool()) { unsupported("SettingsEditor::refreshDoubleCtrlClash"); return; }
+    // 实际占用以 App 注册 KGlobalAccel 的结果为准。
+    if (m_window && m_window->isVisible()) emit doubleCtrlClashChanged();
+}
+
+void App::initHotkeys()
+{
+    unsigned reserved = 0;
+    const auto prefix = m_settings.numberKeys == u"ctrl" ? u"Ctrl+"_s : u"Alt+"_s;
+    for (const auto* action : std::as_const(m_desktop->shortcuts)) {
+        const auto chord = action->data().value<QKeySequence>().toString();
+        if (chord.startsWith(prefix) && chord.size() == prefix.size()+1 && chord.back().isDigit())
+            reserved |= (1u << chord.back().digitValue());
+    }
+    m_launcher->setNumberKeysLeft(reserved);
+    auto& desktop = *m_desktop;
+    const auto bare = m_settings.doubleTapKey == u"alt" ? u"Alt"_s : m_settings.doubleTapKey == u"shift" ? u"Shift"_s : u"Control"_s;
+    auto key = m_settings.doubleCtrl ? bare : QString();
+    auto activate = [this] { if (m_desktop->taps) m_desktop->taps->action(); };
+    if (desktop.bind(4, key, activate)) {
+        desktop.errors.remove(4);
+    } else {
+        const auto message = hotkeyTakenMessage(bare);
+        if (!settingsShown() && desktop.errors.value(4) != message) showDesktopError(message);
+        desktop.errors[4] = message;
+        const auto prior = desktop.registered.value(4);
+        if (prior != key && !prior.isEmpty() && desktop.bind(4, prior, activate)) {
+            key = prior;
+            m_settings.doubleTapKey = key == u"Control" ? u"ctrl"_s : key.toLower();
+            m_settings.save();
+            if (m_settingsEditor) m_settingsEditor->setSettings(m_settings);
+        }
+    }
+    if (key.isEmpty() || !desktop.shortcuts.contains(4)) desktop.taps.reset();
+    else if (!desktop.taps || !desktop.taps->matches(key)) {
+        desktop.taps = std::make_unique<ModifierInput>(key, [this](quint64 first) {
+            m_desktop->firstPress = first;
+            onDoubleCtrl();
+        });
+    }
+}
+
+class ActionNotification final : public QObject {
+    Q_OBJECT
+public:
+    explicit ActionNotification(QObject* parent, const QString& title, const QString& body, std::function<void()> action)
+        : QObject(parent), callback(std::move(action))
+    {
+        auto bus = QDBusConnection::sessionBus();
+        const QString service = u"org.freedesktop.Notifications"_s;
+        const QString path = u"/org/freedesktop/Notifications"_s;
+        bus.connect(service, path, service, u"ActionInvoked"_s, this, SLOT(invoked(uint,QString)));
+        bus.connect(service, path, service, u"NotificationClosed"_s, this, SLOT(closed(uint,uint)));
+        auto request = QDBusMessage::createMethodCall(service, path, service, u"Notify"_s);
+        request << QGuiApplication::applicationDisplayName() << 0u << u"system-software-update"_s << title << body
+            << QStringList{u"default"_s, tr("查看")} << QVariantMap{} << -1;
+        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* call) {
+            QDBusPendingReply<uint> reply = *call;
+            if (reply.isError()) { qWarning("Desktop notification failed"); deleteLater(); }
+            else id = reply.value();
+        });
+    }
+private slots:
+    void invoked(uint entry, const QString& key)
+    {
+        if (id && id == entry && key == u"default") { id = 0; callback(); deleteLater(); }
+    }
+    void closed(uint entry, uint) { if (id == entry) deleteLater(); }
+private:
+    uint id = 0;
+    std::function<void()> callback;
+};
+
+void Desktop::showNotification(const QString& title, const QString& message, std::function<void()> clicked)
+{
+    if (!tray) { qWarning("No tray available for notification"); return; }
+    if (clicked) new ActionNotification(tray.get(), title, message, std::move(clicked));
+    else tray->showMessage(title, message, QString());
+}
+QJsonObject Desktop::bindFavorites(const QStringList& keys, std::function<void(int)> fire)
+{
+    for (int id : shortcuts.keys()) if (id >= 100) unbind(id);
+    QJsonObject failed;
+    int slot = 0;
+    for (const auto& chord : keys) {
+        if (bind(100 + slot, chord, [slot, fire] { fire(slot); })) ++slot;
+        else failed.insert(chord, 1);
+    }
+    return failed;
+}
+
+bool App::openHistory()
+{
+    if (profile::safeHistory(Settings::dataDir() + u"/clipboard"_s) && m_clipStore->open(QDateTime::currentMSecsSinceEpoch())) return true;
+    QTimer::singleShot(0, this, [this] {
+        m_messages->showNotification(tr("剪贴板历史不可用"), tr("请检查数据库、目录权限和附件归属。搜索仍可使用。"));
+    });
+    return false;
+}
+#include "openSetting.inc"
+
+void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem>& rows, std::function<void(int)> selected)
+{
+    auto* menu = desktop->menu;
+    menu->clear();
+    for (const auto& row : rows) {
+        if (row.text.isEmpty()) { menu->addSeparator(); continue; }
+        auto* action = menu->addAction(menuIcon(row.glyph), row.text);
+        action->setEnabled(row.enabled && row.glyph != u"\uE769");
+        if (row.glyph == u"\uE7E8" || row.checked) {
+            action->setCheckable(true);
+            action->setChecked(row.checked);
+        }
+        if (row.isDefault) menu->setDefaultAction(action);
+        QObject::connect(action, &QAction::triggered, owner, [selected, id=row.id] { selected(id); });
+    }
+}
+
+void App::refreshTrayBadge()
+{
+    if (!m_desktop->tray) return;
+    const bool badge = m_updater->badge();
+    auto pixmap = qApp->windowIcon().pixmap(64, 64);
+    if (badge) {
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Qt::white, 2));
+        painter.setBrush(QColor(220, 52, 59));
+        painter.drawEllipse(QRect(42, 2, 20, 20));
+    }
+    m_desktop->tray->setIconByPixmap(QIcon(pixmap));
+    m_desktop->tray->setToolTipTitle(tr("Win顺") + (badge ? u" "_s + m_updater->availableVersion() : QString()));
+    showTrayMenu();
+}
+
+void App::attachDesktop()
+{
+    auto& d = *m_desktop;
+    auto* linkError = new QAction(qApp);
+    qApp->setProperty("linkError", QVariant::fromValue(linkError));
+    connect(linkError, &QAction::triggered, this, [] { showDesktopError(tr("无法打开链接，请检查地址和默认浏览器。")); });
+    connect(m_index.get(), &IndexService::stateChanged, this, &App::showTrayMenu);
+    setupTray();
+    // 只有已拿到本配置单实例锁的进程才回收自己的动作。
+    auto unregister = [](int id) {
+        auto message = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, u"/kglobalaccel"_s, u"org.kde.KGlobalAccel"_s, u"unregister"_s);
+        message << instanceId() << u"open%1"_s.arg(id);
+        QDBusConnection::sessionBus().send(message);
+    };
+    if (KGlobalAccel::isComponentActive(instanceId())) {
+        for (int id = 1; id <= 5; ++id) unregister(id);
+        for (int id = 100; id < 132; ++id) unregister(id);
+    }
+    auto* watcher = new QDBusServiceWatcher(u"org.kde.kglobalaccel"_s, QDBusConnection::sessionBus(),
+        QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString&, const QString&, const QString& owner) {
+        if (m_desktop->stopping) return;
+        m_desktop->taps.reset();
+        if (owner.isEmpty()) return;
+        QTimer::singleShot(150, this, [this] {
+            if (m_desktop->stopping) return;
+            for (int key : m_desktop->shortcuts.keys()) m_desktop->unbind(key);
+            applyRecordingHotkey();
+        });
+    });
+    d.retry.setInterval(1500);
+    connect(&d.retry, &QTimer::timeout, this, [this] {
+        if (recordingHotkey() || m_desktop->stopping) return;
+        if (std::ranges::any_of(m_desktop->errors, [](const auto& error) { return !error.isEmpty(); })) applyHotkey();
+    });
+    connect(KGlobalAccel::self(), &KGlobalAccel::globalShortcutChanged, this, [this](QAction* action, const QKeySequence&) {
+        if (!m_desktop->stopping && m_desktop->shortcuts.values().contains(action))
+            QTimer::singleShot(0, this, [this] { if (!m_desktop->stopping && !recordingHotkey()) applyHotkey(); });
+    });
+    d.retry.start();
+}
+
+void App::startWriter()
+{
+    beginSettingsWrites(this, [this](const QString& failed) {
+        if (failed.isEmpty()) {
+            if (m_settingsWindow) m_settingsWindow->setProperty("linuxWriteError", QString());
+            return;
+        }
+        const auto problem = tr("设置未保存，请检查配置目录权限、剩余空间或文件锁。");
+        if (m_settingsWindow) m_settingsWindow->setProperty("linuxWriteError", problem);
+        showDesktopError(problem);
+    });
+}
+
+void App::setupTray()
+{
+    auto& d = *m_desktop;
+    d.tray = std::make_unique<KStatusNotifierItem>(instanceId());
+    qApp->setProperty("notifier", QVariant::fromValue(d.tray.get()));
+    d.tray->setTitle(tr("Win顺"));
+    d.tray->setStandardActionsEnabled(false);
+    d.tray->setStatus(KStatusNotifierItem::Active);
+    d.menu = new QMenu;
+    d.tray->setContextMenu(d.menu);
+    connect(d.menu, &QMenu::aboutToShow, this, &App::showTrayMenu);
+    const auto click = [this](const QString& action) { runTrayAction(action, steadyMs()); };
+    connect(d.tray.get(), &KStatusNotifierItem::activateRequested, this, [this, click] { click(m_settings.trayLeftAction); });
+    connect(d.tray.get(), &KStatusNotifierItem::secondaryActivateRequested, this, [this, click] { click(m_settings.trayMiddleAction); });
+    connect(d.tray.get(), &KStatusNotifierItem::quitRequested, qApp, &QCoreApplication::quit);
+    refreshTrayBadge();
+    d.focus = connect(qApp, &QGuiApplication::focusWindowChanged, this, [this] {
+        const auto serial = m_desktop->revealSerial;
+        if (m_window && m_window->isExposed() && qApp->focusWindow() == m_window) m_window->setProperty("receivedFocus", true);
+        QTimer::singleShot(90, this, [this, serial] {
+            if (m_desktop->stopping) return;
+            auto* focus = qApp->focusWindow();
+            if (focus && (focus->type() == Qt::Popup || (focus->transientParent() && focus->transientParent() == m_window))) return;
+            if (serial == m_desktop->revealSerial && m_window && m_window->property("receivedFocus").toBool()
+                && m_window->isVisible() && !m_launcher->pinned() && !m_window->isActive() && (!m_clipWindow || focus != m_clipWindow))
+                hideLauncher();
+            if (m_clipWindow && m_clipWindow->isVisible() && !m_clipWindow->isActive() && !m_clipboard->pinned())
+                m_clipWindow->hide();
+        });
+    });
+}
+
+void App::resetDesktop()
+{
+    m_desktop->stopping = true;
+    if (m_index) disconnect(m_index.get(), nullptr, this, nullptr);
+    disconnect(m_desktop->focus);
+    for (int id : m_desktop->shortcuts.keys()) m_desktop->unbind(id);
+    if (m_settingsQml) m_settingsQml->setIncubationController(nullptr);
+    delete m_settingsWindow;
+    m_settingsQml.reset();
+    m_clipQml.reset();
+    m_qml.reset();
+    m_updater.reset();
+    qApp->setProperty("notifier", {});
+    m_desktop->tray.reset();
+    m_desktop->menu = nullptr;
+    m_launcher.reset();
+    if (m_index) m_index->shutdown();
+    m_clipboard.reset();
+    finishSettingsWrites();
+}
+}
+#include "Desktop.moc"

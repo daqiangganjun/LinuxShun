@@ -262,7 +262,11 @@ QString PluginGallery::repoOf(const QString& id) const
 
 QString PluginGallery::cachePath() const
 {
+#ifdef Q_OS_WIN
     return Settings::dataDir() + u"\\plugin-index.json"_s;
+#else
+    return Settings::dataDir() + u"/plugin-index.json"_s;
+#endif
 }
 
 int PluginGallery::shownCount() const

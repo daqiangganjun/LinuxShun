@@ -178,11 +178,15 @@ QString whyNot(const QStringList& paths, const QHash<QString, share::Reach>& fou
 
 QString folderOf(const QString& file)
 {
+#ifdef _WIN32
     const QString path = QDir::toNativeSeparators(file);
     const qsizetype slash = path.lastIndexOf(u'\\');
     if (slash <= 0)
         return {};
     return slash == 2 && path[1] == u':' ? path.left(3) : path.left(slash);
+#else
+    return QFileInfo(file).absolutePath();
+#endif
 }
 
 QString uiLocale()
@@ -200,6 +204,7 @@ bool isDeletablePath(const SearchResult& r)
     if (r.isApp() || r.isCommand() || r.clipId != 0 || r.name.isEmpty())
         return false;
     QString path = QDir::toNativeSeparators(r.path);
+#ifdef _WIN32
     while (path.size() > 3 && path.endsWith(u'\\'))
         path.chop(1);
     if (path.size() <= 3 || path.lastIndexOf(u'\\') <= 1)
@@ -211,6 +216,9 @@ bool isDeletablePath(const SearchResult& r)
             return false;
     }
     return true;
+#else
+    return r.path.startsWith(u'/') && QDir::cleanPath(r.path) != u"/";
+#endif
 }
 
 bool recyclable(const SearchResult& r)

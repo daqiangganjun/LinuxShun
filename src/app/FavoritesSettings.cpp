@@ -81,7 +81,11 @@ QString kindName(Favorite::Kind kind)
 
 QString lastName(const QString& path)
 {
+#ifdef Q_OS_WIN
     const QString name = path.mid(path.lastIndexOf(u'\\') + 1);
+#else
+    const QString name = path.mid(path.lastIndexOf(u'/') + 1);
+#endif
     return name.isEmpty() ? path : name;
 }
 
@@ -692,8 +696,18 @@ QString FavoritesSettings::setHotkey(int index, const QString& hotkey)
         return {};
     if (const QString taken = hotkeyTaken(m_store->items(), index, keys); !taken.isEmpty())
         return taken;
+#ifdef __linux__
+    const QString previous = f.hotkey;
+#endif
     f.hotkey = keys;
     m_store->update(index, f); // the app registers it (Favorites::changed), and says why when it cannot
+#ifdef __linux__
+    if (const auto why = m_hotkeyErrors.value(f.path.toCaseFolded()); !keys.isEmpty() && !why.isEmpty()) {
+        f.hotkey = previous;
+        m_store->update(index, f);
+        return why;
+    }
+#endif
     return {};
 }
 
@@ -1042,7 +1056,11 @@ QVariantList FavoritesSettings::filterApps(const QString& query) const
             }
         }
         // Also match by file path / folder for portable or desktop apps.
+#ifdef Q_OS_WIN
         const QString needle = QString(trimmed).replace(u'/', u'\\');
+#else
+        const QString needle = trimmed;
+#endif
         for (std::size_t i = 0; i < apps->size(); ++i) {
             const AppInfo& app = (*apps)[i];
             if (app.auxiliary || seenIndex.contains(i))
@@ -1188,8 +1206,10 @@ void FavoritesSettings::repick(int index)
         return;
     }
     f.path = native;
+#ifdef Q_OS_WIN
     if (f.path.size() > 3 && f.path.endsWith(u'\\'))
         f.path.chop(1);
+#endif
     if (ownNamed)
         f.name = f.isPortableApp() ? programApp(f.path).name : lastName(f.path);
     if (!m_store->update(index, f))

@@ -74,8 +74,13 @@ QString sectionOf(const QString& key)
 // A path on this computer's disks or shares.
 bool isLocalPath(QStringView value)
 {
+#ifdef Q_OS_WIN
     return (value.size() >= 3 && value[0].isLetter() && value[1] == u':' && (value[2] == u'\\' || value[2] == u'/'))
         || value.startsWith(u"\\\\");
+#else
+    return value.startsWith(u'/') || value.startsWith(u"file:/", Qt::CaseInsensitive) || value.startsWith(u"\\\\")
+        || (value.size() >= 3 && value[0].isLetter() && value[1] == u':' && (value[2] == u'\\' || value[2] == u'/'));
+#endif
 }
 
 // A plugin's setting that names a folder or a program here (a save folder, a
@@ -184,10 +189,28 @@ QJsonObject entryJson(const Entry& e)
     return o;
 }
 
+#ifdef Q_OS_LINUX
+bool privateEntry(const QString& key, const Entry& entry)
+{
+    if (!key.startsWith(kSetting + u"Plugin."_s) || entry.removed)
+        return false;
+    const auto& value = entry.value;
+    if (value.isArray()) {
+        for (const auto& item : value.toArray())
+            if (isLocalPath(item.toString()))
+                return true;
+    }
+    return isLocalPath(value.toString());
+}
+
+#endif
 QJsonObject entriesJson(const Entries& entries)
 {
     QJsonObject o;
     for (auto it = entries.cbegin(); it != entries.cend(); ++it)
+#ifdef Q_OS_LINUX
+        if (!privateEntry(it.key(), it.value()))
+#endif
         o.insert(it.key(), entryJson(it.value()));
     return o;
 }
@@ -259,7 +282,12 @@ QStringList merge(Ledger& ledger, const Entries& theirs, bool favorites)
 {
     QStringList changed;
     for (auto it = theirs.cbegin(); it != theirs.cend(); ++it) {
+#ifdef Q_OS_WIN
         if (!known(it.key()) || (!favorites && isFavoriteKey(it.key())))
+#else
+        if (!known(it.key()) || (!favorites && isFavoriteKey(it.key()))
+            || privateEntry(it.key(), it.value()))
+#endif
             continue;
         const auto ours = ledger.entries.find(it.key());
         if (ours == ledger.entries.end()) {
@@ -342,7 +370,11 @@ void writeSettings(QSettings& settings, const Entries& entries, const QStringLis
         if (key.startsWith(kSetting)) {
             const QString name = key.mid(kSetting.size());
             // This computer's own folder there is not given up for another's choice.
+#ifdef Q_OS_WIN
             if (holdsLocalPath(name, settings.value(name)))
+#else
+            if (holdsLocalPath(name, settings.value(name)) || (!entry->removed && holdsLocalPath(name, decode(entry->value))))
+#endif
                 continue;
             if (entry->removed)
                 settings.remove(name);
@@ -372,7 +404,11 @@ Values favoriteValues(const FavoritesFile& favorites)
     Values values;
     QJsonArray order;
     for (const QJsonValue& item : file.value(u"favorites"_s).toArray()) {
+#ifdef Q_OS_WIN
         const QString key = kFavorite + item.toObject().value(u"path"_s).toString().toLower();
+#else
+        const QString key = kFavorite + item.toObject().value(u"path"_s).toString();
+#endif
         values.insert(key, item);
         order.append(key);
     }
@@ -455,7 +491,11 @@ FavoritesFile favoritesOf(const Ledger& ledger, const FavoritesFile& here)
     const QJsonArray groupOrder = there(kGroupOrder) ? ledger.entries.value(kGroupOrder).value.toArray() : QJsonArray();
     QStringList hereFavorites;
     for (const Favorite& f : here.favorites)
+#ifdef Q_OS_WIN
         hereFavorites.append(kFavorite + f.path.toLower());
+#else
+        hereFavorites.append(kFavorite + f.path);
+#endif
     QStringList hereGroups;
     for (const FavoriteGroup& g : here.groups)
         hereGroups.append(kGroup + g.id);

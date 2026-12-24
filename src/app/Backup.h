@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef __linux__
+#include "ProfileSafety.h"
+#endif
 #include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
@@ -48,6 +51,10 @@ class Backup : public QObject {
     // with this computer's backup password), "problem" (why the last
     // confirmation did nothing).
     Q_PROPERTY(QVariantMap pending READ pending NOTIFY pendingChanged FINAL)
+#ifdef Q_OS_LINUX
+    Q_PROPERTY(QString walletProblem READ walletProblem NOTIFY changed FINAL)
+    Q_PROPERTY(bool ordinaryOnly MEMBER m_ordinaryOnly NOTIFY changed FINAL)
+#endif
     Q_PROPERTY(bool sealing READ sealing NOTIFY sealingChanged FINAL) // a backup password is set
     // 多台电脑同步, on the same part of the settings page: SettingsSync::state().
     Q_PROPERTY(QVariantMap sync READ sync NOTIFY syncChanged FINAL)
@@ -63,6 +70,10 @@ public:
     QString problem() const { return m_problem; }
     QString message() const { return m_message; }
     QVariantMap pending() const { return m_pending; }
+#ifdef Q_OS_LINUX
+    Q_INVOKABLE void probeWallet();
+    QString walletProblem() const { return m_walletProblem; }
+#endif
     bool sealing() const { return m_sealing; }
     QVariantMap sync() const { return m_sync; }
     void setSync(const QVariantMap& state)
@@ -145,6 +156,12 @@ private:
     int m_keep = 10;
     bool m_busy = false;
     bool m_sealing = false;
+#ifdef Q_OS_LINUX
+    bool m_ordinaryOnly = false;
+    QString m_walletProblem;
+    bool m_checkingWallet = false;
+    std::shared_ptr<profile::Restore> m_transaction;
+#endif
     QDateTime m_last;
     QString m_problem;
     QString m_message;

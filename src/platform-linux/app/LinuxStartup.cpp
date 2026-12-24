@@ -1,0 +1,185 @@
+#include "LinuxStartup.h"
+#include "Desktop.h"
+#include "QmlRuntime.h"
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QStandardPaths>
+#include <QProcess>
+#include <QStyleHints>
+#include <sys/socket.h>
+#include <unistd.h>
+
+using namespace Qt::StringLiterals;
+namespace ws {
+namespace {
+QString component;
+QLocalServer* listener;
+QString backend;
+}
+
+QString instanceId() { return component; }
+QString statePath() { return Settings::dataDir() + u"/state.ini"_s; }
+QString rendererName() { return backend; }
+std::uint64_t steadyMs()
+{
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+bool isolatedTest()
+{
+    return qgetenv("WINSHUN_NESTED") == "1" && qgetenv("WAYLAND_DISPLAY") == "wayland-nested"
+        && qgetenv("XDG_RUNTIME_DIR") == qgetenv("WORK") + "/run" && qgetenv("QT_QPA_PLATFORM") == "wayland";
+}
+bool previewRequested(int argc, char** argv)
+{
+    if (argc < 2 || !QByteArrayView(argv[1]).startsWith("--preview-")) return false;
+    qputenv("WINSHUN_PREVIEW", "1");
+    return true;
+}
+
+void prepareGraphics(int, char**)
+{
+    qmlruntime::prepare();
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
+    qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+}
+
+static void selectRenderer()
+{
+    const bool software = Settings::storedRenderer() == u"software" || qgetenv("QT_QUICK_BACKEND") == "software";
+    QOpenGLContext gl;
+    QOffscreenSurface surface;
+    if (!software && gl.create()) {
+        surface.setFormat(gl.format());
+        surface.create();
+        if (surface.isValid() && gl.makeCurrent(&surface)) {
+            gl.doneCurrent();
+            QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+            backend = u"opengl"_s;
+            return;
+        }
+    }
+    if (!software) qWarning("OpenGL context unavailable, falling back to software");
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    backend = u"software"_s;
+}
+
+std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bool settings,
+                                    const QString& at, const QString& query, bool background)
+{
+    if (!profile.isEmpty()) {
+        if (!QDir().mkpath(profile)) { qCritical("Cannot create profile"); return 2; }
+        const auto fixed = QFileInfo(profile).canonicalFilePath();
+        if (fixed.isEmpty()) return 2;
+        Settings::useProfile(fixed);
+    } else {
+        const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+        if (!QDir().mkpath(config)) return 2;
+        const auto fixed = QFileInfo(config).canonicalFilePath();
+        if (fixed.isEmpty()) return 2;
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixed);
+    }
+    const auto dir = QFileInfo(Settings::filePath()).absolutePath();
+    if (!QDir().mkpath(dir) || !ws::profile::ownedDirectory(dir) || !ws::profile::safeFile(Settings::filePath())) {
+        qCritical("Unsafe settings file or internal directory. Check ownership and remove internal symlinks.");
+        return 2;
+    }
+    if (!QDir().mkpath(Settings::dataDir())) { qCritical("Cannot create data directory"); return 2; }
+    if (!ws::profile::ownedDirectory(Settings::dataDir())) {
+        qCritical("Unsafe data directory");
+        return 2;
+    }
+    const auto hash = QCryptographicHash::hash(Settings::filePath().toUtf8(), QCryptographicHash::Sha256).toHex().left(16);
+    component = u"linuxshun_"_s + QString::fromLatin1(hash);
+    const auto name = u"linuxshun-%1-%2"_s.arg(getuid()).arg(QString::fromLatin1(hash));
+    lock = std::make_unique<QLockFile>(Settings::dataDir() + u"/instance.lock"_s);
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock()) {
+        if (lock->error() != QLockFile::LockFailedError) { qCritical("Profile lock failed"); return 2; }
+        QLocalSocket socket;
+        socket.setSocketOptions(QLocalSocket::AbstractNamespaceOption);
+        QDeadlineTimer deadline(3000);
+        do {
+            socket.connectToServer(name);
+            if (socket.waitForConnected(100)) break;
+            socket.abort();
+            QThread::msleep(25);
+        } while (!deadline.hasExpired());
+        if (socket.state() != QLocalSocket::ConnectedState) { qCritical("Cannot reach running instance"); return 3; }
+        ucred peer {};
+        socklen_t length = sizeof(peer);
+        if (getsockopt(socket.socketDescriptor(), SOL_SOCKET, SO_PEERCRED, &peer, &length) || peer.uid != getuid()) {
+            qCritical("Cannot verify instance owner");
+            return 3;
+        }
+        const QString command = quit ? u"quit"_s : settings ? u"settings:"_s + at : toggle ? u"toggle"_s
+            : !query.isEmpty() ? u"query:"_s + query : background ? u"background"_s : u"show"_s;
+        socket.write(command.toUtf8().toBase64() + '\n');
+        return socket.waitForReadyRead(5000) && socket.readAll() == "OK" ? 0 : 3;
+    }
+    if (quit) return 0;
+    server.setSocketOptions(QLocalServer::AbstractNamespaceOption);
+    if (!server.listen(name)) { qCritical() << "IPC listen:" << server.errorString(); return 3; }
+    listener = &server;
+    QGuiApplication::setDesktopFileName(u"org.linuxshun.WinShun"_s);
+    Backup::applyRestored();
+    extern void startTestTray();
+    startTestTray();
+    selectRenderer();
+    return std::nullopt;
+}
+void Instance::release()
+{
+    server.close();
+    listener = nullptr;
+    lock.reset();
+    if (qApp->property("restart").isValid())
+        QProcess::startDetached(QCoreApplication::applicationFilePath(), qApp->property("restart").toStringList());
+}
+void installSession(App* app)
+{
+    QObject::connect(listener, &QLocalServer::newConnection, app, [app] {
+        while (auto* socket = listener->nextPendingConnection()) {
+            ucred peer {};
+            socklen_t len = sizeof(peer);
+            if (getsockopt(socket->socketDescriptor(), SOL_SOCKET, SO_PEERCRED, &peer, &len) || peer.uid != getuid()) {
+                socket->deleteLater();
+                continue;
+            }
+            socket->setReadBufferSize(65536);
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            QTimer::singleShot(6000, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QLocalSocket::readyRead, app, [socket, app] {
+                if (!socket->canReadLine()) return;
+                const auto cmd = QString::fromUtf8(QByteArray::fromBase64(socket->readLine()));
+                socket->write("OK");
+                socket->flush();
+                socket->disconnectFromServer();
+                app->handleCommand(cmd);
+            });
+        }
+    });
+}
+void setWindowIcon()
+{
+    QIcon::setFallbackThemeName(u"breeze"_s);
+    QGuiApplication::setWindowIcon(QIcon(u":/branding/logo.svg"_s));
+    WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+}
+void App::handleCommand(const QString& cmd)
+{
+    if (cmd == u"quit") QCoreApplication::quit();
+    else if (cmd == u"toggle") toggleLauncher();
+    else if (cmd == u"show") showLauncher();
+    else if (cmd.startsWith(u"query:")) showLauncher(cmd.mid(6));
+    else if (cmd.startsWith(u"settings:")) showSettings([place = cmd.mid(9)](QQuickWindow* w) {
+        if (!place.isEmpty()) QMetaObject::invokeMethod(w, "showPlace", Q_ARG(QVariant, place));
+    });
+}
+}

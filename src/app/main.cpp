@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #include "UiFont.h"
 #include "App.h"
 #include "ClipboardDisplay.h"
@@ -58,7 +59,16 @@
 #include <mutex>
 #include <string_view>
 
+#else
+#include "Desktop.h"
+#include "ContextMenuGuard.h"
+#include "Version.h"
+#include "LinuxStartup.h"
+#include <QCommandLineParser>
+using ws::setWindowIcon;
+#endif
 using namespace Qt::StringLiterals;
+#ifdef _WIN32
 
 namespace {
 
@@ -263,8 +273,10 @@ QJsonObject startFacts()
 
 } // namespace
 
+#endif
 int main(int argc, char* argv[])
 {
+#ifdef _WIN32
     ws::shell::dropInvokerLayer(); // before anything is started from here
     // "--run-hidden <command line>": the elevated half of a silent custom
     // command (GitHub #112), before anything else is set up.
@@ -375,15 +387,27 @@ int main(int argc, char* argv[])
     // threads keep their pace by presenting.
     qputenv("QT_D3D_NO_VBLANK_THREAD", "1");
 
+#else
+    if (ws::previewRequested(argc, argv))
+        return linuxPreviewMain(argc, argv);
+    ws::prepareGraphics(argc, argv);
+#endif
     QCoreApplication::setOrganizationName(u"WinShun"_s);
     QCoreApplication::setApplicationName(u"WinShun"_s);
+#ifdef _WIN32
     QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_VERSION));
     LogShutdown logShutdown; // before app: runs after it
     QGuiApplication app(argc, argv);
     ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
+#else
+    QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_VERSION ".1"));
+    QApplication app(argc, argv);
+#endif
     const QString platform = qEnvironmentVariable("QT_QPA_PLATFORM"); // the font engine, for the record
+#ifdef _WIN32
     if (setPlatform)
         qunsetenv("QT_QPA_PLATFORM"); // programs we launch must not inherit it
+#endif
     // Started from inside VS Code (its terminal, or a tool run by one of its
     // extensions), Win顺 inherits ELECTRON_RUN_AS_NODE=1, and every Electron
     // app it then opens (VS Code itself, Cherry Studio...) runs as a bare
@@ -391,12 +415,14 @@ int main(int argc, char* argv[])
     qunsetenv("ELECTRON_RUN_AS_NODE");
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s); // in English "WinShun" (App::applyAppearance)
     QGuiApplication::setQuitOnLastWindowClosed(false);
+#ifdef _WIN32
     // On every clipboard change each Qt Quick text field reads the clipboard's
     // whole text, only to update its canPaste (unused here): on the GUI
     // thread, with 50 ms sleeps while another program holds the clipboard
     // ("Retrying to obtain clipboard."). Pasting reads it when it happens, and
     // the clipboard history has its own listener (ClipboardWatcher).
     QGuiApplication::clipboard()->blockSignals(true);
+#endif
     // A right-click on the top-left pixel of a menu (any window of ours that
     // never takes the focus) crashed Qt Quick (QTBUG-146671, ContextMenuGuard.h).
     ws::ContextMenuGuard contextMenuGuard;
@@ -411,6 +437,7 @@ int main(int argc, char* argv[])
     const QCommandLineOption query(u"query"_s, u"Open the window with this search text."_s, u"text"_s);
     const QCommandLineOption quit(u"quit"_s, u"Exit the running instance (saves its index)."_s);
     const QCommandLineOption settings(u"settings"_s, u"Open the settings window."_s);
+#ifdef _WIN32
     const QCommandLineOption takeAutostart(u"take-autostart"_s,
         u"If WinShun starts at login, start this copy instead; then exit, unless --background is given too "
         u"(as the installer does)."_s);
@@ -422,11 +449,13 @@ int main(int argc, char* argv[])
     // standard user's install), so one is written whether or not one is left.
     QCommandLineOption hadAutostart(u"had-autostart"_s, u"With --take-autostart: there was an autostart task."_s);
     hadAutostart.setFlags(QCommandLineOption::HiddenFromHelp);
+#endif
     // With --settings, after a restart from them: where they were (App::restart).
     QCommandLineOption settingsAt(u"settings-at"_s, u"With --settings: open them there."_s, u"place"_s);
     settingsAt.setFlags(QCommandLineOption::HiddenFromHelp);
     QCommandLineOption profile(u"profile"_s, u"Keep the settings and data in this folder."_s, u"folder"_s);
     profile.setFlags(QCommandLineOption::HiddenFromHelp); // read above
+#ifdef _WIN32
     QCommandLineOption unelevatedOnce(u"startup-unelevated"_s, u"Continue this launch after elevation was declined."_s);
     unelevatedOnce.setFlags(QCommandLineOption::HiddenFromHelp);
     // For tests: the running copy writes what its launcher shows into this file (App::dumpLauncher).
@@ -441,7 +470,11 @@ int main(int argc, char* argv[])
     showResult.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({background, toggle, query, quit, settings, settingsAt, takeAutostart, hadAutostart, uninstallCleanup, profile,
         dump, unelevatedOnce, setupPage, showResult});
+#else
+    parser.addOptions({background, toggle, query, quit, settings, settingsAt, profile});
+#endif
     parser.process(app);
+#ifdef _WIN32
 
     // Before the instance check: it ends this copy itself and must not hand
     // anything to another copy that runs (the mutex is the same for all).
@@ -563,31 +596,50 @@ int main(int argc, char* argv[])
     if (!manyStreams)
         qWarning("Fonts: only %d C runtime streams; with many fonts installed, text may turn into boxes", _getmaxstdio());
 
+#else
+    ws::Instance instance;
+    const auto result = instance.acquire(parser.value(profile), parser.isSet(quit), parser.isSet(toggle),
+        parser.isSet(settings), parser.value(settingsAt), parser.value(query), parser.isSet(background));
+    if (result) return *result;
+#endif
     QJsonObject uiFont = ws::uifont::initialize(!platform.contains(u"gdi")); // bundled fallback and font-loading diagnostics
     ws::phosphor::loadFonts(); // the icons
     setWindowIcon();
+#ifdef _WIN32
     uiFont[u"platform"_s] = platform;
     ws::diagnostics::setUiFont(uiFont);
     ws::diagnostics::watchDisplay();
 
+#endif
     int code = 1;
+#ifdef _WIN32
     std::optional<QStringList> restart;
     ws::App::Elevation elevation = ws::App::Elevation::Same;
     ws::qos::keepCurrentThreadResponsive(); // resident tray GUI thread: stay off EcoQoS after long idle
     ws::ExitWatch exitWatch; // before the App: done once it is gone
+#endif
     {
         ws::App application;
         ws::App::StartOptions options;
         options.background = parser.isSet(background);
+#ifdef _WIN32
         options.setupPage = parser.isSet(setupPage);
+#endif
         options.query = parser.value(query);
         options.settings = parser.isSet(settings);
         options.settingsAt = parser.value(settingsAt);
+#ifdef _WIN32
         options.elevateAfterUpdate = elevateAfterUpdate;
+#endif
         if (application.start(options)) {
+#ifdef _WIN32
             ws::diagnostics::record(u"app-ready"_s, startFacts());
+#else
+            ws::launchTest(&application);
+#endif
             code = QGuiApplication::exec();
         }
+#ifdef _WIN32
         restart = application.restartArguments();
         elevation = application.restartElevation();
         if (restart && !ws::Settings::profile().isEmpty())
@@ -609,14 +661,18 @@ int main(int argc, char* argv[])
                 restart ? ", started again" : "");
             ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(code));
         });
+#endif
     } // the index is saved here, while we still own the instance mutex
+#ifdef _WIN32
     if (!exitWatch.done())
         return code; // not reached: the watch has done what follows and ended the process
     // The settings and state files are written on their own thread
     // (ini::write): on disk before a new copy may start. Not for ever: a lock
     // someone else keeps would hold Setup up, which waits for this to end.
+#endif
     if (!ws::ini::flush(std::chrono::seconds(10)))
         qWarning("Settings: not all written at the end (an INI file's lock still held)");
+#ifdef _WIN32
     ws::diagnostics::flush(); // the journal too, before a new copy writes to it
     if (instanceMutex)
         ::CloseHandle(instanceMutex);
@@ -625,5 +681,8 @@ int main(int argc, char* argv[])
     // unless the 索引方式 setting asked for others (App::Elevation).
     if (restart)
         code = startAgain(*restart, elevation) ? 0 : 1;
+#else
+    instance.release();
+#endif
     return code; // logShutdown: the open counts and the handler, after the application object
 }

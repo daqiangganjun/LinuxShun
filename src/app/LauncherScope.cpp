@@ -1,5 +1,8 @@
 // Launcher's scopes: the folder typed in, the folders searched, left out and offered, the file types.
 #include "Launcher.h"
+#ifdef Q_OS_LINUX
+#include <QStorageInfo>
+#endif
 #include "LauncherParts.h"
 #include "Settings.h"
 #include "CommandLaunch.h"
@@ -167,8 +170,13 @@ void Launcher::setExcludedFolders(const QStringList& paths, const QStringList& n
         : nullptr;
 
     const auto atOrUnder = [](std::wstring_view path, std::wstring_view dir) {
+#ifdef Q_OS_WIN
         return !dir.empty() && path.size() >= dir.size() && (path.size() == dir.size() || path[dir.size()] == L'\\')
             && win32::equalsIgnoreCase(path.substr(0, dir.size()), dir);
+#else
+        return !dir.empty() && path.starts_with(dir)
+            && (dir == L"/" || path.size() == dir.size() || path[dir.size()] == L'/');
+#endif
     };
     const std::wstring windir = Settings::excludedCompareKey(u"%WINDIR%"_s);
     const std::wstring winSxs = Settings::excludedCompareKey(u"%WINDIR%\\WinSxS"_s);
@@ -183,8 +191,12 @@ void Launcher::setExcludedFolders(const QStringList& paths, const QStringList& n
     // Only a folder of a local disk can be walked (`ownPriority`: 0 means by
     // where it lies).
     const auto consider = [&](const QString& trimmed, std::wstring norm, int ownPriority) {
+#ifdef Q_OS_WIN
         if (norm.size() < 3 || norm[1] != L':' || norm[2] != L'\\' || norm.find(L'%') != std::wstring::npos
             || unc::isUnc(norm))
+#else
+        if (!norm.starts_with(L'/'))
+#endif
             return;
         const int priority = ownPriority                                        ? ownPriority
                            : atOrUnder(norm, winSxs)                             ? 2
@@ -207,7 +219,11 @@ void Launcher::setExcludedFolders(const QStringList& paths, const QStringList& n
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const std::wstring& path = candidates[i].wide;
         const bool duplicate = std::any_of(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(i),
+#ifdef Q_OS_WIN
             [&](const Candidate& prev) { return win32::equalsIgnoreCase(prev.wide, path); });
+#else
+            [&](const Candidate& prev) { return prev.wide == path; });
+#endif
         const bool nested = std::ranges::any_of(candidates, [&](const Candidate& other) {
             return other.wide.size() < path.size() && atOrUnder(path, other.wide);
         });
@@ -405,7 +421,11 @@ Launcher::OutsideTarget Launcher::outsideTarget() const
     m_outside = {};
     const pathtext::TypedPath typed = pathtext::splitTyped(text);
     const QString target = !typed.folder.isEmpty() ? typed.folder : panelFolder;
+#ifdef Q_OS_WIN
     if (target.size() < 2 || !target[0].isLetter() || target[1] != u':')
+#else
+    if (!target.startsWith(u'/'))
+#endif
         return m_outside;
 
     OutsideTarget::Kind kind = OutsideTarget::Kind::None;
@@ -420,7 +440,11 @@ Launcher::OutsideTarget Launcher::outsideTarget() const
         kind = OutsideTarget::Kind::OwnFolder;
     else if (m_foldersOnly && !pathtext::inChosenFolders(m_chosenFolders, target))
         kind = OutsideTarget::Kind::NotChosen;
+#ifdef Q_OS_WIN
     else if (!m_foldersOnly && m_selectedDrives && !m_selectedDrives->contains(target.left(2), Qt::CaseInsensitive))
+#else
+    else if (!m_foldersOnly && m_selectedDrives && !m_selectedDrives->contains(QStorageInfo(target).rootPath()))
+#endif
         kind = OutsideTarget::Kind::UnselectedDrive;
     if (kind == OutsideTarget::Kind::None)
         return m_outside;
@@ -460,7 +484,11 @@ std::vector<const Launcher::ExcludedFolder*> Launcher::applicableExcludedFolders
         if (m_foldersOnly) {
             if (!pathtext::inChosenFolders(m_chosenFolders, entry.path))
                 continue;
+#ifdef Q_OS_WIN
         } else if (m_selectedDrives && !m_selectedDrives->contains(entry.path.left(2), Qt::CaseInsensitive)) {
+#else
+        } else if (m_selectedDrives && !m_selectedDrives->contains(QStorageInfo(entry.path).rootPath())) {
+#endif
             continue;
         }
         if (!scopeFolder.isEmpty() && !pathtext::inChosenFolders({scopeFolder}, entry.path))

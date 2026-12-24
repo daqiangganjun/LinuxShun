@@ -64,6 +64,9 @@ class Updater : public QObject {
     // From its release notes, in the UI language (see release::summary).
     Q_PROPERTY(QString summary READ summary NOTIFY changed FINAL)
     Q_PROPERTY(QVariantList highlights READ highlights NOTIFY changed FINAL) // [{symbol, text}]
+#ifdef Q_OS_LINUX
+    Q_PROPERTY(bool noReleases READ noReleases NOTIFY changed FINAL)
+#endif
     Q_PROPERTY(QString problem READ problem NOTIFY changed FINAL) // why the last manual check failed
     Q_PROPERTY(QDateTime lastChecked READ lastChecked NOTIFY changed FINAL)
     Q_PROPERTY(bool portable READ portable CONSTANT FINAL) // "download and update" rather than "install"
@@ -90,6 +93,9 @@ public:
     ~Updater() override;
 
     QString currentVersion() const;
+#ifdef Q_OS_LINUX
+    bool noReleases() const { return m_noReleases; }
+#endif
     bool checking() const { return m_checking; }
     bool available() const { return m_release.has_value(); }
     QString availableVersion() const { return m_release ? m_release->version : QString(); }
@@ -230,6 +236,10 @@ private:
     QString m_failedHow;
     bool m_chinese = true;
     QString m_problem;
+#ifdef Q_OS_LINUX
+    bool m_noReleases = false;
+    QDateTime m_retryAfter;
+#endif
     QDateTime m_lastChecked;
     QTimer m_timer;
     Stage m_stage = Stage::Idle;

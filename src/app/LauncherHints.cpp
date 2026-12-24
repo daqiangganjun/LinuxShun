@@ -740,7 +740,14 @@ void Launcher::refreshStatus()
         switch (state) {
         case IndexService::State::Idle:
         case IndexService::State::Loading:
+#ifdef Q_OS_WIN
             s = tr("正在加载索引…");
+#else
+            if (auto available = m_index->property("available"); available.isValid() && !available.toBool())
+                s = tr("文件索引暂不可用");
+            else
+                s = tr("正在加载索引…");
+#endif
             break;
         case IndexService::State::Building:
             s = tr("正在建立索引… 已收录 %Ln 项", nullptr, items);

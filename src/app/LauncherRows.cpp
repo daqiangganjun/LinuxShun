@@ -432,9 +432,14 @@ bool Launcher::finishRename(const QString& typed)
         flash(tr("名字太长了"));
         return false;
     }
+#ifdef Q_OS_WIN
     const QString folder = was.path.left(was.path.lastIndexOf(u'\\') + 1);
     // Another one of that name there (not this one in another case).
     if (name.compare(was.name, Qt::CaseInsensitive) != 0 && QFileInfo::exists(folder + name)) {
+#else
+    const QString folder = was.path.left(was.path.lastIndexOf(u'/') + 1);
+    if (name != was.name && QFileInfo::exists(folder + name)) {
+#endif
         flash(tr("这里已经有“%1”了，换一个名字").arg(name));
         return false;
     }
@@ -481,14 +486,22 @@ void Launcher::finishAlias(const SearchResult& was, const QString& name)
 // disk a moment later); a recent or pinned entry of the old path goes with it.
 void Launcher::onRenamed(const SearchResult& was, const QString& newName, bool ok)
 {
+#ifdef Q_OS_WIN
     const QString path = was.path.left(was.path.lastIndexOf(u'\\') + 1) + newName;
+#else
+    const QString path = was.path.left(was.path.lastIndexOf(u'/') + 1) + newName;
+#endif
     if (!ok || !QFileInfo::exists(path)) { // cancelled, in use, access denied…
         flash(tr("没有重命名“%1”").arg(was.name));
         return;
     }
     for (int row = 0; row < m_results.count(); ++row) {
         const SearchResult* r = m_results.at(row);
+#ifdef Q_OS_WIN
         if (r->path.compare(was.path, Qt::CaseInsensitive) != 0)
+#else
+        if (r->path != was.path)
+#endif
             continue;
         SearchResult renamed = *r;
         renamed.name = newName;
@@ -539,7 +552,13 @@ QString Launcher::excludableFolder(const SearchResult& r) const
 {
     if (r.path.isEmpty() || r.isApp() || r.isPlugin() || r.isWeb() || r.isPlace() || r.clipId > 0)
         return {};
+#ifdef _WIN32
     const QString folder = pathtext::excludeTarget(r.path, r.isDir);
+#else
+    if (!r.path.startsWith(u'/')) return {};
+    const QString folder = r.isDir ? QDir::cleanPath(r.path) : QFileInfo(r.path).absolutePath();
+    if (folder == u"/") return {};
+#endif
     const std::wstring key = folder.isEmpty() ? std::wstring() : Settings::excludedCompareKey(folder);
     if (key.empty() || m_ownFolders.holds(key) || (m_excludedCrawler && m_excludedCrawler->isExcludedPath(key)))
         return {};
@@ -553,6 +572,13 @@ QString Launcher::excludableFolder(const SearchResult& r) const
 // one it takes the place of).
 void Launcher::excludeFolder(const QString& folder, const QString& replacing)
 {
+#ifdef __linux__
+    emit excludeFolderRequested(folder, replacing);
+    if (!m_excludedPathsRaw.contains(folder)) {
+        flash(tr("未能排除这个文件夹，请检查搜索范围。"));
+        return;
+    }
+#endif
     m_excludedNow = folder;
     QStringList gone;
     for (int row = 0; row < m_results.count(); ++row) {
@@ -564,8 +590,12 @@ void Launcher::excludeFolder(const QString& folder, const QString& replacing)
     for (const QString& path : std::as_const(gone))
         removeRowsOf(path);
     m_results.setSelection({});
+#ifdef _WIN32
     flash(tr("已不再搜索“%1”").arg(folderLabel(folder))); // the note under the rows says it too, and has the way back
     emit excludeFolderRequested(folder, replacing);
+#else
+    flash(tr("已保存排除目录“%1”").arg(folder));
+#endif
     refreshStatus();
 }
 
@@ -574,15 +604,25 @@ void Launcher::restoreExcludedFolder()
     const QString folder = std::exchange(m_excludedNow, {});
     if (folder.isEmpty())
         return;
+#ifdef _WIN32
     flash(tr("已恢复搜索“%1”，几秒后就能搜到").arg(folderLabel(folder)), std::chrono::seconds(4));
     emit restoreFolderRequested(folder);
+#else
+    emit restoreFolderRequested(folder);
+    if (!m_excludedPathsRaw.contains(folder)) flash(tr("已移除排除目录“%1”").arg(folder));
+    else flash(tr("未能移除排除目录，请检查搜索范围。"));
+#endif
     refreshStatus();
 }
 
 void Launcher::widenExcludedFolder()
 {
     const QString was = m_excludedNow;
+#ifdef _WIN32
     if (const QString above = pathtext::excludeAbove(was); !above.isEmpty())
+#else
+    if (const QString above = QFileInfo(was).absolutePath(); !was.isEmpty() && above != u"/")
+#endif
         excludeFolder(above, was);
 }
 

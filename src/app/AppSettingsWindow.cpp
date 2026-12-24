@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's settings window, the ways into it, and links and commands from outside.
 #include "App.h"
 #include "AppParts.h"
@@ -112,10 +113,16 @@
 #include <cmath>
 #include <thread>
 
+#else
+#include "Desktop.h"
+#include "AiSettings.h"
+#include "McpTools.h"
+#endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 namespace ws {
+#ifdef _WIN32
 
 using namespace appparts;
 
@@ -145,6 +152,7 @@ void App::setContentIndexPaused(bool paused)
     }
 }
 
+#endif
 void App::reloadSettings()
 {
     const QString file = Settings::filePath();
@@ -160,6 +168,9 @@ void App::reloadSettings()
     }
     Settings fresh;
     fresh.load();
+#ifdef __linux__
+    if (fresh.unread) return;
+#endif
     if (fresh == m_settings)
         return; // our own save from the settings window
     const bool accessChanged = fresh.indexAccess != m_settings.indexAccess;
@@ -167,10 +178,12 @@ void App::reloadSettings()
     applySettings(false);
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings);
+#ifdef _WIN32
     if (m_onboardingEditor)
         m_onboardingEditor->setSettings(m_settings);
     if (accessChanged)
         applyIndexAccess();
+#endif
 }
 
 void App::settingsEdited(const Settings& edited)
@@ -186,19 +199,24 @@ void App::settingsEdited(const Settings& edited)
             m_settingsEditor->setSettings(m_settings);
     }
     applySettings(false);
+#ifdef _WIN32
     if (m_onboardingEditor)
         m_onboardingEditor->setSettings(m_settings);
+#endif
     m_backup->soon();
     if (m_sync)
         m_sync->soon();
+#ifdef _WIN32
     if (accessChanged)
         applyIndexAccess();
+#endif
 }
 
 bool App::settingsShown() const
 {
     return m_settingsWindow && m_settingsWindow->isVisible();
 }
+#ifdef _WIN32
 
 namespace {
 
@@ -221,25 +239,33 @@ void releaseGraphics(QQuickWindow* window)
 // in the working set. Then the JavaScript side goes (a collection before that
 // finds every object still there), and it is all given back: at once with the
 // window open (IdleTrim::freed), with the next giving back when it is closed.
+#endif
 void App::settingsPagesWentAway(bool open)
 {
     QTimer::singleShot(1s, this, [this, open] {
+#ifdef _WIN32
         if (m_settingsWindow && !open)
             releaseGraphics(m_settingsWindow); // nothing if it was opened again meanwhile
+#else
+        if (m_settingsWindow && !open && !m_settingsWindow->isVisible()) m_settingsWindow->releaseResources();
+#endif
         if (m_settingsQml) {
             m_settingsQml->collectGarbage();
             if (!open)
                 m_settingsQml->trimComponentCache();
         }
+#ifdef _WIN32
         if (!m_idleTrim)
             return;
         if (open)
             m_idleTrim->freed();
         else
             m_idleTrim->poke();
+#endif
     });
 }
 
+#ifdef _WIN32
 void App::unloadClosedSettings()
 {
     if (!m_settingsWindow || m_settingsWindow->isVisible())
@@ -278,12 +304,14 @@ void App::unloadClosedSettings()
 // state, the taskbar's search box, …) or read again after the first frame of
 // each opening (settingsFirstFrame), not before it: opening again takes some
 // 30 ms instead of 500.
+#endif
 void App::showSettings(const std::function<void(QQuickWindow*)>& at)
 {
     // Let the search box or clipboard finish fading out before creating or
     // showing Settings: otherwise constructing and activating Settings stalls
     // the GUI thread during slideOut / fadeOutCopy, drops the active Mica
     // backdrop mid-fade, and uncloaks Settings behind the still-visible window.
+#ifdef _WIN32
     if (m_window && m_window->isVisible() && !m_prewarming.load())
         hideLauncher();
     if (m_launcherClosing || m_clipClosing) {
@@ -291,6 +319,9 @@ void App::showSettings(const std::function<void(QQuickWindow*)>& at)
         return;
     }
     m_pendingSettings.reset();
+#else
+    if (m_window && m_window->isVisible() && !m_launcher->pinned()) hideLauncher();
+#endif
     showSettingsNow(at);
 }
 
@@ -300,19 +331,25 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
     const bool opening = created || !m_settingsWindow->isVisible();
     if (opening) {
         SystemTheme::refreshSeasonalDate();
+#ifdef _WIN32
         m_settingsOpenClock.start();
         ++m_settingsOpening.count;
         m_settingsOpening.reused = !created;
         m_settingsOpening.firstFrameMs = -1;
+#endif
     }
     if (!m_settingsWindow) {
         if (!m_settingsQml) {
             m_settingsQml = std::make_unique<QQmlEngine>();
             m_settingsQml->addImageProvider(u"fileicon"_s, new FileIconProvider);
+#ifdef _WIN32
             m_settingsQml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
+#endif
         }
         auto* editor = new SettingsEditor(m_settings, m_renderer);
+#ifdef _WIN32
         editor->useOcrPackage(m_ocrPackage.get());
+#endif
         auto* frame = new WindowFrame(true, editor); // its own title bar; goes with the editor
         QQmlComponent component(m_settingsQml.get(), u"WinShun"_s, u"SettingsWindow"_s);
         QObject* object = component.createWithInitialProperties({
@@ -333,11 +370,14 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         editor->setWindow(window);
         editor->setPlaces(m_places.get()); // Windows' settings, when its search finds none of its own
         connect(editor, &SettingsEditor::edited, this, &App::settingsEdited);
+#ifdef _WIN32
         editor->setMonitor(m_health.get());
         connect(editor, &SettingsEditor::giveBackMemoryRequested, this, &App::giveMemoryBack);
+#endif
         connect(editor, &SettingsEditor::pagesWentAway, this, &App::settingsPagesWentAway);
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyRecordingHotkey);
         editor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
+#ifdef _WIN32
         editor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
@@ -353,10 +393,13 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         });
         connect(editor, &SettingsEditor::explorerRestartRequested, this, &App::restartExplorer);
         connect(editor, &SettingsEditor::copySoundRequested, this, &CopySound::play);
+#endif
         connect(editor, &SettingsEditor::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); }, Qt::QueuedConnection);
         connect(editor, &SettingsEditor::featureRequested, this, &App::tryFeature, Qt::QueuedConnection);
+#ifdef _WIN32
         connect(editor, &SettingsEditor::giveBackRequested, this, &App::giveBackWinKey);
+#endif
         connect(editor, &SettingsEditor::autostartRequested, this, &App::setAutostart);
         // 打开时显示's list: the tabs as the window has them, groups renamed, added or removed too.
         editor->setClipboardOpenTabs(m_clipboard->openTabChoices());
@@ -364,14 +407,21 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             editor->setClipboardOpenTabs(m_clipboard->openTabChoices());
         });
         connect(editor, &SettingsEditor::clipboardClearRequested, this, [this, editor] {
+#ifdef _WIN32
             if (!m_clipStore->isOpen() && !m_clipStore->open(QDateTime::currentMSecsSinceEpoch()))
                 return;
+#else
+            if (!m_clipStore->isOpen()) { showDesktopError(tr("剪贴板历史不可用。")); return; }
+#endif
             m_clipStore->clearHistory();
             m_clipboard->historyChanged();
             editor->setClipboardCount(static_cast<int>(m_clipStore->clips().size()));
+#ifdef _WIN32
             if (!m_settings.clipboard && !m_clipImport)
                 applyClipboard();
+#endif
         });
+#ifdef _WIN32
         connect(editor, &SettingsEditor::clipboardImportRequested, this, [this, editor](const QString& path, int split) {
             clipimport::Report none;
             if (m_clipImport) {
@@ -409,15 +459,21 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         });
         // The clipboard history into a zip, and back from one (ClipBackupFiles.h):
         // off the GUI thread, the store's queued writes on disk first.
+#endif
         connect(editor, &SettingsEditor::clipboardBackupRequested, this, [this, editor](const QString& path) {
+#ifdef __linux__
+            if (!m_clipStore->isOpen()) { editor->setClipboardBackupDone(tr("请先开启可用的剪贴板历史。")); return; }
+#endif
             if (m_clipStore && m_clipStore->isOpen())
                 m_clipStore->flush();
             QThreadPool::globalInstance()->start([guard = QPointer<SettingsEditor>(editor), path,
                                                      folder = clipbackup::historyFolder(Settings::dataDir()),
                                                      version = QCoreApplication::applicationVersion()] {
                 const clipbackup::Summary done = clipbackup::pack(folder, path, version, QDateTime::currentDateTime());
+#ifdef _WIN32
                 diagnostics::record(u"clipboard-backup"_s,
                     {{u"ok"_s, done.problem.isEmpty()}, {u"entries"_s, done.entries}, {u"pictures"_s, done.pictures}});
+#endif
                 const QString message = done.problem.isEmpty()
                     ? tr("已备份 %n 条：%1", "", done.entries).arg(QDir::toNativeSeparators(path))
                     : tr("没有备份成功：%1").arg(done.problem);
@@ -427,6 +483,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 });
             });
         });
+#ifdef _WIN32
         // Checked and unpacked beside the history; the next start puts it in
         // its place (main.cpp), so Win顺 starts again once it is ready.
         connect(editor, &SettingsEditor::clipboardRestoreRequested, this, [this, editor](const QString& path) {
@@ -460,11 +517,14 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                     ? tr("剪贴板历史已还原")
                     : tr("没有还原：%1").arg(started.problem),
                 true);
+#endif
         connect(editor, &SettingsEditor::restartRequested, this, [this] { restart({u"--settings"_s}); });
         connect(editor, &SettingsEditor::historyClearRequested, this, [this, editor] {
             m_launcher->clearHistory();
+#ifdef _WIN32
             if (m_dialogBar)
                 m_dialogBar->historyCleared();
+#endif
             editor->setHistoryCount(0);
         });
         editor->setLauncherWidthSet(m_placement->customWidth());
@@ -472,6 +532,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             m_placement->resetWidth();
             editor->setLauncherWidthSet(m_placement->customWidth());
         });
+#ifdef _WIN32
         connect(editor, &SettingsEditor::shareVerifyRequested, this,
             [this](const QString& path) { m_index->shares().verifyNow(path.toStdWString()); });
         connect(editor, &SettingsEditor::shareAcceptRequested, this,
@@ -495,7 +556,9 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 m_settingsWindow->requestActivate();
             }
         });
+#endif
         editor->plugins()->setLocale(m_language);
+#ifdef _WIN32
         editor->plugins()->setHost(m_pluginHost.get());
         editor->plugins()->setUpdates(m_pluginUpdates.get());
         editor->plugins()->setRecoveryState(m_pluginRecoveryMessage, m_pluginRecoveryBusy);
@@ -503,15 +566,22 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // From a plugin's card (GitHub #288): the settings come back where they were.
         connect(editor->plugins(), &PluginSettings::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s}, Elevation::Elevated); });
+#endif
         editor->favorites()->setCatalogs(m_apps.get(), m_places.get());
+#ifdef _WIN32
         editor->favorites()->setPluginNames([this](const QString& id) {
             const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(id) : nullptr;
             return e && e->manifest ? e->manifest->name.pick(m_language) : QString();
         });
+#endif
         editor->userApps()->setCatalog(m_apps.get());
         editor->favorites()->setStore(m_favorites.get());
         m_settingsWindow = window;
         m_settingsEditor = editor;
+#ifdef __linux__
+        editor->setProperty("globalHotkeysAvailable", true);
+#endif
+#ifdef _WIN32
         // There at once when opened, without Windows' own fade and zoom for a
         // window shown (it is kept hidden between openings, so each one had
         // it): shown cloaked, on the screen with its first frame
@@ -521,7 +591,9 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // What the app tells the editor as it changes, from now on (hidden or not):
         // where it stands now.
         updateScreenshotPlugin();
+#endif
         applyHotkey(); // shows whether the current hotkey works
+#ifdef _WIN32
         applyClipboardHotkeys(); // ... and where Win+V stands
         applyTaskbarHotkeys(); // ... and Win+S
         applyFolderMenuHotkey(); // ... and the folder menu's
@@ -534,7 +606,9 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         window->create();
         win::attachIdleGraphics(window, 3s); // return D3D11 staging/command buffers 3s after hide while keeping instant reopen
         window->installEventFilter(this); // pasting into its fields
+#endif
         frame->setWindow(window);
+#ifdef _WIN32
         styleWindow(window, SystemTheme::backdropAvailable()); // applyTheme styles it again, hidden or not
         win::setDarkFrame(window, isDarkMode()); // likewise guardDarkFrames, every window of ours
         // Centred on the screen under the mouse, at the size its user left it,
@@ -542,12 +616,16 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         m_settingsSize = new SavedWindowSize(statePath(), u"Settings"_s, window);
         m_settingsSize->setWindow(window);
         m_settingsSize->placeOn();
+#endif
         connect(window, &QWindow::visibleChanged, this, [this, window](bool visible) {
             if (!visible) {
+#ifdef _WIN32
                 win::setCloaked(window, true); // before the native window goes: no fade out either
                 // Hidden under the pointer (its ✕ clicked): nothing left hovered for the next opening.
+#endif
                 QEvent leave(QEvent::Leave);
                 QCoreApplication::sendEvent(window, &leave);
+#ifdef _WIN32
                 m_contentStatusTimer.stop();
                 m_idleTrim->poke(); // Qt may stay "active" after this close; do not wait for a focus event
                 m_settingsUnload.start(); // not opened again soon: its pages go (SettingsWindow.unloadPages)
@@ -557,8 +635,11 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                     m_entryHotkeyRefused = {};
                     m_settingsEditor->setClipboardEntryHotkeys(entryHotkeyRows());
                 }
+#endif
             } else {
+#ifdef _WIN32
                 m_settingsUnload.stop();
+#endif
             }
         });
     } else if (opening) {
@@ -567,6 +648,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         if (!m_settingsEditor->hotkeyError().isEmpty() || !m_settingsEditor->panelHotkeyError().isEmpty()
             || !m_settingsEditor->settingsHotkeyError().isEmpty() || !m_settingsEditor->dropPieHotkeyError().isEmpty())
             applyHotkey();
+#ifdef _WIN32
         if (!m_settingsEditor->folderMenuHotkeyError().isEmpty())
             applyFolderMenuHotkey();
         if (!m_settingsEditor->pastePlainHotkeyError().isEmpty())
@@ -577,10 +659,17 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // maximized it stays maximized, where it was (as Windows' own windows
         // reopen), never minimized.
         m_settingsSize->placeOn();
+#endif
     }
     // Cheap, and on the first page or the next: before the first frame.
     m_settingsEditor->setHistoryCount(static_cast<int>(m_history->items().size()) + m_launcher->queryHistoryCount());
     m_settingsEditor->setClipboardCount(m_clipStore->isOpen() ? static_cast<int>(m_clipStore->clips().size()) : -1);
+#ifdef __linux__
+    m_settingsEditor->setSettings(m_settings);
+    m_settingsEditor->refreshAutostart();
+    if (!m_backup->folder().isEmpty() || !m_backup->walletProblem().isEmpty()) m_backup->probeWallet();
+#endif
+#ifdef _WIN32
     m_contentStatusTimer.start();
     if (opening) {
         // The rest waits for the first frame (or a second, should none come:
@@ -599,8 +688,10 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
     }
     // Where it opens, before it is shown: its pages are made when first needed
     // (SettingsWindow.loadPage), and showing makes the one current then.
+#endif
     if (at)
         at(m_settingsWindow);
+#ifdef _WIN32
     if (m_settingsProbe) {
         // Isolated runtime QA: on screen, never activated or brought to the
         // front (bringToFront may send an empty mouse event).
@@ -614,11 +705,17 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         win::expectActivation(m_settingsWindow);
         win::setCloaked(m_settingsWindow, true); // until that frame
     }
+#endif
+#ifdef _WIN32
     win::showInItsState(m_settingsWindow);
     m_settingsWindow->raise();
     win::bringToFront(m_settingsWindow);
+#else
+    m_settingsWindow->showNormal();
+#endif
     m_settingsWindow->requestActivate();
 }
+#ifdef _WIN32
 
 // `opening`: the serial of the opening whose first frame was drawn; negated
 // when none came within a second (it is done all the same then).
@@ -648,6 +745,7 @@ void App::settingsFirstFrame(int opening)
         probeService(); // installed meanwhile? Looked for now, not in five minutes
 }
 
+#endif
 void App::showClipboardSettings()
 {
     showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showClipboardPage"); });
@@ -702,6 +800,7 @@ void App::showUpdate()
     showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showUpdateDialog"); });
 }
 
+#ifdef _WIN32
 void App::lanSend(const QString& text, const QStringList& files, bool fromHistory)
 {
     if (!m_pluginHost || !m_pluginHost->catalog().enabled(u"winshun.localsend"_s)
@@ -758,6 +857,7 @@ void App::openLink(const QString& link)
     }
 }
 
+#endif
 void App::showSettingsAt(const winshunuri::Request& request)
 {
     // A plugin's card (GitHub #390); one option's row (GitHub #601); a page by the id open_settings
@@ -785,15 +885,26 @@ void App::tryFeature(const QString& what)
     } else if (what == u"content") {
         m_launcher->setScope(Launcher::Content);
         showLauncher();
+#ifdef _WIN32
     } else if (what == u"settings") {
         m_launcher->setScope(Launcher::All);
         showLauncher(tr("蓝牙", "an example typed in the search box"));
+#else
+    } else if (what == u"settings") {
+        showSettings();
+#endif
     } else if (what == u"clipboard") {
         showClipboard();
     } else {
+#ifdef _WIN32
         m_launcher->performPluginLink(what); // the plugin gone or off since: its card instead
+#else
+        unsupported("App::tryPluginFeature");
+        showDesktopError(tr("此功能需要尚未接通的插件宿主。"));
+#endif
     }
 }
+#ifdef _WIN32
 
 void App::dumpLauncher(const QString& file) const
 {
@@ -1123,4 +1234,5 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
     });
 }
 
+#endif
 } // namespace ws

@@ -7,7 +7,8 @@ foreach(header IN LISTS headers)
     endif()
 endforeach()
 set(app_files
-    WindowPlacer SettingsEditor SettingsEditorAi Settings Clipboard ClipModel
+    main App AiSettings AppIndex AppClipboardWindow AppLauncherWindow AppHotkeys AppSettingsWindow AppTray
+    WindowPlacer Updater SettingsEditorAi Settings Clipboard ClipModel
     Launcher LauncherActions LauncherHints LauncherHome LauncherPanel LauncherPlugins LauncherPreview
     LauncherRows LauncherScope LauncherSearch ResultModel FavoritesSettings UserAppsSettings
     SystemTheme PluginSettings PluginGallery ContentPane Phosphor Backup CliSetup
@@ -31,22 +32,33 @@ upstream_block(copyqFile "${app}/CopyQFiles.cpp" "bool isCopyQ(" "Open tabs(")
 upstream_block(fileFacts "${app}/FileFacts.cpp" "FileFacts::FileFacts(" "} // namespace ws")
 upstream_block(pixelHash "${app}/ClipImage.cpp" "QByteArray imagePixelHash(" "bool dibRowsReady(")
 upstream_block(importSource "${app}/ClipImport.cpp" "Source sourceOf(" "QString decodeText(")
-qt_add_executable(WinShun ${app_files} ${types} ${app}/platform/TextRecognizer.h
+find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
+set(kde "${repo}/build/deps/kde/usr")
+set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
+qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
+    LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp Desktop.cpp DesktopSearch.cpp DesktopTest.cpp
     Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 if(TARGET linux_ocr)
     target_link_libraries(WinShun PRIVATE linux_ocr)
 else()
     target_sources(WinShun PRIVATE OcrFallback.cpp)
 endif()
-add_library(linux_actions STATIC ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
+add_library(linux_actions STATIC DesktopShell.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
-target_link_libraries(WinShun PRIVATE linux_actions miniz zstd_full)
+target_link_libraries(WinShun PRIVATE linux_actions miniz zstd_full Qt6::Widgets Qt6::DBus
+    -l:libKF6GlobalAccel.so.6 -l:libKF6StatusNotifierItem.so.6 -l:libLayerShellQtInterface.so.6 -l:libKF6Wallet.so.6 -l:libcrypto.so.3)
+target_include_directories(WinShun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
+    "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
+target_link_libraries(linux_actions PUBLIC Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+set_source_files_properties(DesktopApps.cpp DesktopShell.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
+add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:WinShun>" "${port}")
 # 这些探针、发布入口与辅助服务仅验证目标文件，不把独立入口并入预览。
 add_library(reuse_check OBJECT
-    ${app}/AiSettings.cpp ${app}/BackgroundStatus.cpp ${app}/MovedPlugins.cpp ${app}/NoProbes.cpp
+    ${app}/BackgroundStatus.cpp ${app}/MovedPlugins.cpp ${app}/NoProbes.cpp
     ${app}/PluginCommands.cpp ${app}/SwitchPlugin.cpp ${app}/probes/ArchivePreviewProbe.cpp
     ${app}/probes/PluginUiPreview.cpp ${app}/probes/MenuFirstFrameProbe.cpp)
 foreach(target IN ITEMS WinShun reuse_check linux_actions failure_test)
@@ -54,6 +66,7 @@ foreach(target IN ITEMS WinShun reuse_check linux_actions failure_test)
     target_link_libraries(${target} PRIVATE wscore Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network Qt6::Svg Qt6::CorePrivate Qt6::GuiPrivate)
 endforeach()
 file(GLOB qml_files CONFIGURE_DEPENDS "${app}/qml/*.qml")
+include(LinuxSources.cmake)
 # Qt 6.10 尚未提供 Accessible.expanded，只在构建副本中移除这一处绑定。
 set(share_controls "${app}/qml/ShareScanControls.qml")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${share_controls}")
@@ -80,6 +93,10 @@ qt_add_qml_module(WinShun URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_
 file(GLOB_RECURSE themes CONFIGURE_DEPENDS "${app}/qml/themes/*.qml" "${app}/qml/themes/*.png")
 qt_add_resources(WinShun themes PREFIX /qt/qml/WinShun BASE "${app}/qml" FILES ${themes})
 file(GLOB brand CONFIGURE_DEPENDS "${repo}/resources/*.svg" "${repo}/resources/seasonal/*.png")
+foreach(asset IN LISTS brand)
+    get_filename_component(filename "${asset}" NAME)
+    set_source_files_properties("${asset}" PROPERTIES QT_RESOURCE_ALIAS "${filename}")
+endforeach()
 qt_add_resources(WinShun branding PREFIX /branding BASE "${repo}/resources" FILES ${brand})
 file(GLOB fonts CONFIGURE_DEPENDS "${repo}/third_party/phosphor/*.ttf")
 qt_add_resources(WinShun phosphor PREFIX /fonts BASE "${repo}/third_party/phosphor" FILES ${fonts})
@@ -98,6 +115,50 @@ target_link_libraries(tst_contextmenuguard PRIVATE wscore Qt6::Test Qt6::Quick)
 add_test(NAME tst_contextmenuguard COMMAND tst_contextmenuguard)
 
 # 上游的编辑器、安装与导入单元夹有平台入口。共用权限、初始化和名称规则。
+upstream_block(openSetting "${app}/AppAi.cpp" "mcp::ToolResult App::openAiSettings(" "// ---- the screens:")
 upstream_block(editorInit "${app}/SettingsEditor.cpp" "void SettingsEditor::useOcrPackage" "    TaskbarWatch& watch")
+upstream_block(doubleKey "${app}/SettingsEditor.cpp" "void SettingsEditor::setDoubleCtrl(bool" "void SettingsEditor::setClipboardDoubleTap(")
 upstream_block(tapName "${app}/SettingsEditor.cpp" "QString SettingsEditor::tapKeyName(" "QString SettingsEditor::recordClipboardDoubleTap")
 upstream_block(tapActions "${app}/SettingsEditor.cpp" "QVariantList SettingsEditor::doubleTapActions()" "void SettingsEditor::setDoubleCtrlKey")
+
+add_executable(update_test UpdateTest.cpp ${app}/Updater.cpp LinuxUpdater.cpp IniWrites.cpp ${app}/Updater.h ${app}/Settings.cpp SettingsPlatform.cpp)
+target_include_directories(update_test PRIVATE . ${app} ${app}/platform ${src}/plugin ${src}/mcp ${src}/capture ${src}/plugin/runner)
+target_link_libraries(update_test PRIVATE linux_actions wscore Qt6::Qml Qt6::Quick Qt6::Network Qt6::CorePrivate Qt6::GuiPrivate)
+add_test(NAME update_feed COMMAND update_test)
+foreach(scale IN ITEMS 1.25 1.5 1.75)
+    add_test(NAME desktop_scale_${scale} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
+        "$<TARGET_FILE:WinShun>" "${port}" "${scale}" scale)
+endforeach()
+
+upstream_block(pluginValues "${src}/plugin/Secrets.cpp" "const Setting* declared(" "} // namespace ws::plugin::secrets")
+upstream_block(validCredential "${app}/BackupSecrets.cpp" "bool validName(" "// The two keys of a password")
+upstream_block(backupSeal "${app}/BackupSecrets.cpp" "QByteArray seal(" "void useRoot(")
+target_sources(WinShun PRIVATE Credentials.cpp DesktopApps.cpp)
+upstream_block(desktopNaming "${core}/AppCatalog.cpp" "void sortByName(" "bool isAsciiLetterOrDigit(")
+upstream_block(sameFolded "${core}/AppCatalog.cpp" "bool sameFolded(" "// Programs that only start")
+upstream_block(splitWords "${core}/AppCatalog.cpp" "std::vector<std::string> splitWords(" "// Can q be cut")
+upstream_block(prepareName "${core}/AppCatalog.cpp" "void AppInfo::prepareName(" "void AppInfo::prepare(const AppAliases")
+upstream_block(giveName "${core}/AppCatalog.cpp" "void AppInfo::giveName(" "QString AppInfo::launchPath(")
+upstream_block(overlayApps "${core}/AppCatalog.cpp" "AppList withUserApps(" "AppCatalog::AppCatalog(")
+
+upstream_block(sealTest "${repo}/tests/tst_backup.cpp" "    void sealsThePasswords()" "    void keepsThemInTheCredentialManager()")
+add_executable(data_test DataTest.cpp ProfileSafety.cpp BackupIO.cpp Credentials.cpp IniWrites.cpp ${app}/Settings.cpp
+    ${app}/SettingsSyncFiles.cpp ${app}/BackupFiles.cpp)
+target_include_directories(data_test PRIVATE . ${app} ${app}/platform ${src}/plugin ${src}/mcp ${src}/capture ${src}/plugin/runner ${repo}/third_party/miniz)
+target_include_directories(data_test SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
+target_link_libraries(data_test PRIVATE linux_actions wscore Qt6::Test Qt6::Qml Qt6::Quick Qt6::Network Qt6::CorePrivate Qt6::GuiPrivate
+    -l:libKF6Wallet.so.6 -l:libcrypto.so.3 miniz)
+add_test(NAME desktop_data COMMAND data_test)
+set_tests_properties(desktop_data update_feed PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# 试编库少这三个入口，静态归档由链接器在 wscore 之后按需提取。
+add_library(index_fallback STATIC IndexFallback.cpp)
+target_link_libraries(index_fallback PRIVATE wscore)
+target_link_libraries(WinShun PRIVATE wscore index_fallback)
+add_test(NAME desktop_software COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
+    "$<TARGET_FILE:WinShun>" "${port}" 1 software)
+include(Input.cmake)
+foreach(scenario IN ITEMS mixed latency conflict service crash config release fallback)
+    add_test(NAME desktop_${scenario} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
+        "$<TARGET_FILE:WinShun>" "${port}" 1 ${scenario})
+endforeach()

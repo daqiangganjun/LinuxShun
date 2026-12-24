@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bin=$1
+port=$2
+work=$(mktemp -d "$(realpath "$port/../../build")/live.XXXXXX")
+echo "Private KWin: $work"
+apps=$work/home/.local/share/applications
+mkdir -p "$apps" "$work/profile/WinShun"
+printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nUsageReport=true\n' >"$work/profile/WinShun/WinShun.ini"
+for x in 1 2; do
+    printf '[Desktop Entry]\nType=Application\nName=LinuxShunFixture%s\nName[zh_CN]=紫色飞船%s\nExec=/usr/bin/touch "%s/started%s"\nIcon=system-search\n' "$x" "$x" "$work" "$x" >"$apps/fixture$x.desktop"
+done
+if [[ ${4:-desktop} == config ]]; then
+    mkdir -p "$work/dotfiles/WinShun"
+    ln -s "$work/dotfiles" "$work/home/.config"
+    cp "$work/profile/WinShun/WinShun.ini" "$work/dotfiles/WinShun/"
+    printf '\n[Results]\nTerminal=kitty\n' >>"$work/dotfiles/WinShun/WinShun.ini"
+fi
+mkdir -p "$work/tools" "$work/home/.config/menus"
+cat > "$work/tools/kitty" <<'SH'
+#!/usr/bin/env bash
+printf '%s|%s' "$PWD" "$#" > "$WORK/terminal"
+SH
+chmod +x "$work/tools/kitty"
+cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
+printf '[Desktop Entry]\nType=Application\nName=Fixture opener\nNoDisplay=true\nExec=/usr/bin/touch "%s/opened" %%f\nMimeType=text/plain;\n' "$work" >"$apps/opener.desktop"
+printf '[Default Applications]\ntext/plain=opener.desktop;\n' >"$work/home/.config/mimeapps.list"
+printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
+input=$(realpath "$(dirname "$bin")/../app/nested_input")
+printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$input" >"$apps/nested_input.desktop"
+status=0
+outputs="--width 1800 --height 1200"
+if [[ ${4:-desktop} == mixed ]]; then outputs="--output-count 2 --width 1600 --height 1050"; fi
+if [[ ${4:-desktop} =~ ^(latency|service|crash)$ ]]; then sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Alt+F9' "$work/profile/WinShun/WinShun.ini"; fi
+NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
+    export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
+    export PATH="$WORK/tools:$PATH"
+    export EXPECTED_SCALE="$2" LANG="$5" LC_ALL="$5"
+    kscreen-doctor output.1.scale."$2"
+    if [[ $3 == software ]]; then export QT_QUICK_BACKEND=software; fi
+    if [[ $3 == fallback ]]; then export __EGL_VENDOR_LIBRARY_FILENAMES="$WORK/no-egl-driver.json"; fi
+    args=()
+    if [[ $3 == config ]]; then
+        WINSHUN_APP_TEST=config timeout 25 "$1" --background
+        exit $?
+    fi
+    if [[ $3 == mixed ]]; then
+        kscreen-doctor output.1.position.0,0 output.2.scale.1.5 output.2.position.1600,0
+    fi
+    if [[ $3 == latency || $3 == mixed ]]; then args+=(--background); fi
+    if [[ $3 == service || $3 == crash || $3 == conflict ]]; then
+        exec bash "$4/lifecycle-test.sh" "$1" "$3"
+    fi
+    WINSHUN_APP_TEST="$3" timeout 55 "$1" --profile "$WORK/profile" "${args[@]}"
+    if [[ $3 == desktop ]]; then
+        WINSHUN_APP_TEST=restart timeout 25 "$1" --profile "$WORK/profile" --background &
+        pid=$!
+        for i in $(seq 180); do [[ ! -f $WORK/ready ]] || break; sleep 0.05; done
+        [[ -f $WORK/ready ]]
+        timeout 7 "$1" --profile "$WORK/profile"
+        for i in $(seq 180); do [[ ! -f $WORK/awake ]] || break; sleep 0.05; done
+        [[ -f $WORK/awake ]]
+        timeout 7 "$1" --profile "$WORK/profile" --quit
+        wait "$pid"
+        mv "$WORK/profile/clipboard" "$WORK/intact"
+        sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^Enabled=true$/Enabled=false/" "$WORK/profile/WinShun/WinShun.ini"
+        WINSHUN_APP_TEST=disabled timeout 15 "$1" --profile "$WORK/profile"
+        [[ ! -e $WORK/profile/clipboard/clipboard.db ]]
+        mkdir -p "$WORK/profile/clipboard/clipboard.db"
+        sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^Enabled=false$/Enabled=true/" "$WORK/profile/WinShun/WinShun.ini"
+        WINSHUN_APP_TEST=degraded timeout 15 "$1" --profile "$WORK/profile"
+    fi
+' run "$bin" "${3:-1}" "${4:-desktop}" "$port/app" "${LANG:-C.UTF-8}" >"$work/runtime.log" 2>&1 || status=$?
+cat "$work/runtime.log"
+if [[ ${4:-desktop} == fallback ]]; then grep -q "OpenGL context unavailable" "$work/runtime.log" || exit 1; fi
+((status == 0)) || exit "$status"
+if grep -Eq 'qrc:.*(\.qml:|QML )|QQml.*failed' "$work/runtime.log"; then exit 1; fi

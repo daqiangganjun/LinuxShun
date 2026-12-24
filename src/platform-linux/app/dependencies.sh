@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd -P)
+export TMPDIR="$root/build/native-port/tmp"
+mkdir -p "$root/build/deps/kde-debs" "$TMPDIR"
+cd "$root/build/deps/kde-debs"
+specs=(wayland-protocols=1.47-1 libwayland-dev=1.24.0-2 libwayland-bin=1.24.0-2 plasma-wayland-protocols=1.20.0-2
+    libkf6globalaccel-dev=6.24.0-0ubuntu1 libkf6statusnotifieritem-dev=6.24.0-0ubuntu1
+    libkf6wallet-dev=6.24.0-0ubuntu1 liblayershellqtinterface-dev=6.6.4-0ubuntu1
+    libgio-2.0-dev=2.88.0-1ubuntu0.1 libssl-dev=3.5.5-1ubuntu3.8)
+missing=()
+for spec in "${specs[@]}"; do
+    [[ -s ${spec/=/_}_amd64.deb || -s ${spec/=/_}_all.deb ]] || missing+=("$spec")
+done
+if ((${#missing[@]})); then apt-get download "${missing[@]}"; fi
+for spec in "${specs[@]}"; do
+    arch=amd64
+    [[ $spec != *wayland-protocols=* ]] || arch=all
+    file=${spec/=/_}_$arch.deb
+    [[ ! -L $file && $(dpkg-deb -W --showformat='${Package}=${Version}:${Architecture}' "$file") == "$spec:$arch" ]]
+    if [[ ! -f ../kde/.$file || $file -nt ../kde/.$file ]]; then
+        dpkg-deb -x "$file" ../kde
+        touch "../kde/.$file"
+    fi
+done

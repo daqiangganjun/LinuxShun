@@ -25,63 +25,30 @@ namespace ws {
 QVariantList SettingsEditor::drives() const
 {
     QVariantList list;
+    QSet<QString> visible;
     for (const auto& volume : QStorageInfo::mountedVolumes()) {
-        if (!volume.isReady() || (!volume.isRoot() && !volume.rootPath().startsWith(u"/media/")))
-            continue;
         const auto root = volume.rootPath();
-        list.append(QVariantMap{{u"root"_s, root}, {u"selected"_s, allDrives() || m_settings.selectedDrives->contains(root)},
-            {u"enabled"_s, true}, {u"status"_s, QString()}});
+        if (!volume.isReady() || visible.contains(root) || (!volume.isRoot() && !volume.device().startsWith("/dev/")
+            && !root.startsWith(u"/media/") && !root.startsWith(u"/run/media/") && !root.startsWith(u"/mnt/"))) continue;
+        visible.insert(root);
+        const auto device = QFileInfo(QString::fromLocal8Bit(volume.device())).canonicalFilePath();
+        const auto sys = QFileInfo(u"/sys/class/block/"_s + QFileInfo(device).fileName()).canonicalFilePath();
+        QFile removable(sys + u"/removable"_s);
+        if (!sys.isEmpty() && !removable.exists()) removable.setFileName(sys + u"/../removable"_s);
+        const bool external = !volume.isRoot() && (root.startsWith(u"/media/") || root.startsWith(u"/run/media/")
+            || sys.contains(u"/usb") || (!sys.isEmpty() && removable.open(QIODevice::ReadOnly) && removable.read(1) == "1"));
+        const bool enabled = !external || m_settings.includeRemovableDrives;
+        list.append(QVariantMap{{u"root"_s, root}, {u"selected"_s, allDrives() ? enabled : m_settings.selectedDrives->contains(root)},
+            {u"enabled"_s, enabled}, {u"status"_s, enabled ? QString() : tr("请先开启包括 U 盘和移动硬盘")}});
+    }
+    if (m_settings.selectedDrives) {
+        for (const auto& root : *m_settings.selectedDrives) if (!visible.contains(root))
+            list.append(QVariantMap{{u"root"_s, root}, {u"selected"_s, true}, {u"enabled"_s, true},
+                {u"status"_s, tr("未连接，选择会保留")}});
     }
     return list;
 }
 
-namespace ini {
-void write(const QString& file, std::function<void(QSettings&)> change, std::function<void(QSettings::Status)> done)
-{
-    QSettings settings(file, QSettings::IniFormat);
-    change(settings);
-    settings.sync();
-    if (settings.status() != QSettings::NoError)
-        qWarning("INI write failed (%d)", int(settings.status()));
-    if (done)
-        done(settings.status());
-}
-
-// 本预览进程同步写入，返回时已没有排队的写请求。
-bool flush(const QString& file, std::chrono::milliseconds)
-{
-    QSettings settings(file, QSettings::IniFormat);
-    settings.sync();
-    return settings.status() == QSettings::NoError;
-}
-
-bool writeAndWait(const QString& file, std::function<void(QSettings&)> change, std::chrono::milliseconds)
-{
-    bool ok = false;
-    write(file, std::move(change), [&](QSettings::Status status) { ok = status == QSettings::NoError; });
-    return ok;
-}
-
-Store::Store(QString file) : m_file(std::move(file)) {}
-Store& Store::of(const QString& file)
-{
-    static QMutex mutex;
-    static std::map<QString, std::unique_ptr<Store>> stores;
-    QMutexLocker lock(&mutex);
-    auto& store = stores[QDir::cleanPath(file)];
-    if (!store)
-        store.reset(new Store(file));
-    return *store;
-}
-void Store::setValue(const QString& key, const QVariant& value)
-{
-    write(m_file, [&](QSettings& settings) { settings.setValue(key, value); });
-}
-QVariant Store::value(const QString& key, const QVariant& fallback) const
-{
-    return QSettings(m_file, QSettings::IniFormat).value(key, fallback);
-}
-} // namespace ini
 
 QString copyq::dataFolder()
 {
@@ -109,10 +76,6 @@ ComWorker::ComWorker(Apartment mode, std::function<void()> last) : m_apartment(m
 }
 ComWorker::~ComWorker() = default;
 ShortcutCapture::~ShortcutCapture() = default;
-
-Updater::Updater(QObject* parent) : QObject(parent) { unsupported("Updater::Updater"); }
-Updater::~Updater() = default;
-QString Updater::currentVersion() const { return QStringLiteral(WINSHUN_VERSION); }
 
 SoundClip::SoundClip(QObject* parent) : QObject(parent), m_failed(true) { unsupported("SoundClip::SoundClip"); }
 SoundClip::~SoundClip() = default;

@@ -1,0 +1,93 @@
+#pragma once
+#include "App.h"
+#include "AppCatalog.h"
+#include "BackupFiles.h"
+#include "ClipBackupFiles.h"
+#include "SettingsSync.h"
+#include "SeasonalTheme.h"
+#include "UiSize.h"
+#include "UiLanguage.h"
+#include "HeldFile.h"
+#include "WinShunUri.h"
+#include "ProxyAddress.h"
+#include "platform/Http.h"
+#include "platform/HotkeyText.h"
+#include "PluginSettings.h"
+#include "FavoritesSettings.h"
+#include "UserAppsSettings.h"
+#include <QStyleHints>
+#include "Backup.h"
+#include "Clipboard.h"
+#include "Favorites.h"
+#include "FileIconProvider.h"
+#include "History.h"
+#include "IndexService.h"
+#include "Launcher.h"
+#include "Phosphor.h"
+#include "Placement.h"
+#include "SettingsEditor.h"
+#include "ShortcutAgain.h"
+#include "SystemCatalog.h"
+#include "SystemTheme.h"
+#include "UiFont.h"
+#include "Updater.h"
+#include "WindowFrame.h"
+#include "platform/IniStore.h"
+#include "platform/Shell.h"
+#include "Unsupported.h"
+#include <QAction>
+#include <QApplication>
+#include <QDir>
+#include "ModifierInput.h"
+#include <QMenu>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QThreadPool>
+#include <KStatusNotifierItem>
+#include <KGlobalAccel>
+#include <LayerShellQt/Window>
+#include <chrono>
+
+namespace ws {
+struct Desktop {
+    std::unique_ptr<KStatusNotifierItem> tray;
+    QMenu* menu = nullptr;
+    QHash<int, QAction*> shortcuts;
+    QHash<int, QString> errors;
+    QHash<int, QString> registered;
+    std::unique_ptr<ModifierInput> taps;
+    quint64 firstPress = 0;
+    QTimer retry;
+    quint64 revealSerial = 0;
+    quint64 lastAction = 0;
+    QList<qint64> latency;
+    bool trayVisible() const { return bool(tray); }
+    void showNotification(const QString&, const QString&, std::function<void()> = {});
+    QJsonObject bindFavorites(const QStringList&, std::function<void(int)>);
+    bool stopping = false;
+    QMetaObject::Connection focus;
+    ~Desktop();
+    bool bind(int id, const QString& value, std::function<void()> action);
+    void unbind(int id);
+};
+QString statePath();
+QString rendererName();
+QString instanceId();
+std::uint64_t steadyMs();
+std::unique_ptr<SearchEngine> desktopEngine(IndexService*, AppCatalog*, SystemCatalog*);
+void loadDesktopApps(AppCatalog*);
+void configureDesktopApps(AppCatalog*, const UserApps&);
+QScreen* activeOutput();
+void setWindowIcon();
+void launchTest(App*);
+void presentMenu(App*, Desktop*, const std::vector<shell::MenuItem>&, std::function<void(int)>);
+void installSession(App*);
+void applyLayer(QQuickWindow* window, bool pinned);
+bool writeAutostart(bool enabled);
+void showDesktopError(const QString& text);
+void beginSettingsWrites(QObject* owner, std::function<void(QString)> failed);
+void finishSettingsWrites();
+bool isolatedTest();
+}

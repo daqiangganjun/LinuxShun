@@ -15,42 +15,6 @@
 
 namespace ws {
 
-auto backupsecrets::write(const Values &) -> QString
-{
-    unsupported("backupsecrets::write");
-    return QStringLiteral("Unsupported on Linux");
-}
-
-auto backupsecrets::hasPassword() -> bool
-{
-    unsupported("backupsecrets::hasPassword");
-    return false;
-}
-
-auto backupsecrets::password() -> std::optional<QString>
-{
-    unsupported("backupsecrets::password");
-    return {};
-}
-
-auto backupsecrets::setPassword(const QString &) -> QString
-{
-    unsupported("backupsecrets::setPassword");
-    return QStringLiteral("Unsupported on Linux");
-}
-
-auto backupsecrets::sealedNow() -> QByteArray
-{
-    unsupported("backupsecrets::sealedNow");
-    return {};
-}
-
-auto backupsecrets::open(const QByteArray &, const QString &) -> std::optional<Values>
-{
-    unsupported("backupsecrets::open");
-    return {};
-}
-
 auto cli::binFolder() -> QString
 {
     unsupported("cli::binFolder");
@@ -448,106 +412,23 @@ auto ThumbnailProvider::url(const QString &, std::uint32_t) -> QString
     return {};
 }
 
-auto Updater::skipped() const -> bool
-{
-    unsupported("Updater::skipped");
-    return false;
-}
 
-auto Updater::urgent() const -> bool
-{
-    unsupported("Updater::urgent");
-    return false;
-}
 
-auto Updater::badge() const -> bool
-{
-    unsupported("Updater::badge");
-    return false;
-}
 
-auto Updater::summary() const -> QString
-{
-    unsupported("Updater::summary");
-    return {};
-}
 
-auto Updater::highlights() const -> QVariantList
-{
-    unsupported("Updater::highlights");
-    return {};
-}
 
-auto Updater::scoopRuns() const -> bool
-{
-    unsupported("Updater::scoopRuns");
-    return false;
-}
 
-auto Updater::installStage() const -> QString
-{
-    unsupported("Updater::installStage");
-    return {};
-}
 
-auto Updater::installProgress() const -> double
-{
-    unsupported("Updater::installProgress");
-    return {};
-}
 
-void Updater::check(bool)
-{
-    unsupported("Updater::check");
-    m_checking = false;
-    m_problem = QStringLiteral("Linux 版暂不支持自动更新");
-    emit changed();
-}
 
-void Updater::openDownloadPage()
-{
-    unsupported("Updater::openDownloadPage");
-}
 
-void Updater::openDownloads()
-{
-    unsupported("Updater::openDownloads");
-}
 
-void Updater::skip()
-{
-    unsupported("Updater::skip");
-}
 
-void Updater::noteShown()
-{
-    unsupported("Updater::noteShown");
-}
 
-void Updater::install()
-{
-    unsupported("Updater::install");
-}
 
-void Updater::cancelInstall()
-{
-    unsupported("Updater::cancelInstall");
-}
 
-void Updater::skipPluginsWait()
-{
-    unsupported("Updater::skipPluginsWait");
-}
 
-void Updater::copyScoopCommand()
-{
-    unsupported("Updater::copyScoopCommand");
-}
 
-void Updater::fetchUserCounts()
-{
-    unsupported("Updater::fetchUserCounts");
-}
 
 void VideoView::setSource(const QString &)
 {

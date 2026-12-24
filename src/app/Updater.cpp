@@ -1,4 +1,5 @@
 #include "Updater.h"
+#ifdef _WIN32
 
 #include "Diagnostics.h"
 #include "Settings.h"
@@ -29,6 +30,12 @@
 #include <algorithm>
 #include <thread>
 
+#else
+#include "Settings.h"
+#include "platform/IniStore.h"
+#include <QCoreApplication>
+#include <QRandomGenerator>
+#endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
@@ -44,6 +51,7 @@ namespace {
 // without a body.
 constexpr auto kInterval = std::chrono::minutes(10);
 constexpr auto kLook = std::chrono::minutes(5);
+#ifdef _WIN32
 // The packages are 40-60 MB; a hundred times more is no update of ours.
 constexpr qint64 kMaxPackageBytes = 400LL << 20;
 // Where the downloads page is, for a copy that cannot update itself.
@@ -56,10 +64,16 @@ constexpr auto kBackupFolder = ".winshun-update-old";
 
 // Where the checks are remembered: next to the index, not in the settings
 // file the user edits. In memory, written off this thread (ini::Store).
+#endif
 ini::Store& state()
 {
+#ifdef _WIN32
     return ini::Store::of(Settings::dataDir() + u"\\update.ini"_s);
+#else
+    return ini::Store::of(Settings::dataDir() + u"/update.ini"_s);
+#endif
 }
+#ifdef _WIN32
 
 QString appDir()
 {
@@ -160,7 +174,9 @@ void recordInstall(const QString& version, const QString& event, QJsonObject ext
     diagnostics::record(u"update-install"_s, std::move(extra));
 }
 
+#endif
 } // namespace
+#ifdef _WIN32
 
 struct Updater::Job {
     release::Info release;
@@ -181,15 +197,24 @@ struct Updater::Job {
     std::vector<std::unique_ptr<update::HeldFile>> holds;
 };
 
+#endif
 Updater::Updater(QObject* parent)
     : QObject(parent)
 {
     m_lastChecked = state().value(u"LastChecked"_s).toDateTime();
+#ifdef _WIN32
     m_kind = update::installKind(appDir(), !Settings::portableFolder().isEmpty());
     if (m_kind == update::Kind::Scoop)
         m_scoop = scoop::detect(appDir());
+#else
+    m_retryAfter = state().value(u"RetryAfter"_s).toDateTime();
+#endif
     m_timer.setInterval(kLook);
     connect(&m_timer, &QTimer::timeout, this, &Updater::checkIfDue);
+#ifdef __linux__
+}
+#endif
+#ifdef _WIN32
     m_reportTimer.setInterval(1h);
     connect(&m_reportTimer, &QTimer::timeout, this, &Updater::reportIfDue);
     m_progressTimer.setInterval(200);
@@ -263,10 +288,13 @@ void Updater::afterStart()
     });
 }
 
+#endif
 Updater::~Updater()
 {
+#ifdef _WIN32
     if (m_job)
         m_job->cancel = true;
+#endif
 }
 
 QString Updater::currentVersion() const
@@ -329,6 +357,7 @@ void Updater::setAutomatic(bool on)
     QTimer::singleShot(20s, this, &Updater::checkIfDue);
 }
 
+#ifdef _WIN32
 void Updater::setReporting(bool on)
 {
     if (!on) {
@@ -407,6 +436,7 @@ void Updater::fetchUserCounts()
     });
 }
 
+#endif
 void Updater::setChinese(bool chinese)
 {
     if (m_chinese == chinese)
@@ -425,6 +455,7 @@ void Updater::checkIfDue()
         check(false);
 }
 
+#ifdef _WIN32
 void Updater::check(bool manual)
 {
     if (m_checking)
@@ -538,6 +569,7 @@ void Updater::finishCheck(int status, const QByteArray& body, unsigned long erro
     announceIfDue();
 }
 
+#endif
 bool Updater::urgent() const
 {
     return m_release && release::push(m_release->notes) == release::Push::Now;
@@ -585,6 +617,7 @@ void Updater::announceIfDue()
     emit found(false);
 }
 
+#ifdef _WIN32
 void Updater::openDownloadPage()
 {
     shell::openUrl(release::releasePage(m_release ? m_release->pageUrl : QString()));
@@ -595,6 +628,7 @@ void Updater::openDownloads()
     shell::openUrl(QString::fromLatin1(kDownloadsPage));
 }
 
+#endif
 void Updater::showFoundForPreview(const QString& version, const QString& notes)
 {
     release::Info info;
@@ -605,6 +639,7 @@ void Updater::showFoundForPreview(const QString& version, const QString& notes)
     emit changed();
 }
 
+#ifdef _WIN32
 void Updater::showFailedForPreview(const QString& version, const QString& notes, bool blocked)
 {
     showFoundForPreview(version, notes);
@@ -646,6 +681,7 @@ void Updater::showStageForPreview(const QString& version, const QString& notes, 
     emit installChanged();
 }
 
+#endif
 void Updater::skip()
 {
     if (!m_release)
@@ -666,6 +702,7 @@ void Updater::noteShown()
     emit changed();
 }
 
+#ifdef _WIN32
 void Updater::setStage(Stage stage)
 {
     m_stage = stage;
@@ -1328,6 +1365,7 @@ void Updater::cleanUp()
         QTimer::singleShot(2min, this, &Updater::cleanUp);
 }
 
+#endif
 } // namespace ws
 
 #include "moc_Updater.cpp"

@@ -1,3 +1,4 @@
+#include "DesktopSearch.h"
 #include "FileFacts.h"
 #include "FontFile.h"
 #include "FileIconProvider.h"
@@ -92,6 +93,7 @@ QString FileIconProvider::iconUrl(const QString& path, bool dir)
 QImage FileIconProvider::image(const QString& name, const QSize& size)
 {
     const int px = qBound(16, qMax(size.width(), size.height()), 256);
+    if (name.startsWith(u'/')) return QIcon(name).pixmap(px).toImage();
     auto icon = QIcon::fromTheme(name, QIcon::fromTheme(u"text-x-generic"_s));
     if (!icon.isNull())
         return icon.pixmap(px).toImage();
@@ -109,7 +111,7 @@ QString FileIconProvider::folderIconUrl(const QString&) { return iconUrl({}, tru
 QString FileIconProvider::commandIconUrl(const QString& cmd, const QString&, const QString&, bool) { return iconUrl(cmd, false); }
 QString FileIconProvider::thumbnailUrl(const QString& path) { return iconUrl(path, false); }
 QImage FileIconProvider::thumbnail(const QString&, int, bool) { unsupported("FileIconProvider::thumbnail"); return {}; }
-QString FileIconProvider::appIconUrl(const QString&, bool, bool) { return u"image://fileicon/application-x-executable"_s; }
+QString FileIconProvider::appIconUrl(const QString& id, bool, bool) { return u"image://fileicon/"_s + desktopIcon(id); }
 QString FileIconProvider::placeIconUrl(const QString&, bool) { return u"image://fileicon/preferences-system"_s; }
 QString FileIconProvider::pluginIconUrl(const QString&, const QString&, bool) { return u"image://fileicon/application-x-addon"_s; }
 QString FileIconProvider::webIconUrl(const QString&, bool) { return u"image://fileicon/internet-web-browser"_s; }

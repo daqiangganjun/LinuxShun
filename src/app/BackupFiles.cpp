@@ -1,4 +1,7 @@
 #include "BackupFiles.h"
+#ifdef Q_OS_LINUX
+#include "BackupIO.h"
+#endif
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -380,7 +383,11 @@ Packed pack(const QList<File>& files, const QString& version, const QDateTime& w
     qint64 total = 0;
     for (const File& f : files) {
         QFile file(f.path);
+#ifdef Q_OS_WIN
         if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxZipBytes - total) {
+#else
+        if (!backupio::read(file) || file.size() > kMaxZipBytes - total) {
+#endif
             ok = false;
             break;
         }
@@ -543,6 +550,7 @@ std::optional<Found> newestOf(const QString& folder, const QString& computer)
 
 bool insideFolder(const QString& path, const QString& folder)
 {
+#ifdef Q_OS_WIN
     if (path.isEmpty() || folder.isEmpty() || !QFileInfo(path).isAbsolute())
         return false;
     const QString native = QDir::fromNativeSeparators(path);
@@ -555,6 +563,9 @@ bool insideFolder(const QString& path, const QString& folder)
         return false;
     const QString relative = clean.mid(base.size());
     return !relative.isEmpty() && !hasLinkedParent(cleanFolder, relative);
+#else
+    return backupio::contained(path, folder);
+#endif
 }
 
 namespace {
@@ -606,13 +617,19 @@ QString write(const QString& folder, const Packed& packed, const QDateTime& when
     while (QFileInfo::exists(dir.filePath(fileName(stamp))))
         stamp = stamp.addSecs(1);
     const QString target = dir.filePath(fileName(stamp));
+#ifdef Q_OS_WIN
     const QString problem = exportTo(target, packed);
+#else
+    const QString problem = backupio::save(target, packed.zip, false);
+#endif
     if (!problem.isEmpty())
         return problem;
     thin(folder, target, retention);
+#ifdef Q_OS_WIN
     // No ".part" left over by one cut short.
     for (const QFileInfo& info : dir.entryInfoList({kPrefix + u"*.zip.part"_s}, QDir::Files))
         QFile::remove(info.filePath());
+#endif
     return {};
 }
 
@@ -632,18 +649,27 @@ QString exportTo(const QString& path, const Packed& packed)
 {
     if (packed.zip.isEmpty())
         return tr("有文件读不出来");
+#ifdef Q_OS_WIN
     const bool written = patiently([&] {
         QSaveFile file(path);
         return file.open(QIODevice::WriteOnly) && file.write(packed.zip) == packed.zip.size() && file.commit();
     });
     return written ? QString() : tr("写不进 %1").arg(QDir::toNativeSeparators(path));
+#else
+    return backupio::save(path, packed.zip, true);
+#endif
 }
 
 QString unpack(const QString& path, const QString& folder)
 {
     QFile file(path);
+#ifdef Q_OS_WIN
     if (!file.open(QIODevice::ReadOnly))
         return tr("打不开 %1").arg(QDir::toNativeSeparators(path));
+#else
+    if (!backupio::read(file))
+        return tr("打不开 %1").arg(path);
+#endif
     if (file.size() > kMaxZipBytes)
         return tr("这不是 Win顺 的备份");
     const QByteArray bytes = file.readAll();
@@ -691,8 +717,12 @@ QString unpack(const QString& path, const QString& folder)
     }
     if (!names.contains(kSettingsName.toCaseFolded()))
         return tr("备份文件已损坏");
+#ifdef _WIN32
     QDir(folder).removeRecursively();
     if (!QDir().mkpath(folder))
+#else
+    if (!QDir().mkdir(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
+#endif
         return tr("建不了文件夹 %1").arg(QDir::toNativeSeparators(folder));
     QCryptographicHash hash(QCryptographicHash::Sha256);
     for (const Entry& e : entries) {
@@ -771,7 +801,14 @@ QString apply(const QString& staged, const QString& settingsFile, const QString&
     const QJsonObject manifest
         = metadata.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(metadata.readAll()).object() : QJsonObject();
     const QJsonValue chosen = manifest.value(kChosen);
+#ifdef _WIN32
     const Parts parts = chosen.isDouble() ? Parts::fromInt(static_cast<unsigned>(chosen.toInt())) & kEveryPart : kEveryPart;
+#else
+    const int selection = chosen.toInt(-1);
+    if (manifest.value(u"app"_s).toString() != u"WinShun" || selection <= 0 || (selection & ~int(kEveryPart.toInt())))
+        return tr("备份文件已损坏");
+    const Parts parts = Parts::fromInt(selection);
+#endif
     // The settings file: the backup's as it is when all its parts are
     // taken, merged with the one there is otherwise, not touched when none.
     const Parts inSettings = Part::Settings | Part::Places | Part::Plugins;
@@ -827,7 +864,9 @@ QString apply(const QString& staged, const QString& settingsFile, const QString&
     }
     metadata.close();
     // Left behind, it would be put in place again by the next start.
+#ifdef _WIN32
     patiently([&] { return QDir(staged).removeRecursively(); });
+#endif
     return {};
 }
 

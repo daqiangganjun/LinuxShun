@@ -236,26 +236,9 @@ void settingbroadcast::send(Area)
     unsupported("settingbroadcast::send");
 }
 
-void shell::open(const QString &, bool, std::function<void (bool)> done)
-{
-    unsupported("shell::open");
-    failOnWorker(std::move(done));
-}
 
-void shell::reveal(const QString &)
-{
-    unsupported("shell::reveal");
-}
 
-void shell::reveal(const QStringList &)
-{
-    unsupported("shell::reveal");
-}
 
-void shell::revealInExplorer(const QString &)
-{
-    unsupported("shell::revealInExplorer");
-}
 
 auto shell::startUnelevated(const std::wstring &, const std::wstring &, const std::wstring &, StartFailure *failure) -> win32::UniqueHandle
 {
@@ -270,21 +253,12 @@ auto shell::runsAsShellUser() -> bool
     return false;
 }
 
-void shell::openUrl(const QString &)
-{
-    unsupported("shell::openUrl");
-}
 
 void shell::openUrlWith(const QString &, const QString &)
 {
     unsupported("shell::openUrlWith");
 }
 
-void shell::openWith(const QString &, const QString &, std::function<void (bool)> done)
-{
-    unsupported("shell::openWith");
-    failOnWorker(std::move(done));
-}
 
 auto shell::installedBrowsers() -> std::vector<InstalledBrowser>
 {
@@ -292,24 +266,8 @@ auto shell::installedBrowsers() -> std::vector<InstalledBrowser>
     return {};
 }
 
-auto shell::installedTerminals() -> std::vector<TerminalChoice>
-{
-    unsupported("shell::installedTerminals");
-    return {};
-}
 
-void shell::openTerminalIn(const QString &, const QString &, const QString &, std::function<void (bool)> done, bool)
-{
-    unsupported("shell::openTerminalIn");
-    failOnWorker(std::move(done));
-}
 
-auto shell::openTerminalProgram(const QString &, const QString &, const QString &, std::function<void (bool)> done, bool) -> bool
-{
-    unsupported("shell::openTerminalProgram");
-    failOnWorker(std::move(done));
-    return false;
-}
 
 void shell::run(const QString &, std::function<void (bool)> done)
 {
@@ -337,50 +295,13 @@ void shell::runLine(const QString &, bool, std::function<void (bool)> done, cons
     failOnWorker(std::move(done));
 }
 
-void shell::launchApp(const QString &, bool, std::function<void (bool)> done)
-{
-    unsupported("shell::launchApp");
-    failOnWorker(std::move(done));
-}
 
-auto shell::prepareRecyclePaths(const QStringList &) -> QStringList
-{
-    unsupported("shell::prepareRecyclePaths");
-    return {};
-}
 
-void shell::recycle(const QStringList &, HWND, std::function<void (bool)> done)
-{
-    unsupported("shell::recycle");
-    failOnWorker(std::move(done));
-}
 
-void shell::rename(const QString &, const QString &, HWND, std::function<void (bool)> done)
-{
-    unsupported("shell::rename");
-    failOnWorker(std::move(done));
-}
 
-void shell::copyText(const QString &)
-{
-    unsupported("shell::copyText");
-}
 
-void shell::copyFiles(const QStringList &)
-{
-    unsupported("shell::copyFiles");
-}
 
-void shell::cutFiles(const QStringList &)
-{
-    unsupported("shell::cutFiles");
-}
 
-auto shell::clipboardHasFiles() -> bool
-{
-    unsupported("shell::clipboardHasFiles");
-    return false;
-}
 
 auto shell::canRunAsAdministrator(const QString &) -> bool
 {
@@ -388,29 +309,9 @@ auto shell::canRunAsAdministrator(const QString &) -> bool
     return false;
 }
 
-auto shell::pickFolder(HWND, const QString &, const QString &) -> QString
-{
-    unsupported("shell::pickFolder");
-    return {};
-}
 
-auto shell::pickFile(HWND, const QString &, const std::vector<std::pair<QString, QString>> &) -> QString
-{
-    unsupported("shell::pickFile");
-    return {};
-}
 
-auto shell::pickSaveFile(HWND, const QString &, const QString &, const QString &, const QString &) -> QString
-{
-    unsupported("shell::pickSaveFile");
-    return {};
-}
 
-auto autostart::lastRead() -> std::optional<bool>
-{
-    unsupported("autostart::lastRead");
-    return {};
-}
 
 auto shellcontext::invoke(const QStringList &, std::wstring_view, HWND) -> bool
 {

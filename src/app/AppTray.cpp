@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's notification area menu, starting again, starting with Windows and administrator rights.
 #include "App.h"
 #include "AppParts.h"
@@ -62,12 +63,17 @@
 
 #include <windows.h>
 
+#else
+#include "Desktop.h"
+#endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 namespace ws {
 
+#ifdef _WIN32
 using namespace appparts;
+#endif
 
 namespace {
 
@@ -98,14 +104,21 @@ enum TrayCommand {
 
 void App::showTrayMenu()
 {
+#ifdef _WIN32
     // The click that asked for the menu was the last input (tick count, ms).
     LASTINPUTINFO input {sizeof input};
     ::GetLastInputInfo(&input);
     const DWORD asked = ::GetTickCount();
+#endif
     const bool ready = m_index->state() == IndexService::State::Ready;
     // What is going on, in the words the settings' 运行状况 card uses (loading
     // is not building: the snapshot is read, nothing is built).
+#ifdef _WIN32
     const QStringList doing = m_background->lines(2);
+#else
+    const auto available = m_index->property("available");
+    const QStringList doing = available.isValid() && !available.toBool() ? QStringList{tr("文件索引暂不可用")} : QStringList{};
+#endif
     const QString info = !doing.isEmpty() ? doing.first()
         : ready ? tr("已索引 %Ln 项", nullptr, static_cast<int>(m_index->itemCount()))
                 : tr("正在加载索引…");
@@ -126,6 +139,7 @@ void App::showTrayMenu()
         {RestartCommand, tr("重新启动")},
         {QuitCommand, tr("退出")},
     };
+#ifdef _WIN32
     // A second job (content being read while the snapshot is saved, say).
     if (doing.size() > 1) {
         const auto at = std::ranges::find_if(items, [](const shell::MenuItem& i) { return i.id == IndexInfo; });
@@ -204,13 +218,16 @@ void App::showTrayMenu()
     }
     if (m_pluginUpdates && m_pluginUpdates->count() > 0) // under the line for Win顺's own update, if there is one
         items.insert(items.begin(), {{PluginUpdatesCommand, tr("%n 个插件有新版本…", "", m_pluginUpdates->count())}, shell::MenuItem::separator()});
+#endif
     if (m_updater->badge()) // at the top, where it is seen
         items.insert(items.begin(),
             {{UpdateCommand, tr("Win顺 %1 可以更新了…").arg(m_updater->availableVersion())}, shell::MenuItem::separator()});
+#ifdef _WIN32
     POINT pos {};
     ::GetCursorPos(&pos);
     const DWORD built = ::GetTickCount();
     // A slow menu leaves a line in the log: which part it waited on.
+#endif
     for (auto& item : items) {
         char16_t glyph = 0;
         switch (item.id) {
@@ -234,6 +251,7 @@ void App::showTrayMenu()
             item.glyph = QString(QChar(glyph));
         item.secondary = item.id == IndexInfo || item.id == ContentInfo || item.id == AccessInfo;
     }
+#ifdef _WIN32
     QObject* theme = m_qml->singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s);
     const int chosen = traymenu::popup(m_messages->hwnd(), items, pos, theme, [&](HWND, HMENU) {
         const DWORD shown = ::GetTickCount();
@@ -249,6 +267,17 @@ void App::showTrayMenu()
         m_pluginHost->notify(plugin, u"menu"_s, {{u"id"_s, entry}}, true);
     }
     prefetchTrayMenus(); // what changed meanwhile, for a menu opened by the keyboard
+#else
+    for (auto& row : items) {
+        if (row.id == PauseClipboardCommand) row.enabled = false;
+        if (row.id == RebuildCommand && available.isValid() && !available.toBool()) row.enabled = false;
+    }
+    presentMenu(this, m_desktop.get(), items, [this](int id) { trayCommand(id); });
+}
+
+void App::trayCommand(int chosen)
+{
+#endif
     switch (chosen) {
     case ShowCommand:
         showLauncher();
@@ -256,6 +285,7 @@ void App::showTrayMenu()
     case ClipboardCommand:
         showClipboard();
         break;
+#ifdef _WIN32
     case PauseClipboardCommand:
         setClipboardPaused(!m_clipboardPaused);
         break;
@@ -267,26 +297,41 @@ void App::showTrayMenu()
         m_background->rebuildRequested();
         m_apps->refresh(true); // the apps too: what people mean by it (#207)
         m_messages->showNotification(tr("正在重建索引"), tr("可以照常搜索，完成后结果会自动更新。"));
+#else
+    case RebuildCommand:
+        loadDesktopApps(m_apps.get());
+        m_index->rebuild();
+#endif
         break;
     case AutostartCommand:
         setAutostart(!autostart::isEnabled());
         break;
     case GuideCommand:
+#ifdef _WIN32
         showSettingsAt(winshunuri::parse(u"winshun:settings/guide"_s));
+#else
+        showSettings([](QQuickWindow* w) {
+            QMetaObject::invokeMethod(w, "showPage", Q_ARG(QVariant, u"guide"_s), Q_ARG(QVariant, 0));
+        });
+#endif
         break;
     case SettingsCommand:
         showSettings();
         break;
+#ifdef _WIN32
     case KeepAwakeCommand:
         if (m_switches)
             (void)m_switches->apply(u"keep-awake", SwitchIntent {SwitchIntent::Kind::Off, 0});
         break;
+#endif
     case UpdateCommand:
         showUpdate();
         break;
+#ifdef _WIN32
     case PluginUpdatesCommand:
         showPluginUpdates();
         break;
+#endif
     case CheckUpdateCommand:
         // A version already known is shown at once; otherwise the dialog says "checking".
         if (!m_updater->available())
@@ -304,10 +349,16 @@ void App::showTrayMenu()
     }
 }
 
+#ifdef _WIN32
 void App::restart(const QStringList& arguments, Elevation elevation)
+#else
+void App::restart(const QStringList& arguments)
+#endif
 {
     m_restartArguments = arguments;
+#ifdef _WIN32
     m_restartElevation = elevation;
+#endif
     // From the settings: they open again where they were.
     if (arguments.contains(u"--settings"_s) && !arguments.contains(u"--settings-at"_s) && m_settingsWindow
         && m_settingsWindow->isVisible()) {
@@ -315,8 +366,13 @@ void App::restart(const QStringList& arguments, Elevation elevation)
         if (QMetaObject::invokeMethod(m_settingsWindow, "place", Q_RETURN_ARG(QVariant, place)) && place.isValid())
             *m_restartArguments << u"--settings-at"_s << place.toString();
     }
+#ifdef __linux__
+    if (!Settings::profile().isEmpty()) *m_restartArguments << u"--profile"_s << Settings::profile();
+    qApp->setProperty("restart", *m_restartArguments);
+#endif
     QCoreApplication::exit(0);
 }
+#ifdef _WIN32
 
 // Started by an in-app update's helper while 管理员直读 is set (main.cpp,
 // GitHub #274), or after an update started by a copy run as administrator
@@ -458,4 +514,5 @@ void App::showAutostart()
         m_settingsEditor->refreshAutostart();
 }
 
+#endif
 } // namespace ws

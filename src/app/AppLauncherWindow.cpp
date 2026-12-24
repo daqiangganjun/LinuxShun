@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's search window: shown, brought to the front, typed into without it, and hidden.
 #include "App.h"
 #include "AppParts.h"
@@ -76,11 +77,15 @@
 #include <cmath>
 #include <thread>
 
+#else
+#include "Desktop.h"
+#endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 namespace ws {
 
+#ifdef _WIN32
 using namespace appparts;
 
 namespace {
@@ -104,8 +109,10 @@ PageSet notKeptYet(PageSet resident, std::initializer_list<const HotPages*> know
 
 } // namespace
 
+#endif
 void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt)
 {
+#ifdef _WIN32
     const std::uint64_t at = pressedAt.value_or(::GetTickCount64());
     const auto decided = [this](const char* action, std::optional<TriggerWindow> coming = std::nullopt) {
         if (m_triggers)
@@ -136,34 +143,53 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
     // press made before it was there to be seen (seenBy): one that waited
     // behind a slow opening, or was made again because nothing came, closed
     // the launcher the first had just opened (GitHub #111).
+#else
+    if (!m_window) return;
+    const auto at = pressedAt.value_or(steadyMs());
+    if (byShortcut && !m_window->isVisible()) m_desktop->lastAction = steadyMs();
+    const auto launcherShown = [this] { return m_window->isVisible(); };
+#endif
     switch (shortcutAction(launcherShown(), m_window->isActive(), m_launcher->panel(),
         byShortcut && m_settings.shortcutAgain == u"panel", seenBy(m_launcherRevealedAt, at))) {
     case ShortcutAction::Hide:
         hideLauncher();
+#ifdef _WIN32
         decided("hide");
+#endif
         break;
     case ShortcutAction::ExpandPanel:
         setPanel(true);
+#ifdef _WIN32
         decided("panel");
+#endif
         break;
     case ShortcutAction::Raise:
         // Coming, or up already: to the front as it is, neither placed again nor closed.
+#ifdef _WIN32
         toFront(m_window);
         if (refuseFrontForTest() == RefuseFront::No)
             m_window->requestActivate();
         decided("raise");
+#else
+        wake();
+#endif
         break;
     case ShortcutAction::Show:
+#ifdef _WIN32
         decided("show", TriggerWindow::Launcher);
+#endif
         showLauncher();
         // Said after: expanded by hand, the footer tells the shortcut can do it (Launcher::tellExpandHint).
         m_launcher->setOpenedByShortcut(byShortcut, m_settings.shortcutAgain == u"panel");
+#ifdef _WIN32
         if (!m_launcherReveal.pending()) // up already (behind a window, sliding out): seen now
             openingSeen(TriggerWindow::Launcher);
+#endif
         break;
     }
 }
 
+#ifdef _WIN32
 void App::beginTrigger(TriggerSource source, std::uint64_t pressedAt, std::optional<TriggerJournal::Told> told)
 {
     if (!m_triggers)
@@ -508,12 +534,15 @@ const char* App::rawInputState() const
     return raw.registration->hwndTarget == m_keyListener->window() ? "ok" : "other";
 }
 
+#endif
 void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>& spot, bool inBox, QScreen* on, HWND avoid,
     bool inside, const RECT& orInto, bool asPanel)
 {
     if (!m_window)
         return;
+#ifdef _WIN32
     m_pendingSettings.reset();
+#endif
     m_launcher->setOpenedByShortcut(false, false); // toggleLauncher says it when a shortcut did
     SystemTheme::refreshSeasonalDate();
     {
@@ -523,10 +552,16 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
             && !m_settings.seasonalFullTheme && m_settings.seasonalPrompted != key;
         m_launcher->setSeasonalPromptPending(shouldPrompt);
     }
+#ifdef _WIN32
     reconcileScreenScale("launcher");
     // Opened for nothing in particular just after a copy (GitHub #171): the
     // copy is what is searched, selected so that typing replaces it.
+#endif
     const bool openAsPanel = asPanel || (!avoid && !inBox && !spot && m_settings.openMode != u"box");
+#ifdef __linux__
+    const QString query = asked;
+#endif
+#ifdef _WIN32
     const bool mayFill = asked.isEmpty() && !avoid && !asPanel && !(m_launcher->pinned() && launcherShown());
     const QString query = mayFill ? copiedJustNow() : asked;
     const bool filled = asked.isEmpty() && !query.isEmpty();
@@ -607,14 +642,20 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
         lettersOnOpen(); // active and focused already, nothing else to come
         return;
     }
+#endif
     const bool wasClosing = std::exchange(m_launcherClosing, false); // back from on its way out
     m_launcher->setClosing(false);
     // Opened anew (not back from on its way out, not up already): as at its
     // first opening, if so set. Still hidden or cloaked until the rows for
     // it are drawn, so the old words and rows are never seen.
+#ifdef _WIN32
     if (m_settings.clearOnOpen && !wasClosing && (!m_window->isVisible() || m_prewarming.load()))
+#else
+    if (m_settings.clearOnOpen && !m_window->isVisible())
+#endif
         m_launcher->startOver();
     // Nor there to be seen until then, however it went last (seenBy, GitHub #111).
+#ifdef _WIN32
     if (!m_window->isVisible() || m_prewarming.load())
         m_launcherRevealedAt.reset();
     const bool wasInBox = m_launcher->inTaskbarBox();
@@ -623,7 +664,11 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     m_launcherOverBox = inBox && m_searchBox && !m_launcher->pinned();
     // A narrow taskbar box has its input inside the popup, but still keeps
     // the taskbar's full start page. The preference itself stays unchanged.
+#else
+    if (!m_window->isVisible())
+#endif
     m_launcher->setPureSearch(m_settings.pureSearch && !m_launcherOverBox);
+#ifdef _WIN32
     m_launcher->setInTaskbarBox(m_launcherOverBox && m_searchBox->wide());
     updateSearchBoxLook();
     if (m_searchBox && !m_launcher->inTaskbarBox()) // opened elsewhere: the box is idle; over it, it looks open
@@ -631,13 +676,22 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     else if (m_searchBox && wasClosing && wasInBox) // the field has not changed, nor said so again
         m_searchBox->setText(m_fieldShown);
     // On the monitor asked for, else the one under the mouse (both the search
+#endif
     // box and the search panel, GitHub #759).
+#ifdef _WIN32
     QScreen* targetScreen = on ? on : QGuiApplication::screenAt(QCursor::pos());
+#else
+    QScreen* targetScreen = on ? on : activeOutput();
+#endif
     targetScreen = targetScreen ? targetScreen : QGuiApplication::primaryScreen();
     if (openAsPanel) {
         if (m_launcher->panel()) {
             // Reopened while still in panel mode (e.g. during slide-out): follow the cursor's screen too.
+#ifdef _WIN32
             if (!m_window->isVisible() || m_prewarming.load() || wasClosing)
+#else
+            if (!m_window->isVisible() || wasClosing)
+#endif
                 m_placement->placePanelOn(targetScreen);
         } else {
             setPanel(true, true, targetScreen); // lay out the full panel before its first visible frame
@@ -645,12 +699,15 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     }
     if (m_launcher->panel()) {
         // Up as the panel (asked for again while it is): as it is.
+#ifdef _WIN32
     } else if (spot) {
         m_placement->attachTaskbar(*spot);
+#endif
     } else {
         // On the monitor asked for, else the one under the mouse; where the
         // user last put it (see Placement).
         QScreen* screen = targetScreen;
+#ifdef _WIN32
         RECT bounds {};
         const auto native = [](const RECT& r) { return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top); };
         if (avoid && ::GetWindowRect(avoid, &bounds)) {
@@ -667,11 +724,13 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
                 inside && !orIntoList ? native(folderview::opusFileLists(root)) : QRect(), framed ? native(client) : QRect(), {},
                 orIntoList);
         } else
+#endif
             m_placement->placeOn(screen);
     }
     if (!query.isEmpty())
         m_launcher->setQuery(query);
 
+#ifdef _WIN32
     const bool prewarming = m_prewarming.exchange(false); // up already, cloaked
     if (wasClosing) {
         // Back from where it got to on its way out.
@@ -692,7 +751,12 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
         ++m_revealArmSeq;
         m_launcherReveal.begin();
     }
+#endif
+#ifdef __linux__
+    if (!m_window->isVisible()) watchFirstFrame();
+#endif
     m_window->show();
+#ifdef _WIN32
     toFront(m_window);
     m_launcherFrontTick = ::GetTickCount(); // input after this is not its own empty one (logLauncherLostFront)
     if (refuseFrontForTest() == RefuseFront::No)
@@ -702,11 +766,20 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
         m_deferredSharesLook = true;
     else
         m_index->shares().lookedAt();
+#else
+    wake();
+    const bool cloakedReveal = false;
+#endif
     m_launcher->handleShown(cloakedReveal); // selects all that is typed; defers cold background refresh while cloaked
     if (!cloakedReveal)
         QMetaObject::invokeMethod(m_window, "presentNumberHints");
+#ifdef _WIN32
     if (!query.isEmpty() && !filled) // typed for the user (a folder, --query): words go after it
+#else
+    if (!query.isEmpty())
+#endif
         emit m_launcher->caretRequested(static_cast<int>(query.size()), false);
+#ifdef _WIN32
     if (m_triggers)
         m_triggers->showDone();
     if (m_launcherReveal.pending()) {
@@ -716,8 +789,12 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
             m_namesRevealWait.start(); // cap how long we stay cloaked waiting for a cold search
     }
     lettersOnOpen(); // back from on its way out: it may have kept its focus
+#else
+    if (m_window->isVisible()) m_window->update();
+#endif
 }
 
+#ifdef _WIN32
 bool App::startLauncherRouting()
 {
     const HWND front = ::GetForegroundWindow();
@@ -1208,8 +1285,10 @@ void App::logLauncherLostFront(HWND front)
             {u"screens"_s, static_cast<int>(QGuiApplication::screens().size())}});
 }
 
+#endif
 void App::hideLauncher()
 {
+#ifdef _WIN32
     ++m_contextFolderAsk;
     m_runContextWindow = nullptr;
     if (m_launcher)
@@ -1334,6 +1413,12 @@ void App::barSeen()
     }).detach();
 }
 
+#else
+    if (!m_window || !m_window->isVisible()) return;
+    m_launcher->setClosing(true);
+    finishHidingLauncher();
+}
+#endif
 void App::finishHidingLauncher()
 {
     // Gone, no longer on its way out: what comes next is a new opening. Not
@@ -1343,6 +1428,7 @@ void App::finishHidingLauncher()
     m_launcherClosing = false;
     m_launcher->setClosing(false);
     m_launcherOverBox = false;
+#ifdef _WIN32
     if (m_launcher->inTaskbarBox()) {
         m_launcher->setInTaskbarBox(false);
         if (m_searchBox) {
@@ -1350,9 +1436,11 @@ void App::finishHidingLauncher()
             updateSearchBoxLook();
         }
     }
+#endif
     if (!m_window || !m_window->isVisible())
         return;
     m_window->hide();
+#ifdef _WIN32
     m_lastActivityMs[static_cast<std::size_t>(TriggerWindow::Launcher)] = ::GetTickCount64();
     ++m_revealArmSeq;
     m_namesRevealWait.stop();
@@ -1361,9 +1449,11 @@ void App::finishHidingLauncher()
     m_typedRows = TypedRows::No;
     m_typedRowsCap.stop();
     win::setCloaked(m_window, false); // hidden before its first frame: drop the cloak
+#endif
     m_launcher->handleHidden();
     if (m_launcher->panel())
         setPanel(false); // the next opening is the box (hidden: nothing to see of it)
+#ifdef _WIN32
     if (m_pendingSettings && !m_clipClosing) {
         // Queued so Placement::slideOut() finishes resetting the hidden
         // launcher's opacity before Settings opens.
@@ -1373,6 +1463,7 @@ void App::finishHidingLauncher()
                 showSettingsNow(*at);
         }, Qt::QueuedConnection);
     }
+#endif
 }
 
 void App::showSearchPanel()
@@ -1385,16 +1476,23 @@ void App::togglePanel()
     if (m_window && m_window->isVisible() && !m_launcherClosing)
         setPanel(!m_launcher->panel());
 }
+#ifdef _WIN32
 
+#endif
 void App::applyLauncherPin()
 {
+#ifdef _WIN32
     if (!m_window || !m_window->handle())
         return;
     win::setTaskbarWindow(m_window, m_launcher->pinned() && !m_prewarming.load());
     win::setOnTop(m_window, m_pinnedStacking.onTop(m_launcher->pinned(), m_settings.pinnedOnTop));
     if (m_preview)
         m_preview->restack(); // with it: beside it still, and covered when it is
+#else
+    if (m_window) applyLayer(m_window, m_launcher->pinned() && m_settings.pinnedOnTop);
+#endif
 }
+#ifdef _WIN32
 
 // Pinned, it stays as something is opened from it. What was opened is what
 // the user asked to see: the launcher (and its preview) stands back among the
@@ -1408,9 +1506,11 @@ void App::launcherOpenedSomething()
     applyLauncherPin();
 }
 
+#endif
 void App::launcherPinnedChanged()
 {
     applyLauncherPin();
+#ifdef _WIN32
     // Over the box, its field drawn there: pinned, the window is one of its
     // own (it stays while the user works elsewhere, and can be dragged
     // away), so the field comes back into it and the box goes idle. Where it
@@ -1425,12 +1525,14 @@ void App::launcherPinnedChanged()
     }
     m_launcherOverBox = false;
     m_launcher->setPureSearch(m_settings.pureSearch);
+#endif
 }
 
 void App::setPanel(bool on, bool opening, QScreen* target)
 {
     if (!m_window || on == m_launcher->panel())
         return;
+#ifdef _WIN32
     const auto armPanelUncloak = [this] {
         auto connection = std::make_shared<QMetaObject::Connection>();
         const auto uncloak = [this, connection] {
@@ -1442,18 +1544,24 @@ void App::setPanel(bool on, bool opening, QScreen* target)
         QTimer::singleShot(250ms, this, uncloak); // should no frame come
         m_frame->afterNextFrame();
     };
+#endif
     if (on) {
+#ifdef _WIN32
         if (!opening && (!m_window->isVisible() || m_launcherClosing || m_launcherReveal.pending() || m_prewarming.load()))
             return;
         // Over Win顺's box on the taskbar: the field comes back into the
         // window, the box goes idle (the panel is a window of its own).
+#endif
         if (m_launcher->inTaskbarBox())
             m_launcher->setInTaskbarBox(false);
+#ifdef _WIN32
         if (m_searchBox && m_launcherOverBox) {
             m_searchBox->setText({});
             updateSearchBoxLook();
         }
+#endif
         m_launcherOverBox = false;
+#ifdef _WIN32
         // Expanding an already-visible box into the larger panel: cloak across
         // the native resize until the first panel frame is composed by DWM,
         // avoiding a stretched/blank intermediate frame.
@@ -1461,14 +1569,20 @@ void App::setPanel(bool on, bool opening, QScreen* target)
             && !m_prewarming.load();
         if (seen)
             win::setCloaked(m_window, true);
+#endif
         m_launcher->setPanel(true); // Main.qml lets go of the window's size and lays the panel out
+#ifdef _WIN32
         applySearchShadow(); // the standard one before adding WS_THICKFRAME so style flags settle in one direction
+#endif
         m_frame->setResizable(true);
         m_placement->enterPanel(target ? target : m_window->screen()); // one move and resize: the panel's size at its spot
+#ifdef _WIN32
         if (seen)
             armPanelUncloak();
+#endif
         return;
     }
+#ifdef _WIN32
     // Back to the box. A window made smaller shows its last frame cut until
     // it draws the next (pitfalls: the type strip): cloaked meanwhile, and
     // seen again once a frame of the box is on the screen.
@@ -1476,16 +1590,23 @@ void App::setPanel(bool on, bool opening, QScreen* target)
     const bool seen = m_window->isVisible() && !m_launcherClosing && !m_launcherReveal.pending() && !m_prewarming.load();
     if (seen)
         win::setCloaked(m_window, true);
+#endif
     m_placement->leavePanel();
     m_frame->setResizable(false);
     m_launcher->setPanel(false); // Main.qml: the box's size again, before it is placed
+#ifdef _WIN32
     applySearchShadow();
     if (spot)
         m_placement->attachTaskbar(*spot);
     else
+#endif
         m_placement->placeOn(m_window->screen() ? m_window->screen() : QGuiApplication::primaryScreen());
+#ifdef _WIN32
     if (seen)
         armPanelUncloak();
+#endif
 }
+#ifdef _WIN32
 
+#endif
 } // namespace ws

@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef _WIN32
 #include "PictureEdits.h"
 #include "AiSettings.h"
 #include "FrameReveal.h"
@@ -17,6 +18,11 @@
 #include "platform/NumberKeys.h"
 #include "platform/TaskbarSearch.h"
 #include "platform/TaskbarSearchBox.h"
+#else
+#include "Settings.h"
+#include "platform/TaskbarSearch.h"
+namespace ws { struct Desktop; }
+#endif
 
 #include <QDeadlineTimer>
 #include <QHash>
@@ -186,6 +192,7 @@ public:
         // update's helper waits for this copy (main.cpp, GitHub #274).
         bool elevateAfterUpdate = false;
     };
+#ifdef _WIN32
     // How the settings window last opened (written to the diagnostics journal
     // as "settings-open", read by the runtime probe): made or shown again,
     // and the milliseconds from showSettings() to its first frame.
@@ -203,20 +210,24 @@ public:
         m_settingsUnload.setInterval(ms);
     }
 
+#endif
     App();
     ~App() override;
 
     bool start(const StartOptions& options);
     void handleCommand(const QString& command); // from a second instance
+#ifdef _WIN32
     // A winshun:// link (GitHub #358, core/WinShunUri.h): the search box with its words typed, or the
     // settings. Nothing is opened or run: the link is from a web page, a note or a script.
     void openLink(const QString& link);
 
+#endif
     // byShortcut: the custom key or the double tap (ShortcutAgain);
     // pressedAt: when, on the 64-bit tick clock (now if not known): a press
     // made before the window was there to be seen does not close it (seenBy,
     // GitHub #111).
     void toggleLauncher(bool byShortcut = false, std::optional<std::uint64_t> pressedAt = std::nullopt);
+#ifdef _WIN32
     void toggleClipboard(std::optional<std::uint64_t> pressedAt = std::nullopt); // the clipboard window (Win+V)
     // With `spot`, over the taskbar, as Windows' own search (taskbar::);
     // `inBox`: over Win顺's box there, its field drawn in the box when the
@@ -226,9 +237,11 @@ public:
     // beside; `inside`: in its bottom right corner instead (Placement::avoidNative).
     // `orInto` (screen pixels): where it goes instead when it cannot keep
     // clear of `avoid`, in that corner within `avoid`'s client area: File
+#endif
     // Explorer's file list (folderview::explorerFileList, GitHub #203).
     void showLauncher(const QString& query = {}, const std::optional<taskbar::Spot>& spot = {}, bool inBox = false,
         QScreen* on = nullptr, HWND avoid = nullptr, bool inside = false, const RECT& orInto = {}, bool asPanel = false);
+#ifdef _WIN32
     void showSearchPanel();
     void panelHotkey(std::optional<std::uint64_t> pressedAt);
     void settingsHotkey();
@@ -238,6 +251,7 @@ public:
     enum class TypingIn { Explorer, Opus, OneCommander, Arke };
     static QString typingManager(TypingIn in);
     void showFolderSearch(HWND root, HWND tab, TypingIn in, const QString& folder, const RECT& list = {});
+#endif
     void hideLauncher();
     // The launcher as the search panel (Launcher::panel): the window sized
     // for it (Placement::enterPanel) and resizable, or back as the box at
@@ -245,6 +259,7 @@ public:
     // the box: the panel is a mode its user asks for. Hidden as the panel,
     // it goes back quietly.
     void setPanel(bool on, bool opening = false, QScreen* target = nullptr);
+#ifdef _WIN32
     void togglePanel();
     void expandOnAgain(); // the footer's 启用: the shortcut pressed again expands, kept in the settings
     // Launcher::pinned changed. Pinned over Win顺's box on the taskbar, the
@@ -263,8 +278,10 @@ public:
     void showClipboard();
     // `at`: where it opens (its showPage, showPlace …), called before it is shown:
     // the page wanted is the one made for the first frame, not the first page too.
+#endif
     void showSettings(const std::function<void(QQuickWindow*)>& at = {});
     void showUpdate(); // the settings window with the update dialog
+#ifdef _WIN32
     // Set by "重新启动" in the tray menu or the settings window: the command
     // line for the new copy, which main() starts once this one has let go,
     // and what it runs with: as this one, as administrator (UAC asks once:
@@ -288,7 +305,11 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+#else
+private:
+#endif
     bool startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew, bool fromOnboarding = false);
+#ifdef _WIN32
     void showSettingsNow(const std::function<void(QQuickWindow*)>& at = {});
     void unloadClosedSettings();
     bool settingsShown() const; // the settings window on show (it is kept, hidden, once made)
@@ -1331,6 +1352,9 @@ private:
     bool m_diagnosticsExporting = false;
     std::jthread m_diagnosticsExport; // joined before the app's objects are destroyed
     std::jthread m_fontListing; // uifont::listEveryFont, a minute after the start
+#else
+#include "LinuxApp.inc"
+#endif
 };
 
 } // namespace ws

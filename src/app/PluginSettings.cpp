@@ -9,6 +9,9 @@
 #include "Host.h"
 #include "PluginUpdates.h"
 #include "Secrets.h"
+#ifdef Q_OS_LINUX
+#include "Credentials.h"
+#endif
 #include "Settings.h"
 #include "SettingsEditor.h"
 #include "SystemCatalog.h"
@@ -1239,7 +1242,18 @@ void PluginSettings::setSettingValue(const QString& id, const QString& key, cons
     else
         text = value.toString();
     PluginConfig& config = m_editor->m_settings.pluginConfig(id);
+#ifdef Q_OS_LINUX
+    credentials::clear();
+#endif
     const bool iniChanged = plugin::secrets::store(id, *e->manifest, key, text, config.settings);
+#ifdef Q_OS_LINUX
+    if (!credentials::problem().isEmpty()) {
+        setMessage(credentials::problem());
+        if (iniChanged) m_editor->commit();
+        rebuild();
+        return;
+    }
+#endif
     if (iniChanged)
         m_editor->commit(); // App::applyPlugins tells the host
     else

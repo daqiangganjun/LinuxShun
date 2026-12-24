@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's index: the folders in it, the service that reads the volumes, shares, where the index is kept.
 #include "App.h"
 #include "AppParts.h"
@@ -61,7 +62,12 @@
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
+#else
+#include "Desktop.h"
+using namespace Qt::StringLiterals;
+#endif
 namespace ws {
+#ifdef _WIN32
 
 using namespace appparts;
 
@@ -611,6 +617,7 @@ void App::takeDefaultIndexFolders()
         m_backup->soon();
 }
 
+#endif
 void App::tellLauncherFolders()
 {
     if (!m_launcher)
@@ -639,7 +646,12 @@ void App::addFolderFromLauncher(const QString& path)
         }
     }
     if (added) {
+#ifdef _WIN32
         m_launcher->flash(tr("已加入索引，几秒后就能直接搜到"));
+#else
+        m_launcher->flash(m_index->property("available").isValid() && !m_index->property("available").toBool()
+            ? tr("已保存范围，文件索引暂不可用") : tr("已加入索引，几秒后就能直接搜到"));
+#endif
     } else if (!problem.isEmpty()) {
         m_messages->showNotification(tr("没能加入索引"), problem);
     }
@@ -676,6 +688,7 @@ void App::restoreFolderFromLauncher(const QString& folder)
         m_backup->soon();
     }
 }
+#ifdef _WIN32
 
 void App::refreshFolderStatuses()
 {
@@ -963,4 +976,5 @@ void App::installIndexService(bool install)
         SW_HIDE);
 }
 
+#endif
 } // namespace ws

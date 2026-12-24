@@ -619,7 +619,11 @@ struct Settings {
     // taken along when Win顺 updates (PluginUpdates). Unset: as autoUpdate,
     // which covered both before 0.56.0.
     bool pluginAutoUpdate = true;
+#ifdef Q_OS_WIN
     bool usageReport = true; // once a day, this computer counted as a user (Updater::setReporting)
+#else
+    bool usageReport = false;
+#endif
 
     // [Backup]
     QString backupFolder; // where the settings are backed up (see Backup); empty: not

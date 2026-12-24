@@ -9,6 +9,7 @@ out=$root/build/native-port
 mkdir -p "$out/tmp"
 export TMPDIR=$out/tmp
 bash "$root/src/platform-linux/bootstrap.sh" 2>&1 | tee "$out/toolchain.log"
+bash "$root/src/platform-linux/app/dependencies.sh"
 source "$root/src/platform-linux/env.sh"
 cd "$root"
 { "$CXX" --version; cmake --version; ninja --version; "$prefix/lib/qt6/libexec/moc" -v; } 2>&1 | tee -a "$out/toolchain.log"

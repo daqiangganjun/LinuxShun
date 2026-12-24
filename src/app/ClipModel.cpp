@@ -77,7 +77,11 @@ QString highlighted(const QString& text, QList<std::pair<qsizetype, qsizetype>> 
 
 QString fastFileName(const QString& path)
 {
+#ifdef Q_OS_WIN
     const qsizetype slash = std::max(path.lastIndexOf(u'\\'), path.lastIndexOf(u'/'));
+#else
+    const qsizetype slash = path.lastIndexOf(u'/');
+#endif
     if (slash < 0 || slash + 1 >= path.size())
         return path;
     return path.mid(slash + 1);

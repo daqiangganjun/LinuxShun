@@ -21,6 +21,7 @@
 #include "Mojibake.h"
 #else
 #include "SettingsPaths.h"
+#include "LinuxMigration.h"
 #endif
 
 #include <QCoreApplication>
@@ -134,7 +135,11 @@ const QStringList kDefaultPreferredTypes {u"exe"_s, u"bat"_s, u"cmd"_s, u"ps1"_s
 // renderer, low memory), which must stay as they were.
 const QString kPreferredTypesKey = u"Results/PreferredTypes"_s;
 const QString kRowActionsKey = u"Results/RowActions"_s;
+#ifdef _WIN32
 const QStringList kTerminals {u"cmd"_s, u"powershell"_s, u"pwsh"_s, u"wt"_s, u"gitbash"_s, u"wsl"_s, u"custom"_s}; // Settings::terminal
+#else
+const QStringList kTerminals {u"auto"_s, u"konsole"_s, u"kitty"_s, u"alacritty"_s, u"x-terminal-emulator"_s, u"custom"_s};
+#endif
 
 // Plain-text formats: the scanner reads their raw bytes. Documents (docx,
 // xlsx, pdf...) are read by WinShunExtract.exe instead, under their own
@@ -262,6 +267,10 @@ ExcludedPath excludedPath(const QString& text)
 template <typename T> T readOrDefault(QSettings& s, const QString& key, const T& fallback)
 {
     if (!s.contains(key)) {
+#ifdef __linux__
+        if (auto* migration = dynamic_cast<ini::Migration*>(&s)) migration->addDefault(key, fallback);
+        else
+#endif
         s.setValue(key, fallback);
         return fallback;
     }
@@ -676,7 +685,11 @@ QString Settings::sharePath(const QString& text)
 
 bool Settings::isNetworkPath(const QString& path)
 {
+#ifdef Q_OS_WIN
     return onNetwork(win32::expandEnvironment(QDir::toNativeSeparators(path.trimmed()).toStdWString()));
+#else
+    return !path.startsWith(u'/') && onNetwork(path.toStdWString());
+#endif
 }
 
 #ifdef Q_OS_WIN
@@ -734,8 +747,12 @@ QStringList Settings::defaultIndexFolders()
     std::vector<KnownFolder> known = knownFolders();
     std::erase_if(known, [](const KnownFolder& k) { return k.network; });
     const auto inside = [](const QString& path, const QString& folder) {
+#ifdef Q_OS_WIN
         const QString prefix = folder.endsWith(u'\\') ? folder : folder + u'\\';
         return path.size() > folder.size() && path.startsWith(prefix, Qt::CaseInsensitive);
+#else
+        return path.size() > folder.size() && path.startsWith(folder == u"/" ? folder : folder + u'/');
+#endif
     };
     QStringList folders;
     for (const KnownFolder& k : known) {
@@ -772,7 +789,11 @@ QString Settings::storedRenderer()
 
 QString Settings::resolveRenderer(const QString& renderer)
 {
+#ifdef Q_OS_WIN
     if (renderer == u"software" || renderer == u"d3d11")
+#else
+    if (renderer == u"software" || renderer == u"opengl")
+#endif
         return renderer;
     return defaultRenderer();
 }
@@ -856,8 +877,12 @@ QString Settings::indexDir() const
 {
     if (indexFolder.isEmpty())
         return dataDir();
+#ifdef Q_OS_WIN
     const std::wstring expanded = win32::expandEnvironment(indexFolder.toStdWString());
     return QDir::toNativeSeparators(QDir::cleanPath(QString::fromStdWString(expanded)));
+#else
+    return QDir::cleanPath(indexFolder);
+#endif
 }
 
 #ifdef Q_OS_WIN
@@ -1118,9 +1143,15 @@ void Settings::load()
 {
     ini::flush(filePath(), std::chrono::seconds(3)); // what save() asked for, read back
     const bool held = fileHeld(QDir::toNativeSeparators(filePath()).toStdWString(), std::chrono::seconds(3));
+#ifdef _WIN32
     QSettings s(QSettings::IniFormat, QSettings::UserScope, u"WinShun"_s, u"WinShun"_s);
     const Settings d = defaults();
     if (held || s.status() == QSettings::AccessError) {
+#else
+    ini::Migration s(filePath());
+    const Settings d = defaults();
+    if (held || s.status() != QSettings::NoError) {
+#endif
         // Not one key asked of it: those missing are written back with their
         // defaults (readOrDefault), and all of them are missing now.
         qWarning("WinShun: another program holds the settings file, not read yet; nothing is saved over it");
@@ -1429,7 +1460,11 @@ void Settings::load()
     s.endArray();
     terminal = readOrDefault(s, u"Results/Terminal"_s, d.terminal).trimmed().toLower();
     if (!kTerminals.contains(terminal))
+#ifdef _WIN32
         terminal = d.terminal;
+#else
+        terminal = u"auto"_s;
+#endif
     terminalCommand = readOrDefault(s, u"Results/TerminalCommand"_s, d.terminalCommand).trimmed();
 
     theme = readOrDefault(s, u"Appearance/Theme"_s, d.theme).trimmed().toLower();
@@ -1476,7 +1511,11 @@ void Settings::load()
     autoUpdate = readOrDefault(s, u"Update/Automatic"_s, d.autoUpdate);
     updateNotify = readOrDefault(s, u"Update/Notify"_s, d.updateNotify);
     pluginAutoUpdate = readOrDefault(s, u"Update/Plugins"_s, autoUpdate);
+#ifdef Q_OS_WIN
     usageReport = readOrDefault(s, u"Update/UsageReport"_s, d.usageReport);
+#else
+    usageReport = false;
+#endif
     // Picked folders some program garbled before they were kept (#346): as they were.
     backupFolder = ungarbledPath(readOrDefault(s, u"Backup/Folder"_s, d.backupFolder));
     backupKeep = readOrDefault(s, u"Backup/Keep"_s, d.backupKeep);
@@ -1487,7 +1526,11 @@ void Settings::load()
 
     portableFolders.clear();
     for (const QString& folder : readOrDefault(s, u"Apps/PortableFolders"_s, d.portableFolders)) {
+#ifdef Q_OS_WIN
         if (const QString path = ungarbledPath(folder.trimmed()); !path.isEmpty() && !portableFolders.contains(path, Qt::CaseInsensitive))
+#else
+        if (const QString path = cleanFolderPath(folder); !path.isEmpty() && !portableFolders.contains(path))
+#endif
             portableFolders.push_back(path);
     }
     hiddenApps = readOrDefault(s, u"Apps/Hidden"_s, d.hiddenApps);
@@ -1505,10 +1548,14 @@ void Settings::load()
     if (s.contains(u"Index/Drives"_s)) {
         selectedDrives = QStringList{};
         for (QString root : s.value(u"Index/Drives"_s).toStringList()) {
+#ifdef Q_OS_WIN
             root = root.trimmed().toUpper();
             if (root.size() == 3 && root.endsWith(u'\\'))
                 root.chop(1);
             if (root.size() == 2 && root[0] >= u'A' && root[0] <= u'Z' && root[1] == u':' && !selectedDrives->contains(root))
+#else
+            if (root.startsWith(u'/') && root == QDir::cleanPath(root) && !selectedDrives->contains(root))
+#endif
                 selectedDrives->append(root);
         }
     }
@@ -1778,9 +1825,16 @@ void Settings::load()
             if (config.enabled && config.confirmed.isEmpty())
                 config.confirmed = {u"none"_s}; // URL-only; the migration adds no permission.
         }
+#ifdef _WIN32
         writePlugins(s, plugins);
         s.setValue(u"Plugins/WebSearchMigrated"_s, true);
+#ifdef _WIN32
         s.sync();
+#endif
+#else
+        s.migratePlugins([entries=plugins](QSettings& out) { writePlugins(out, entries); });
+        s.setValue(u"Plugins/WebSearchMigrated"_s, true);
+#endif
     }
     webShortcuts = webplugin::shortcuts(plugin(webplugin::kId));
     webSuggestions = webplugin::suggestions(plugin(webplugin::kId));
@@ -1803,6 +1857,9 @@ void Settings::load()
         s.setValue(u"Plugins/SwitchesMigrated"_s, true);
         s.sync();
     }
+#ifdef __linux__
+    s.submit();
+#endif
     settle(); // an ini edited by hand, the index off and still 暂停
 }
 
@@ -2020,7 +2077,11 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Update/Automatic"_s, autoUpdate);
     s.setValue(u"Update/Notify"_s, updateNotify);
     s.setValue(u"Update/Plugins"_s, pluginAutoUpdate);
+#ifdef Q_OS_WIN
     s.setValue(u"Update/UsageReport"_s, usageReport);
+#else
+    s.setValue(u"Update/UsageReport"_s, false);
+#endif
     s.setValue(u"Backup/Folder"_s, backupFolder);
     s.setValue(u"Backup/Keep"_s, backupKeep);
     s.setValue(u"Sync/Enabled"_s, settingsSync);
@@ -2183,9 +2244,17 @@ OwnFolders Settings::ownFolders() const
         std::wstring p = normalizePath(path);
         return p.size() == 2 && p[1] == L':' ? std::wstring() : p;
     };
+#ifdef Q_OS_WIN
     OwnFolders own {.data = folder(dataDir()), .index = {}, .plugins = normalizePath(dataDir() + u"\\plugins"_s)};
+#else
+    OwnFolders own {.data = folder(dataDir()), .index = {}, .plugins = folder(dataDir() + u"/plugins"_s)};
+#endif
     if (!indexFolder.isEmpty()) {
+#ifdef Q_OS_WIN
         if (std::wstring index = folder(indexDir()); !win32::equalsIgnoreCase(index, own.data))
+#else
+        if (std::wstring index = folder(indexDir()); index != own.data)
+#endif
             own.index = std::move(index);
     }
     return own;
@@ -2259,16 +2328,21 @@ std::wstring Settings::indexFolderPath(const QString& folder)
     const QString cleaned = cleanFolderPath(folder);
     if (cleaned.isEmpty() || isNetworkPath(cleaned))
         return {}; // a share's place is 网络共享 (ShareIndexer), and its folders are not looked up here
+#ifdef Q_OS_WIN
     std::wstring path = win32::expandEnvironment(cleaned.toStdWString());
     if (path.size() < 2 || path[1] != L':' || !std::iswalpha(path[0]) || (path.size() > 2 && path[2] != L'\\'))
         return {}; // no full path
     path = path.find_first_not_of(L'\\', 2) == std::wstring::npos ? path.substr(0, 2) : normalizePath(cleaned); // "D:\" -> "D:"
     path[0] = static_cast<wchar_t>(std::towupper(path[0]));
     return path;
+#else
+    return cleaned.startsWith(u'/') ? QDir::cleanPath(cleaned).toStdWString() : std::wstring();
+#endif
 }
 
 QString Settings::cleanFolderPath(const QString& text)
 {
+#ifdef Q_OS_WIN
     QString t = text.trimmed();
     if (t.size() >= 2 && t.front() == u'"' && t.back() == u'"')
         t = t.mid(1, t.size() - 2).trimmed();
@@ -2280,6 +2354,11 @@ QString Settings::cleanFolderPath(const QString& text)
     if (t.size() == 2 && t[1] == u':')
         t += u'\\';
     return t;
+#else
+    const auto path = text.startsWith(u"file:") ? QUrl(text).toLocalFile() : text;
+    if (path.startsWith(u'/')) return QDir::cleanPath(path);
+    return path.trimmed();
+#endif
 }
 
 bool Settings::hasEnvVar(QStringView text)

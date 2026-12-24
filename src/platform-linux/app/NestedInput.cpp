@@ -1,0 +1,81 @@
+#include "fake-input.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QThread>
+#include <linux/input-event-codes.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+using namespace Qt::StringLiterals;
+namespace {
+org_kde_kwin_fake_input* device;
+bool nested(wl_display* display)
+{
+    const auto work = qEnvironmentVariable("WORK");
+    if (work.isEmpty() || QFileInfo(work).canonicalFilePath() != work
+        || qEnvironmentVariable("XDG_RUNTIME_DIR") != work + u"/run"_s
+        || QDir::homePath() != work + u"/home"_s
+        || !qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").startsWith(u"unix:path="_s + work + u"/run/bus"_s)) return false;
+    ucred peer {};
+    socklen_t len = sizeof(peer);
+    if (getsockopt(wl_display_get_fd(display), SOL_SOCKET, SO_PEERCRED, &peer, &len) || peer.uid != getuid()) return false;
+    const auto proc = u"/proc/%1/"_s.arg(peer.pid);
+    QFile args(proc + u"cmdline"_s);
+    if (!args.open(QIODevice::ReadOnly)) return false;
+    const auto cmd = args.readAll().split('\0');
+    QFile status(proc + u"status"_s);
+    if (!status.open(QIODevice::ReadOnly)) return false;
+    QByteArray parent;
+    for (auto line : status.readAll().split('\n')) if (line.startsWith("PPid:")) parent = line.mid(5).trimmed();
+    QFile wrapper(u"/proc/%1/cmdline"_s.arg(QString::fromLatin1(parent)));
+    return !cmd.isEmpty() && cmd.first() == "kwin_wayland" && cmd.contains("--virtual")
+        && cmd.contains("--socket") && cmd.contains("wayland-nested") && wrapper.open(QIODevice::ReadOnly)
+        && wrapper.readAll().contains("export WINSHUN_NESTED=1");
+}
+void added(void*, wl_registry* registry, uint32_t id, const char* name, uint32_t version)
+{
+    if (strcmp(name, org_kde_kwin_fake_input_interface.name) == 0 && version >= 4)
+        device = static_cast<org_kde_kwin_fake_input*>(wl_registry_bind(registry, id, &org_kde_kwin_fake_input_interface, 4));
+}
+}
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc != 2 || qgetenv("WINSHUN_NESTED") != "1" || qgetenv("WAYLAND_DISPLAY") != "wayland-nested"
+        || !qgetenv("WAYLAND_SOCKET").isEmpty()) return 2;
+    auto* display = wl_display_connect("wayland-nested");
+    if (!display || !nested(display)) { qCritical("Refusing non-private input session"); return 3; }
+    auto* registry = wl_display_get_registry(display);
+    const wl_registry_listener listener {added, [](void*, wl_registry*, uint32_t) {}};
+    wl_registry_add_listener(registry, &listener, nullptr);
+    wl_display_roundtrip(display);
+    if (!device) { qCritical("No test input interface"); return 4; }
+    org_kde_kwin_fake_input_authenticate(device, "LinuxShun integration test", "Private virtual KWin only");
+    auto pause = [display](int ms) { wl_display_roundtrip(display); QThread::msleep(ms); };
+    auto key = [&](uint32_t code, int hold = 28) {
+        org_kde_kwin_fake_input_keyboard_key(device, code, WL_KEYBOARD_KEY_STATE_PRESSED);
+        pause(hold);
+        org_kde_kwin_fake_input_keyboard_key(device, code, WL_KEYBOARD_KEY_STATE_RELEASED);
+    };
+    const auto mode = QByteArrayView(argv[1]);
+    if (mode == "esc") key(KEY_ESC);
+    else if (mode == "letter") key(KEY_Z);
+    else if (mode == "left" || mode == "right") {
+        org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(mode == "left" ? 400 : 2050), wl_fixed_from_int(300));
+        pause(20);
+        org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
+        pause(20);
+        org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
+    } else if (mode == "double" || mode == "type" || mode == "interrupt" || mode == "hold") {
+        key(KEY_LEFTCTRL, mode == "hold" ? 400 : 30);
+        pause(62);
+        if (mode == "interrupt") { key(KEY_U); pause(55); }
+        key(KEY_LEFTCTRL);
+        if (mode == "type") { pause(52); key(KEY_Z); }
+    } else return 5;
+    wl_display_roundtrip(display);
+    wl_display_disconnect(display);
+}

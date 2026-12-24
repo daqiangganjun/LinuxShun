@@ -159,24 +159,6 @@ auto plugin::programs::find(Program, QString *) -> QString
     return {};
 }
 
-auto plugin::secrets::removeAll(const QString &) -> int
-{
-    unsupported("plugin::secrets::removeAll");
-    return {};
-}
-
-auto plugin::secrets::store(const QString &, const Manifest &, const QString &, const QString &, QList<std::pair<QString, QString>> &) -> bool
-{
-    unsupported("plugin::secrets::store");
-    return false;
-}
-
-auto plugin::secrets::settingsOf(const QString &, const Manifest &, const QList<std::pair<QString, QString>> &) -> QJsonObject
-{
-    unsupported("plugin::secrets::settingsOf");
-    return {};
-}
-
 auto plugin::runZeroCode(const Command &, const QString &, const QString &) -> Items
 {
     unsupported("plugin::runZeroCode");

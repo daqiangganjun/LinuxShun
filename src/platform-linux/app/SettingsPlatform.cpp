@@ -20,6 +20,7 @@ using namespace Qt::StringLiterals;
 namespace ws {
 struct SettingsEditor::TaskbarWatch {};
 #include "editorInit.inc"
+    m_settings.usageReport = false;
     m_windowsTaskbarSearchInSettings = false;
     m_searchBoxCanChooseSide = false;
     setProperty("globalHotkeysAvailable", false);
@@ -33,25 +34,14 @@ bool taskbar::SearchBox::supported() { return false; }
 
 #include "tapName.inc"
 #include "tapActions.inc"
-void SettingsEditor::refreshNumberKeys()
-{
-    unsupported("SettingsEditor::refreshNumberKeys");
-    const auto note = tr("Linux 版暂不支持检查全局快捷键占用情况");
-    if (m_numberKeysNote != note || m_clipboardNumberKeysNote != note) {
-        m_numberKeysNote = m_clipboardNumberKeysNote = note;
-        emit numberKeysNoteChanged();
-    }
-}
-void SettingsEditor::refreshDoubleCtrlClash() { unsupported("SettingsEditor::refreshDoubleCtrlClash"); }
 QString SettingsEditor::clipboardDoubleTapProblem() const { return tr("Linux 版暂不支持双击键"); }
 QString SettingsEditor::recordClipboardDoubleTap(int, int)
 {
     unsupported("SettingsEditor::recordClipboardDoubleTap");
     return clipboardDoubleTapProblem();
 }
-void SettingsEditor::setDoubleCtrl(bool) { unsupported("SettingsEditor::setDoubleCtrl"); }
+#include "doubleKey.inc"
 void SettingsEditor::setDoubleCtrlKey(const QString&) { unsupported("SettingsEditor::setDoubleCtrlKey"); }
-void SettingsEditor::setDoubleTapKey(const QString&) { unsupported("SettingsEditor::setDoubleTapKey"); }
 void SettingsEditor::setClipboardDoubleTap(const QString&) { unsupported("SettingsEditor::setClipboardDoubleTap"); }
 
 QString SettingsEditor::pickClipboardImportFile()
@@ -102,7 +92,7 @@ std::vector<Settings::KnownFolder> Settings::knownFolders()
     return known;
 }
 
-QString Settings::defaultRenderer() { return u"software"_s; }
+QString Settings::defaultRenderer() { return u"opengl"_s; }
 bool Settings::lowMemory() { return sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE) <= (16LL << 30); }
 bool Settings::windowsClipboardHistory() { return false; }
 

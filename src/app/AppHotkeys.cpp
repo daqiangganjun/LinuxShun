@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's shortcuts: registered, pressed, taken by another program; double taps and the actions they start.
 #include "App.h"
 #include "AppParts.h"
@@ -98,17 +99,26 @@
 #include <cmath>
 #include <thread>
 
+#else
+#include "Desktop.h"
+#include "TrayAction.h"
+#endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 namespace ws {
 
+#ifdef _WIN32
 using namespace appparts;
 
 namespace {
 
+#else
+namespace {
+#endif
 constexpr int kHotkeyId = 1;
 
+#ifdef _WIN32
 constexpr int kCommandHotkeys = 32;
 
 constexpr int kFavoriteHotkeys = 32;
@@ -285,17 +295,31 @@ void App::onPlainHotkey(std::uint32_t vk, bool sent)
     }
 }
 
+#else
+constexpr int kPanelHotkeyId = 2, kSettingsHotkeyId = 3;
+constexpr int kFavoriteHotkeys = 32;
+}
+#endif
 void App::applyHotkey()
 {
+#ifdef _WIN32
     m_messages->unregisterHotkey(kHotkeyId);
     m_messages->unregisterHotkey(kPanelHotkeyId);
     m_messages->unregisterHotkey(kSettingsHotkeyId);
     m_messages->unregisterHotkey(kDropPieHotkeyId);
     if (recordingHotkey())
         return; // the keys being pressed must reach the settings window
+#else
+    if (recordingHotkey()) {
+        m_desktop->taps.reset();
+        for (int key : m_desktop->shortcuts.keys()) m_desktop->unbind(key);
+        return;
+    }
+#endif
     const auto registerChord = [this](int id, const QString& raw, const QString& settingKey) {
         const QString chord = raw.trimmed();
         QString error;
+#ifdef _WIN32
         if (!chord.isEmpty() && !m_messages->registerHotkey(id, chord)) {
             UINT modifiers = 0;
             UINT vk = 0;
@@ -306,10 +330,34 @@ void App::applyHotkey()
         noteApplyProblem(settingKey, error);
         if (!settingsShown() && !error.isEmpty() && !m_aiApplying)
             m_messages->showNotification(tr("快捷键不可用"), error);
+#else
+        const auto activate = [this, id] {
+            if (id == kSettingsHotkeyId) settingsHotkey();
+            else if (id == 5) showClipboard();
+            else if (id == kPanelHotkeyId) panelHotkey({});
+            else toggleLauncher(true);
+        };
+        if (!m_desktop->bind(id, chord, activate)) {
+            error = hotkeyTakenMessage(chord);
+            if (const auto saved = m_desktop->registered.value(id); !saved.isEmpty() && saved != chord) {
+                if (m_desktop->bind(id, saved, activate)) {
+                    if (id == kHotkeyId) m_settings.hotkey = saved;
+                    if (id == kSettingsHotkeyId) m_settings.settingsHotkey = saved;
+                    if (id == 5) m_settings.clipboardHotkey = saved;
+                    if (id == kPanelHotkeyId) m_settings.panelHotkey = saved;
+                    m_settings.save();
+                    if (m_settingsEditor) m_settingsEditor->setSettings(m_settings);
+                }
+            }
+        }
+        if (!error.isEmpty() && !settingsShown() && error != m_desktop->errors.value(id)) showDesktopError(error);
+        m_desktop->errors[id] = error;
+#endif
         return error;
     };
     const QString hotkey = m_settings.hotkey.trimmed();
     const QString hotkeyError = registerChord(kHotkeyId, hotkey, u"Launcher/Hotkey"_s);
+#ifdef _WIN32
     // Over a program run as administrator only a hotkey with a modifier
     // comes (docs/pitfalls.md): the one AdminTapHint names.
     UINT hotkeyModifiers = 0;
@@ -317,18 +365,32 @@ void App::applyHotkey()
     m_hotkeyOverAdmin = !hotkey.isEmpty() && hotkeyError.isEmpty()
         && MessageWindow::parseHotkey(hotkey, &hotkeyModifiers, &hotkeyKey)
         && (hotkeyModifiers & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) != 0;
+#endif
     const QString panelError = registerChord(kPanelHotkeyId, m_settings.panelHotkey, u"Launcher/PanelHotkey"_s);
     const QString settingsError = registerChord(kSettingsHotkeyId, m_settings.settingsHotkey, u"Launcher/SettingsHotkey"_s);
+#ifdef _WIN32
     const QString pieError = registerChord(kDropPieHotkeyId, m_settings.dropPie ? m_settings.dropPieHotkey : QString(),
         u"Favorites/DropPieHotkey"_s);
+#else
+    const auto clipError = registerChord(5, m_settings.clipboardHotkey, u"Clipboard/Hotkey"_s);
+    m_clipboardShortcut = clipError.isEmpty() ? m_settings.clipboardHotkey : QString();
+    if (m_settingsEditor) m_settingsEditor->setClipboardHotkeyError(clipError);
+    initHotkeys();
+#endif
     if (m_settingsEditor) {
         m_settingsEditor->setHotkeyError(hotkeyError); // shown next to the shortcut
         m_settingsEditor->setPanelHotkeyError(panelError);
         m_settingsEditor->setSettingsHotkeyError(settingsError);
+#ifdef _WIN32
         m_settingsEditor->setDropPieHotkeyError(pieError);
+#else
+        if (hotkeyError.isEmpty() && !m_desktop->errors.value(4).isEmpty())
+            m_settingsEditor->setHotkeyError(m_desktop->errors.value(4));
+#endif
     }
 }
 
+#ifdef _WIN32
 // A registered hotkey is Windows' to keep, and a program only learns that one
 // is gone when its keys stop coming: after a sleep Alt+Space did nothing while
 // the tray icon went on working (GitHub #736). Each is registered again; the
@@ -788,6 +850,7 @@ void App::applyCommandHotkeys()
         m_messages->showNotification(tr("插件命令的快捷键不可用"), fresh.join(u'\n'));
 }
 
+#endif
 bool App::recordingHotkey() const
 {
     return (m_settingsEditor && m_settingsEditor->recordingHotkey()) || (m_launcher && m_launcher->recordingHotkey());
@@ -796,12 +859,14 @@ bool App::recordingHotkey() const
 void App::applyRecordingHotkey()
 {
     applyHotkey();
+#ifdef _WIN32
     applyClipboardHotkeys();
     applyTaskbarHotkeys();
     applyFolderMenuHotkey();
     applyPastePlainHotkey();
     applyPluginHotkeysSuspended();
     applyCommandHotkeys();
+#endif
     applyFavoriteHotkeys(); // last: a favorite's keys are not a command's
 }
 
@@ -809,7 +874,11 @@ void App::applyFavoriteHotkeys()
 {
     // Not while the app is still being made (the plugins are set up before
     // its message window is): it is asked again once they are read.
+#ifdef _WIN32
     if (!m_pluginKeyRelay || !m_favorites || !m_messages)
+#else
+    if (!m_favorites || !m_messages)
+#endif
         return;
     const bool recording = recordingHotkey();
     QHash<QString, QString> errors;
@@ -820,10 +889,12 @@ void App::applyFavoriteHotkeys()
         QStringList own;
         for (const QString& keys : m_settings.globalHotkeys())
             own.append(hotkeys::normalized(keys));
+#ifdef _WIN32
         if (m_settings.clipboard && (m_settings.clipboardQuickPaste == u"ctrl" || m_settings.clipboardQuickPaste == u"alt")) {
             for (int n = 1; n <= 9; ++n)
                 own.append(hotkeys::normalized(m_settings.clipboardQuickPaste + u'+' + QString::number(n)));
         }
+#endif
         for (const Favorite& f : m_favorites->items()) {
             if (f.hotkey.isEmpty() || f.pressesKeys())
                 continue;
@@ -837,8 +908,10 @@ void App::applyFavoriteHotkeys()
                 errors.insert(row, tr("%1 已是 Win顺 自己的快捷键，请换一个。").arg(f.hotkey));
             else if (m_clipStore && m_clipStore->isOpen() && m_clipStore->hotkeyEntry(f.hotkey) != 0)
                 errors.insert(row, tr("%1 已用于剪贴板里的一条内容，请换一个。").arg(f.hotkey));
+#ifdef _WIN32
             else if (std::ranges::any_of(m_commandHotkeys, [&](const Settings::CommandHotkey& h) { return hotkeys::normalized(h.keys) == keys; }))
                 errors.insert(row, tr("%1 已用于一个插件命令，请换一个。").arg(f.hotkey));
+#endif
             else if (holder < wanted.size())
                 errors.insert(row, tr("%1 已用于“%2”，请换一个。").arg(f.hotkey, names.at(holder)));
             else if (wanted.size() == kFavoriteHotkeys)
@@ -853,14 +926,24 @@ void App::applyFavoriteHotkeys()
     for (const FavoriteHotkey& h : std::as_const(wanted))
         keys.append(h.keys);
     // Only what changed is let go of or registered (PluginHotkeys::replace).
+#ifdef _WIN32
     const QJsonObject failed = m_pluginKeyRelay->replace(kFavoriteKeysOwner, keys);
+#else
+    const QJsonObject failed = m_desktop->bindFavorites(keys, [this](int slot) {
+        if (slot < m_favoriteHotkeys.size()) m_launcher->openFavoriteAway(m_favoriteHotkeys.at(slot).path);
+    });
+#endif
     wanted.removeIf([&](const FavoriteHotkey& h) {
         const auto code = failed.constFind(h.keys);
         if (code == failed.constEnd())
             return false;
+#ifdef _WIN32
         errors.insert(h.path.toCaseFolded(), code->toInt() == int(ERROR_INVALID_PARAMETER)
                 ? tr("无法识别“%1”，请重新设置。").arg(h.keys)
                 : hotkeyTakenMessage(h.keys));
+#else
+        errors.insert(h.path.toCaseFolded(), hotkeyTakenMessage(h.keys));
+#endif
         return true;
     });
     m_favoriteHotkeys = std::move(wanted);
@@ -876,13 +959,20 @@ void App::applyFavoriteHotkeys()
     }
     all.sort();
     m_favoriteHotkeyErrors = std::move(errors);
+#ifdef _WIN32
     noteApplyProblem(u"Favorites/Hotkeys"_s, all.join(u' '));
+#endif
     if (m_settingsEditor)
         m_settingsEditor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
     // Recorded over a result's row, the box itself says why (savingHotkey).
+#ifdef _WIN32
     if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying && !(m_launcher && m_launcher->savingHotkey()))
+#else
+    if (!settingsShown() && !fresh.isEmpty() && !(m_launcher && m_launcher->savingHotkey()))
+#endif
         m_messages->showNotification(tr("收藏的快捷键不可用"), fresh.join(u'\n'));
 }
+#ifdef _WIN32
 
 void App::openPluginFavorite(const QString& path)
 {
@@ -1013,12 +1103,18 @@ QString App::hotkeyHolder(const QString& keys) const
     return entry && entry->manifest ? tr("插件“%1”").arg(entry->manifest->name.pick(m_language)) : QString();
 }
 
+#endif
 QString App::hotkeyTakenMessage(const QString& keys) const
 {
+#ifdef _WIN32
     const QString who = hotkeyHolder(keys);
+#else
+    const QString who;
+#endif
     return who.isEmpty() ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(keys)
                          : tr("“%1” 已用于%2，请换一个。").arg(keys, who);
 }
+#ifdef _WIN32
 
 void App::setPluginCommandKeys(const QString& id, const QHash<QString, QString>& commands)
 {
@@ -1520,23 +1616,34 @@ bool App::invokePluginAction(QStringView encoded)
         && m_pluginHost->notify(action.plugin, u"hotkey"_s, {{u"key"_s, action.key}}, true);
 }
 
+#endif
 void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
 {
     if (action == trayaction::kNone)
         return;
     if (action == trayaction::kLauncher) {
+#ifdef _WIN32
         beginTrigger(TriggerSource::Tray, pressedAt);
+#endif
         toggleLauncher(false, pressedAt);
         return;
     }
     if (action == trayaction::kPanel) {
+#ifdef _WIN32
         beginTrigger(TriggerSource::Tray, pressedAt);
+#endif
         panelHotkey(pressedAt);
         return;
     }
     if (action == trayaction::kClipboard) {
+#ifdef _WIN32
         beginTrigger(TriggerSource::Tray, pressedAt);
+#endif
+#ifdef _WIN32
         toggleClipboard(pressedAt);
+#else
+        showClipboard();
+#endif
         return;
     }
     if (action == trayaction::kSettings) {
@@ -1544,7 +1651,11 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
         return;
     }
     if (action == trayaction::kScreenshots) {
+#ifdef _WIN32
         const QString keyword = screenshotKeyword();
+#else
+        const QString keyword;
+#endif
         if (keyword.isEmpty()) {
             m_messages->showNotification(tr("截图历史暂不可用"),
                 tr("请启用截图插件，并在“剪贴板”中确认截图历史关键词。"));
@@ -1554,6 +1665,7 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
         showLauncher(keyword + u' ');
         return;
     }
+#ifdef _WIN32
     if (action == trayaction::kPauseClipboard) {
         if (!m_settings.clipboard) {
             m_messages->showNotification(tr("剪贴板历史未开启"),
@@ -1568,11 +1680,16 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
         return;
     }
     if (!invokePluginAction(action)) {
+#else
+    unsupported("App::trayAction");
+    {
+#endif
         m_messages->showNotification(tr("托盘图标动作暂不可用"),
             tr("请启用对应插件，并在“系统整合 › 任务栏”中重新选择托盘点击操作。"));
     }
 }
 
+#ifdef _WIN32
 void App::onDoubleCtrl(const KeyListener::Tap& tap)
 {
     const std::uint64_t now = ::GetTickCount64();
@@ -1592,13 +1709,29 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
     const IgnoreReason reason = doubleCtrlIgnoreReason(facts,
         {m_settings.doubleCtrlPauseInGames, m_settings.doubleCtrlPauseInFullScreen, m_settings.doubleCtrlExcludedApps});
     if (reason == IgnoreReason::None) {
+#else
+void App::onDoubleCtrl()
+{
+    if (!m_settings.doubleCtrl) return;
+    {
+#endif
+#ifdef _WIN32
         if (tapkey::matches(m_settings.clipboardTapKey(), tap.key) || m_settings.doubleTapAction == u"clipboard") {
             toggleClipboard(tickTime(tap.firstPress.value_or(tap.time), now));
+#else
+        if (m_settings.doubleTapAction == u"clipboard") {
+            showClipboard();
+#endif
             return;
         }
         if (m_settings.doubleTapAction != u"launcher") {
+#ifdef _WIN32
             m_triggers->decided("plugin-action");
             if (!invokePluginAction(m_settings.doubleTapAction)) {
+#else
+            unsupported("App::pluginDoubleTap");
+            {
+#endif
                 m_messages->showNotification(tr("双击动作暂不可用"),
                     tr("请启用对应插件，并在“快捷键”的双击设置中重新选择动作。"));
             }
@@ -1609,9 +1742,14 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         // and judged by its release it closed what had just come (GitHub
         // #111). By its release when its first press is not known (an older
         // UIAccess listener's word).
+#ifdef _WIN32
         toggleLauncher(true, tickTime(tap.firstPress.value_or(tap.time), now));
+#else
+        toggleLauncher(true, m_desktop->firstPress);
+#endif
         return;
     }
+#ifdef _WIN32
     // Nothing shown over a game. The log says why, for "double Ctrl does nothing".
     static const char* const why[] {"", "it is in the list", "it is full screen", "it is in exclusive full screen",
         "it has taken the mouse (cursor hidden by it, and confined, captured or full screen)"};
@@ -1628,7 +1766,9 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         qWarning().noquote() << "Double Ctrl ignored over" << facts.program << "as"
                              << why[static_cast<int>(reason)];
     }
+#endif
 }
+#ifdef _WIN32
 
 // ---- double tap over a program run as administrator (AdminTapHint) ------------
 
@@ -1978,21 +2118,33 @@ void App::rustyfilesStateOff()
 // only Esc closed it); with the small box up it makes that the panel; behind
 // another window it comes forward. A press made before it was there to be
 // seen leaves it (seenBy, GitHub #111).
+#endif
 void App::panelHotkey(std::optional<std::uint64_t> pressedAt)
 {
+#ifdef _WIN32
     const std::uint64_t at = pressedAt.value_or(::GetTickCount64());
     const bool up = launcherShown() && m_window && !clipboardInCharge();
+#else
+    const auto at = pressedAt.value_or(steadyMs());
+    const bool up = launcherShown() && m_window;
+#endif
     if (up && shortcutAction(true, m_window->isActive(), m_launcher->panel(), true, seenBy(m_launcherRevealedAt, at)) == ShortcutAction::Hide) {
         hideLauncher();
+#ifdef _WIN32
         if (m_triggers)
             m_triggers->decided("hide");
+#endif
         return;
     }
+#ifdef _WIN32
     if (m_triggers)
         m_triggers->decided("panel", TriggerWindow::Launcher);
+#endif
     showSearchPanel();
+#ifdef _WIN32
     if (!m_launcherReveal.pending())
         openingSeen(TriggerWindow::Launcher);
+#endif
 }
 
 void App::settingsHotkey()
@@ -2005,5 +2157,7 @@ void App::settingsHotkey()
     }
     showSettings();
 }
+#ifdef _WIN32
 
+#endif
 } // namespace ws

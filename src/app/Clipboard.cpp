@@ -1,6 +1,7 @@
 #include "Clipboard.h"
 #ifdef Q_OS_LINUX
 #include "LinuxFiles.h"
+#include "Unsupported.h"
 #endif
 
 #include "SecretText.h"
@@ -2922,6 +2923,13 @@ QVariantList Clipboard::menuItems(int row) const
         };
         if (danger)
             map.insert(u"danger"_s, true);
+#ifdef __linux__
+        if (action == SetHotkey || action == SendLan || action == SaveFiles || action == SaveMerged
+            || action == TypeText || action == Paste || action == PasteOther || action == Copy || action == PinImage || action == EditImage) {
+            map.insert(u"enabled"_s, false);
+            map.insert(u"text"_s, text + tr("（Linux 暂不支持）"));
+        }
+#endif
         return map;
     };
     // A key shown here also does what its entry does with the menu closed
@@ -3086,6 +3094,13 @@ QVariantList Clipboard::categoryMenuItems(int category) const
 
 void Clipboard::trigger(int row, int action)
 {
+#ifdef __linux__
+    if (action == SetHotkey || action == SendLan || action == PinImage || action == EditImage) {
+        unsupported("Clipboard::pluginOrGlobalHotkey");
+        flash(tr("Linux 版暂不支持此操作。"));
+        return;
+    }
+#endif
     if (action >= MoveToGroup) {
         moveToGroup(row, action - MoveToGroup);
         return;

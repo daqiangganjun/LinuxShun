@@ -2,6 +2,7 @@
 #include "Clipboard.h"
 #include "ClipImage.h"
 #include "Launcher.h"
+#include <QGuiApplication>
 #include <QBuffer>
 #include <QCryptographicHash>
 
@@ -13,6 +14,8 @@ bool rejectCopy(int action, Launcher& launcher)
     if (action != Launcher::CopyPath && action != Launcher::CopyName && action != Launcher::CopyText
         && action != Launcher::CopyItem && action != Launcher::CutItem)
         return false;
+    if (!qEnvironmentVariableIsSet("WINSHUN_PREVIEW") && QGuiApplication::platformName() == QStringLiteral("wayland")
+        && QGuiApplication::focusWindow()) return false;
     unsupported("Launcher::copyOrCut");
     launcher.flash(Launcher::tr("Linux 版暂不支持写入剪贴板"));
     return true;

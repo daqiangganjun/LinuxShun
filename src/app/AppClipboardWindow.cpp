@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // App's clipboard window: the keys it takes without the focus, the hold of its shortcut, shown and hidden.
 #include "App.h"
 #include "AppParts.h"
@@ -72,7 +73,12 @@
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
+#else
+#include "Desktop.h"
+using namespace std::chrono_literals;
+#endif
 namespace ws {
+#ifdef _WIN32
 
 using namespace appparts;
 
@@ -111,22 +117,35 @@ ClipboardWatcher::Options App::clipboardOptions() const
         .privateWindows = m_settings.clipboardPrivateWindows};
 }
 
+#endif
 void App::applyClipboard(bool initial)
 {
+#ifdef _WIN32
     // Explorer gives Win+V up (or gets it back) when it next starts. A V we
     // did not put there is not ours to take out (winv::reconcile).
     m_winVRegistryFailed = !winv::reconcile(L'V', m_settings.clipboardWinV, winKeyOrigin(initial));
+#endif
     m_clipStore->setLimits({m_settings.clipboardMaxItems, m_settings.clipboardMaxDays}, QDateTime::currentMSecsSinceEpoch());
     m_clipStore->setKeepsPlaceOnPaste(m_settings.clipboardKeepPlace);
     m_clipStore->setKeepsDuplicates(m_settings.clipboardDuplicates);
     m_clipboard->items()->setMarksPasted(m_settings.clipboardKeepPlace);
     const bool reopening = m_settings.clipboard && !m_clipStore->isOpen();
+#ifdef _WIN32
     if (reopening && !m_clipStore->open(QDateTime::currentMSecsSinceEpoch()))
+#else
+    if (reopening && !initial && !openHistory())
+#endif
         qWarning() << "Clipboard history: cannot be kept";
+#ifdef _WIN32
     m_clipboard->setState(m_settings.clipboard, m_clipboardPaused, m_clipboardShortcut);
+#else
+    m_clipboard->setState(m_settings.clipboard && m_clipStore->isOpen(), m_clipboardPaused, m_clipboardShortcut);
+#endif
+#ifdef _WIN32
     m_clipWatcher->setOptions(clipboardOptions());
     m_missingFiles->setMode(m_settings.clipboard
             ? MissingFiles::modeOf(m_settings.clipboardMissingFiles) : MissingFiles::Mode::Keep);
+#endif
     if (reopening && m_clipStore->isOpen())
         m_clipboard->resumeHistory();
     if (!m_settings.clipboard) {
@@ -140,29 +159,48 @@ void App::applyClipboard(bool initial)
         } else {
             m_clipboard->setPinned(false);
             hideClipboard(false);
+#ifdef _WIN32
             m_clipPrewarming = false;
             m_clipReveal.cancel();
+#endif
             m_clipboard->setWindow(nullptr);
+#ifdef _WIN32
             m_clipDisplay.reset();
             m_clipDisplayWanted = false;
             delete m_clipWindow.data();
             updateCompanions();
+#else
+            m_clipQml.reset();
+#endif
             m_clipFrame.reset();
             m_clipPlacement.reset();
+#ifdef _WIN32
             m_textCaret.reset();
+#endif
             m_clipboard->suspendHistory();
+#ifdef _WIN32
             // An explicit import keeps its store until its last batch lands.
             if (!m_clipImport)
+#endif
                 m_clipStore->close();
+#ifdef _WIN32
             m_qml->trimComponentCache();
+#else
+            if (m_qml) m_qml->trimComponentCache();
+#endif
+#ifdef _WIN32
             m_idleTrim->poke();
+#endif
         }
     }
     m_clipboard->historyChanged();
     if (m_settingsEditor)
         m_settingsEditor->setClipboardCount(m_clipStore->isOpen() ? static_cast<int>(m_clipStore->clips().size()) : -1);
+#ifdef _WIN32
     applyClipboardHotkeys();
+#endif
 }
+#ifdef _WIN32
 
 void App::toggleClipboard(std::optional<std::uint64_t> pressedAt)
 {
@@ -1209,4 +1247,5 @@ void App::finishClipPrewarm()
     // extra idle D3D11 device + VRAM for Clipboard's ContextMenu at boot.
 }
 
+#endif
 } // namespace ws
