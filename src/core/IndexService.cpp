@@ -27,6 +27,7 @@
 #include <winioctl.h>
 #else
 #include "index/Headers.inc"
+#include "WatchLimits.h"
 #endif
 
 #include <algorithm>
@@ -1097,7 +1098,7 @@ IndexService::IndexService(QString folder, Options options, QObject* parent)
     m_shareContent = std::make_unique<remotecontent::Indexer>(std::move(contentSource), std::move(contentCallbacks));
     m_shareContent->setShares(*m_contentShares.load());
 #else
-#include "index/Initialize.inc"
+#include "IndexInit.inc"
 #endif
 
     m_saveTimer.setInterval(kSaveCheck);

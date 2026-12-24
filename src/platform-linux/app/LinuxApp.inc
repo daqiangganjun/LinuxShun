@@ -25,9 +25,11 @@
     void setupTray();
     void createPluginHost();
     void applyPlugins();
+    void applyOwnPlaces();
     void setUpAppTools();
     void prefetchTrayMenus();
     void updateScreenshotPlugin();
+    void syncCaptureKeys(bool refresh);
     void pluginPicturesChanged();
     void applyScreenshots();
     bool screenshotPluginOn() const;

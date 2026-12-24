@@ -1046,7 +1046,10 @@ bool Favorites::add(Favorite favorite, qsizetype at)
     keepSorted(true);
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1063,7 +1066,10 @@ int Favorites::addAll(const FavoriteList& favorites)
         keepSorted(true);
         save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
         emit changed();
     }
@@ -1124,7 +1130,10 @@ Favorites::Merged Favorites::merge(const FavoriteList& favorites, const Favorite
         keepSorted(merged.added > 0);
         save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
         emit changed();
     }
@@ -1142,7 +1151,10 @@ bool Favorites::remove(QStringView path)
     m_items.removeAt(i);
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1159,7 +1171,10 @@ int Favorites::removeAll(const QStringList& paths)
     if (removed > 0) {
         save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
         emit changed();
     }
@@ -1201,7 +1216,10 @@ bool Favorites::update(qsizetype index, const Favorite& favorite)
     keepSorted(false);
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1215,7 +1233,10 @@ bool Favorites::move(qsizetype from, qsizetype to)
     m_order.sort = FavoriteSort::None; // by hand now; the order before the first sort still kept
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1230,7 +1251,10 @@ QString Favorites::addGroup(const QString& name)
     m_groups.append({id, trimmed});
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return id;
@@ -1250,7 +1274,10 @@ bool Favorites::renameGroup(QStringView groupId, const QString& name)
     m_groups[at].name = trimmed;
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1263,7 +1290,10 @@ bool Favorites::moveGroup(qsizetype from, qsizetype to)
     m_groups.move(from, to);
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1282,7 +1312,10 @@ bool Favorites::removeGroup(QStringView groupId)
     }
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1304,7 +1337,10 @@ bool Favorites::setItemGroupAt(qsizetype index, const QString& groupId)
     m_items[index].group = groupId;
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1328,7 +1364,10 @@ bool Favorites::sortBy(FavoriteSort sort, bool descending, const FavoriteFactsMa
     m_order = std::move(order);
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1356,7 +1395,10 @@ bool Favorites::restoreOrder()
     m_order = {};
     save();
 #ifdef __linux__
-    if (m_store.failed && !m_combining) return {};
+    if (m_store.failed && !m_combining) {
+        emit changed();
+        return {};
+    }
 #endif
     emit changed();
     return true;
@@ -1389,7 +1431,11 @@ void Favorites::save()
         if (!m_store.failed) return;
         qWarning("Favorites update not committed");
         if (!m_readOnly)
-            m_store.retry([this] { if (m_store.pending) save(); });
+            m_store.retry([this] {
+                if (!m_store.pending) return;
+                save();
+                if (!m_store.failed) emit changed();
+            });
     });
     if (m_readOnly) return;
     if (m_held || m_store.baseline != posix::identity(m_filePath)) {

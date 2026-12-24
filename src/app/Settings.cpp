@@ -744,6 +744,7 @@ std::vector<Settings::KnownFolder> Settings::knownFolders()
 
 QStringList Settings::defaultIndexFolders()
 {
+#ifdef _WIN32
     std::vector<KnownFolder> known = knownFolders();
     std::erase_if(known, [](const KnownFolder& k) { return k.network; });
     const auto inside = [](const QString& path, const QString& folder) {
@@ -761,6 +762,9 @@ QStringList Settings::defaultIndexFolders()
             folders.push_back(k.path);
     }
     return folders;
+#else
+    return {QDir::homePath()};
+#endif
 }
 
 QString Settings::normalizedJumpKeys(const QString& keys)
@@ -1085,8 +1089,21 @@ QStringList Settings::defaultPreferredTypes()
 Settings Settings::defaults()
 {
     Settings d;
+#ifdef _WIN32
     d.excludedPaths = kDefaultExcludedPaths;
     d.excludedNames = kDefaultExcludedNames;
+#else
+    const auto home = QDir::homePath();
+    d.excludedPaths = {home + u"/.cache"_s, home + u"/.local/share/Trash"_s,
+        home + u"/.local/share/Steam/steamapps/compatdata"_s,
+        home + u"/.local/share/Steam/steamapps/shadercache"_s, home + u"/.wine/dosdevices"_s,
+        home + u"/.cargo/registry"_s, home + u"/.mozilla/firefox/Crash Reports"_s};
+    d.excludedNames = {u".cache"_s, u"node_modules"_s, u".git"_s, u".gradle"_s, u".cargo/registry"_s,
+        u"__pycache__"_s, u".venv"_s, u".pytest_cache"_s, u".mypy_cache"_s, u".ruff_cache"_s,
+        u".npm/_cacache"_s, u"dosdevices"_s, u"steamapps/compatdata"_s, u"steamapps/shadercache"_s,
+        u"cache2"_s, u"Cache/Cache_Data"_s, u"Code Cache"_s, u"GPUCache"_s, u"Service Worker/CacheStorage"_s,
+        u".var/app/*/cache"_s, u"snap/*/*/.cache"_s};
+#endif
     d.excludedFileNames = {u"~$*"_s}; // Office's and WPS's lock files
     d.indexFolders = defaultIndexFolders();
     d.contentExtensions = kDefaultContentExtensions;

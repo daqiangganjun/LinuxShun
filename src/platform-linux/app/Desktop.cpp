@@ -115,7 +115,10 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
     };
     if (previous && previous->data().value<QKeySequence>() == key
         && matches(service->globalShortcut(instanceId(), name))) return true;
-    if (!KGlobalAccel::isGlobalShortcutAvailable(key, instanceId())) return false;
+    if (!KGlobalAccel::isGlobalShortcutAvailable(key, instanceId()) && !matches(service->globalShortcut(instanceId(), name))) {
+        if (isolatedTest()) qInfo("Shortcut conflict on action %d", id);
+        return false;
+    }
     for (const auto* action : std::as_const(shortcuts))
         if (action != previous && action->data().value<QKeySequence>() == key) return false;
     auto* action = previous ? previous : new QAction;
@@ -185,6 +188,20 @@ void App::initHotkeys()
     auto& desktop = *m_desktop;
     const auto bare = m_settings.doubleTapKey == u"alt" ? u"Alt"_s : m_settings.doubleTapKey == u"shift" ? u"Shift"_s : u"Control"_s;
     auto key = m_settings.doubleCtrl ? bare : QString();
+    const auto listen = [&] {
+        if (key.isEmpty() || (desktop.taps && desktop.taps->matches(key))) return;
+        desktop.taps = std::make_unique<ModifierInput>(key, [this](quint64 first, quint64 released) {
+            m_desktop->firstPress = first;
+            m_desktop->lastAction = released;
+            if (isolatedTest()) {
+                setProperty("tapDuringIndex",m_index && m_index->isRefreshing());
+                qInfo() << "Double tap at" << steadyMs();
+            }
+            onDoubleCtrl();
+            m_desktop->lastAction = 0;
+        });
+    };
+    listen();
     auto activate = [this] { if (m_desktop->taps) m_desktop->taps->action(); };
     if (desktop.bind(4, key, activate)) {
         desktop.errors.remove(4);
@@ -201,12 +218,7 @@ void App::initHotkeys()
         }
     }
     if (key.isEmpty() || !desktop.shortcuts.contains(4)) desktop.taps.reset();
-    else if (!desktop.taps || !desktop.taps->matches(key)) {
-        desktop.taps = std::make_unique<ModifierInput>(key, [this](quint64 first) {
-            m_desktop->firstPress = first;
-            onDoubleCtrl();
-        });
-    }
+    else listen();
 }
 
 class ActionNotification final : public QObject {
@@ -312,6 +324,22 @@ void App::refreshTrayBadge()
     showTrayMenu();
 }
 
+void App::syncCaptureKeys(bool refresh)
+{
+    updateScreenshotPlugin();
+    if (!m_pluginKeyRelay || !m_pluginHost || !screenshotPluginOn()) return;
+    const auto errors=m_pluginKeyRelay->errors();
+    if (m_settingsEditor) {
+        QHash<QString,QString> messages;
+        if (!errors.isEmpty()) messages.insert(u"winshun.capture/capture"_s,hotkeyTakenMessage(errors.keys().first()));
+        m_settingsEditor->plugins()->setCommandHotkeyErrors(messages);
+    }
+    if (refresh) {
+        if (!errors.isEmpty()) showDesktopError(hotkeyTakenMessage(errors.keys().first()));
+        m_pluginHost->notify(u"winshun.capture"_s,u"hotkeysInvalidated"_s,{},false);
+    }
+}
+
 void App::attachDesktop()
 {
     auto& d = *m_desktop;
@@ -329,7 +357,7 @@ void App::attachDesktop()
         message << instanceId() << u"open%1"_s.arg(id);
         QDBusConnection::sessionBus().send(message);
     };
-    if (KGlobalAccel::isComponentActive(instanceId())) {
+    if (KGlobalAccel::isComponentActive(instanceId()) || !KGlobalAccel::self()->globalShortcut(instanceId(),u"open4"_s).isEmpty()) {
         for (int id = 1; id <= 5; ++id) unregister(id);
         for (int id = 200; id < 232; ++id) unregister(id);
         for (int id = 100; id < 132; ++id) unregister(id);
@@ -349,6 +377,7 @@ void App::attachDesktop()
     d.retry.setInterval(1500);
     connect(&d.retry, &QTimer::timeout, this, [this] {
         if (recordingHotkey() || m_desktop->stopping) return;
+        if (m_pluginKeyRelay && !m_pluginKeyRelay->errors().isEmpty() && m_pluginKeyRelay->retry()) syncCaptureKeys(true);
         if (std::ranges::any_of(m_desktop->errors, [](const auto& error) { return !error.isEmpty(); })) applyHotkey();
     });
     connect(KGlobalAccel::self(), &KGlobalAccel::globalShortcutChanged, this, [this](QAction* action, const QKeySequence&) {
@@ -381,7 +410,7 @@ void App::setupTray()
     d.tray->setStatus(KStatusNotifierItem::Active);
     d.menu = new QMenu;
     d.tray->setContextMenu(d.menu);
-    connect(d.menu, &QMenu::aboutToShow, this, &App::showTrayMenu);
+    connect(d.menu, &QMenu::aboutToShow, this, [this] { showTrayMenu(); prefetchTrayMenus(); });
     const auto click = [this](const QString& action) { runTrayAction(action, steadyMs()); };
     connect(d.tray.get(), &KStatusNotifierItem::activateRequested, this, [this, click] { click(m_settings.trayLeftAction); });
     connect(d.tray.get(), &KStatusNotifierItem::secondaryActivateRequested, this, [this, click] { click(m_settings.trayMiddleAction); });
@@ -389,12 +418,15 @@ void App::setupTray()
     refreshTrayBadge();
     d.focus = connect(qApp, &QGuiApplication::focusWindowChanged, this, [this] {
         const auto serial = m_desktop->revealSerial;
-        if (m_window && m_window->isExposed() && qApp->focusWindow() == m_window) m_window->setProperty("receivedFocus", true);
+        if (m_window && m_launcherRevealedAt && m_window->isExposed() && qApp->focusWindow()==m_window) {
+            m_window->setProperty("receivedFocus",true);
+            LayerShellQt::Window::get(m_window)->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        }
         QTimer::singleShot(90, this, [this, serial] {
             if (m_desktop->stopping) return;
             auto* focus = qApp->focusWindow();
             if (focus && (focus->type() == Qt::Popup || (focus->transientParent() && focus->transientParent() == m_window))) return;
-            if (serial == m_desktop->revealSerial && m_window && m_window->property("receivedFocus").toBool()
+            if (serial == m_desktop->revealSerial && m_launcherRevealedAt && m_window && m_window->property("receivedFocus").toBool()
                 && m_window->isVisible() && !m_launcher->pinned() && !m_window->isActive() && (!m_clipWindow || focus != m_clipWindow))
                 hideLauncher();
             if (m_clipWindow && m_clipWindow->isVisible() && !m_clipWindow->isActive() && !m_clipboard->pinned())

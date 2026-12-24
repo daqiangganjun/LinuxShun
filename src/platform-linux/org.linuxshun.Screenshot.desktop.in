@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LinuxShun Screenshot
+Name[zh_CN]=Win顺截图
+Name[ru]=Снимок экрана LinuxShun
+Exec="@executable@" --capture
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Qt;KDE;
+StartupNotify=false

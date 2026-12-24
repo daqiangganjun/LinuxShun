@@ -625,10 +625,8 @@ bool isListedProgram(QStringView path)
     const qsizetype dot = path.lastIndexOf(u'.');
     return dot > 0 && path.lastIndexOf(u'\\') < dot && kSuffixes.contains(path.mid(dot + 1), Qt::CaseInsensitive);
 #else
-    if (path.startsWith(u'/')) {
-        const QFileInfo file(path.toString());
-        return file.isFile() && file.isExecutable() && !file.isSymLink();
-    }
+    if (path.startsWith(u'/'))
+        return path.size() > 1 && !path.endsWith(u'/') && !path.contains(QChar::Null) && path.isValidUtf16();
     return path.endsWith(u".exe", Qt::CaseInsensitive) || path.endsWith(u".desktop") || path.endsWith(u".AppImage");
 #endif
 }
@@ -1187,7 +1185,7 @@ Listing listFolder(const QString& folder)
     const auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot);
     for (const auto& file : entries) {
         if (file.isDir()) out.folders.append(file.fileName());
-        else if (file.isExecutable()) out.files.append(file.fileName());
+        else if (file.isFile() && (file.isExecutable() || file.fileName().endsWith(u".desktop"))) out.files.append(file.fileName());
     }
 #endif
     // NTFS lists them in order, FAT and exFAT as they were written.
@@ -1500,7 +1498,8 @@ AppList userPrograms(const UserApps& user, const QStringList& desktops, const st
         const DWORD attributes = ::GetFileAttributesW(reinterpret_cast<LPCWSTR>(named.path.utf16()));
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
 #else
-        if (!isListedProgram(named.path))
+        const QFileInfo info(named.path);
+        if (!isListedProgram(named.path) || !info.isFile() || (!info.isExecutable() && !named.path.endsWith(u".desktop")))
 #endif
             continue; // gone: its name stays in the settings, to be removed there
         if (AppInfo app = programApp(named.path); !app.name.isEmpty())

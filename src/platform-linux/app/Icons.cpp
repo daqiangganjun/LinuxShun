@@ -3,6 +3,8 @@
 #include "FontFile.h"
 #include "FileIconProvider.h"
 #include "UiFont.h"
+#include "Phosphor.h"
+#include <QPainter>
 #include "Unsupported.h"
 
 #include <QDateTime>
@@ -100,6 +102,21 @@ QString FileIconProvider::iconUrl(const QString& path, bool dir)
 QImage FileIconProvider::image(const QString& name, const QSize& size)
 {
     const int px = qBound(16, qMax(size.width(), size.height()), 256);
+    if (name.startsWith(u"phosphor-")) {
+        bool ok=false;
+        const auto code=name.section(u'-',1,1).toUShort(&ok,16);
+        if (auto glyph=ok ? phosphor::forSegoe(QString(QChar(code))) : std::nullopt) {
+            QImage icon(px,px,QImage::Format_ARGB32_Premultiplied);
+            icon.fill(Qt::transparent);
+            QPainter painter(&icon);
+            QFont font(glyph->family);
+            font.setPixelSize(px);
+            painter.setFont(font);
+            painter.setPen(name.endsWith(u"-dark") ? Qt::white : Qt::black);
+            painter.drawText(icon.rect(),Qt::AlignCenter,glyph->text);
+            return icon;
+        }
+    }
     if (name.startsWith(u'/')) return QIcon(name).pixmap(px).toImage();
     auto icon = QIcon::fromTheme(name, QIcon::fromTheme(u"text-x-generic"_s));
     if (!icon.isNull())
@@ -123,7 +140,12 @@ QString FileIconProvider::placeIconUrl(const QString& name, bool)
 {
     return u"image://fileicon/"_s + (name.isEmpty() ? u"preferences-system"_s : name);
 }
-QString FileIconProvider::pluginIconUrl(const QString&, const QString&, bool) { return u"image://fileicon/application-x-addon"_s; }
+QString FileIconProvider::pluginIconUrl(const QString&, const QString& icon, bool dark)
+{
+    if (icon.startsWith(u"glyph:U+"))
+        return u"image://fileicon/phosphor-"_s + icon.mid(8) + (dark ? u"-dark"_s : u"-light"_s);
+    return u"image://fileicon/application-x-addon"_s;
+}
 QString FileIconProvider::webIconUrl(const QString&, bool) { return u"image://fileicon/internet-web-browser"_s; }
 
 } // namespace ws

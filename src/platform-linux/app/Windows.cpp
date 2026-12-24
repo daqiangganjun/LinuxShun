@@ -243,11 +243,26 @@ void PopupReveal::show()
         layer->setLayer(Layer::LayerOverlay);
         layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
         layer->setExclusiveZone(-1);
-        layer->setScreen(parent->screen());
-        const auto origin = Layer::get(parent)->margins();
-        auto offset = QHighDpi::toNativeLocalPosition(QPoint((parent->width()-m_window->width())/2, -m_window->height()-10),parent);
-        if (origin.top()+offset.y()<0) offset.setY(QHighDpi::toNativePixels(parent->height()+10,parent));
-        layer->setMargins(QMargins(qMax(0,origin.left()+offset.x()),origin.top()+offset.y(),0,0));
+        const auto anchor = [popup=QPointer(m_window.data()),owner=QPointer(parent),layer] {
+            if (!owner || !popup) return;
+            const auto origin = Layer::get(owner)->margins();
+            auto offset = QHighDpi::toNativeLocalPosition(QPoint((owner->width()-popup->width())/2, -popup->height()-10),owner.data());
+            if (origin.top()+offset.y()<0) offset.setY(QHighDpi::toNativePixels(owner->height()+10,owner.data()));
+            layer->setScreen(owner->screen());
+            layer->setDesiredSize(QHighDpi::toNativePixels(popup->size(),owner.data()));
+            layer->setMargins(QMargins(qMax(0,origin.left()+offset.x()),origin.top()+offset.y(),0,0));
+        };
+        if (!layer->property("tracksLauncher").toBool()) {
+            layer->setProperty("tracksLauncher",true);
+            connect(Layer::get(parent),&Layer::marginsChanged,layer,anchor);
+            connect(parent,&QWindow::screenChanged,layer,anchor);
+            connect(parent,&QWindow::widthChanged,layer,anchor);
+            connect(parent,&QWindow::heightChanged,layer,anchor);
+            connect(m_window,&QWindow::widthChanged,layer,anchor);
+            connect(m_window,&QWindow::heightChanged,layer,anchor);
+        }
+        anchor();
+        QTimer::singleShot(0,layer,anchor);
     }
     m_window->show();
 }
@@ -475,7 +490,7 @@ void applyLayer(QQuickWindow* window, bool pinned)
         QObject::connect(window, &QWindow::widthChanged, layer, resize);
         QObject::connect(window, &QWindow::heightChanged, layer, resize);
         QObject::connect(window, &QWindow::activeChanged, layer, [window, layer] {
-            if (window->isVisible() && window->isActive() && (window->isExposed() || !window->property("receivedFocus").isValid()))
+            if (window->isVisible() && window->isActive() && !window->property("receivedFocus").isValid())
                 layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
         });
         QObject::connect(window, &QWindow::visibleChanged, layer, [layer](bool on) {

@@ -272,6 +272,9 @@ public:
         std::uint8_t flags, bool descend, std::uint32_t record, FileTime modified, FileSize size = kUnknownSize,
         FileTime created = 0) const;
 
+#ifdef __linux__
+    bool blocksMount(std::wstring_view path) const;
+#endif
     bool isExcludedDir(std::wstring_view fullPath, std::wstring_view name) const;
     bool isExcludedPath(std::wstring_view fullPath) const; // the path or one of its ancestors
     std::uint8_t dirPriorityFlags(std::wstring_view fullPath, std::wstring_view name) const;

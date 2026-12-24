@@ -622,9 +622,13 @@ void App::tellLauncherFolders()
 {
     if (!m_launcher)
         return;
+#ifdef _WIN32
     QStringList chosen;
     for (const std::wstring& path : m_settings.indexFolderPaths())
         chosen.push_back(QString::fromStdWString(path));
+#else
+    const auto& chosen = m_desktop->index.plan.roots;
+#endif
     m_launcher->setChosenFolders(m_foldersInEffect, chosen, m_settings.folderHintDismissed);
     m_launcher->setExcludedFolders(m_settings.excludedPaths, m_settings.excludedNames, m_settings.everythingCompat,
         m_settings.selectedDrives, m_settings.unindexedFolders());
@@ -632,6 +636,13 @@ void App::tellLauncherFolders()
 
 void App::addFolderFromLauncher(const QString& path)
 {
+#ifdef __linux__
+    if (const auto why = rootProblem(m_settings, path); !why.isEmpty()) {
+        m_launcher->flash(why);
+        showSettingsFor(u"Index/Drives"_s);
+        return;
+    }
+#endif
     QString problem;
     bool added = false;
     if (m_settingsEditor) { // open: its copy of the settings is the one to change

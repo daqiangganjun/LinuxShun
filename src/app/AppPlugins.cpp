@@ -91,6 +91,7 @@
 #else
 #include "Desktop.h"
 #include "NativePath.h"
+#include "AiSettings.h"
 #include "ProfileSafety.h"
 #include "Host.h"
 #include "Secrets.h"
@@ -321,8 +322,12 @@ void App::updateScreenshotPlugin()
 {
     if (!m_settingsEditor || !m_pluginHost)
         return;
+#ifdef _WIN32
     const auto keys = m_pluginHotkeys.find(kScreenshotPlugin.toString());
     QStringList shortcuts = keys == m_pluginHotkeys.end() ? QStringList() : keys->second;
+#else
+    const auto shortcuts = m_pluginKeyRelay ? m_pluginKeyRelay->activeKeys() : QStringList{};
+#endif
     // And one recorded on its card beside a command, which captures too (#647).
 #ifdef _WIN32
     for (const Settings::CommandHotkey& h : std::as_const(m_commandHotkeys)) {
@@ -439,7 +444,7 @@ void App::prefetchTrayMenus()
             if (ok)
                 m_trayMenus[id] = result.toObject().value(u"items"_s).toArray();
 #ifdef __linux__
-            if (ok && !m_desktop->stopping && m_desktop->menu && !m_desktop->menu->isVisible()) showTrayMenu();
+            if (ok && !m_desktop->stopping && m_desktop->menu) showTrayMenu();
 #endif
         });
     }
@@ -507,7 +512,7 @@ void App::setUpAppTools()
                 m_pluginTapActions[owner] = keys;
             updateDoubleTapActions();
 #else
-            updateScreenshotPlugin();
+            syncCaptureKeys(false);
 #endif
             done({{{u"errors"_s, errors}, {u"reasons"_s, reasons}}});
         }});
@@ -1137,6 +1142,9 @@ void App::createPluginHost()
         else
 #endif
             m_pluginHost->notify(owner, u"hotkey"_s, {{u"key"_s, key}}, true);
+#ifdef __linux__
+        QTimer::singleShot(350, this, &App::prefetchTrayMenus);
+#endif
     });
 #ifdef _WIN32
     {
@@ -1422,6 +1430,9 @@ void App::createPluginHost()
     m_pluginHost->catalog().setWatching(true); // a folder put into plugins\ is a plugin at once
 #endif
     m_launcher->setPluginHost(m_pluginHost.get());
+#ifdef __linux__
+    applyOwnPlaces();
+#endif
 #ifdef _WIN32
     // Host starts enabled eager plugins once their configuration has settled.
     // Restore moved features asynchronously too, without a ten-second gap.
@@ -1574,6 +1585,7 @@ void App::applySwitches()
         m_messages->setTrayTooltip(trayTooltip());
 }
 
+#endif
 // Win顺's own places (SystemCatalog::setOwnPlaces, GitHub #389, #390, #601): its
 // settings, their pages and options, and each plugin's, found in the search box, remembered and kept
 // among the favorites (with a keyword: a word of one's own for them) as any
@@ -1609,6 +1621,7 @@ void App::applyOwnPlaces()
     m_places->setOwnPlaces(std::move(own));
 }
 
+#ifdef _WIN32
 void App::pluginsChanged()
 {
     applyOwnPlaces();

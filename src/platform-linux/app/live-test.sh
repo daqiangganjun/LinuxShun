@@ -24,6 +24,12 @@ cat > "$work/tools/kitty" <<'SH'
 printf '%s|%s' "$PWD" "$#" > "$WORK/terminal"
 SH
 chmod +x "$work/tools/kitty"
+cat >"$work/tools/desktop-program" <<'SH'
+#!/bin/bash
+[[ $PWD == "$WORK/owned" && $1 == "argument with spaces" && $2 == "%" && -z ${QT_QUICK_CONTROLS_STYLE:-} ]] || exit 1
+touch "$WORK/program-started"
+SH
+chmod +x "$work/tools/desktop-program"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
 cat >"$work/tools/open-fixture" <<'SH'
 #!/bin/bash
@@ -35,6 +41,34 @@ printf '[Default Applications]\ntext/plain=opener.desktop;\n' >"$work/home/.conf
 printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
 input=$(realpath "$(dirname "$bin")/../app/nested_input")
 printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$input" >"$apps/nested_input.desktop"
+if [[ ${4:-desktop} == indexing ]]; then
+    perl -e 'chdir $ARGV[0] or die; for my $i (1..500) {mkdir "$i" or die; open my $empty,">","$i/seed" or die; close $empty; for my $j (1..1000) {link "$i/seed","$i/$j" or die}}' "$work/owned"
+fi
+if [[ ${4:-desktop} == measure || ${4:-desktop} == quota ]]; then
+    sed -i '/^Scope=folders$/d; /^Folders=/d' "$work/profile/WinShun/WinShun.ini"
+    printf '[Content]\nEnabled=false\n' >>"$work/profile/WinShun/WinShun.ini"
+    total=500
+    if [[ ${4:-desktop} == quota ]]; then total=1; fi
+    perl -e 'chdir $ARGV[0] or die; for my $i (1..$ARGV[1]) {mkdir "batch$i" or die; for my $j (1..1000) {open my $f,">","batch$i/report-$j.txt" or die; close $f}}' "$work/home" "$total"
+fi
+if [[ ${4:-desktop} == review ]]; then
+    printf '10 0 8:1 / / rw - ext4 /dev/example rw\n' >"$work/mountinfo"
+    for item in code kate flatpak snap konsole gnome-terminal xdg-terminal-exec xterm x-terminal-emulator; do
+        printf '#!/bin/bash\nprintf "%%s\\n" "$@" >"$WORK/%s.args"\n' "$item" >"$work/tools/$item"
+        chmod +x "$work/tools/$item"
+    done
+    printf '[Desktop Entry]\nName=Test Kate\nType=Application\nNoDisplay=true\nExec=kate %%f\nMimeType=text/x-csrc;\n' >"$apps/kate.desktop"
+    printf '[Desktop Entry]\nName=Test Code\nType=Application\nNoDisplay=true\nExec=code %%f\nMimeType=text/x-python;\n' >"$apps/code.desktop"
+    printf 'text/x-csrc=kate.desktop;\ntext/x-python=code.desktop;\n' >>"$work/home/.config/mimeapps.list"
+    cat >"$work/tools/sample.AppImage" <<'SH'
+#!/bin/bash
+for i in $(seq 500); do
+    [[ ! -f "$WORK/closed" ]] || { touch "$WORK/survived"; exit 0; }
+    sleep .05
+done
+SH
+    chmod +x "$work/tools/sample.AppImage"
+fi
 status=0
 outputs="--width 1800 --height 1200"
 if [[ ${4:-desktop} == mixed ]]; then
@@ -45,8 +79,14 @@ if [[ ${4:-desktop} == mixed ]]; then
 fi
 if [[ ${4:-desktop} =~ ^(latency|service|crash)$ ]]; then sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Alt+F9' "$work/profile/WinShun/WinShun.ini"; fi
 NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
-    export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
+    export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
     export PATH="$WORK/tools:$PATH"
+    # 普通交互测试复用同一构建的着色器和 QML 缓存。冷启动和软件回退保留全新环境。
+    if [[ ! $3 =~ ^(instant|indexing|latency|fallback|software|measure)$ ]]; then
+        export MESA_SHADER_CACHE_DIR="$(dirname "$1")/../test-cache/mesa"
+        export QML_DISK_CACHE_PATH="$(dirname "$1")/../test-cache/qml"
+        mkdir -p "$MESA_SHADER_CACHE_DIR" "$QML_DISK_CACHE_PATH"
+    fi
     export EXPECTED_SCALE="$2" LANG="$5" LC_ALL="$5"
     kscreen-doctor output.1.scale."$2"
     if [[ $3 == software ]]; then export QT_QUICK_BACKEND=software; fi
@@ -59,11 +99,17 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     if [[ $3 == mixed ]]; then
         kscreen-doctor output.1.position.0,0 output.2.scale.1.5 output.2.position.1600,0
     fi
-    if [[ $3 == latency || $3 == mixed ]]; then args+=(--background); fi
+    if [[ $3 == quota ]]; then export LINUXSHUN_WATCH_LIMIT=1; fi
+    if [[ $3 =~ ^(latency|mixed|indexing|instant|measure|quota)$ ]]; then args+=(--background); fi
     if [[ $3 == service || $3 == crash || $3 == conflict ]]; then
         exec bash "$4/lifecycle-test.sh" "$1" "$3"
     fi
     WINSHUN_APP_TEST="$3" timeout 55 "$1" --profile "$WORK/profile" "${args[@]}"
+    if [[ $3 == review ]]; then
+        touch "$WORK/closed"
+        for i in $(seq 50); do [[ ! -f "$WORK/survived" ]] || break; sleep .04; done
+        [[ -f $WORK/survived ]]
+    fi
     if [[ $3 == desktop ]]; then
         WINSHUN_APP_TEST=restart timeout 25 "$1" --profile "$WORK/profile" --background &
         pid=$!

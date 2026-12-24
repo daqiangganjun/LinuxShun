@@ -9,7 +9,7 @@ mkdir -p -m 700 "$work/run" "$work/tmp"
 sed "s@unix:tmpdir=/tmp@unix:path=$work/run/bus@" /usr/share/dbus-1/session.conf > "$work/dbus.conf"
 mkdir -p "$work/home/.config" "$work/home/.local/share" "$work/home/.cache"
 exec 3>&2
-env -i TMPDIR="$work/tmp" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/run/no-system-bus"  NESTED_KWIN_ARGS="${NESTED_KWIN_ARGS:-}" WORK="$work" PATH="$PATH" LANG=C.UTF-8 HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+env -i TMPDIR="$work/tmp" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/run/no-system-bus"  NESTED_KWIN_ARGS="${NESTED_KWIN_ARGS:-}" NESTED_RESTART="${NESTED_RESTART:-0}" LINUXSHUN_CAPTURE_TESTS="${LINUXSHUN_CAPTURE_TESTS:-}" WORK="$work" PATH="$PATH" LANG=C.UTF-8 HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share" \
     XDG_CACHE_HOME="$work/home/.cache" XDG_DATA_DIRS="${NESTED_DATA_DIRS:-/usr/share}" \
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true \
@@ -21,7 +21,23 @@ env -i TMPDIR="$work/tmp" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/run/no-system
         for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-nested" ] && break; sleep 0.05; done
         [ -S "$XDG_RUNTIME_DIR/wayland-nested" ] || { echo "Nested KWin did not start" >&3; tail -20 "$WORK/kwin.log" >&3; exit 1; }
         export WAYLAND_DISPLAY=wayland-nested QT_QPA_PLATFORM=wayland
-        "$@" 2>&3' nested "$@" 2>"$work/session.log" && status=0 || status=$?
+        export NESTED_CONTROLLER=$BASHPID
+        restart_virtual_kwin() {
+            kill "$kwin" 2>/dev/null || true
+            wait "$kwin" || true
+            kwin_wayland --virtual --socket wayland-nested --no-lockscreen ${NESTED_KWIN_ARGS:-} >>"$WORK/kwin.log" 2>&1 3>&- &
+            kwin=$!
+            for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-nested" ] && break; sleep .05; done
+            touch "$WORK/compositor-ready"
+        }
+        if [[ $NESTED_RESTART == 1 ]]; then
+            trap restart_virtual_kwin USR1
+            "$@" 2>&3 &
+            client=$!
+            while true; do wait "$client"; result=$?; [[ $result != 138 ]] && exit "$result"; done
+        else
+            "$@" 2>&3
+        fi' nested "$@" 2>"$work/session.log" && status=0 || status=$?
 # 确认门户没有留下 FUSE 挂载。
 for _ in $(seq 40); do grep -qF " $work/run/" /proc/self/mountinfo || break; sleep 0.05; done
 if grep -F " $work/run/" /proc/self/mountinfo >&2; then

@@ -128,12 +128,6 @@ auto http::stream(const QString &, const QList<std::pair<QString, QString>> &, i
     return {.error = ERROR_NOT_SUPPORTED};
 }
 
-void contentopen::open(const QString &, int, std::function<void (bool)> done)
-{
-    unsupported("contentopen::open");
-    failOnWorker(std::move(done));
-}
-
 auto reportprint::print(const contentreport::Report &, const std::function<bool ()> &, HWND) -> Result
 {
     unsupported("reportprint::print");

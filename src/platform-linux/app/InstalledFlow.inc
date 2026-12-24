@@ -35,7 +35,7 @@ if (mode == "installed") {
     VERIFY(hasRoot(root) && app.m_index->volumeRoots().size()==1);
     VERIFY(input(u"move"_s) && until(visible));
     VERIFY(until([&]{return !d.latency.empty();}));
-    qInfo() << "First Ctrl frame (ms)" << d.latency.front();
+    qInfo() << "Warmed moving Ctrl frame (ms)" << d.latency.front();
     VERIFY(d.latency.front() <= 150);
     VERIFY(image(u"01-ctrl"_s));
     VERIFY(input(u"away"_s));
@@ -65,6 +65,13 @@ if (mode == "installed") {
     launcher->setQuery(u"sundialviolet"_s);
     VERIFY(until([&]{return visibleFile(file);}, 8000));
     VERIFY(image(u"04-content"_s));
+    VERIFY(row(file)==0 && rows->at(0)->line > 0);
+    VERIFY(input(u"enter"_s) && until(hidden));
+    VERIFY(until([&]{return opened(u"open"_s,file);}));
+    VERIFY(QFile::remove(work + u"/open.result"_s));
+    waitMs(500);
+    VERIFY(input(u"esc"_s));
+    VERIFY(input(u"move"_s) && until(visible));
     launcher->setScope(Launcher::Files);
     launcher->setQuery(u"orbitquartz"_s);
     VERIFY(until([&]{return row(file)==0;}));
@@ -142,6 +149,14 @@ if (mode == "installed") {
     waitMs(600);
     app.m_settingsWindow->hide();
     VERIFY(image(u"12-pin"_s));
+    QMetaObject::invokeMethod(d.menu, "aboutToShow");
+    const bool freshPin = until([&]{
+        return std::ranges::any_of(d.menu->findChildren<QAction*>(), [](const auto* action) {
+            return action->text().contains(u"关闭全部贴图") && action->isEnabled();
+        });
+    }, 2000);
+    qInfo("Review 17 %s", freshPin ? "PASS" : "FAIL");
+    VERIFY(freshPin);
     auto pin = QImage(work + u"/screens/12-pin.png"_s);
     VERIFY(!pin.isNull() && pin.pixelColor(550,360) != pin.pixelColor(5,5));
     const auto pid = state().pid;

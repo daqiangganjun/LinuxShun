@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 PORT = Path(__file__).resolve().parent
@@ -100,7 +101,7 @@ def show_changes(path, old, current, rows):
         return
     if old is None:
         print(f'{path}: new block source, gaps: {current["ranges"]}')
-        for number, line in rows[:10]:
+        for number, line in rows:
             print(f'{path}:{number}: + {line.decode("utf-8", "replace").rstrip()}')
         return
     before = [i for first, last in old['ranges'] for i in range(first, last + 1)]
@@ -118,6 +119,39 @@ def show_changes(path, old, current, rows):
         print(f'{path}: uncovered boundaries changed: {current["ranges"]}')
 
 
+def build_sources(build, commands):
+    """翻译单元和 Ninja 记录的实际包含文件。忽略旧配置残留的目标。"""
+    files, objects = set(), set()
+    for cmd in commands:
+        base = Path(cmd["directory"])
+        source = (base / cmd["file"]).resolve()
+        files.add(source)
+        if cmd.get("output"):
+            objects.add((base / cmd["output"]).resolve())
+        for part in ('app', 'core', 'plugin', 'capture', 'capture-plugin'):
+            original = ROOT / 'src' / part / source.name
+            if build in source.parents and original.is_file():
+                files.add(original)
+    cache = (build / 'CMakeCache.txt').read_text(encoding='utf-8')
+    ninja = re.search(r'^CMAKE_MAKE_PROGRAM:FILEPATH=(.+)$', cache, re.M)
+    if ninja and (build / '.ninja_deps').is_file():
+        deps = subprocess.check_output([ninja[1], '-t', 'deps'], cwd=build)
+        prefix = b'    ' + bytes(ROOT / 'src') + b'/'
+        headers = set()
+        active = True
+        for line in deps.splitlines():
+            if not line.startswith(b' '):
+                active = (not objects or (build / line.partition(b': #deps ')[0].decode()).resolve() in objects)
+            elif active and line.startswith(prefix):
+                headers.add(line[4:])
+        files.update(Path(p.decode()) for p in headers)
+    # 构建前也能检查头文件，不受预编译头和增量构建缓存影响。
+    for path in (ROOT / 'src').rglob('*.h'):
+        if PORT not in path.parents and re.search(rb'(?m)^\s*#\s*if.*(?:_WIN32|Q_OS_WIN|__linux__|Q_OS_LINUX)', path.read_bytes()):
+            files.add(path)
+    return {p for p in files if (ROOT/'src') in p.parents and PORT not in p.parents and p.is_file()}
+
+
 def main():
     parser = argparse.ArgumentParser(description='Check upstream code outside Linux builds and extracted blocks.')
     parser.add_argument('--build-dir', type=Path, default=ROOT / 'build/native-port')
@@ -127,8 +161,10 @@ def main():
     commands = args.build_dir / 'compile_commands.json'
     if not catalog.is_file() or not commands.is_file():
         parser.error('Configure the Linux CMake project first or specify --build-dir.')
-    compiled = {(Path(cmd['directory']) / cmd['file']).resolve()
-                for cmd in json.loads(commands.read_text(encoding='utf-8'))}
+    compiled = build_sources(args.build_dir.resolve(), json.loads(commands.read_text(encoding='utf-8')))
+    direct = {p.relative_to(ROOT).as_posix() for p in compiled
+              if p.suffix in {'.c', '.cpp', '.cc', '.hpp', '.h', '.inc', '.cxx'}
+              and re.search(rb'(?m)^\s*#\s*(?:if|elif).*\b(?:WIN32|_WIN32|_WIN64|_MSC_VER|Q_OS_WIN\w*|__linux__|Q_OS_LINUX|Q_OS_UNIX)\b', p.read_bytes())}
     blocks = defaultdict(list)
     for row in catalog.read_text(encoding='utf-8').splitlines():
         name, first, after = row.split('\t')
@@ -138,16 +174,17 @@ def main():
     previous = {} if args.update else json.loads(MANIFEST.read_text(encoding='utf-8'))
     current = {}
     changed = False
-    for name in sorted(blocks.keys() | previous.keys()):
+    for name in sorted(direct | blocks.keys() | previous.keys()):
         rows = []
-        if name in blocks:
+        if name in blocks or name in direct:
             path = ROOT / name
             source = path.read_bytes().replace(b'\r\n', b'\n')
             try:
-                rows = list(gaps(source, blocks[name], path.resolve() in compiled))
+                rows = list(gaps(source, blocks.get(name, []), path.resolve() in compiled))
             except ValueError as exc:
                 parser.error(f'{name}: {exc}')
-            current[name] = fingerprint(rows)
+            if rows or name in blocks:
+                current[name] = fingerprint(rows)
         if not args.update and previous.get(name, {}).get('sha256') != current.get(name, {}).get('sha256'):
             changed = True
             show_changes(name, previous.get(name), current.get(name), rows)

@@ -147,7 +147,7 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
     if (!m_window) return;
     if (m_prewarming.load()) finishPrewarm();
     const auto at = pressedAt.value_or(steadyMs());
-    if (byShortcut && !m_window->isVisible()) m_desktop->lastAction = steadyMs();
+    if (byShortcut && !m_window->isVisible() && !m_desktop->lastAction) m_desktop->lastAction = steadyMs();
 #endif
     switch (shortcutAction(launcherShown(), m_window->isActive(), m_launcher->panel(),
         byShortcut && m_settings.shortcutAgain == u"panel", seenBy(m_launcherRevealedAt, at))) {
@@ -1074,6 +1074,7 @@ void App::prewarmLauncher()
 #ifdef _WIN32
     win::setCloaked(m_window, true);
 #else
+    m_window->setProperty("arriving",true);
     m_placement->placeOn(activeOutput());
     auto* layer = LayerShellQt::Window::get(m_window);
     layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
@@ -1095,9 +1096,10 @@ void App::finishPrewarm()
 #ifdef _WIN32
     win::setCloaked(m_window, false);
 #else
+    m_launcher->handleHidden();
+    m_window->setProperty("arriving",false);
     applyLayer(m_window, m_launcher->pinned() && m_settings.pinnedOnTop);
     m_placement->placeOn(m_window->screen());
-    m_window->setProperty("prewarmed", true);
 #endif
     // Menus use PopupReveal (cloaked until first frame), so avoid creating an
     // extra idle D3D11 device + VRAM for Launcher's ContextMenu at boot.

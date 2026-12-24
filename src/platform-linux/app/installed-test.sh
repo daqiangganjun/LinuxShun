@@ -9,6 +9,18 @@ cmake --install "$out" --prefix "$prefix" >"$work/install.log"
 unset LD_LIBRARY_PATH CMAKE_PREFIX_PATH LD_PRELOAD
 export PATH=/usr/bin:/bin
 cd "$work"
+python3 - "$prefix" "$(realpath "$port/../..")" <<'PY'
+from pathlib import Path
+import sys
+
+prefix, repo = sys.argv[1:]
+for file in Path(prefix).rglob('*'):
+    if not file.is_file() or file.suffix == '.desktop':
+        continue
+    data = file.read_bytes()
+    if any(repo.encode(codec) in data for codec in ('utf-8','utf-16-le','utf-16-be')):
+        sys.exit(f"Build path found in {file.name}")
+PY
 for tool in WinShun WinShunExtract WinShunCapture; do
     ldd -r "$prefix/bin/$tool" >"$tool.ldd"
     if grep -E 'not found|undefined symbol|/build/deps/|/native-port/bin/' "$tool.ldd"; then exit 1; fi

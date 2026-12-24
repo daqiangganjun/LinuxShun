@@ -47,7 +47,7 @@ for my $file (@files) {
 }
 my %other = (
     'PluginSettings::elevatedRestartRequested' => 'Windows 提权',
-    'IndexService::volumesChanged' => 'Windows 卷日志监听，Linux 通过目录状态更新',
+    'IndexService::volumesChanged' => 'Windows 卷日志监听。Linux 订阅 mountinfo 和 logind，按快照重算',
     'Launcher::contextFolderNeeded' => '读取前台资源管理器目录',
     'Launcher::currentRowChanged' => '资源管理器选中跟随',
     'Launcher::pointedRowChanged' => '资源管理器指向跟随',
@@ -103,7 +103,13 @@ my %connected = (
     'SettingsEditor::edited' => '设置页已接通，Windows 引导页不适用',
     'Launcher::keysRequested' => '按键模拟返回明确不可用通知',
     'Launcher::featureRequested' => '依功能分派',
-    'Launcher::folderAddRequested' => '保存设置并提交索引选项',
+    'Launcher::folderAddRequested' => '校验有效卷，受限时打开磁盘范围，允许时提交目录',
+    'Host::hotkeysChanged' => '截图命令和代注册键分别记录，冲突后重试并回传结果',
+    'Host::stateChanged' => '刷新截图入口和托盘子菜单',
+    'Host::processExited' => '释放代注册快捷键，清空旧菜单',
+    'IndexService::activityChanged' => '刷新正文进度、保存错误和最近成功时间',
+    'IndexService::foldersChanged' => '刷新收录状态、不可读和跳过的挂载点、监听配额告警',
+    'IndexService::stateChanged' => '同步搜索、托盘和设置页',
     'Launcher::excludeFolderRequested' => '保存设置并提交索引选项',
     'Launcher::restoreFolderRequested' => '保存设置并提交索引选项',
     'Launcher::pluginSettingsRequested' => '跳转到插件页',

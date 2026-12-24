@@ -129,7 +129,11 @@ public:
     Q_INVOKABLE QString commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark) const;
     Q_INVOKABLE int pickCommandIcon(); // 0: cancelled; otherwise commandIconReady carries this request
     int loadCommandIcon(const QString& path); // same worker, after a native picker or in an isolated preview
+#ifdef _WIN32
     Q_INVOKABLE void remove(int index);
+#else
+    Q_INVOKABLE void removeStable(const QString& path);
+#endif
     Q_INVOKABLE bool move(int from, int to);
     Q_INVOKABLE void addFolder(); // asks for it
     Q_INVOKABLE void addFile();

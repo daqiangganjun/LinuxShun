@@ -49,15 +49,24 @@ inline constexpr auto kAliases = std::to_array<Alias>({
     {0xE740, "corners-out", false}, // FullScreen: corners-out
     {0xE74A, "arrow-up", false}, // Up: arrow-up
     {0xE74B, "arrow-down", false}, // Down: arrow-down
+#ifdef __linux__
+    {0xE74C, "file-text", false},
+#endif
     {0xE74D, "trash", false}, // Delete: trash
     {0xE74E, "floppy-disk", false}, // Save: floppy-disk
     {0xE74F, "speaker-slash", false}, // Mute: speaker-slash
     {0xE753, "cloud", false}, // Cloud: cloud
     {0xE756, "terminal-window", false}, // CommandPrompt: terminal-window
+#ifdef __linux__
+    {0xE75B, "desktop", false},
+#endif
     {0xE765, "keyboard", false}, // Keyboard: keyboard
     {0xE767, "speaker-high", false}, // Volume: speaker-high
     {0xE768, "play", false}, // Play: play
     {0xE769, "pause", false}, // Pause: pause
+#ifdef __linux__
+    {0xE76B, "caret-left", false},
+#endif
     {0xE76C, "caret-right", false}, // ChevronRight: caret-right
     {0xE76D, "pen", false}, // InkingTool: pen
     {0xE76F, "dots-six-vertical", false}, // GripperBarHorizontal: dots-six-vertical
@@ -105,14 +114,26 @@ inline constexpr auto kAliases = std::to_array<Alias>({
     {0xE8E5, "arrow-square-out", false}, // OpenFile: arrow-square-out
     {0xE8EA, "device-mobile", false}, // CellPhone: device-mobile
     {0xE8EF, "calculator", false}, // Calculator: calculator
+#ifdef __linux__
+    {0xE8F1, "archive", false},
+#endif
     {0xE8F4, "folder-plus", false}, // NewFolder: folder-plus
+#ifdef __linux__
+    {0xE8F8, "folder-minus", false},
+#endif
     {0xE8FC, "desktop", false}, // (a screen; the Desktop folder): desktop
     {0xE8FD, "list-bullets", false}, // BulletedList: list-bullets
     {0xE916, "timer", false}, // Stopwatch: timer
     {0xE91B, "image", false}, // Photo2: image
     {0xE928, "fingerprint", false}, // Fingerprint: fingerprint
+#ifdef __linux__
+    {0xE92E, "keyboard", false},
+#endif
     {0xE943, "code", false}, // Code: code
     {0xE946, "info", false}, // Info: info
+#ifdef __linux__
+    {0xE950, "database", false},
+#endif
     {0xE962, "mouse", false}, // Mouse: mouse
     {0xE968, "hard-drives", false}, // Network: hard-drives
     {0xE99A, "robot", false}, // Robot: robot
@@ -122,10 +143,16 @@ inline constexpr auto kAliases = std::to_array<Alias>({
     {0xEA80, "lightbulb", false}, // Lightbulb: lightbulb
     {0xEA86, "puzzle-piece", false}, // Puzzle: puzzle-piece
     {0xEB9F, "image", false}, // Picture: image
+#ifdef __linux__
+    {0xEC50, "folders", false},
+#endif
     {0xEC54, "microphone-slash", false}, // MicOff: microphone-slash
     {0xEC8F, "caret-up-down", false}, // (up and down chevrons; long capture): caret-up-down
     {0xED14, "qr-code", false}, // QRCode: qr-code
     {0xED1A, "eye-slash", false}, // Hide: eye-slash
+#ifdef __linux__
+    {0xEDA2, "hard-drives", false},
+#endif
     {0xEDE1, "tray-arrow-up", false}, // Export: tray-arrow-up
     {0xEF3C, "eyedropper", false}, // Eyedropper: eyedropper
     {0xF012, "file-zip", false}, // ZipFolder: file-zip

@@ -1010,13 +1010,16 @@ int FavoritesSettings::loadCommandIcon(const QString& path)
     return request;
 }
 
+#ifdef _WIN32
 void FavoritesSettings::remove(int index)
 {
     if (m_store && index >= 0 && index < m_store->items().size())
-#ifdef _WIN32
         m_store->remove(m_store->items()[index].path);
 #else
-        if (!m_store->remove(m_store->items()[index].path)) setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
+void FavoritesSettings::removeStable(const QString& path)
+{
+    if (m_store && m_store->contains(path) && !m_store->remove(path))
+        setMessage(tr("收藏夹未能保存，请检查磁盘空间和写入权限。"));
 #endif
 }
 
@@ -1192,7 +1195,11 @@ void FavoritesSettings::addAppFile()
 {
     const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
     const QString path = shell::pickFile(owner, tr("选择要收藏的程序"),
+#ifdef _WIN32
         {{tr("程序和快捷方式"), u"*.exe;*.lnk;*.bat;*.cmd;*.com"_s}});
+#else
+        {{tr("程序和快捷方式"), u"*.desktop;*.AppImage;*.appimage"_s}, {tr("所有文件"), u"*"_s}});
+#endif
     if (!path.isEmpty())
         addAppProgram(path);
 }
@@ -1203,7 +1210,11 @@ bool FavoritesSettings::addAppProgram(const QString& path)
         return false;
     const QString native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
     if (!isListedProgram(native)) {
+#ifdef _WIN32
         setMessage(tr("请选择 .exe、.lnk、.bat、.cmd 或 .com 程序文件"));
+#else
+        setMessage(tr("请选择有效的本机程序或 .desktop 快捷方式"));
+#endif
         return false;
     }
     const AppInfo app = programApp(native);
@@ -1275,14 +1286,22 @@ void FavoritesSettings::repick(int index)
         ? shell::pickFolder(owner, tr("“%1”现在在哪里？").arg(f.name))
         : f.isPortableApp()
         ? shell::pickFile(owner, tr("“%1”现在在哪里？").arg(f.name),
+#ifdef _WIN32
             {{tr("程序和快捷方式"), u"*.exe;*.lnk;*.bat;*.cmd;*.com"_s}})
+#else
+            {{tr("程序和快捷方式"), u"*.desktop;*.AppImage;*.appimage"_s}, {tr("所有文件"), u"*"_s}})
+#endif
         : shell::pickFile(owner, tr("“%1”现在在哪里？").arg(f.name), {{tr("所有文件"), u"*.*"_s}});
     if (path.isEmpty())
         return;
     const bool ownNamed = f.name == ownName(f); // not renamed: the new one's name then
     const QString native = QDir::toNativeSeparators(path);
     if (f.isPortableApp() && !isListedProgram(native)) {
+#ifdef _WIN32
         setMessage(tr("请选择 .exe、.lnk、.bat、.cmd 或 .com 程序文件"));
+#else
+        setMessage(tr("请选择有效的本机程序或 .desktop 快捷方式"));
+#endif
         return;
     }
     f.path = native;

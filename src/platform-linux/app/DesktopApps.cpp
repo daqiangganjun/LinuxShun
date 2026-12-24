@@ -99,12 +99,13 @@ PlaceList settings(const std::stop_token& stop)
             if (!g_key_file_load_from_file(config.get(), QFile::encodeName(file.absoluteFilePath()),
                     G_KEY_FILE_KEEP_TRANSLATIONS, nullptr)) continue;
             const auto value = [&](const char* key) { return takeString(g_key_file_get_string(config.get(), "Desktop Entry", key, nullptr)); };
-            if (value("Hidden") == u"true" || value("Exec").section(u' ',0,1) != u"systemsettings "_s + id) continue;
+            const auto cmd = value("Exec").section(u' ',0,1);
+            if (value("Hidden") == u"true" || (cmd != u"systemsettings "_s + id && cmd != u"kcmshell6 "_s + id)) continue;
             PlaceInfo p;
             p.key = u"kde/"_s + id;
             p.name = takeString(g_key_file_get_locale_string(config.get(), "Desktop Entry", "Name", locale.constData(), nullptr));
             if (p.name.isEmpty()) continue;
-            p.command = u"systemsettings "_s + id;
+            p.command = cmd;
             p.kind = AppKind::Setting;
             p.page = true;
             p.icon = value("Icon");
@@ -115,6 +116,18 @@ PlaceList settings(const std::stop_token& stop)
             known.insert(id);
         }
     }
+    const auto add = [&](const QString& key, const QString& name, const QString& icon, const QString& command) {
+        PlaceInfo place;
+        place.key=key;
+        place.name=name;
+        place.icon=icon;
+        place.command=command;
+        place.kind=AppKind::Tool;
+        place.prepare();
+        places.push_back(std::move(place));
+    };
+    add(u"winshun/this-pc"_s, QCoreApplication::translate("ws::FavoritesSettings","此电脑"),u"computer"_s,u"file:///"_s);
+    add(u"winshun/recycle-bin"_s, QCoreApplication::translate("ws::FavoritesSettings","回收站"),u"user-trash"_s,u"trash:/"_s);
     return places;
 }
 }

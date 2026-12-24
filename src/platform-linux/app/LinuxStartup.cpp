@@ -11,6 +11,10 @@
 #include <QProcess>
 #include <QStyleHints>
 #include <sys/socket.h>
+#include <QSocketNotifier>
+#include <QSessionManager>
+#include <csignal>
+#include <fcntl.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -19,6 +23,43 @@ namespace {
 QString component;
 QLocalServer* listener;
 QString backend;
+volatile sig_atomic_t terminationFd = -1;
+
+extern "C" void terminateSession(int)
+{
+    const int saved = errno;
+    const char code = 1;
+    if (terminationFd >= 0) {
+        const auto sent = ::write(terminationFd,&code,1);
+        (void)sent;
+    }
+    errno = saved;
+}
+
+void watchTermination()
+{
+    int channel[2];
+    if (::pipe2(channel,O_CLOEXEC | O_NONBLOCK)) {
+        qWarning("Cannot monitor termination (errno %d)", errno);
+        return;
+    }
+    terminationFd=channel[1];
+    struct sigaction action{};
+    action.sa_handler=terminateSession;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags=SA_RESTART;
+    ::sigaction(SIGTERM,&action,nullptr);
+    ::sigaction(SIGINT,&action,nullptr);
+    auto* incoming=new QSocketNotifier(channel[0],QSocketNotifier::Read,qApp);
+    QObject::connect(incoming,&QSocketNotifier::activated,qApp,[incoming] {
+        incoming->setEnabled(false);
+        QCoreApplication::quit();
+    });
+    QObject::connect(qApp,&QGuiApplication::commitDataRequest,qApp,[](QSessionManager& manager) {
+        manager.setRestartHint(QSessionManager::RestartNever);
+        QCoreApplication::quit();
+    },Qt::DirectConnection);
+}
 }
 
 QString instanceId() { return component; }
@@ -48,6 +89,7 @@ void prepareGraphics(int, char**)
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
     qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+    qunsetenv("QT_WAYLAND_RECONNECT");
 }
 
 static void selectRenderer()
@@ -71,7 +113,7 @@ static void selectRenderer()
 }
 
 std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bool settings,
-                                    const QString& at, const QString& query, bool background)
+                                    const QString& at, const QString& query, bool background, bool capture)
 {
     if (!profile.isEmpty()) {
         if (!QDir().mkpath(profile)) { qCritical("Cannot create profile"); return 2; }
@@ -118,12 +160,36 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
             qCritical("Cannot verify instance owner");
             return 3;
         }
-        const QString command = quit ? u"quit"_s : settings ? u"settings:"_s + at : toggle ? u"toggle"_s
+        const QString command = quit ? u"quit"_s : capture ? u"capture"_s : settings ? u"settings:"_s + at : toggle ? u"toggle"_s
             : !query.isEmpty() ? u"query:"_s + query : background ? u"background"_s : u"show"_s;
         socket.write(command.toUtf8().toBase64() + '\n');
         return socket.waitForReadyRead(5000) && socket.readAll() == "OK" ? 0 : 3;
     }
     if (quit) return 0;
+    if (capture) {
+        const auto root = Settings::dataDir() + u"/plugins"_s;
+        const auto path = root + u"/winshun.capture.data"_s;
+        if (QFileInfo(root).isSymLink() || QFileInfo(path).isSymLink() || !QDir().mkpath(path)
+            || !ws::profile::ownedDirectory(path) || !ws::profile::safeFile(path + u"/capture.ini"_s)) {
+            qCritical("Cannot open the capture profile");
+            return 2;
+        }
+        QProcess tool;
+        tool.setProgram(QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s);
+        tool.setArguments({u"--capture"_s});
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"WS_DATA_DIR"_s,path);
+        tool.setProcessEnvironment(env);
+        return tool.startDetached()?0:3;
+    }
+    watchTermination();
+    if (QGuiApplication::platformName() == u"wayland") {
+        auto args=QStringList{u"--watch-compositor"_s};
+        if (!Settings::profile().isEmpty()) args << Settings::profile();
+        watcher=new QProcess(qApp);
+        watcher->setProcessChannelMode(QProcess::ForwardedChannels);
+        watcher->start(QCoreApplication::applicationFilePath(),args);
+    }
     server.setSocketOptions(QLocalServer::AbstractNamespaceOption);
     if (!server.listen(name)) { qCritical() << "IPC listen:" << server.errorString(); return 3; }
     listener = &server;
@@ -136,6 +202,11 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
 }
 void Instance::release()
 {
+    if (watcher && watcher->state()!=QProcess::NotRunning) {
+        watcher->write("stop");
+        watcher->closeWriteChannel();
+        watcher->waitForFinished(500);
+    }
     server.close();
     listener = nullptr;
     lock.reset();
@@ -175,6 +246,11 @@ void setWindowIcon()
 void App::handleCommand(const QString& cmd)
 {
     if (cmd == u"quit") QCoreApplication::quit();
+    else if (cmd == u"capture") {
+        if (!m_pluginHost || !screenshotPluginOn() ||
+            !m_pluginHost->notify(u"winshun.capture"_s,u"menu"_s,{{u"id"_s,u"capture"_s}},true))
+            showDesktopError(tr("截图插件未启用或仍在启动，请检查插件设置后重试。"));
+    }
     else if (cmd == u"toggle") toggleLauncher();
     else if (cmd == u"show") showLauncher();
     else if (cmd.startsWith(u"query:")) showLauncher(cmd.mid(6));

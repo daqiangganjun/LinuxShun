@@ -174,6 +174,7 @@ public:
         CrawlRules rules;
 #ifdef Q_OS_LINUX
         std::shared_ptr<FileIndex> initialIndex;
+        bool deferStorage = false;
 #endif
         bool includeRemovable = false;
         std::optional<std::vector<std::wstring>> selectedDrives; // unset: all; empty: no local disks
@@ -356,6 +357,12 @@ public:
     // moved, or saved by another thread) is left to the next one. True when
     // the file was written.
     bool saveSnapshot(bool wait = true);
+#ifdef __linux__
+    void startWithRoots(Options options);
+    bool watchLimitReached() const;
+    bool storageFailed() const { return m_storageFailed.load(); }
+    qint64 lastSavedMs() const { return m_lastSavedMs.load(); }
+#endif
     // What the index holds that its file does not (SaveDue.h), the content
     // index's part taken from it now. GUI thread, or the last one at shutdown.
     savedue::Unsaved unsaved();
@@ -672,6 +679,9 @@ private:
 #ifdef __linux__
     struct Local;
     std::unique_ptr<Local> m_local;
+    void openLinuxStorage(const QString& folder);
+    std::atomic<bool> m_storageFailed{false};
+    std::atomic<qint64> m_lastSavedMs{0};
 #endif
     bool m_stopped = false;
 };

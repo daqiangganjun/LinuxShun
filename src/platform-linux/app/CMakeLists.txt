@@ -36,7 +36,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
-    IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp Desktop.cpp DesktopTest.cpp
+    IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
     Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 if(TARGET linux_ocr)
     target_link_libraries(WinShun PRIVATE linux_ocr)
@@ -148,7 +148,7 @@ set_tests_properties(desktop_data update_feed PROPERTIES ENVIRONMENT "QT_QPA_PLA
 add_test(NAME desktop_software COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
     "$<TARGET_FILE:WinShun>" "${port}" 1 software)
 include(Input.cmake)
-foreach(scenario IN ITEMS mixed latency conflict service crash config release fallback)
+foreach(scenario IN ITEMS review instant indexing quota mixed latency conflict service crash config release fallback)
     add_test(NAME desktop_${scenario} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
         "$<TARGET_FILE:WinShun>" "${port}" 1 ${scenario})
 endforeach()

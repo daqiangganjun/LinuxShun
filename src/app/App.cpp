@@ -823,14 +823,15 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     installIdleProbe(this);
     auto& dispatch = m_desktop->index;
     m_index = dispatch.create(m_settings, indexOptions(m_settings, true));
+    dispatch.monitor(this);
     dispatch.debounce.setSingleShot(true);
     dispatch.debounce.setInterval(220);
     connect(&dispatch.debounce, &QTimer::timeout, this, [this] {
-        QMetaObject::invokeMethod(m_index.get(), [service=m_index.get(), settings=m_settings] {
-            auto options = indexOptions(settings, true);
-            selectRoots(options, settings, selectableVolumes());
-            service->setOptions(std::move(options));
-        }, Qt::QueuedConnection);
+        m_desktop->index.update(this, m_index.get(), m_settings, indexOptions(m_settings, true), [this] {
+            tellLauncherFolders();
+            refreshIndexStatus();
+            if (m_settingsEditor) m_settingsEditor->refreshDrives();
+        });
     });
 #endif
 #ifdef _WIN32
@@ -1826,10 +1827,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
 
 #ifdef _WIN32
     m_index->start();
-#else
-    QMetaObject::invokeMethod(m_index.get(), &IndexService::start, Qt::QueuedConnection);
-#endif
-#ifdef _WIN32
     if (m_serviceWanted) {
         if (m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None)
             startServiceRetry(); // the index waits for it meanwhile (accessWaitMs)
@@ -1851,6 +1848,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
 
     if (Settings::profile().isEmpty() || !Settings::portableFolder().isEmpty())
         autostart::adoptIfOrphaned();
+#endif
     if (firstRun) {
         // Autostart is on by default; the settings switch turns it off for good
         // (the settings file exists from now on, so this runs once). The task
@@ -1858,8 +1856,14 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         // installed one, when a portable copy first starts), and not by a
         // --profile copy at all (a second set of settings, or a test run).
         const bool otherProfile = !Settings::profile().isEmpty() && Settings::portableFolder().isEmpty();
+#ifdef _WIN32
         if (!otherProfile && !autostart::isSetUp())
             autostart::setEnabled(true);
+#else
+        if (!otherProfile && !autostart::isEnabled()) setAutostart(true);
+    }
+#endif
+#ifdef _WIN32
         // A portable copy walks the folders (no UAC, like Everything's): the
         // settings offer the index service and running as administrator.
         const bool walking = !Settings::portableFolder().isEmpty()
@@ -1895,6 +1899,15 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     }
 #else
     if (!createWindow()) return false;
+    if (options.background && options.query.isEmpty() && !options.settings) {
+        prewarmLauncher();
+        m_launcher->handleShown(true);
+        QGuiApplication::sync();
+    }
+#endif
+#ifdef __linux__
+    applyHotkey();
+    m_desktop->index.debounce.start(0);
 #endif
     if (options.settings) {
         showSettings([settingsAt = options.settingsAt](QQuickWindow* window) {
@@ -1903,11 +1916,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         });
     } else if (!options.background || !options.query.isEmpty())
         showLauncher(options.query);
-#ifdef __linux__
-    if (options.background && options.query.isEmpty() && !options.settings)
-#endif
-    QTimer::singleShot(1s, this, &App::prewarmLauncher);
 #ifdef _WIN32
+    QTimer::singleShot(1s, this, &App::prewarmLauncher);
     QTimer::singleShot(1500ms, this, &App::prewarmClipboard);
     // Once the rush of a computer starting up is over.
     QTimer::singleShot(60s, this, [this] { m_fontListing = std::jthread(&uifont::listEveryFont); });
@@ -1987,6 +1997,9 @@ bool App::createWindow()
     m_lettersSettleTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_lettersSettleTimer, &QTimer::timeout, this, &App::advanceLettersGuard);
 #else
+    auto format = m_window->requestedFormat();
+    format.setSwapInterval(0);
+    m_window->setFormat(format);
     applyLayer(m_window, m_launcher->pinned());
     monitorOutputs();
     m_placement->setDefaultPanelFilled(m_settings.openMode == u"fullscreen");
@@ -2073,7 +2086,17 @@ bool App::createWindow()
 #endif
     connect(m_window, &QQuickWindow::frameSwapped, this, [this] {
         if (m_prewarming.load())
+#ifdef _WIN32
             QMetaObject::invokeMethod(this, &App::finishPrewarm, Qt::QueuedConnection);
+#else
+            QMetaObject::invokeMethod(this, [this] {
+                if (m_prewarming.load()) {
+                    if (isolatedTest()) qInfo() << "Prewarm frame at" << steadyMs();
+                    finishPrewarm();
+                    m_window->setProperty("prewarmed",true);
+                }
+            }, Qt::QueuedConnection);
+#endif
     }, Qt::DirectConnection);
 #ifdef _WIN32
     // Cap how long we stay cloaked waiting for a cold name search or slow disk
@@ -2555,9 +2578,9 @@ void App::applyAppearance()
 #ifdef _WIN32
     if (m_pluginHost)
         m_pluginHost->setAppearance(language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());
+#endif
     applyOwnPlaces(); // their names
 
-#endif
     if (!m_qml)
         return; // starting up: nothing shown yet
     m_qml->retranslate();
@@ -2580,6 +2603,9 @@ void App::applyAppearance()
     }
 #ifdef _WIN32
     m_messages->setTrayTooltip(trayTooltip());
+#endif
+#ifdef __linux__
+    if (m_window)
 #endif
     applyHotkey(); // its error message
 #ifdef _WIN32
@@ -3048,6 +3074,9 @@ void App::applySettings(bool initial)
 #ifdef _WIN32
         updateNumberKeys();
 #endif
+#ifdef __linux__
+        if (!initial)
+#endif
         applyHotkey();
 #ifdef __linux__
         applyFavoriteHotkeys();
@@ -3101,7 +3130,7 @@ void App::applySettings(bool initial)
             m_indexOptionsApply.start();
             applyIndexFolder();
 #else
-            m_desktop->index.debounce.start();
+            m_desktop->index.debounce.start(220);
 #endif
         }
     }

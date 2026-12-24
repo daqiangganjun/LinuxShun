@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QThread>
+#include <chrono>
 #include <linux/input-event-codes.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -73,6 +74,7 @@ int main(int argc, char** argv)
         org_kde_kwin_fake_input_keyboard_key(device, code, WL_KEYBOARD_KEY_STATE_RELEASED);
     };
     const auto mode = QByteArrayView(argv[1]);
+    qint64 released=0;
     if (mode == "esc") key(KEY_ESC);
     else if (mode == "enter") key(KEY_ENTER);
     else if (mode == "pin") key(KEY_F3);
@@ -105,7 +107,7 @@ int main(int argc, char** argv)
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
         pause(20);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
-    } else if (mode == "double" || mode == "type" || mode == "interrupt" || mode == "move" || mode == "hold") {
+    } else if (mode == "timed" || mode == "double" || mode == "type" || mode == "interrupt" || mode == "move" || mode == "hold") {
         if (mode != "interrupt") key(KEY_LEFTCTRL, mode == "hold" ? 400 : 30);
         pause(62);
         if (mode == "move") {
@@ -119,9 +121,16 @@ int main(int argc, char** argv)
             org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
             pause(55);
         }
-        key(KEY_LEFTCTRL);
+        if (mode == "timed") {
+            org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
+            pause(28);
+            released=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
+            wl_display_flush(display);
+        } else key(KEY_LEFTCTRL);
         if (mode == "type") { pause(52); key(KEY_Z); }
     } else return 5;
     wl_display_roundtrip(display);
     wl_display_disconnect(display);
+    if (released) printf("%lld\n", static_cast<long long>(released));
 }

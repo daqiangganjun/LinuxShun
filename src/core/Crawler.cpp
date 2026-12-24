@@ -560,6 +560,19 @@ bool matchesNameRule(std::wstring_view rule, std::wstring_view fullPath, std::ws
 #ifdef _WIN32
     return rule.find(L'\\') == std::wstring_view::npos ? win32::equalsIgnoreCase(rule, name)
 #else
+    if (rule.find(L'*') != std::wstring_view::npos) {
+        while (!rule.empty() && !fullPath.empty()) {
+            const auto end = rule.rfind(L'/');
+            const auto at = fullPath.rfind(L'/');
+            const auto segment = rule.substr(end + 1);
+            if (segment != L"*" && segment != fullPath.substr(at + 1)) return false;
+            if (end == rule.npos) return true;
+            if (at == fullPath.npos) return false;
+            rule = rule.substr(0, end);
+            fullPath = fullPath.substr(0, at);
+        }
+        return false;
+    }
     return rule.find(L'/') == std::wstring_view::npos ? rule == name
 #endif
                                                        : endsWithTail(fullPath, rule);
@@ -567,6 +580,12 @@ bool matchesNameRule(std::wstring_view rule, std::wstring_view fullPath, std::ws
 
 } // namespace
 
+#ifdef __linux__
+bool Crawler::blocksMount(std::wstring_view path) const
+{
+    return listed(m_rules.excludedPaths, path) && !holdsOnlyTheWay(path);
+}
+#endif
 bool Crawler::isExcludedDir(std::wstring_view fullPath, std::wstring_view name) const
 {
 #ifdef __linux__

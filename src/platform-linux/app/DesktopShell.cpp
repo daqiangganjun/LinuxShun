@@ -1,6 +1,7 @@
 #include <gio/gdesktopappinfo.h>
 #include "platform/Shell.h"
 #include "DesktopSearch.h"
+#include "platform/ContentOpen.h"
 #include "NativePath.h"
 #include "Unsupported.h"
 #include <fcntl.h>
@@ -19,16 +20,52 @@
 
 using namespace Qt::StringLiterals;
 namespace ws {
+namespace {
+const char* const privateKeys[] = {"QT_QUICK_CONTROLS_STYLE", "QT_QUICK_BACKEND", "QSG_RHI_BACKEND",
+    "WINSHUN_APP_TEST", "WINSHUN_UPDATE_FEED", "WINSHUN_PREVIEW", "WS_PLUGIN_DIR", "WS_DATA_DIR",
+    "WS_COMPONENTS_DIR", "WS_APP_DIR", "WS_LOCALE", "WS_THEME"};
+bool detached(const QString& program, const QStringList& args, const QString& cwd = {})
+{
+    QProcess process;
+    auto env = QProcessEnvironment::systemEnvironment();
+    for (auto* key : privateKeys) env.remove(QString::fromLatin1(key));
+    process.setProcessEnvironment(env);
+    process.setProgram(program);
+    process.setArguments(args);
+    if (!cwd.isEmpty()) process.setWorkingDirectory(cwd);
+    return process.startDetached();
+}
+GAppLaunchContext* launchContext()
+{
+    auto* ctx = g_app_launch_context_new();
+    for (auto* key : privateKeys) g_app_launch_context_unsetenv(ctx,key);
+    return ctx;
+}
+bool launchUri(const QByteArray& uri)
+{
+    auto* ctx = launchContext();
+    GError* error = nullptr;
+    const bool ok = !uri.isEmpty() && g_app_info_launch_default_for_uri(uri, ctx, &error);
+    if (error) { qWarning("GIO open failed: %d", error->code); g_error_free(error); }
+    g_object_unref(ctx);
+    return ok;
+}
+}
 bool launchDesktop(const QString& path)
 {
     const auto id = appIdOf(path);
-    if (id.isEmpty() && path.startsWith(u'/') && QFileInfo(path).isFile() && QFileInfo(path).isExecutable())
-        return QProcess::startDetached(path, {});
-    if (id.isEmpty() || id.contains(u'/')) return false;
-    auto* info = g_desktop_app_info_new(id.toUtf8().constData());
+    GDesktopAppInfo* info = nullptr;
+    if (!id.isEmpty() && !id.contains(u'/')) info = g_desktop_app_info_new(id.toUtf8());
+    else if (path.startsWith(u'/')) {
+        if (path.endsWith(u".desktop")) info = g_desktop_app_info_new_from_filename(posix::native(path));
+        else return posix::native(path)==path.toUtf8() && QFileInfo(path).isFile()
+            && QFileInfo(path).isExecutable() && detached(path, {});
+    }
     if (!info) return false;
+    auto* ctx = launchContext();
     GError* error = nullptr;
-    const bool ok = g_app_info_launch(G_APP_INFO(info), nullptr, nullptr, &error);
+    const bool ok = g_app_info_launch(G_APP_INFO(info), nullptr, ctx, &error);
+    g_object_unref(ctx);
     if (error) { qWarning("GIO launch failed: %d", error->code); g_error_free(error); }
     g_object_unref(info);
     return ok;
@@ -59,10 +96,7 @@ QByteArray fileUri(const QString& path)
 bool openLocal(const QString& path)
 {
     if (!QDir::isAbsolutePath(path) || !nativeExists(path)) return false;
-    GError* error = nullptr;
-    bool ok = g_app_info_launch_default_for_uri(fileUri(path).constData(), nullptr, &error);
-    if (error) { qWarning("GIO open failed: %d", error->code); g_error_free(error); }
-    return ok;
+    return launchUri(fileUri(path));
 }
 void setFiles(const QStringList& paths, bool cut)
 {
@@ -84,14 +118,18 @@ void open(const QString& path, bool admin, Done done)
 }
 void openWith(const QString& program, const QString& path, Done done)
 {
-    perform([=] { return !program.isEmpty() && posix::native(path) == path.toUtf8() && QFileInfo::exists(path) && QProcess::startDetached(program, {path}); }, std::move(done));
+    perform([=] { return !program.isEmpty() && posix::native(path) == path.toUtf8() && QFileInfo::exists(path) && detached(program, {path}); }, std::move(done));
 }
 void run(const QString& command, Done done)
 {
-    static const QRegularExpression module(u"^systemsettings (kcm_[a-zA-Z0-9_-]+)$"_s);
-    const auto id = module.match(command).captured(1);
-    if (id.isEmpty()) unsupported("shell::run");
-    perform([id] { return !id.isEmpty() && QProcess::startDetached(u"systemsettings"_s, {id}); }, std::move(done));
+    if (command == u"file:///" || command == u"trash:/") {
+        perform([command] { return launchUri(command.toUtf8()) || detached(u"kioclient"_s,{u"exec"_s,command}); },std::move(done));
+        return;
+    }
+    static const QRegularExpression module(u"^(systemsettings|kcmshell6) (kcm_[a-zA-Z0-9_-]+)$"_s);
+    const auto match = module.match(command);
+    if (!match.hasMatch()) unsupported("shell::run");
+    perform([match,command] { return match.hasMatch() && detached(match.captured(1),{match.captured(2)}); }, std::move(done));
 }
 
 void openUrl(const QString& value)
@@ -134,7 +172,7 @@ bool openTerminalProgram(const QString&, const QString& program, const QString& 
         if (!valid || !QFileInfo(folder).isDir()) return false;
         QStringList args;
         if (QFileInfo(program).fileName() == u"konsole") args << u"--workdir"_s << folder;
-        return QProcess::startDetached(program, args, folder);
+        return detached(program, args, folder);
     }, std::move(done));
     return valid;
 }
@@ -182,7 +220,10 @@ void rename(const QString& path, const QString& name, HWND, Done done)
         const auto from = posix::native(path);
         const auto leaf = posix::native(name);
         if (from.isEmpty() || leaf.isEmpty() || leaf.contains('/')) return false;
-        const auto target = from.left(from.lastIndexOf('/')+1) + leaf;
+        const auto parent = from.left(from.lastIndexOf('/')+1);
+        const auto limit = ::pathconf(parent, _PC_NAME_MAX);
+        if (limit > 0 && leaf.size() > limit) return false;
+        const auto target = parent + leaf;
         return ::renameat2(AT_FDCWD, from, AT_FDCWD, target, RENAME_NOREPLACE) == 0;
     }, std::move(done));
 }
@@ -201,5 +242,29 @@ QString pickSaveFile(HWND, const QString& title, const QString& name, const QStr
 {
     return QFileDialog::getSaveFileName(nullptr, title, name, label + u" (*."_s + suffix + u')');
 }
+}
+
+void contentopen::open(const QString& path, int line, std::function<void(bool)> done)
+{
+    shell::perform([path,line] {
+        const auto raw = posix::native(path);
+        if (!raw.startsWith('/')) return false;
+        if (line > 0 && raw == path.toUtf8()) {
+            auto* file = g_file_new_for_path(raw);
+            auto* handler = g_file_query_default_handler(file, nullptr, nullptr);
+            g_object_unref(file);
+            if (handler) {
+                const auto program = QString::fromUtf8(g_app_info_get_executable(handler));
+                g_object_unref(handler);
+                const auto name = QFileInfo(program).fileName();
+                if (name == u"kate" || name == u"kwrite" ) {
+                    if (detached(program, {u"--line"_s, QString::number(line),path})) return true;
+                } else if (name == u"code" || name == u"codium" || name == u"code-insiders") {
+                    if (detached(program,{u"--goto"_s,path + u':' + QString::number(line)})) return true;
+                }
+            }
+        }
+        return shell::openLocal(path);
+    },std::move(done));
 }
 }

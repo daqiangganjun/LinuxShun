@@ -20,6 +20,7 @@ without_stubs(Services "AppCatalog::AppCatalog(" "struct ShareIndexer::Share")
 without_stubs(UnsupportedCore "auto userIsAdministrator(" "auto tray::running(")
 set(catalog_files "${core}/AppCatalog.cpp" "${core}/SystemCatalog.cpp" "${port}/app/DesktopApps.cpp")
 target_sources(wscore PRIVATE ${catalog_files})
+set_source_files_properties("${port}/app/DesktopApps.cpp" DIRECTORY "${bridge}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties(${catalog_files} DIRECTORY "${bridge}" PROPERTIES INCLUDE_DIRECTORIES
     "${port}/app;${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")

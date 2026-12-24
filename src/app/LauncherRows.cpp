@@ -411,6 +411,7 @@ bool Launcher::finishRename(const QString& typed)
     }
     using renamecheck::Problem;
     const SearchResult was = *m_renaming;
+#ifdef _WIN32
     const QString name = renamecheck::cleaned(typed);
     switch (renamecheck::problem(was.name, typed)) {
     case Problem::None: break;
@@ -433,17 +434,27 @@ bool Launcher::finishRename(const QString& typed)
         flash(tr("名字太长了"));
         return false;
     }
+#else
+    const QString name = typed;
+    if (name == was.name) { m_renaming.reset(); return true; }
+    const auto raw = posix::native(name);
+    if (raw.isEmpty() || raw.contains('/') || raw == "." || raw == "..") {
+        flash(tr("文件名不能为空，不能包含 / 或空字符，也不能是 . 或 .."));
+        return false;
+    }
+    if (raw.size() > NAME_MAX) {
+        flash(tr("文件名超过 %1 字节").arg(NAME_MAX));
+        return false;
+    }
+#endif
 #ifdef Q_OS_WIN
     const QString folder = was.path.left(was.path.lastIndexOf(u'\\') + 1);
     // Another one of that name there (not this one in another case).
     if (name.compare(was.name, Qt::CaseInsensitive) != 0 && QFileInfo::exists(folder + name)) {
-#else
-    const QString folder = was.path.left(was.path.lastIndexOf(u'/') + 1);
-    if (name != was.name && nativeExists(folder + name)) {
-#endif
         flash(tr("这里已经有“%1”了，换一个名字").arg(name));
         return false;
     }
+#endif
     m_renaming.reset();
     const auto owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
     ++m_shellOpsInFlight;

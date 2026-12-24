@@ -13,10 +13,10 @@ bash "$root/src/platform-linux/app/dependencies.sh"
 source "$root/src/platform-linux/env.sh"
 cd "$root"
 { "$CXX" --version; cmake --version; ninja --version; "$prefix/lib/qt6/libexec/moc" -v; } 2>&1 | tee -a "$out/toolchain.log"
-cmake -S src/platform-linux -B "$out" -G Ninja 2>&1 | tee "$out/config.log"
+cmake -S src/platform-linux -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" 2>&1 | tee "$out/config.log"
 cmake --build "$out" --parallel "$jobs" 2>&1 | tee "$out/app.log"
 ldd -r "$out/bin/WinShun" > "$out/ldd.log" 2>&1
 if grep -E 'not found|undefined symbol' "$out/ldd.log"; then
     exit 1
 fi
-ctest --test-dir "$out" --parallel "$jobs" -V 2>&1 | tee "$out/ctest.log"
+ctest --test-dir "$out" --parallel "${TEST_JOBS:-6}" -V 2>&1 | tee "$out/ctest.log"

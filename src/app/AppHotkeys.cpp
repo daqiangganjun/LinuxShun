@@ -860,7 +860,10 @@ void App::applyRecordingHotkey()
 {
     applyHotkey();
 #ifdef __linux__
-    if (m_pluginKeyRelay) m_pluginKeyRelay->setSuspended(recordingHotkey());
+    if (m_pluginKeyRelay) {
+        m_pluginKeyRelay->setSuspended(recordingHotkey());
+        syncCaptureKeys(!recordingHotkey());
+    }
 #endif
 #ifdef _WIN32
     applyClipboardHotkeys();

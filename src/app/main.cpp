@@ -388,6 +388,8 @@ int main(int argc, char* argv[])
     qputenv("QT_D3D_NO_VBLANK_THREAD", "1");
 
 #else
+    if (argc >= 2 && QByteArrayView(argv[1]) == "--watch-compositor")
+        return ws::watchCompositor(argc, argv);
     if (ws::previewRequested(argc, argv))
         return linuxPreviewMain(argc, argv);
     ws::prepareGraphics(argc, argv);
@@ -471,7 +473,8 @@ int main(int argc, char* argv[])
     parser.addOptions({background, toggle, query, quit, settings, settingsAt, takeAutostart, hadAutostart, uninstallCleanup, profile,
         dump, unelevatedOnce, setupPage, showResult});
 #else
-    parser.addOptions({background, toggle, query, quit, settings, settingsAt, profile});
+    const QCommandLineOption capture(u"capture"_s, u"Start a screenshot with the resident host or standalone capture."_s);
+    parser.addOptions({background, toggle, query, quit, settings, settingsAt, profile, capture});
 #endif
     parser.process(app);
 #ifdef _WIN32
@@ -599,7 +602,7 @@ int main(int argc, char* argv[])
 #else
     ws::Instance instance;
     const auto result = instance.acquire(parser.value(profile), parser.isSet(quit), parser.isSet(toggle),
-        parser.isSet(settings), parser.value(settingsAt), parser.value(query), parser.isSet(background));
+        parser.isSet(settings), parser.value(settingsAt), parser.value(query), parser.isSet(background), parser.isSet(capture));
     if (result) return *result;
 #endif
     QJsonObject uiFont = ws::uifont::initialize(!platform.contains(u"gdi")); // bundled fallback and font-loading diagnostics

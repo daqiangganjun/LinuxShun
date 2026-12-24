@@ -21,6 +21,9 @@ class PluginHotkeys {
 public:
 #ifdef __linux__
     void setDesktop(Desktop* desktop) { m_desktop = desktop; }
+    QStringList activeKeys() const;
+    bool retry();
+    QJsonObject errors() const { return m_errors; }
 #endif
     using Pressed = std::function<void(const QString& owner, const QString& key)>;
     explicit PluginHotkeys(Pressed pressed);
@@ -53,6 +56,8 @@ private:
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l);
 #ifdef __linux__
     Desktop* m_desktop = nullptr;
+    QStringList m_wanted;
+    QJsonObject m_errors;
 #endif
     HWND m_window = nullptr;
     Pressed m_pressed;

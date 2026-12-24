@@ -26,7 +26,10 @@ QVariantList SettingsEditor::drives() const
 {
     QVariantList list;
     QSet<QString> visible;
-    for (const auto& [root, external] : selectableVolumes()) {
+    for (const auto& volume : selectableVolumes()) {
+        if (!volume.local) continue;
+        const auto& root = volume.root;
+        const bool external = volume.external;
         visible.insert(root);
         const bool enabled = !external || m_settings.includeRemovableDrives;
         list.append(QVariantMap{{u"root"_s, root}, {u"selected"_s, allDrives() ? enabled : m_settings.selectedDrives->contains(root)},

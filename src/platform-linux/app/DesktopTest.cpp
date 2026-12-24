@@ -1,4 +1,6 @@
 #include "Desktop.h"
+#include "platform/ContentOpen.h"
+#include "Crawler.h"
 #include "PosixPath.h"
 #include "IdleProbe.h"
 #include "DesktopSearch.h"
@@ -17,9 +19,18 @@
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QFile>
+#include <sys/resource.h>
 
 using namespace Qt::StringLiterals;
 namespace ws {
+class ActivationTarget final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Application")
+public:
+    bool activated=false;
+public slots:
+    void Activate(const QVariantMap&) { activated=true; }
+};
 class TestFileManager final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.FileManager1")
@@ -106,6 +117,14 @@ bool input(const QString& mode)
     device.start(qEnvironmentVariable("INPUT_TOOL", QCoreApplication::applicationDirPath() + u"/../app/nested_input"_s), {mode});
     return device.waitForStarted() && until([&] { return device.state() == QProcess::NotRunning; }) && device.exitCode() == 0;
 }
+quint64 sendDouble()
+{
+    QProcess device;
+    device.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    device.start(qEnvironmentVariable("INPUT_TOOL", QCoreApplication::applicationDirPath() + u"/../app/nested_input"_s), {u"timed"_s});
+    if (!device.waitForStarted() || !until([&]{return device.state()==QProcess::NotRunning;}) || device.exitCode()) return 0;
+    return device.readAllStandardOutput().trimmed().toULongLong();
+}
 bool invoke(int id)
 {
     const auto service = u"org.kde.kglobalaccel"_s;
@@ -143,6 +162,7 @@ public:
 #define VERIFY(test) do { if (!(test)) { qCritical() << "Desktop test failed" << __LINE__ << #test << w << w->isVisible() << w->isActive() << w->size() << qApp->focusWindow() << launcher->query() << launcher->results()->count() << d.shortcuts.keys() << d.errors; return false; } } while (false)
         const auto mode = qgetenv("WINSHUN_APP_TEST");
 #include "InstalledFlow.inc"
+#include "ReviewFlow.inc"
         if (mode == "config") {
             const auto disk = work + u"/fixed"_s, removable = work + u"/usb"_s, other = work + u"/second"_s;
             const auto folder = disk + u"/files"_s, usb = removable + u"/selected"_s;
@@ -248,6 +268,51 @@ public:
             qInfo("Ctrl ownership conflict and retry passed");
             return true;
         }
+        if (mode == "measure" || mode == "quota") {
+            rusage start{},end{};
+            ::getrusage(RUSAGE_SELF,&start);
+            QElapsedTimer clock;
+            clock.start();
+            VERIFY(until([&]{return app.m_index->state()==IndexService::State::Ready && !app.m_index->isRefreshing();},45000));
+            const auto ms=clock.elapsed();
+            ::getrusage(RUSAGE_SELF,&end);
+            auto cpu=[](timeval t){return t.tv_sec * 1000000LL + t.tv_usec;};
+            const auto us=cpu(end.ru_utime)-cpu(start.ru_utime)+cpu(end.ru_stime)-cpu(start.ru_stime);
+            int watches=0;
+            const QDir info(u"/proc/self/fdinfo"_s);
+            for (const auto& name : info.entryList(QDir::Files)) {
+                QFile fd(info.filePath(name));
+                if (fd.open(QIODevice::ReadOnly)) watches+=fd.readAll().count("inotify wd:");
+            }
+            qInfo("Initial scan: %zu entries, %lld ms, %lld us CPU, %ld KiB peak RSS, %d inotify watches",
+                app.m_index->itemCount(),static_cast<long long>(ms),us,end.ru_maxrss,watches);
+            VERIFY(app.m_settings.indexFolders==QStringList{QDir::homePath()});
+            VERIFY(app.m_index->itemCount() >= (mode=="quota"?100:500000));
+            if (mode=="quota") {
+                VERIFY(app.m_index->watchLimitReached());
+                app.showSettings();
+                VERIFY(until([&]{return app.m_settingsEditor->indexScopeStatus().contains(u"inotify");}));
+                waitMs(4300);
+                const auto last=app.m_index->folderStatuses().front().lastVerified;
+                waitMs(3500);
+                VERIFY(last == app.m_index->folderStatuses().front().lastVerified);
+            }
+            return true;
+        }
+        if (mode == "instant" || mode == "indexing") {
+            const bool building = mode == "indexing";
+            if (building) VERIFY(until([&]{ return app.m_index->isRefreshing(); },8000));
+            qInfo() << "Input starts at" << steadyMs() << "prewarm" << w->property("prewarmed");
+            const auto sent = sendDouble();
+            qInfo() << "Second release sent at" << sent;
+            VERIFY(sent && until([&]{return visible() && app.m_launcherRevealedAt.has_value();}));
+            const bool inProgress = app.property("tapDuringIndex").toBool();
+            auto elapsed = *app.m_launcherRevealedAt - sent;
+            qInfo() << "Second Ctrl release to exposed frame (ms)" << mode << elapsed << "indexing" << inProgress;
+            VERIFY(elapsed <= 150);
+            if (building) VERIFY(inProgress);
+            return true;
+        }
         if (mode == "latency") {
             VERIFY(until([&] { return w->property("prewarmed").toBool() && hidden(); }, 10000));
             VERIFY(hidden() && d.shortcuts.contains(1));
@@ -328,7 +393,7 @@ public:
         if (qgetenv("WINSHUN_APP_TEST") == "restart") {
             VERIFY(app.m_settings.terminal == u"kitty");
             VERIFY(app.m_clipStore->isOpen() && app.m_clipStore->clips().size() == 321);
-            if (!w || w->isVisible() || app.m_settings.hotkey != u"Ctrl+Alt+F9" || app.m_settings.usageReport
+            if (!w || !until(hidden) || app.m_settings.hotkey != u"Ctrl+Alt+F9" || app.m_settings.usageReport
                 || app.m_settings.selectedDrives != QStringList{u"/media/Case"_s}) return false;
             QFile ready(work + u"/ready"_s);
             if (!ready.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return false;
@@ -570,8 +635,9 @@ public:
         VERIFY(editor->pickClipboardBackup().isEmpty() && !editor->clipboardBackupBusy());
         editor->setOpenMode(u"panel"_s);
         app.showLauncher();
-        VERIFY(until(visible) && launcher->panel());
+        VERIFY(until([&]{ return visible() && launcher->panel() && app.m_launcherRevealedAt.has_value(); }));
         app.hideLauncher();
+        VERIFY(until([&]{return hidden() && !w->isActive();}));
         editor->setOpenMode(u"fullscreen"_s);
         app.showLauncher();
         VERIFY(until(visible) && launcher->panel() && w->size() == w->screen()->availableSize());

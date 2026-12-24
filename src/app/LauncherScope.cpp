@@ -1,7 +1,7 @@
 // Launcher's scopes: the folder typed in, the folders searched, left out and offered, the file types.
 #include "Launcher.h"
 #ifdef Q_OS_LINUX
-#include <QStorageInfo>
+#include "IndexDesktop.h"
 #endif
 #include "LauncherParts.h"
 #include "Settings.h"
@@ -438,14 +438,16 @@ Launcher::OutsideTarget Launcher::outsideTarget() const
         kind = OutsideTarget::Kind::Excluded;
     else if (!key.empty() && m_ownFolders.holds(key)) // left out whatever the lists say
         kind = OutsideTarget::Kind::OwnFolder;
+#ifdef __linux__
+    else if (!rootProblem(target).isEmpty())
+        kind = OutsideTarget::Kind::UnselectedDrive;
+#endif
     else if (m_foldersOnly && !pathtext::inChosenFolders(m_chosenFolders, target))
         kind = OutsideTarget::Kind::NotChosen;
 #ifdef Q_OS_WIN
     else if (!m_foldersOnly && m_selectedDrives && !m_selectedDrives->contains(target.left(2), Qt::CaseInsensitive))
-#else
-    else if (!m_foldersOnly && m_selectedDrives && !m_selectedDrives->contains(QStorageInfo(target).rootPath()))
-#endif
         kind = OutsideTarget::Kind::UnselectedDrive;
+#endif
     if (kind == OutsideTarget::Kind::None)
         return m_outside;
 
@@ -487,7 +489,7 @@ std::vector<const Launcher::ExcludedFolder*> Launcher::applicableExcludedFolders
 #ifdef Q_OS_WIN
         } else if (m_selectedDrives && !m_selectedDrives->contains(entry.path.left(2), Qt::CaseInsensitive)) {
 #else
-        } else if (m_selectedDrives && !m_selectedDrives->contains(QStorageInfo(entry.path).rootPath())) {
+        } else if (!rootProblem(entry.path).isEmpty()) {
 #endif
             continue;
         }

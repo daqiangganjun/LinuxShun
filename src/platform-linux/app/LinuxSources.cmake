@@ -33,10 +33,11 @@ adapt([=[    return path.size() >= folder.size() && win32::equalsIgnoreCase(path
         && (folder.back() == L'/' || path[folder.size()] == L'/'));]=])
 adapt([=[return QString::fromStdWString(win32::expandEnvironment(QDir::toNativeSeparators(path.trimmed()).toStdWString()));]=]
     [=[return Settings::cleanFolderPath(path);]=])
-adapt([=[m_settings.selectedDrives->contains(QString::fromStdWString(key.substr(0, 2)))]=]
-    [=[m_settings.selectedDrives->contains(QStorageInfo(expanded).rootPath())]=])
+adapt([=[m_settings.selectedDrives && !m_settings.selectedDrives->contains(QString::fromStdWString(key.substr(0, 2)))]=]
+    [=[!rootProblem(m_settings, expanded).isEmpty()]=])
+adapt([=[status = tr("所在的磁盘未勾选，不会索引");]=] [=[status = rootProblem(m_settings, expanded);]=])
 adapt([=[#include "SettingsEditor.h"]=] [=[#include "SettingsEditor.h"
-#include <QStorageInfo>
+#include "IndexDesktop.h"
 #include "MountPaths.h"
 #include "Unsupported.h"
 #include <KGlobalAccel>]=])
@@ -76,8 +77,9 @@ foreach(method IN ITEMS chooseIndexFolder resetIndexFolder)
           "enabled: false\n                        onClicked: window.editor.${method}()")
 endforeach()
 adapt("；可以移到其他内置硬盘" "")
+# 挂载选择使用与索引相同的快照。
 adapt("索引所有固定磁盘上的文件" "索引选中的磁盘，按下方选项包含移动盘")
-adapt("没有索引服务、也没有以管理员身份运行时只索引选中的文件夹，否则索引整个磁盘" "自动模式只索引选中磁盘上的常用文件夹，可在下方增减")
+adapt("没有索引服务、也没有以管理员身份运行时只索引选中的文件夹，否则索引整个磁盘" "自动模式默认索引主目录，可在下方增减文件夹")
 adapt("在“全部”里列出 Windows 设置页、控制面板和系统开关（如“关蓝牙”“音量 30”）；关掉后只找文件和内容" "在“全部”里列出 KDE 系统设置页，关掉后只找文件和内容")
 adapt("enabled: !indexFolderRow.moving" "enabled: !indexFolderRow.moving && window.editor.indexFolder.startsWith(\"/\")")
 
@@ -128,6 +130,9 @@ adapt([=[SettingsLinkRow { // GitHub #637
                     linuxUnavailable: true]=] [=[SettingsLinkRow { // GitHub #637]=])
 adapt([=[destination: window.editor.spacePreview ? qsTr("已开启") : qsTr("去开启")]=] [=[destination: qsTr("Linux 版暂不支持此功能。")]=])
 save_qml()
+copy_source(qml/FavoritesSection.qml)
+adapt("section.favorites.remove(removed)" "section.favorites.removeStable(favRow.modelData.path)")
+save_qml()
 copy_source(qml/PluginsSection.qml)
 adapt("id: addButton\n" "id: addButton\n            enabled: false\n")
 adapt("id: dropArea\n" "id: dropArea\n                    enabled: false\n")
@@ -173,7 +178,7 @@ translation(ws::Launcher "此文件名无法原样复制为文字，请使用复
 translation(ws::App "（Linux 暂不支持）" " (Unavailable on Linux)" " (Недоступно в Linux)")
 translation(ws::ResultModel "KDE 系统设置" "KDE System Settings" "Параметры системы KDE")
 translation(SettingsWindow "索引选中的磁盘，按下方选项包含移动盘" "Index selected drives, including removable media if selected below" "Индексировать выбранные диски, включая отмеченные ниже съёмные носители")
-translation(SettingsWindow "自动模式只索引选中磁盘上的常用文件夹，可在下方增减" "Automatic mode indexes only the folders listed below on selected drives" "Автоматически индексировать только папки из списка ниже на выбранных дисках")
+translation(SettingsWindow "自动模式默认索引主目录，可在下方增减文件夹" "Automatic mode indexes only the folders listed below on selected drives" "Автоматически индексировать только папки из списка ниже на выбранных дисках")
 translation(SettingsWindow "在“全部”里列出 KDE 系统设置页，关掉后只找文件和内容" "Include KDE System Settings pages in All" "Показывать параметры системы KDE во вкладке «Все»")
 foreach(context IN ITEMS SettingsWindow PluginsSection ws::PluginSettings)
     translation(${context} "Linux 插件沙箱尚未移植，仅支持随包截图插件。" "Only the bundled capture plugin is available until sandboxing is supported on Linux." "Пока в Linux нет изоляции, доступен только встроенный плагин снимков.")

@@ -82,7 +82,7 @@ struct Reader {
     }
 };
 }
-ModifierInput::ModifierInput(const QString& key, std::function<void(quint64)> trigger)
+ModifierInput::ModifierInput(const QString& key, std::function<void(quint64,quint64)> trigger)
     : m_key(key), m_trigger(std::move(trigger))
 {
     const auto type = key == u"Alt" ? Key::Alt : key == u"Shift" ? Key::Shift : Key::Ctrl;
@@ -98,26 +98,28 @@ ModifierInput::ModifierInput(const QString& key, std::function<void(quint64)> tr
 ModifierInput::~ModifierInput() = default;
 void ModifierInput::action()
 {
+    if (qgetenv("WINSHUN_APP_TEST")=="instant") qInfo() << "Action at" << steadyMs();
     m_actions.push_back(steadyMs());
     check();
 }
 void ModifierInput::release(quint64 time, quint64 first)
 {
-    m_releases.emplace_back(time, first);
+    if (qgetenv("WINSHUN_APP_TEST")=="instant") qInfo() << "Release at" << time << first << "delivered" << steadyMs();
+    m_releases.push_back({time,first,steadyMs()});
     check();
 }
 void ModifierInput::check()
 {
     const auto now = steadyMs();
-    while (!m_releases.empty() && m_releases.front().first + 250 < now) m_releases.pop_front();
+    while (!m_releases.empty() && m_releases.front().received + 250 < now) m_releases.pop_front();
     while (!m_actions.empty() && m_actions.front() + 250 < now) m_actions.pop_front();
     if (m_actions.empty() || m_releases.empty()) return;
-    const auto [released, first] = m_releases.back();
-    m_releases.clear();
-    m_actions.clear();
+    const auto [released, first, received] = m_releases.front();
+    m_releases.pop_front();
+    m_actions.pop_front();
     if (first && m_firstAccepted >= first && m_firstAccepted < released) {
         m_firstAccepted = 0;
-        m_trigger(first);
+        m_trigger(first, released);
     } else m_firstAccepted = released;
 }
 }
