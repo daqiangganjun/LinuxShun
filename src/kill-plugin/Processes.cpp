@@ -1,5 +1,8 @@
 #include "Processes.h"
 
+#ifdef __linux__
+#include <QString>
+#else
 #include "../core/MojibakeName.h"
 
 #include <windows.h>
@@ -7,6 +10,7 @@
 
 #include <dwmapi.h>
 #include <tlhelp32.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -19,6 +23,7 @@ namespace kill {
 
 namespace {
 
+#ifdef _WIN32
 constexpr NTSTATUS kInfoLengthMismatch = static_cast<NTSTATUS>(0xC0000004L);
 
 struct HandleCloser {
@@ -68,6 +73,7 @@ bool protectedProcess(HANDLE limited)
         && info.ProtectionLevel != PROTECTION_LEVEL_NONE;
 }
 
+#endif
 std::wstring_view trimmed(std::wstring_view s)
 {
     while (!s.empty() && std::iswspace(s.front()))
@@ -79,9 +85,14 @@ std::wstring_view trimmed(std::wstring_view s)
 
 bool sameText(std::wstring_view a, std::wstring_view b)
 {
+#ifdef __linux__
+    return lower(a) == lower(b);
+#else
     return ::CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+#endif
 }
 
+#ifdef _WIN32
 // Its children and theirs, each with its creation time. A process whose
 // parent's PID is another process's now (the parent ended, the PID was
 // given again) is no child of it: one created before the parent is left
@@ -130,8 +141,10 @@ bool endChild(unsigned long pid, std::uint64_t started)
     return ::TerminateProcess(h.get(), 1) || exited(h.get());
 }
 
+#endif
 } // namespace
 
+#ifdef _WIN32
 std::vector<Process> snapshot()
 {
     std::vector<std::byte> buffer(512 * 1024);
@@ -163,18 +176,27 @@ std::vector<Process> snapshot()
     return {};
 }
 
+#endif
 bool isSystemName(std::wstring_view name)
 {
+#ifdef __linux__
+    static constexpr std::array<std::wstring_view, 9> kSystem {L"systemd", L"kwin_wayland", L"plasmashell",
+        L"dbus-daemon", L"dbus-broker", L"pipewire", L"wireplumber", L"xdg-desktop-portal", L"ksmserver"};
+#else
     static constexpr std::array<std::wstring_view, 34> kSystem {L"svchost", L"csrss", L"wininit", L"winlogon", L"lsass", L"services",
         L"smss", L"fontdrvhost", L"dwm", L"sihost", L"taskhostw", L"RuntimeBroker", L"conhost", L"ctfmon", L"SearchHost",
         L"StartMenuExperienceHost", L"ShellExperienceHost", L"TextInputHost", L"SecurityHealthService", L"MsMpEng", L"NisSrv",
         L"audiodg", L"dllhost", L"WmiPrvSE", L"spoolsv", L"Memory Compression", L"Registry", L"System", L"Idle", L"LsaIso",
         L"SgrmBroker", L"dasHost", L"WUDFHost", L"backgroundTaskHost"};
+#endif
     return std::any_of(kSystem.begin(), kSystem.end(), [&](std::wstring_view s) { return sameText(s, name); });
 }
 
 std::wstring lower(std::wstring_view text)
 {
+#ifdef __linux__
+    return QString::fromWCharArray(text.data(), text.size()).toLower().toStdWString();
+#else
     if (text.empty())
         return {};
     std::wstring out(text.size(), L'\0');
@@ -184,6 +206,7 @@ std::wstring lower(std::wstring_view text)
         return std::wstring(text);
     out.resize(static_cast<std::size_t>(n));
     return out;
+#endif
 }
 
 std::vector<Process> pick(std::vector<Process> all, std::wstring_view text, bool showSystem, std::size_t rows, unsigned long self,
@@ -217,6 +240,7 @@ std::vector<Process> pick(std::vector<Process> all, std::wstring_view text, bool
     return out;
 }
 
+#ifdef _WIN32
 std::wstring pathOf(unsigned long pid)
 {
     const Handle h = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
@@ -382,4 +406,5 @@ std::wstring errorText(unsigned long error)
     return text;
 }
 
+#endif
 } // namespace kill

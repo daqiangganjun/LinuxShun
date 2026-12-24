@@ -9,12 +9,21 @@
 #include "../capture-plugin/Protocol.h"
 #include "Phosphor.h"
 #include "PluginWindow.h"
+#ifdef _WIN32
 #include "QmlRuntime.h"
+#endif
 #include "SystemTheme.h"
 #include "WindowFrame.h"
+#ifdef __linux__
+#include <malloc.h>
+#include "StyleHook.h"
+#include "PhosphorGlyph.h"
+#include "../platform-linux/capture/Clipboard.h"
+#else
 #include "platform/ClipboardTextMime.h"
 #include "platform/IdleTrim.h"
 #include "platform/WindowEffects.h"
+#endif
 
 #include <QClipboard>
 #include <QCursor>
@@ -55,6 +64,18 @@ QString indentOf(const QJsonObject& settings)
 
 QString clipboardText()
 {
+#ifdef __linux__
+    if (QGuiApplication::platformName() == u"wayland" && !QGuiApplication::focusWindow()) {
+        for (const auto& format : {"text/plain;charset=utf-8", "text/plain"}) {
+            auto selection = ws::capture::readSelection(format);
+            if (!selection.error.isEmpty()) {
+                qWarning() << selection.error;
+                break;
+            }
+            if (!selection.bytes.isEmpty()) return QString::fromUtf8(selection.bytes);
+        }
+    }
+#endif
     const QMimeData* data = QGuiApplication::clipboard()->mimeData();
     return data && data->hasText() ? data->text() : QString();
 }
@@ -128,6 +149,15 @@ QJsonObject effects(std::initializer_list<QJsonObject> list)
 
 } // namespace
 
+#ifdef __linux__
+int main(int count, char** args)
+{
+    const QString appDir = qEnvironmentVariable("WS_APP_DIR");
+    qInstallMessageHandler(ws::pluginwindow::logToStderrAsUtf8);
+    QStringList arguments;
+    for (int i = 1; i < count; ++i) arguments << QString::fromLocal8Bit(args[i]);
+    const bool preview = arguments.contains(u"--preview"_s);
+#else
 extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, int mode)
 {
     const bool preview = mode == 1;
@@ -135,6 +165,7 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
     qInstallMessageHandler(ws::pluginwindow::logToStderrAsUtf8);
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     const QStringList arguments = ws::pluginwindow::arguments();
+#endif
     const auto option = [&](const QString& name) {
         const int index = arguments.indexOf(name);
         return index >= 0 && index + 1 < arguments.size() ? arguments[index + 1] : QString();
@@ -153,23 +184,35 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
             {u"uiStyle"_s, option(u"--style"_s)}};
     const bool software
         = appearance.value(u"renderer"_s).toString() == u"software" || arguments.contains(u"--software"_s);
+#ifdef _WIN32
     qputenv("QT_QPA_PLATFORM", software ? "windows:fontengine=gdi" : "windows:fontengine=freetype");
     ws::qmlruntime::prepare();
     QCoreApplication::setLibraryPaths({appDir});
+#endif
     QCoreApplication::setApplicationName(u"WinShunDevTools"_s);
     int argc = 1;
     char name[] = "WinShunDevTools";
     char* argv[] = {name, nullptr};
     QGuiApplication app(argc, argv);
+#ifdef _WIN32
     ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
+#endif
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
     QGuiApplication::setQuitOnLastWindowClosed(false);
+#ifdef __linux__
+    if (software) QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+#else
     QQuickWindow::setGraphicsApi(software ? QSGRendererInterface::Software : QSGRendererInterface::Direct3D11);
+#endif
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     QImageReader::setAllocationLimit(64);
     ws::SystemTheme::setBackdropAvailable(false);
     ws::phosphor::loadFonts();
+#ifdef __linux__
+    ws::pluginwindow::useUiFont(u":/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s);
+#else
     ws::pluginwindow::useUiFont(ws::pluginwindow::uiFontFile(appDir));
+#endif
     // Where the window's size is kept; a preview without --data-dir keeps none.
     const QString dataDir
         = preview ? option(u"--data-dir"_s) : params.value(u"dataDir"_s).toString(qEnvironmentVariable("WS_DATA_DIR"));
@@ -181,9 +224,16 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
     tool.setIndent(indent);
     Answers answers;
 
+#ifdef __linux__
+    qmlRegisterTypesAndRevisions<ws::SystemTheme, ws::StyleHook, ws::PhosphorGlyph, ws::WindowFrame, JsonTool, JsonTree>("WinShun", 1);
+#endif
     QQmlApplicationEngine engine;
+#ifdef __linux__
+    engine.addImageProvider(u"devappicon"_s, new ws::pluginwindow::AppIcon({}));
+#else
     engine.addImportPath(appDir + u"/qml"_s);
     engine.addImageProvider(u"devappicon"_s, new ws::pluginwindow::AppIcon(QDir(appDir).filePath(u"WinShun.exe"_s)));
+#endif
     ws::WindowFrame::setIcon(u"image://devappicon/app"_s);
     QQuickWindow* window = nullptr;
     const auto applyAppearance = [&](const QJsonObject& look) {
@@ -191,8 +241,10 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
         ws::pluginwindow::applyLook(look);
         ws::uiLanguage::apply(translator, u"devtools"_s, look.value(u"locale"_s).toString());
         engine.retranslate();
+#ifdef _WIN32
         if (window)
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
     };
     applyAppearance(appearance);
 
@@ -200,12 +252,14 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
     const QString geometryFile = dataDir.isEmpty() ? QString() : QDir(dataDir).filePath(u"window.ini"_s);
     // The text and the tree of a closed window, and the window's graphics,
     // given back to Windows while it stays closed (not in the preview).
+#ifdef _WIN32
     std::unique_ptr<ws::IdleTrim> idleTrim;
     if (!preview) {
         idleTrim = std::make_unique<ws::IdleTrim>([]() -> const char* { return nullptr; },
             [&window] { return window && window->isVisible(); });
         idleTrim->setTrimAbove(std::size_t {4} << 20);
     }
+#endif
 
     const auto saveGeometry = [&] {
         if (!window || geometryFile.isEmpty())
@@ -238,8 +292,10 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
             window->setWindowStates(Qt::WindowMaximized);
     };
     const auto showWindow = [&] {
+#ifdef _WIN32
         if (idleTrim)
             idleTrim->used();
+#endif
         if (!window) {
             QVariantMap initial {{u"tool"_s, QVariant::fromValue(&tool)}, {u"frame"_s, QVariant::fromValue(&frame)}};
             if (!geometryFile.isEmpty()) {
@@ -258,16 +314,26 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
                 return false;
             }
             if (!preview) {
+#ifdef __linux__
+                ws::capture::releaseIdleGraphics(window, std::chrono::seconds(20), [&engine] {
+#else
                 ws::capture::releaseIdleGraphics(window, std::chrono::seconds(20), [&engine, &idleTrim] {
+#endif
                     engine.collectGarbage();
+#ifdef __linux__
+                    malloc_trim(0);
+#else
                     if (idleTrim)
                         idleTrim->freed();
+#endif
                 });
             }
             window->create();
             frame.setWindow(window);
+#ifdef _WIN32
             ws::win::styleFramelessWindow(window, false);
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
             QObject::connect(window, &QQuickWindow::visibleChanged, &app, [&] {
                 if (window->isVisible())
                     return;
@@ -277,13 +343,19 @@ extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, in
                 }
                 saveGeometry();
                 tool.release();
+#ifdef _WIN32
                 if (idleTrim)
                     idleTrim->poke();
+#endif
             });
         }
         if (!window->isVisible())
             place();
+#ifdef __linux__
+        window->show();
+#else
         ws::win::showInItsState(window);
+#endif
         window->raise();
         window->requestActivate();
         QMetaObject::invokeMethod(window, "focusTree");

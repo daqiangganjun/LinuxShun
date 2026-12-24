@@ -8,8 +8,10 @@
 #include <QJsonObject>
 #include <QSaveFile>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <powrprof.h>
+#endif
 
 #include <utility>
 
@@ -17,6 +19,7 @@ using namespace Qt::StringLiterals;
 
 namespace ws {
 
+#ifdef _WIN32
 namespace {
 
 // GUID_SYSTEM_BUTTON_SUBGROUP and GUID_LIDCLOSE_ACTION (winnt.h), here so
@@ -87,6 +90,7 @@ std::unique_ptr<PowerPlans> PowerPlans::system()
 {
     return std::make_unique<SystemPlans>();
 }
+#endif
 
 LidOverride::LidOverride(std::unique_ptr<PowerPlans> plans, QString record)
     : m_plans(std::move(plans)), m_record(std::move(record))

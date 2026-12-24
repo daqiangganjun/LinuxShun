@@ -48,7 +48,11 @@ std::tm localOf(long long when)
 {
     const std::time_t time = static_cast<std::time_t>(when);
     std::tm local {};
+#ifdef __linux__
+    localtime_r(&time, &local);
+#else
     localtime_s(&local, &time);
+#endif
     return local;
 }
 
@@ -58,7 +62,11 @@ void History::open(const std::string& file, long long now)
 {
     m_file = file;
     m_records.clear();
+#ifdef __linux__
+    m_held = !m_file.empty() && ws::fileHeld(QString::fromStdString(m_file).toStdWString(), std::chrono::milliseconds(500));
+#else
     m_held = !m_file.empty() && ws::fileHeld(pathOf(m_file).wstring(), std::chrono::milliseconds(500));
+#endif
     if (m_file.empty())
         return;
     std::ifstream in(pathOf(m_file), std::ios::binary);

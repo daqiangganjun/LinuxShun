@@ -1,6 +1,9 @@
 #include "SwitchService.h"
 
 #include "SwitchWire.h"
+#ifdef __linux__
+#include "Power.h"
+#endif
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -37,6 +40,7 @@ Service::Service(SwitchBackends backends, Protocol& protocol)
         if (!ids.isEmpty() && m_accepting)
             m_protocol.notify(u"systemSwitches/changed"_s, {{u"ids"_s, QJsonArray::fromStringList(ids)}});
     });
+#ifdef _WIN32
     // A real, hidden top-level window receives system broadcasts. Core-only
     // Qt needs no renderer or visible window for the radio/audio service.
     WNDCLASSW cls {};
@@ -51,10 +55,12 @@ Service::Service(SwitchBackends backends, Protocol& protocol)
     static constexpr GUID kActiveScheme {0x31f9f286, 0x5084, 0x42fe, {0xb7, 0x20, 0x2b, 0x02, 0x64, 0x99, 0x37, 0x63}};
     if (m_window)
         m_schemeNotify = ::RegisterPowerSettingNotification(m_window, &kActiveScheme, DEVICE_NOTIFY_WINDOW_HANDLE);
+#endif
 }
 
 Service::~Service() { shutdown(); }
 
+#ifdef _WIN32
 LRESULT CALLBACK Service::windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
     if (message == WM_NCCREATE)
@@ -68,6 +74,7 @@ LRESULT CALLBACK Service::windowProc(HWND window, UINT message, WPARAM wp, LPARA
     }
     return ::DefWindowProcW(window, message, wp, lp);
 }
+#endif
 
 void Service::changed(const QString& id)
 {
@@ -96,6 +103,25 @@ void Service::request(const QJsonValue& id, const QString& method, const QJsonOb
         m_protocol.respond(id, QJsonObject {{u"items"_s, QJsonArray {}}});
         return;
     }
+#ifdef __linux__
+    if (method == u"systemSwitches/power") {
+        const auto action = params.value(u"action"_s).toString();
+        if (!m_power || (action != u"lock" && !params.value(u"confirmed"_s).toBool())) {
+            m_protocol.fail(id, -32602, u"Power commands disabled or missing host confirmation"_s);
+            return;
+        }
+        const QPointer self(this);
+        m_worker->post([self, id, action] {
+            const auto error = powerCommand(action);
+            QMetaObject::invokeMethod(self, [self, id, error] {
+                if (!self || !self->m_accepting) return;
+                if (error.isEmpty()) self->m_protocol.respond(id, QJsonObject{{u"ok"_s, true}});
+                else self->m_protocol.fail(id, -32000, error);
+            }, Qt::QueuedConnection);
+        });
+        return;
+    }
+#endif
     if (method != u"systemSwitches/read" && method != u"systemSwitches/write") {
         m_protocol.fail(id, -32601, u"Unknown method"_s);
         return;
@@ -140,6 +166,9 @@ void Service::configure(const QJsonObject& settings)
 {
     if (!m_accepting)
         return;
+#ifdef __linux__
+    m_power = settings.value(u"powerCommands"_s).toBool(true);
+#endif
     std::vector<SwitchBackend*> backends;
     for (const auto& backend : m_backends)
         backends.push_back(backend.get());
@@ -153,14 +182,18 @@ void Service::shutdown()
 {
     if (!std::exchange(m_accepting, false))
         return;
+#ifdef _WIN32
     if (m_schemeNotify)
         ::UnregisterPowerSettingNotification(std::exchange(m_schemeNotify, nullptr));
+#endif
     m_notify.stop();
     m_worker.reset(); // stop and close COM on its owner thread
     m_backends.clear(); // release the provider's power request now
     m_byId.clear();
+#ifdef _WIN32
     if (m_window)
         ::DestroyWindow(std::exchange(m_window, nullptr));
+#endif
 }
 
 } // namespace ws::switchplugin

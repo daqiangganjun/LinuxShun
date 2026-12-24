@@ -22,6 +22,9 @@
 #pragma once
 
 #include <windows.h>
+#ifdef __linux__
+#include "PluginIo.h"
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -536,22 +539,30 @@ inline void Json::write(std::string& out, const Json& value)
 
 inline std::string utf8(const std::wstring& w)
 {
+#ifdef __linux__
+    return QString::fromStdWString(w).toStdString();
+#else
     if (w.empty())
         return {};
     const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
     std::string s(static_cast<std::size_t>(n), '\0');
     ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
     return s;
+#endif
 }
 
 inline std::wstring wide(const std::string& s)
 {
+#ifdef __linux__
+    return QString::fromStdString(s).toStdWString();
+#else
     if (s.empty())
         return {};
     const int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
     std::wstring w(static_cast<std::size_t>(n), L'\0');
     ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
+#endif
 }
 
 // A UTF-8 path as a file-system path. Every path the SDK hands you (dataDir(),
@@ -564,15 +575,24 @@ inline std::wstring wide(const std::string& s)
 // through wide() and the W functions.
 inline std::filesystem::path fsPath(const std::string& utf8)
 {
+#ifdef __linux__
+    return utf8;
+#else
     return std::filesystem::path(wide(utf8));
+#endif
 }
 
 // An environment variable, UTF-8; empty when unset.
 inline std::string env(const char* name)
 {
+#ifdef __linux__
+    const char* value = std::getenv(name);
+    return value ? value : "";
+#else
     wchar_t buffer[32768];
     const DWORD n = ::GetEnvironmentVariableW(wide(name).c_str(), buffer, static_cast<DWORD>(sizeof buffer / sizeof buffer[0]));
     return n > 0 && n < sizeof buffer / sizeof buffer[0] ? utf8(std::wstring(buffer, n)) : std::string();
+#endif
 }
 
 inline std::string trim(const std::string& s)
@@ -760,8 +780,15 @@ namespace detail {
 class LineReader {
 public:
     explicit LineReader(HANDLE handle) : m_handle(handle) {}
+#ifdef __linux__
+    bool ended() const { return m_eof; }
+#endif
     void reset(HANDLE handle) { m_handle = handle; }
+#ifdef __linux__
+    bool next(std::string& line, bool nonBlocking = false)
+#else
     bool next(std::string& line)
+#endif
     {
         for (;;) {
             if (const std::size_t nl = m_buffer.find('\n'); nl != std::string::npos) {
@@ -778,6 +805,10 @@ public:
             }
             char chunk[16 * 1024];
             DWORD got = 0;
+#ifdef __linux__
+            if (nonBlocking && !pluginInputReady(m_handle))
+                return false;
+#endif
             if (!::ReadFile(m_handle, chunk, sizeof chunk, &got, nullptr) || got == 0) {
                 m_eof = true;
                 continue;
@@ -872,6 +903,36 @@ public:
 
     // The protocol loop: reads requests until stdin closes or shutdown
     // comes. The process's exit code.
+#ifdef __linux__
+    int serveGui()
+    {
+        m_serveThread = std::this_thread::get_id();
+        QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
+        auto dispatchInput = [this, &input] {
+            input.setEnabled(false);
+            std::string line;
+            for (;;) {
+                if (!m_queued.empty()) {
+                    line = std::move(m_queued.front());
+                    m_queued.pop_front();
+                } else if (!m_reader.next(line, true)) {
+                    if (!m_reader.ended()) {
+                        input.setEnabled(true);
+                        return;
+                    }
+                    shuttingDown();
+                    break;
+                }
+                if (!toolAnswer(line) && handle(line))
+                    break;
+            }
+            endToolCalls();
+            QCoreApplication::quit();
+        };
+        QObject::connect(&input, &QSocketNotifier::activated, &input, dispatchInput);
+        return QCoreApplication::exec();
+    }
+#endif
     int serve()
     {
         m_serveThread = std::this_thread::get_id();
@@ -1097,6 +1158,9 @@ protected:
     // The host asks the plugin to open its own settings window. The request is
     // answered immediately; a plugin may hand window creation to its GUI thread.
     virtual void showSettings() {}
+#ifdef __linux__
+    virtual void hotkeysInvalidated() {}
+#endif
     // A shortcut of registerHotkeys() was pressed: `key` as it was given.
     // Win顺 allows the plugin a window of its own in front for it.
     virtual void hotkey(const std::string& key) { (void)key; }
@@ -1285,6 +1349,10 @@ private:
                 m_theme = params["theme"].toString();
             m_appearance = params;
             appearanceChanged();
+#ifdef __linux__
+        } else if (method == "hotkeysInvalidated") {
+            hotkeysInvalidated();
+#endif
         } else if (method == "hotkey") {
             hotkey(params["key"].toString());
         } else if (method == "ui/event") {

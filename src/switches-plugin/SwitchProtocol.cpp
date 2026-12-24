@@ -5,6 +5,9 @@
 #include <QPointer>
 
 #include <windows.h>
+#ifdef __linux__
+#include "PluginIo.h"
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -61,6 +64,9 @@ Protocol::Protocol(void* in, void* out, QByteArray pending, Request request, std
             }
             if (stop.stop_requested())
                 break;
+#ifdef __linux__
+            if (!pluginInputReady(in, 50)) continue;
+#endif
             DWORD got = 0;
             if (!::ReadFile(in, chunk, sizeof chunk, &got, nullptr) || got == 0)
                 break;
@@ -78,6 +84,7 @@ Protocol::~Protocol()
     if (!m_reader.joinable())
         return;
     m_reader.request_stop();
+#ifdef _WIN32
     // Retrying also covers the small gap between the stop check and ReadFile.
     // Never leave a detached reader referring to a destroyed QCoreApplication.
     const HANDLE thread = m_reader.native_handle();
@@ -85,6 +92,7 @@ Protocol::~Protocol()
         ::CancelSynchronousIo(thread);
         ::WaitForSingleObject(thread, 10);
     }
+#endif
     m_reader.join();
 }
 

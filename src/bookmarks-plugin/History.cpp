@@ -1,6 +1,12 @@
 #include "History.h"
 
+#ifdef __linux__
+#include "Time.h"
+#include <QFileInfo>
+#include <sqlite3.h>
+#else
 #include <winsqlite/winsqlite3.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -76,8 +82,12 @@ std::vector<std::string> historyFiles(const std::string& localAppData, const std
     const std::size_t slash = extraFile.find_last_of("\\/");
     if (slash != std::string::npos) {
         const std::string beside = extraFile.substr(0, slash + 1) + "History";
+#ifdef __linux__
+        if (QFileInfo(QString::fromStdString(beside)).isFile())
+#else
         const DWORD attrs = ::GetFileAttributesW(winshun::wide(beside).c_str());
         if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+#endif
             files.push_back(beside);
     }
     return files;

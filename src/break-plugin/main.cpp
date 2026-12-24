@@ -8,6 +8,10 @@
 // new count.
 
 #include "winshun.h"
+#ifdef __linux__
+#include "Desktop.h"
+#include <QDir>
+#endif
 
 #include "Core.h"
 #include "Sense.h"
@@ -86,7 +90,11 @@ std::string clockTime(std::int64_t wallMs)
 {
     const std::time_t t = static_cast<std::time_t>(wallMs / 1000);
     std::tm local {};
+#ifdef __linux__
+    localtime_r(&t, &local);
+#else
     localtime_s(&local, &t);
+#endif
     char buffer[16];
     std::snprintf(buffer, sizeof buffer, "%02d:%02d", local.tm_hour, local.tm_min);
     return buffer;
@@ -284,17 +292,29 @@ private:
 
     // A pause outlives a restart of Win顺 (and of the PC): it is kept in the
     // plugin's data folder as the wall-clock time it ends, or kManualPause.
+#ifdef __linux__
+    std::string pauseFile() const { return dataDir() + "/pause.txt"; }
+#else
     std::wstring pauseFile() const { return winshun::wide(dataDir()) + L"\\pause.txt"; }
+#endif
 
     void loadPause()
     {
         if (dataDir().empty())
             return;
         FILE* f = nullptr;
+#ifdef __linux__
+        if (!(f = std::fopen(pauseFile().c_str(), "rb")))
+#else
         if (_wfopen_s(&f, pauseFile().c_str(), L"rb") != 0 || !f)
+#endif
             return;
         long long until = 0;
+#ifdef __linux__
+        const int got = std::fscanf(f, "%lld", &until);
+#else
         const int got = fscanf_s(f, "%lld", &until);
+#endif
         std::fclose(f);
         if (got == 1 && (until == brk::Schedule::kManualPause || until > brk::Core::wall())) {
             const std::lock_guard lock(m_core.mutex);
@@ -312,9 +332,17 @@ private:
             const brk::State st = m_core.schedule.state(brk::Core::now(), brk::Core::wall());
             until = st.phase == brk::Phase::Paused ? st.pausedUntil : 0;
         }
+#ifdef __linux__
+        QDir().mkpath(QString::fromStdString(dataDir()));
+#else
         ::CreateDirectoryW(winshun::wide(dataDir()).c_str(), nullptr);
+#endif
         FILE* f = nullptr;
+#ifdef __linux__
+        if ((f = std::fopen(pauseFile().c_str(), "wb"))) {
+#else
         if (_wfopen_s(&f, pauseFile().c_str(), L"wb") == 0 && f) {
+#endif
             std::fprintf(f, "%lld\n", static_cast<long long>(until));
             std::fclose(f);
         }
@@ -326,9 +354,21 @@ private:
 
 } // namespace
 
+#ifdef __linux__
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    app.setDesktopFileName(QStringLiteral("org.linuxshun.break"));
+    app.setQuitOnLastWindowClosed(false);
+#else
 int main()
 {
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
     Break plugin;
+#ifdef __linux__
+    return plugin.serveGui();
+#else
     return plugin.serve();
+#endif
 }

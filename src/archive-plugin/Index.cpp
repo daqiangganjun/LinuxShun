@@ -8,7 +8,11 @@
 #include <map>
 #include <mutex>
 
+#ifdef __linux__
+#include <QString>
+#else
 #include <windows.h>
+#endif
 
 namespace wsarchive {
 
@@ -30,7 +34,11 @@ constexpr std::array<unsigned char, 256> kFold = [] {
 
 std::string_view fileNameOf(std::string_view path)
 {
+#ifdef __linux__
+    const std::size_t slash = path.find_last_of("/\\");
+#else
     const std::size_t slash = path.find_last_of('\\');
+#endif
     return slash == std::string_view::npos ? path : path.substr(slash + 1);
 }
 
@@ -46,6 +54,10 @@ bool under(std::string_view path, const std::vector<std::string>& folders)
     return std::ranges::any_of(folders, [&](const std::string& folder) {
         if (folder.empty() || path.size() <= folder.size())
             return false;
+#ifdef __linux__
+        if (path.starts_with('/'))
+            return (folder.back() == '/' || path[folder.size()] == '/') && path.starts_with(folder);
+#endif
         const bool separated = folder.back() == '\\' || path[folder.size()] == '\\';
         return separated && findFolded(path.substr(0, folder.size()), folded(folder)) == 0;
     });
@@ -329,7 +341,11 @@ bool Index::load(const std::wstring& file)
     Pool pool;
     Copies copies;
     bool ok = false;
+#ifdef __linux__
+    if (std::ifstream stream(QString::fromStdWString(file).toStdString(), std::ios::binary | std::ios::ate); stream) {
+#else
     if (std::ifstream stream(std::filesystem::path(file), std::ios::binary | std::ios::ate); stream) {
+#endif
         const std::streamoff size = stream.tellg();
         stream.seekg(0);
         Bytes in(stream, size > 0 ? static_cast<std::uint64_t>(size) : 0);
@@ -387,7 +403,11 @@ bool Index::save(const std::wstring& file) const
     const std::wstring partial = file + L".tmp";
     bool ok = false;
     {
+#ifdef __linux__
+        std::ofstream out(QString::fromStdWString(partial).toStdString(), std::ios::binary | std::ios::trunc);
+#else
         std::ofstream out(std::filesystem::path(partial), std::ios::binary | std::ios::trunc);
+#endif
         std::string head;
         append(head, kMagic);
         append(head, kVersion);
@@ -419,9 +439,17 @@ bool Index::save(const std::wstring& file) const
         ok = static_cast<bool>(out);
     }
     if (ok)
+#ifdef __linux__
+        ok = std::rename(QString::fromStdWString(partial).toStdString().c_str(), QString::fromStdWString(file).toStdString().c_str()) == 0;
+#else
         ok = ::MoveFileExW(partial.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#endif
     if (!ok) {
+#ifdef __linux__
+        std::remove(QString::fromStdWString(partial).toStdString().c_str());
+#else
         ::DeleteFileW(partial.c_str());
+#endif
         m_changed = true;
     }
     return ok;
