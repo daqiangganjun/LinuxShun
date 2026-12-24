@@ -1,6 +1,8 @@
 #include "Text.h"
 
+#ifdef _WIN32
 #include "ExplorerLanguage.h" // windowsIsChinese
+#endif
 
 #include <windows.h>
 
@@ -42,9 +44,13 @@ Lang languageNamed(std::wstring_view name) noexcept
         return Lang::Zh;
     if (startsWithIgnoringCase(name, L"en"))
         return Lang::En;
+#ifdef __linux__
+    return QLocale::system().language() == QLocale::Chinese ? Lang::Zh : Lang::En;
+#else
     // As Win顺 does (Settings::resolveLanguage): the language Windows itself
     // is shown in, not the first of the preferred languages.
     return explorerlang::windowsIsChinese() ? Lang::Zh : Lang::En;
+#endif
 }
 
 std::wstring_view tr(const Text& text) noexcept

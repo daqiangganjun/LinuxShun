@@ -45,8 +45,12 @@ public:
 
 private:
     HANDLE m_handle;
+#ifdef __linux__
+    int m_event;
+#else
     HANDLE m_stopEvent; // manual-reset: stop() sets it
     HANDLE m_queueEvent; // auto-reset: send() sets it
+#endif
     Callbacks m_callbacks;
     std::mutex m_mutex;
     std::deque<QByteArray> m_queue; // lines to write

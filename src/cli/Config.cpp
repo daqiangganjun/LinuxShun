@@ -4,7 +4,9 @@
 #include "Win.h"
 
 #include <windows.h>
+#ifdef _WIN32
 #include <shlobj.h>
+#endif
 
 namespace ws::cli {
 
@@ -47,6 +49,7 @@ bool qtBool(std::string_view value) noexcept
 }
 
 // <folder of this program>, without the backslash at the end.
+#ifdef _WIN32
 std::wstring ownFolder()
 {
     std::wstring path = modulePath();
@@ -59,6 +62,7 @@ bool isFolder(const std::wstring& path)
     const DWORD attributes = ::GetFileAttributesW(path.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
+#endif
 
 } // namespace
 
@@ -66,6 +70,9 @@ std::wstring configFile()
 {
     if (std::wstring forced = environment(L"WS_SETTINGS"); !forced.empty())
         return forced;
+#ifdef __linux__
+    return QSettings(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("WinShun"),QStringLiteral("WinShun")).fileName().toStdWString();
+#else
     // Portable: Win顺 keeps its settings in <its folder>\data when that folder
     // is there (Settings::portableFolder); ws is in <its folder>\bin.
     std::wstring install = ownFolder();
@@ -81,6 +88,7 @@ std::wstring configFile()
         appData = folder;
     ::CoTaskMemFree(folder);
     return appData.empty() ? std::wstring() : appData + L"\\WinShun\\WinShun.ini";
+#endif
 }
 
 Config readConfig()

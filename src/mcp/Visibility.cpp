@@ -8,6 +8,12 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QSet>
+#ifdef __linux__
+#include "PosixPath.h"
+#include <QFileInfo>
+#include <sys/stat.h>
+constexpr DWORD FILE_LIST_DIRECTORY = 1, FILE_READ_DATA = 2, FILE_READ_ATTRIBUTES = 3;
+#endif
 
 #include <string>
 #include <vector>
@@ -16,6 +22,7 @@
 
 namespace ws::mcp {
 
+#ifdef _WIN32
 namespace {
 
 // The TokenUser of `token`; empty when it cannot be had.
@@ -30,6 +37,7 @@ std::vector<std::byte> userOf(HANDLE token)
 }
 
 } // namespace
+#endif
 
 Visibility::Visibility(HANDLE token, std::vector<std::wstring> remoteRoots)
     : m_token(token ? token : defaultToken())
@@ -40,6 +48,11 @@ Visibility::Visibility(HANDLE token, std::vector<std::wstring> remoteRoots)
 
 Visibility::Place Visibility::placeOf(const QString& path, const std::vector<std::wstring>& remoteRoots)
 {
+#ifdef __linux__
+    if (posix::forbidden(path.toStdWString()) || posix::text(posix::native(path).toStdString()) != path)
+        return Place::Elsewhere;
+    return Place::Local;
+#else
     const QString p = QDir::toNativeSeparators(path);
     if (p.size() >= 2 && p[0].unicode() < 128 && p[0].isLetter() && p[1] == u':' && (p.size() == 2 || p[2] == u'\\'))
         return Place::Local;
@@ -54,10 +67,14 @@ Visibility::Place Visibility::placeOf(const QString& path, const std::vector<std
             return Place::Remote;
     }
     return Place::Elsewhere;
+#endif
 }
 
 bool Visibility::sameUser(HANDLE token)
 {
+#ifdef __linux__
+    return token && geteuid() == getuid();
+#else
     // Never destroyed: a call's own thread may still ask while the process ends.
     static const std::vector<std::byte>* const own = [] {
         auto* user = new std::vector<std::byte>;
@@ -74,10 +91,14 @@ bool Visibility::sameUser(HANDLE token)
     return !viewer.empty()
         && ::EqualSid(reinterpret_cast<const TOKEN_USER*>(viewer.data())->User.Sid,
             reinterpret_cast<const TOKEN_USER*>(own->data())->User.Sid);
+#endif
 }
 
 HANDLE Visibility::defaultToken()
 {
+#ifdef __linux__
+    return getuid() == geteuid() ? reinterpret_cast<HANDLE>(intptr_t(getpid())) : nullptr;
+#else
     static const HANDLE token = [] {
         HANDLE process = nullptr;
         if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process))
@@ -102,10 +123,14 @@ HANDLE Visibility::defaultToken()
         return result;
     }();
     return token;
+#endif
 }
 
 QString Visibility::parentOf(const QString& path)
 {
+#ifdef __linux__
+    return QFileInfo(path).absolutePath();
+#else
     QString p = QDir::toNativeSeparators(path);
     while (p.size() > 3 && p.endsWith(u'\\'))
         p.chop(1);
@@ -118,11 +143,16 @@ QString Visibility::parentOf(const QString& path)
     if (parent.size() == 2 && parent[1] == u':')
         parent.append(u'\\');
     return parent;
+#endif
 }
 
 QString Visibility::keyOf(const QString& folder)
 {
+#ifdef __linux__
+    return QDir::cleanPath(folder);
+#else
     return QDir::toNativeSeparators(folder).toCaseFolded();
+#endif
 }
 
 bool Visibility::check(const QString& path, DWORD desired)
@@ -138,6 +168,13 @@ bool Visibility::check(const QString& path, DWORD desired)
         return false;
     }
     m_checks.fetch_add(1, std::memory_order_relaxed);
+#ifdef __linux__
+    posix::Fd fd(posix::openPath(posix::native(path),O_PATH));
+    struct stat st{};
+    if (fd.fd < 0 || fstat(fd.fd,&st) || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) return false;
+    if (desired == FILE_LIST_DIRECTORY && !S_ISDIR(st.st_mode)) return false;
+    return !faccessat(fd.fd,"",S_ISDIR(st.st_mode) ? R_OK|X_OK : R_OK,AT_EMPTY_PATH|AT_EACCESS);
+#else
     // The label too: AccessCheck weighs the integrity policy when it is there.
     constexpr SECURITY_INFORMATION kParts = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
         | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
@@ -172,6 +209,7 @@ bool Visibility::check(const QString& path, DWORD desired)
     // Else: not even its security descriptor can be read (a protected system
     // folder): not shown.
     return allowed;
+#endif
 }
 
 bool Visibility::timedCheck(const QString& path, DWORD desired)
@@ -236,11 +274,16 @@ bool Visibility::canReadAttributes(const QString& path)
 
 bool Visibility::sees(const QString& path)
 {
+#ifdef __linux__
+    // 索引里的名字由父目录的列举权限决定，读属性和正文另行检查。
+    return placeOf(path,m_roots)==Place::Local && canList(parentOf(path));
+#else
     // Not on a drive: as the place has it, a root of the index there too
     // (its parent is not under one).
     if (placeOf(path, m_roots) != Place::Local)
         return check(path, FILE_LIST_DIRECTORY);
     return canList(parentOf(path));
+#endif
 }
 
 } // namespace ws::mcp

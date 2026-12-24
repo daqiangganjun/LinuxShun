@@ -74,6 +74,7 @@ add_subdirectory(preview)
 add_subdirectory(plugins)
 include(Integration.cmake)
 include(ParallelTests.cmake)
+add_subdirectory(cli)
 # 对含有实际不变量的核心代码保留断言。
 set_source_files_properties("${core}/FileIndex.cpp" DIRECTORY "${port}/core" PROPERTIES COMPILE_OPTIONS "-UNDEBUG")
 target_compile_options(tst_core_index PRIVATE -UNDEBUG)

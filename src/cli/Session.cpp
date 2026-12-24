@@ -232,6 +232,9 @@ std::wstring pathAtEnd(std::wstring_view text)
     if (colon == std::wstring_view::npos)
         return {};
     std::wstring_view path = text.substr(colon + 2);
+#ifdef __linux__
+    if (path.starts_with(L'/')) return std::wstring(path);
+#endif
     while (!path.empty() && (path.back() == L'.' || path.back() == L' '))
         path.remove_suffix(1);
     const bool drive = path.size() >= 2 && path[1] == L':' && ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'));

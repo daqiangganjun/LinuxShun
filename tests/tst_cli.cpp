@@ -26,14 +26,18 @@
 #include "Skill.h"
 #include "Text.h"
 #include "Win.h"
+#ifdef _WIN32
 #include "KnownFolderOverride.h"
+#endif
 #include "Version.h"
 
 #include "IndexService.h"
 #include "Launch.h"
 #include "McpServer.h"
 #include "McpTools.h"
+#ifdef _WIN32
 #include "Ntfs.h"
+#endif
 #include "SearchEngine.h"
 
 #include <QDir>
@@ -50,7 +54,17 @@
 
 #include <windows.h>
 
+#ifdef __linux__
+#include "PipeServer.h"
+#include <QProcess>
+#include <iconv.h>
+static DWORD GetCurrentProcessId() { return getpid(); }
+static UINT GetOEMCP() { return CP_UTF8; }
+static UINT GetACP() { return CP_UTF8; }
+static void Sleep(int ms) { QThread::msleep(ms); }
+#else
 #include <shlobj.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -106,6 +120,11 @@ QByteArray readAll(const QString& path)
 
 bool setModified(const QString& path, int year)
 {
+#ifdef __linux__
+    QFile file(path);
+    return file.open(QIODevice::ReadWrite) && file.setFileTime(QDateTime(QDate(year,1,1),QTime(12,0)),QFileDevice::FileModificationTime);
+}
+#else
     SYSTEMTIME st {};
     st.wYear = static_cast<WORD>(year);
     st.wMonth = 1;
@@ -185,6 +204,7 @@ std::vector<wchar_t> environmentBlock(const std::map<std::wstring, std::wstring>
     out.push_back(L'\0');
     return out;
 }
+#endif
 
 struct Outcome {
     int code = -1;
@@ -224,6 +244,38 @@ struct RunOptions {
 Outcome runProcess(const RunOptions& options)
 {
     Outcome outcome;
+#ifdef __linux__
+    QProcess process;
+    auto env=QProcessEnvironment::systemEnvironment();
+    for (const auto& [name,value]:options.env) {
+        if (value.empty()) env.remove(QString::fromStdWString(name));
+        else env.insert(QString::fromStdWString(name),QString::fromStdWString(value));
+    }
+    process.setProcessEnvironment(env);
+    if (!options.readOnlyStdout.isEmpty()) {
+        const auto path=QFile::encodeName(options.readOnlyStdout);
+        process.setChildProcessModifier([path] {
+            const int file=::open(path.constData(),O_RDONLY);
+            if (file<0 || ::dup2(file,STDOUT_FILENO)<0) _exit(127);
+            if (file!=STDOUT_FILENO) ::close(file);
+        });
+    }
+    if (!options.folder.isEmpty()) process.setWorkingDirectory(options.folder);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    process.start(QStringLiteral(WINSHUN_CLI),options.args);
+    if (!process.waitForStarted(1500)) return outcome;
+    if (options.started) options.started(process.processId());
+    while (process.state()!=QProcess::NotRunning && elapsed.elapsed()<options.timeoutMs) {
+        QTest::qWait(3);
+        if (options.tick) options.tick();
+    }
+    if (process.state()!=QProcess::NotRunning) { process.kill(); process.waitForFinished(); return outcome; }
+    outcome.ms=elapsed.elapsed();
+    outcome.out=process.readAllStandardOutput();
+    outcome.err=process.readAllStandardError();
+    outcome.code=process.exitCode();
+#else
     std::wstring command = quoted(QStringLiteral(WINSHUN_CLI).replace(u'/', u'\\').toStdWString());
     for (const QString& arg : options.args)
         command += L" " + quoted(arg.toStdWString());
@@ -294,6 +346,7 @@ Outcome runProcess(const RunOptions& options)
     ::CloseHandle(errRead);
     ::CloseHandle(process.hThread);
     ::CloseHandle(process.hProcess);
+#endif
     return outcome;
 }
 
@@ -321,7 +374,9 @@ IndexService::Options walkedOptions(std::vector<std::wstring> folders)
 {
     IndexService::Options options;
     options.content.enabled = false;
+#ifdef _WIN32
     options.volumeAccess = std::make_shared<ntfs::NoVolumeAccess>();
+#endif
     options.rescanOnStartup = false;
     options.folders = std::move(folders);
     return options;
@@ -409,12 +464,28 @@ struct Served {
     }
 
     bool listen() { return server->listen(pipe); }
+#ifdef __linux__
+    QString path(QString relative) const { return root+u'/'+relative.replace(u'\\',u'/'); }
+#else
     QString path(const QString& relative) const { return root + u'\\' + QString(relative).replace(u'/', u'\\'); }
+#endif
 };
 
 // The files most tests search.
 void standardFiles(const QString& root)
 {
+#ifdef __linux__
+    writeFile(root + u"/报告𠀀.txt"_s, QByteArrayLiteral("第一行\n第三季度销售额 123 万\n"));
+    writeFile(root + u"/notes.md"_s, QByteArrayLiteral("meeting notes\nTODO later\n"));
+    writeFile(root + u"/with space/a b.txt"_s, QByteArrayLiteral("spaces here\n"));
+    writeFile(root + u"/项目/readme.md"_s, QByteArrayLiteral("# 项目说明\n"));
+    QDir().mkpath(root + u"/报告"_s);
+    writeFile(root + u"/sub/deep/c.txt"_s, QByteArrayLiteral("deep\n"));
+    writeFile(root + u"/recent.txt"_s, QByteArrayLiteral("r\n"));
+    writeFile(root + u"/old.log"_s, QByteArrayLiteral("old\n"));
+    setModified(root + u"/old.log"_s, 2020);
+    writeFile(root + u"/big.bin"_s, QByteArray(5000, 'x'));
+#else
     writeFile(root + u"\\报告𠀀.txt"_s, QByteArrayLiteral("第一行\n第三季度销售额 123 万\n"));
     writeFile(root + u"\\notes.md"_s, QByteArrayLiteral("meeting notes\nTODO later\n"));
     writeFile(root + u"\\with space\\a b.txt"_s, QByteArrayLiteral("spaces here\n"));
@@ -425,6 +496,7 @@ void standardFiles(const QString& root)
     writeFile(root + u"\\old.log"_s, QByteArrayLiteral("old\n"));
     setModified(root + u"\\old.log"_s, 2020);
     writeFile(root + u"\\big.bin"_s, QByteArray(5000, 'x'));
+#endif
 }
 
 // ---- raw servers ----------------------------------------------------------------
@@ -436,6 +508,16 @@ class FakeServer {
 public:
     using Answer = std::function<std::optional<std::string>(const std::string& line)>;
 
+#ifdef __linux__
+    FakeServer(std::wstring name,Answer answer)
+        : server(std::move(name), {.line=[this,answer](auto id, QByteArray line) {
+            { std::lock_guard lock(m_mutex); m_lines.push_back(line.toStdString()); }
+            auto reply=answer(line.toStdString());
+            if (!reply) server.close(id);
+            else if (!reply->empty()) server.send(id,QByteArray::fromStdString(*reply));
+        }}) { server.start(); }
+    bool valid() const { return server.running(); }
+#else
     FakeServer(std::wstring name, Answer answer)
         : m_path(L"\\\\.\\pipe\\" + name)
         , m_answer(std::move(answer))
@@ -466,6 +548,7 @@ public:
     FakeServer& operator=(const FakeServer&) = delete;
 
     bool valid() const { return m_pipe != INVALID_HANDLE_VALUE; }
+#endif
     std::vector<std::string> lines() const
     {
         const std::lock_guard lock(m_mutex);
@@ -486,6 +569,7 @@ public:
     }
 
 private:
+#ifdef _WIN32
     void serve()
     {
         while (!m_stop) {
@@ -532,8 +616,12 @@ private:
     HANDLE m_pipe = INVALID_HANDLE_VALUE;
     std::thread m_thread;
     std::atomic<bool> m_stop {false};
+#endif
     mutable std::mutex m_mutex;
     std::vector<std::string> m_lines;
+#ifdef __linux__
+    ws::pipe::Server server;
+#endif
 };
 
 // A request line taken apart.
@@ -600,20 +688,36 @@ std::string refusalAnswer(long long id, const std::string& text, const std::stri
 
 QString fromCodePage(const QByteArray& bytes, UINT codePage)
 {
+#ifdef __linux__
+    if (codePage==CP_UTF8) return QString::fromUtf8(bytes);
+    iconv_t conv=iconv_open("UTF-8",codePage==54936?"GB18030":"CP936");
+    auto copy=bytes;
+    QByteArray out(bytes.size()*4,0);
+    char* p=copy.data(); char* dest=out.data();
+    size_t n=copy.size(),len=out.size();
+    iconv(conv,&p,&n,&dest,&len);
+    iconv_close(conv);
+    return QString::fromUtf8(out.left(out.size()-len));
+#else
     const int n = ::MultiByteToWideChar(codePage, 0, bytes.constData(), static_cast<int>(bytes.size()), nullptr, 0);
     std::wstring w(static_cast<std::size_t>(n), L'\0');
     ::MultiByteToWideChar(codePage, 0, bytes.constData(), static_cast<int>(bytes.size()), w.data(), n);
     return QString::fromStdWString(w);
+#endif
 }
 
 // Whether `codePage` writes Chinese and reads it back the same.
 bool codePageHoldsChinese(UINT codePage)
 {
+#ifdef __linux__
+    return cli::holdsChinese(codePage);
+#else
     const std::wstring text = L"中文提示";
     const int n = ::WideCharToMultiByte(codePage, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
     std::string bytes(static_cast<std::size_t>(std::max(n, 0)), '\0');
     ::WideCharToMultiByte(codePage, 0, text.data(), static_cast<int>(text.size()), bytes.data(), n, nullptr, nullptr);
     return fromCodePage(QByteArray::fromStdString(bytes), codePage) == QString::fromStdWString(text);
+#endif
 }
 
 // Every "--name" and "-x" a text mentions.
@@ -721,6 +825,7 @@ private slots:
         cli::setLanguage(cli::Lang::En);
     }
 
+#ifdef _WIN32
     void configFollowsRoamingFolder()
     {
         QTemporaryDir temporary;
@@ -759,6 +864,7 @@ private slots:
         folders.folders[0].path.clear();
         QVERIFY(cli::configFile().empty());
     }
+#endif
 
     // ---- the pieces ------------------------------------------------------------
 
@@ -941,9 +1047,17 @@ private slots:
         QCOMPARE(cli::languageNamed(L"zh-CN"), cli::Lang::Zh);
         QCOMPARE(cli::languageNamed(L"EN"), cli::Lang::En);
         // The file: WS_SETTINGS wins.
+#ifdef __linux__
+        qputenv("WS_SETTINGS",m_iniOff.toUtf8());
+#else
         ::SetEnvironmentVariableW(L"WS_SETTINGS", m_iniOff.toStdWString().c_str());
+#endif
         const cli::Config read = cli::readConfig();
+#ifdef __linux__
+        qunsetenv("WS_SETTINGS");
+#else
         ::SetEnvironmentVariableW(L"WS_SETTINGS", nullptr);
+#endif
         QVERIFY(read.found);
         QVERIFY(!read.connectionOn);
         QCOMPARE(QString::fromStdWString(read.file), m_iniOff);
@@ -961,11 +1075,17 @@ private slots:
         QCOMPARE(cli::shortTime(""), std::wstring(L"-"));
         QCOMPARE(cli::thousands(3'312'345), std::wstring(L"3,312,345"));
         QCOMPARE(cli::thousands(12), std::wstring(L"12"));
+#ifdef __linux__
+        QVERIFY(cli::isUnder(L"/a/b",L"/a"));
+        QVERIFY(!cli::isUnder(L"/a/b",L"/A"));
+        QVERIFY(cli::isUnder(L"/a/b",L"/"));
+#else
         QVERIFY(cli::isUnder(L"C:\\a\\b", L"C:\\a"));
         QVERIFY(cli::isUnder(L"c:\\A\\b", L"C:\\a\\"));
         QVERIFY(cli::isUnder(L"C:\\a", L"C:\\a"));
         QVERIFY(!cli::isUnder(L"C:\\ab", L"C:\\a"));
         QVERIFY(cli::isUnder(L"C:\\x", L"C:\\"));
+#endif
         QCOMPARE(cli::displayWidth(L"报告ab"), std::size_t {6});
         QCOMPARE(cli::displayWidth(L"𠀀"), std::size_t {2});
         const std::vector<std::wstring> terms = cli::queryTerms(L"报告 ext:pdf !草稿 \"年度 总结\" D:\\项目\\计划 *.psd a?c");
@@ -984,7 +1104,9 @@ private slots:
         int probes = 0;
         bool running = false;
         const std::wstring name = testPipeName("decide");
+#ifdef _WIN32
         const std::wstring pipePath = L"\\\\.\\pipe\\" + name;
+#endif
         cli::Launcher launcher;
         launcher.running = [&] {
             ++probes;
@@ -1003,15 +1125,24 @@ private slots:
 
         // The pipe there: connected, nothing asked; it says more than the settings file.
         {
+#ifdef __linux__
+            pipe::Server server(name,{});
+            QVERIFY(server.start());
+#else
             const HANDLE pipe = ::CreateNamedPipeW(pipePath.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
             QVERIFY(pipe != INVALID_HANDLE_VALUE);
+#endif
             pipe::LineClient client;
             options.switchOn = false;
             QVERIFY(cli::connectToWinShun(client, options, launcher));
             QCOMPARE(probes, 0);
             QCOMPARE(starts, 0);
             client.close();
+#ifdef __linux__
+            server.stop();
+#else
             ::CloseHandle(pipe);
+#endif
             options.switchOn = true;
         }
         // Switch off: 4, never started.
@@ -1042,13 +1173,26 @@ private slots:
         {
             options.graceMs = 100;
             options.startWaitMs = 1500;
+#ifdef __linux__
+            cli::StartLock other(options.startingMutex);
+            QVERIFY(!other.busy);
+#else
             const HANDLE other = ::CreateMutexW(nullptr, FALSE, options.startingMutex.c_str());
+#endif
             running = true;
+#ifdef __linux__
+            pipe::Server server(name,{});
+            std::thread comes([&] {
+                QThread::msleep(400);
+                server.start();
+            });
+#else
             HANDLE pipe = INVALID_HANDLE_VALUE;
             std::thread comes([&] {
                 ::Sleep(400);
                 pipe = ::CreateNamedPipeW(pipePath.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
             });
+#endif
             std::vector<std::wstring> notes;
             options.note = [&](std::wstring_view text) { notes.emplace_back(text); };
             pipe::LineClient client;
@@ -1061,7 +1205,11 @@ private slots:
             QCOMPARE(starts, 0);
             QCOMPARE(notes.size(), std::size_t {1}); // "starting, waiting for it"
             client.close();
+#ifdef __linux__
+            server.stop();
+#else
             ::CloseHandle(pipe);
+#endif
             // No pipe coming: the whole start-up waited for, then 4.
             options.startWaitMs = 600;
             options.note = nullptr;
@@ -1070,7 +1218,9 @@ private slots:
             QVERIFY(!none);
             QCOMPARE(none.failure().code, cli::Exit::Off);
             QVERIFY(timer.elapsed() >= 550);
+#ifdef _WIN32
             ::CloseHandle(other);
+#endif
             running = false;
             options.graceMs = 200;
             options.startWaitMs = 300;
@@ -1082,11 +1232,19 @@ private slots:
             options.freshMs = 1200;
             running = true;
             launcher.runningFor = [] { return std::optional<unsigned long long>(200); }; // 1000 ms left
+#ifdef __linux__
+            pipe::Server server(name,{});
+            std::thread comes([&] {
+                QThread::msleep(400);
+                server.start();
+            });
+#else
             HANDLE pipe = INVALID_HANDLE_VALUE;
             std::thread comes([&] {
                 ::Sleep(400);
                 pipe = ::CreateNamedPipeW(pipePath.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
             });
+#endif
             pipe::LineClient client;
             QElapsedTimer timer;
             timer.start();
@@ -1095,7 +1253,11 @@ private slots:
             QVERIFY(r);
             QVERIFY(timer.elapsed() >= 350);
             client.close();
+#ifdef __linux__
+            server.stop();
+#else
             ::CloseHandle(pipe);
+#endif
             launcher.runningFor = [] { return std::optional<unsigned long long>(60'000); };
             timer.restart();
             const auto old = cli::connectToWinShun(client, options, launcher);
@@ -1115,13 +1277,26 @@ private slots:
         {
             options.graceMs = 100;
             options.startWaitMs = 1500;
+#ifdef __linux__
+            cli::StartLock other(options.startingMutex);
+            QVERIFY(!other.busy);
+#else
             const HANDLE other = ::CreateMutexW(nullptr, FALSE, options.startingMutex.c_str());
+#endif
             running = true;
+#ifdef __linux__
+            pipe::Server server(name,{});
+            std::thread comes([&] {
+                QThread::msleep(400);
+                server.start();
+            });
+#else
             HANDLE pipe = INVALID_HANDLE_VALUE;
             std::thread comes([&] {
                 ::Sleep(400);
                 pipe = ::CreateNamedPipeW(pipePath.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
             });
+#endif
             pipe::LineClient client;
             const auto there = cli::connectIfThere(client, options, launcher);
             comes.join();
@@ -1129,8 +1304,14 @@ private slots:
             QVERIFY(*there);
             QCOMPARE(starts, 0);
             client.close();
+#ifdef __linux__
+            server.stop();
+#else
             ::CloseHandle(pipe);
+#endif
+#ifdef _WIN32
             ::CloseHandle(other);
+#endif
             // Not running (or the switch off): at once, false, never started.
             running = false;
             QElapsedTimer timer;
@@ -1163,11 +1344,19 @@ private slots:
         // Not running: started once; its pipe comes; connected.
         {
             pipe::LineClient client;
+#ifdef __linux__
+            pipe::Server server(name,{});
+#else
             HANDLE pipe = INVALID_HANDLE_VALUE;
+#endif
             launcher.start = [&] {
                 ++starts;
+#ifdef __linux__
+                return server.start();
+#else
                 pipe = ::CreateNamedPipeW(pipePath.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
                 return true;
+#endif
             };
             std::vector<std::wstring> notes;
             options.note = [&](std::wstring_view text) { notes.emplace_back(text); };
@@ -1175,7 +1364,11 @@ private slots:
             QCOMPARE(starts, 1);
             QCOMPARE(notes.size(), std::size_t {1});
             client.close();
+#ifdef __linux__
+            server.stop();
+#else
             ::CloseHandle(pipe);
+#endif
             options.note = nullptr;
         }
         // Started, but no pipe comes: 3.
@@ -1206,13 +1399,20 @@ private slots:
         }
         // Another ws is starting it: this one only waits.
         {
+#ifdef __linux__
+            cli::StartLock other(options.startingMutex);
+            QVERIFY(!other.busy);
+#else
             const HANDLE other = ::CreateMutexW(nullptr, FALSE, options.startingMutex.c_str());
+#endif
             pipe::LineClient client;
             const int before = starts;
             const auto r = cli::connectToWinShun(client, options, launcher);
             QVERIFY(!r);
             QCOMPARE(starts, before);
+#ifdef _WIN32
             ::CloseHandle(other);
+#endif
         }
     }
 
@@ -1248,6 +1448,9 @@ private slots:
 
         // The real check agrees with this process's token (the tests run
         // without administrator rights, and as administrator alike).
+#ifdef __linux__
+        QVERIFY(!launch::runsElevated());
+#else
         HANDLE token = nullptr;
         QVERIFY(::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token));
         TOKEN_ELEVATION elevation {};
@@ -1258,6 +1461,7 @@ private slots:
             QVERIFY(launch::runsElevated());
         else
             QVERIFY(!launch::runsElevated()); // a medium label: neither elevated nor high
+#endif
     }
 
     // ---- ws.exe against Win顺 ---------------------------------------------------
@@ -1474,6 +1678,7 @@ private slots:
     }
 
     // Paths ws looks at itself: short and long.
+#ifdef _WIN32
     void pathsAsWsSeesThem()
     {
         // 8.3 short names are the long ones the index knows (C:\Users\ADMINI~1 for a user with a long name).
@@ -1541,6 +1746,7 @@ private slots:
 
     // The options every command takes are the ones it can honour: status neither waits for the
     // index nor starts Win顺.
+#endif
     void statusTakesNoWaitOrNoStart()
     {
         for (const QString& language : {u"zh"_s, u"en"_s}) {
@@ -1635,6 +1841,7 @@ private slots:
     }
 
     // Win顺's own program, as the check tells it from another.
+#ifdef _WIN32
     void winShunImage()
     {
         const std::wstring wsExe = L"C:\\Program Files\\WinShun\\bin\\ws.exe";
@@ -1655,6 +1862,7 @@ private slots:
         QVERIFY(installed.empty() || installed.find(L'\\') != std::wstring::npos);
     }
 
+#endif
     void clip()
     {
         m_served->clips = {
@@ -1727,6 +1935,7 @@ private slots:
 
     // Win顺 is on its way up: another ws (or the logon autostart) has started it, and the pipe
     // comes later than the 2 seconds ws used to wait. status waits too, and still never starts it.
+#ifdef _WIN32
     void waitsForAStartingWinShun()
     {
         const HANDLE running = ::CreateMutexW(nullptr, FALSE, m_mutex.c_str());
@@ -1758,6 +1967,7 @@ private slots:
 
     // Win顺 hangs, or a program squats on the pipe's name and never answers: ws gives up (7)
     // after the silence, status and --version after a short one; Ctrl+C aside.
+#endif
     void aSilentWinShun()
     {
         const std::wstring name = testPipeName("silent");
@@ -1875,13 +2085,19 @@ private slots:
         QCOMPARE(r.code, 3);
         QVERIFY(!QFileInfo::exists(m_marker));
         // Running (its mutex) without the pipe: 4, nothing started.
+#ifdef _WIN32
         const HANDLE mutex = ::CreateMutexW(nullptr, FALSE, m_mutex.c_str());
         r = ws({u"find"_s, u"x"_s}, {}, nobody);
         ::CloseHandle(mutex);
         QCOMPARE(r.code, 4);
         QVERIFY(!QFileInfo::exists(m_marker));
+#endif
         // Not running: started (the marker), and once its pipe is there, served.
+#ifdef __linux__
+        Served late("late", [](const QString& root) { writeFile(root + u"/启动后.txt"_s, "x"); });
+#else
         Served late("late", [](const QString& root) { writeFile(root + u"\\启动后.txt"_s, "x"); });
+#endif
         QVERIFY(late.ready);
         bool listening = false;
         RunOptions watch;
@@ -1920,8 +2136,13 @@ private slots:
         QCOMPARE(r.out, text);
         // Installed into CLAUDE_CONFIG_DIR (never the user's ~/.claude here),
         // saying where this ws.exe is; the path alone on stdout.
+#ifdef __linux__
+        const auto installed=m_claude+u"/skills/winshun/SKILL.md";
+        const auto exe=QStringLiteral(WINSHUN_CLI);
+#else
         const QString installed = m_claude + u"\\skills\\winshun\\SKILL.md"_s;
         const QString exe = QStringLiteral(WINSHUN_CLI).replace(u'/', u'\\');
+#endif
         for (int round = 0; round < 2; ++round) { // the second over the first, read-only even
             r = ws({u"skill"_s, u"--install"_s, u"claude"_s}, {}, testPipeName("nobody"));
             QCOMPARE(r.code, 0);
@@ -1944,6 +2165,7 @@ private slots:
             QFile::setPermissions(installed, QFileDevice::ReadOwner);
         }
         QFile::setPermissions(installed, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#ifdef _WIN32
         // The temporary name is the install's own: another file in the way, even one held open
         // exclusively (a second install under way), is no obstacle.
         {
@@ -1955,6 +2177,7 @@ private slots:
             QCOMPARE(r.code, 0);
             QFile::remove(installed + u".new"_s);
         }
+#endif
         // CLAUDE_CONFIG_DIR is a full path or nothing: relative to the folder ws happens to run in, it
         // would be a guess. Nothing is written, in the folder it names or anywhere.
         const QString relative = u"relative\\claude"_s;
@@ -1970,16 +2193,25 @@ private slots:
         QVERIFY(!QFileInfo::exists(m_scratch.path() + u"/relative"_s));
         // Where nothing can be written (under a file): 7, nothing on stdout
         // (the settings page reads it), the file it meant on stderr.
+#ifdef __linux__
+        const QString blocked = m_iniOn + u"/x"_s;
+#else
         const QString blocked = m_iniOn + u"\\x"_s;
+#endif
         r = ws({u"skill"_s, u"--install"_s, u"claude"_s}, {{L"CLAUDE_CONFIG_DIR", blocked.toStdWString()}}, testPipeName("nobody"));
         QCOMPARE(r.code, 7);
         QVERIFY(r.out.isEmpty());
+#ifdef __linux__
+        QVERIFY2(r.errors().contains(u"写不进 "_s + blocked + u"/skills/winshun/SKILL.md"_s), qPrintable(r.errors()));
+#else
         QVERIFY2(r.errors().contains(u"写不进 "_s + blocked + u"\\skills\\winshun\\SKILL.md"_s), qPrintable(r.errors()));
+#endif
         QCOMPARE(ws({u"skill"_s, u"--install"_s, u"nobody"_s}).code, 2);
     }
 
     // Without CLAUDE_CONFIG_DIR the folder is the profile's, as the shell has it: a USERPROFILE
     // emptied by whoever started ws gave C:\.claude.
+#ifdef _WIN32
     void skillFolderOfTheProfile()
     {
         const auto set = [](const wchar_t* name, const wchar_t* value) { _wputenv_s(name, value); };
@@ -2015,6 +2247,7 @@ private slots:
         QVERIFY(cli::claudeSkillFile());
     }
 
+#endif
     void encodings()
     {
         // UTF-16LE when asked.
@@ -2057,8 +2290,14 @@ private slots:
     // writes: a whole document in one write (ws text), a line in pieces, NUL-separated.
     void streamCountsLossyLines()
     {
+#ifdef __linux__
+        int pair[2];
+        QVERIFY(::pipe2(pair,O_CLOEXEC)==0);
+        const auto read=GetStdHandle(pair[0]), write=GetStdHandle(pair[1]);
+#else
         HANDLE read = nullptr, write = nullptr;
         QVERIFY(::CreatePipe(&read, &write, nullptr, 1 << 20));
+#endif
         const auto close = qScopeGuard([&] {
             ::CloseHandle(read);
             ::CloseHandle(write);
@@ -2091,8 +2330,19 @@ private slots:
     // A reader that went away (`ws … | head`) is quiet; a write that failed for another reason is reported.
     void streamWriteErrors()
     {
+#ifdef __linux__
+        int pair[2];
+        QVERIFY(::pipe2(pair,O_CLOEXEC)==0);
+        const auto read=GetStdHandle(pair[0]), write=GetStdHandle(pair[1]);
+#else
         HANDLE read = nullptr, write = nullptr;
         QVERIFY(::CreatePipe(&read, &write, nullptr, 0));
+#endif
+#ifdef __linux__
+        const auto old=signal(SIGPIPE,SIG_IGN);
+        auto restore=qScopeGuard([&]{ signal(SIGPIPE,old); });
+#else
+#endif
         ::CloseHandle(read); // the reader is gone
         {
             cli::Stream out(write, CP_UTF8);
@@ -2105,8 +2355,14 @@ private slots:
         // A file that cannot be written to (a full disk fails the same way, with another code).
         const QString file = native(m_scratch.path() + u"/readonly.txt"_s);
         QVERIFY(writeFile(file, "x"));
+#ifdef __linux__
+        int fd=::open(QFile::encodeName(file).constData(),O_RDONLY|O_CLOEXEC);
+        QVERIFY(fd>=0);
+        const auto handle=GetStdHandle(fd);
+#else
         const HANDLE handle = ::CreateFileW(file.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         QVERIFY(handle != INVALID_HANDLE_VALUE);
+#endif
         {
             cli::Stream out(handle, CP_UTF8);
             out.write(L"hello");
@@ -2348,8 +2604,10 @@ private slots:
     // Ctrl+Break while Win顺 works: the call is cancelled in Win顺, 130.
     void interrupted()
     {
+#ifdef _WIN32
         if (::GetConsoleCP() == 0)
             QSKIP("no console to send Ctrl+Break on");
+#endif
         const std::wstring name = testPipeName("break");
         std::atomic<long long> searchId {-1};
         FakeServer fake(name, [&](const std::string& line) -> std::optional<std::string> {
@@ -2370,7 +2628,11 @@ private slots:
         bool sent = false;
         group.tick = [&] {
             if (!sent && searchId >= 0)
+#ifdef __linux__
+                sent = pid>1 && ::kill(pid,SIGINT)==0;
+#else
                 sent = ::GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
+#endif
         };
         const Outcome r = ws({u"find"_s, u"x"_s}, {}, name, group);
         QVERIFY(sent);
@@ -2903,7 +3165,11 @@ private slots:
         // More than 200.
         Served many("many", [](const QString& root) {
             for (int i = 0; i < 250; ++i)
+#ifdef __linux__
+                writeFile(root + u"/many-%1.txt"_s.arg(i, 3, 10, u'0'), "m");
+#else
                 writeFile(root + u"\\many-%1.txt"_s.arg(i, 3, 10, u'0'), "m");
+#endif
         });
         QVERIFY(many.ready);
         QVERIFY(many.listen());

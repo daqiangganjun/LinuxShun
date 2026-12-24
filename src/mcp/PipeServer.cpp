@@ -2,6 +2,9 @@
 
 #include "LineChannel.h"
 #include "Pipe.h"
+#ifdef __linux__
+#include "Socket.h"
+#endif
 
 #include <QDebug>
 
@@ -10,6 +13,7 @@
 
 namespace ws::pipe {
 
+#ifdef _WIN32
 namespace {
 
 // The client's token as an impersonation token of its own, at the level the
@@ -34,12 +38,16 @@ HANDLE clientToken(HANDLE pipe)
 }
 
 } // namespace
+#endif
 
 struct Server::Connection {
     Id id = 0;
     std::unique_ptr<LineChannel> channel; // owns the handle
 };
 
+#ifdef __linux__
+#include "SocketServer.inc"
+#endif
 Server::Server(std::wstring name, Callbacks callbacks)
     : m_name(std::move(name))
     , m_callbacks(std::move(callbacks))
@@ -49,12 +57,15 @@ Server::Server(std::wstring name, Callbacks callbacks)
 Server::~Server()
 {
     stop();
+#ifdef _WIN32
     if (m_descriptor)
         ::LocalFree(m_descriptor);
     if (m_stopEvent)
         ::CloseHandle(m_stopEvent);
+#endif
 }
 
+#ifdef _WIN32
 HANDLE Server::createInstance(bool first, DWORD* error)
 {
     SECURITY_ATTRIBUTES attributes {sizeof attributes, m_descriptor, FALSE};
@@ -192,6 +203,7 @@ void Server::acceptLoop()
     }
     ::CloseHandle(overlapped.hEvent);
 }
+#endif
 
 void Server::serve(std::shared_ptr<Connection> connection)
 {
@@ -202,7 +214,9 @@ void Server::serve(std::shared_ptr<Connection> connection)
     // Lines both ways (LineChannel) until the client goes, a line never
     // ends, close() or stop().
     connection->channel->run();
+#ifdef _WIN32
     ::DisconnectNamedPipe(connection->channel->handle());
+#endif
     if (m_callbacks.disconnected)
         m_callbacks.disconnected(id);
     // Under the lock: stop() may be waiting, and the server may go as soon as

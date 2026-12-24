@@ -10,9 +10,11 @@
 // active one, one at a time, one window at a time); the tabs kept for the
 // next logon (Session: what is written and read back, what gets opened).
 
+#ifdef _WIN32
 #include "Closer.h"
 #include "Hider.h"
 #include "Modules.h"
+#endif
 #include "Rules.h"
 #include "Session.h"
 
@@ -49,6 +51,7 @@ Candidate folder(std::wstring place)
 
 constexpr std::int64_t kNow = 100'000;
 
+#ifdef _WIN32
 HWND h(std::uintptr_t n)
 {
     return reinterpret_cast<HWND>(n);
@@ -123,6 +126,7 @@ struct FakeTabs {
         }
     }
 };
+#endif
 
 } // namespace
 
@@ -411,6 +415,7 @@ private slots:
         QVERIFY(!confirmsGuess({Verdict::NewTab, Why::Merged, 0, -1}, 0));
     }
 
+#ifdef _WIN32
     void journalLines()
     {
         const std::vector<JournalLine> lines {{h(0x1a2b), true}, {h(0x30), false}};
@@ -638,6 +643,7 @@ private slots:
         QCOMPARE(done[0].top, b);
         QVERIFY(!closer.any());
     }
+#endif
 
     // ---- the tabs kept for the next logon (Session, #273) ----
 
@@ -992,6 +998,7 @@ private slots:
         QVERIFY(planRestore({saved({L"::{21EC2020-3AEA-1069-A2DD-08002B30309D}"})}, {}).empty());
     }
 
+#ifdef _WIN32
     void foreignModulesNameOnlyOthers()
     {
         // GitHub #331's log line: Qt here is loaded from its own folder, so
@@ -1012,6 +1019,7 @@ private slots:
         }
         QCOMPARE(paths.contains(qtCore, Qt::CaseInsensitive), !qtCore.startsWith(own, Qt::CaseInsensitive));
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(TestExplorerTabs)

@@ -2,7 +2,11 @@
 
 #include "Win.h"
 
+#ifdef __linux__
+#include <iconv.h>
+#else
 #include <winternl.h>
+#endif
 
 #include <iterator>
 
@@ -51,22 +55,30 @@ void appendJsonEscape(std::string& out, wchar_t unit)
 
 std::string utf8(std::wstring_view text)
 {
+#ifdef __linux__
+    return QString::fromWCharArray(text.data(),text.size()).toStdString();
+#else
     if (text.empty())
         return {};
     const int n = ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
     std::string out(static_cast<std::size_t>(n), '\0');
     ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
     return out;
+#endif
 }
 
 std::wstring wide(std::string_view utf8)
 {
+#ifdef __linux__
+    return QString::fromUtf8(utf8.data(),utf8.size()).toStdWString();
+#else
     if (utf8.empty())
         return {};
     const int n = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
     std::wstring out(static_cast<std::size_t>(n), L'\0');
     ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
     return out;
+#endif
 }
 
 std::optional<EncodingChoice> encodingNamed(std::wstring_view name)
@@ -93,13 +105,25 @@ UINT codePageOf(EncodingChoice choice, UINT consoleCp)
     case EncodingChoice::Utf16:
         return kUtf16CodePage;
     case EncodingChoice::Ansi:
+#ifdef __linux__
+        return CP_UTF8;
+#else
         return ::GetACP();
+#endif
     case EncodingChoice::Oem:
+#ifdef __linux__
+        return CP_UTF8;
+#else
         return ::GetOEMCP();
+#endif
     case EncodingChoice::Console:
         break;
     }
+#ifdef __linux__
+    return consoleCp == 0 ? CP_UTF8 : consoleCp;
+#else
     return consoleCp != 0 && ::IsValidCodePage(consoleCp) ? consoleCp : CP_UTF8;
+#endif
 }
 
 UINT redirectedCodePage(std::optional<EncodingChoice> chosen, bool parentIsPowerShell, UINT consoleCp)
@@ -114,6 +138,9 @@ UINT redirectedCodePage(std::optional<EncodingChoice> chosen, bool parentIsPower
 
 std::wstring parentImageName()
 {
+#ifdef __linux__
+    return QFileInfo(QFileInfo(QStringLiteral("/proc/%1/exe").arg(getppid())).symLinkTarget()).fileName().toStdWString();
+#else
     PROCESS_BASIC_INFORMATION basic {};
     ULONG length = 0;
     if (::NtQueryInformationProcess(::GetCurrentProcess(), ProcessBasicInformation, &basic, sizeof basic, &length) < 0)
@@ -137,12 +164,17 @@ std::wstring parentImageName()
     const std::wstring_view path(image, size);
     const std::size_t slash = path.find_last_of(L'\\');
     return std::wstring(slash == std::wstring_view::npos ? path : path.substr(slash + 1));
+#endif
 }
 
 bool parentIsPowerShell()
 {
+#ifdef __linux__
+    return equalsIgnoringCase(parentImageName(),L"pwsh");
+#else
     const std::wstring name = parentImageName();
     return equalsIgnoringCase(name, L"powershell.exe") || equalsIgnoringCase(name, L"pwsh.exe");
+#endif
 }
 
 Encoder::Encoder(UINT codePage, bool jsonEscapes)
@@ -157,6 +189,9 @@ std::size_t Encoder::append(std::string& out, std::wstring_view text) const
 {
     if (text.empty())
         return 0;
+#ifdef __linux__
+#include "Codepage.inc"
+#else
     if (m_codePage == kUtf16CodePage) {
         out.append(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
         return 0;
@@ -194,8 +229,10 @@ std::size_t Encoder::append(std::string& out, std::wstring_view text) const
     }
     out.resize(at);
     return appendSlowly(out, text);
+#endif
 }
 
+#ifdef _WIN32
 bool Encoder::fits(std::wstring_view character, std::string& bytes) const
 {
     char buffer[16];
@@ -260,4 +297,5 @@ std::size_t Encoder::appendSlowly(std::string& out, std::wstring_view text) cons
     return lost;
 }
 
+#endif
 } // namespace ws::cli

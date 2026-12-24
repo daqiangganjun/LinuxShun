@@ -64,7 +64,11 @@ void writePath(Stream& out, std::wstring_view path, bool folder, const std::vect
     }
     // "C:\" alone, or a folder given with a backslash at the end: all of it is the name.
     std::wstring_view trimmed = path;
+#ifdef __linux__
+    while (trimmed.size() > 1 && trimmed.back() == L'/')
+#else
     while (trimmed.size() > 3 && (trimmed.back() == L'\\' || trimmed.back() == L'/'))
+#endif
         trimmed.remove_suffix(1);
     const std::size_t start = trimmed.size() <= 3 ? 0 : nameStart(trimmed);
     out.write(path.substr(0, start), Style::Dim);

@@ -254,6 +254,40 @@ def ordinary():
         assert not extracted.exists() and sentinel.read_text() == 'untouched'
     with Plugin('kill') as p:
         p.update(maxRows=5)
+        # 只改测试自己的 comm，验证截断名和非直接父进程下的保护。
+        protected = ['kwin_wayland_wr', 'startplasma-way', '(sd-pam)', 'Xwayland', 'WinShun', 'LinuxShun',
+                     'plasmashell', 'kded6', 'kscreenlocker_g', 'polkit-kde-auth']
+        for name in protected:
+            code = '''import os,time,sys
+with open('/proc/self/comm','w') as f: f.write(sys.argv[1])
+print('ready',flush=True)
+time.sleep(10)
+'''
+            proc = subprocess.Popen([sys.executable,'-c',code,name],stdout=subprocess.PIPE,env=env)
+            try:
+                assert proc.stdout.readline() == b'ready\n'
+                row = p.query(str(proc.pid))[0]
+                assert row.get('valid') is False, name
+                assert p.action(row,'killTree')[0]['type'] == 'notify' and proc.poll() is None
+            finally:
+                proc.terminate()
+                proc.wait(2)
+        tree = '''import subprocess,sys
+child=subprocess.Popen([sys.executable,"-c","import time;open('/proc/self/comm','w').write('LinuxShun');print('ready',flush=True);time.sleep(10)"],stdout=subprocess.PIPE)
+assert child.stdout.readline()
+print('ready',flush=True)
+sys.stdin.readline()
+child.terminate()
+child.wait()
+'''
+        parent = subprocess.Popen([sys.executable,'-c',tree],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        try:
+            assert parent.stdout.readline()==b'ready\n'
+            row=p.query(str(parent.pid))[0]
+            assert p.action(row,'killTree') and parent.poll() is None
+        finally:
+            parent.stdin.close()
+            assert parent.wait(timeout=2)==0
         for ignore in (False, True):
             code = 'import signal,time\n'
             if ignore:

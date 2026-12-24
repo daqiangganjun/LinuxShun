@@ -18,7 +18,15 @@
 #include <algorithm>
 #include <thread>
 
+#ifdef __linux__
+#include <QStandardPaths>
+#include <QLockFile>
+#include "../platform-linux/cli/ClientJson.h"
+#include <QDateTime>
+#include <unistd.h>
+#else
 #include <shlobj.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -40,7 +48,11 @@ QString env(const char* name)
 
 QString home()
 {
+#ifdef __linux__
+    return QDir::homePath();
+#else
     return QDir::fromNativeSeparators(QString::fromStdWString(win32::knownFolder(FOLDERID_Profile)));
+#endif
 }
 
 QString under(const QString& folder, const QString& relative)
@@ -48,14 +60,24 @@ QString under(const QString& folder, const QString& relative)
     return folder.isEmpty() ? QString() : QDir(folder).filePath(relative);
 }
 
+#ifdef __linux__
+QString configHome() { return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation); }
+#else
 QString appData(const GUID& id)
 {
     return QDir::fromNativeSeparators(QString::fromStdWString(win32::knownFolder(id)));
 }
+#endif
 
 QString claudeDesktopConfig()
 {
+#ifdef __linux__
+    const auto folder = QDir(under(configHome(),u"claude"_s)).exists() && !QDir(under(configHome(),u"Claude"_s)).exists()
+        ? u"claude"_s : u"Claude"_s;
+    return under(configHome(),folder+u"/claude_desktop_config.json");
+#else
     return under(appData(FOLDERID_RoamingAppData), u"Claude/claude_desktop_config.json"_s);
+#endif
 }
 
 QString cursorConfig()
@@ -65,12 +87,26 @@ QString cursorConfig()
 
 QString vsCodeConfig()
 {
+#ifdef __linux__
+    const auto standard = under(configHome(),u"Code/User/mcp.json"_s);
+    if (QFileInfo(standard).dir().exists()) return standard;
+    for (const auto& path : {u".var/app/com.visualstudio.code/config/Code/User/mcp.json"_s,u"snap/code/current/.config/Code/User/mcp.json"_s})
+        if (QFileInfo(under(home(),path)).dir().exists()) return under(home(),path);
+    return standard;
+#else
     return under(appData(FOLDERID_RoamingAppData), u"Code/User/mcp.json"_s);
+#endif
 }
 
 QString claudeCodeConfig()
 {
+#ifdef __linux__
+    const auto custom = env("CLAUDE_CONFIG_DIR");
+    if (!custom.isEmpty()) return QDir::isAbsolutePath(custom) ? under(custom,u".claude.json"_s) : QString();
+    return under(home(),u".claude.json"_s);
+#else
     return under(home(), u".claude.json"_s);
+#endif
 }
 
 // The relay's entry as the file wants it.
@@ -97,10 +133,18 @@ bool namesRelay(const QString& path, const QString& key)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;
+#ifdef __linux__
+    const auto root = QJsonDocument::fromJson(clientjson::plain(file.readAll(),key==u"servers")).object();
+#else
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+#endif
     const QJsonObject entry = root.value(key).toObject().value(kServerKey).toObject();
     const QString command = QDir::fromNativeSeparators(entry.value(u"command"_s).toString());
+#ifdef __linux__
+    return !command.isEmpty() && command == relayPath();
+#else
     return !command.isEmpty() && command.compare(QDir::fromNativeSeparators(relayPath()), Qt::CaseInsensitive) == 0;
+#endif
 }
 
 // Puts the relay into the JSON file, keeping everything else in it. The
@@ -110,6 +154,16 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
 {
     if (path.isEmpty())
         return {false, Tr::tr("无法确定用户配置目录")};
+#ifdef __linux__
+    if (!QDir::isAbsolutePath(path) || !QDir().mkpath(QFileInfo(path).absolutePath()))
+        return {false,Tr::tr("无法创建配置目录，请检查路径及写入权限")};
+    QLockFile lock(path+u".linuxshun.lock"_s);
+    if (!lock.tryLock(0)) return {false,Tr::tr("配置正在修改，请稍后重试")};
+    const QFileInfo info(path);
+    if (info.isSymLink() || (info.exists() && (!info.isFile() || info.ownerId()!=geteuid() || info.size() > 32*1024*1024)))
+        return {false,Tr::tr("配置必须是当前用户拥有的普通文件，大小不超过 32 MB")};
+    QByteArray original;
+#endif
     QJsonObject root;
     QFile file(path);
     const bool existed = file.exists();
@@ -117,26 +171,55 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
         if (!file.open(QIODevice::ReadOnly))
             return {false, Tr::tr("读不了 %1").arg(QDir::toNativeSeparators(path))};
         const QByteArray text = file.readAll();
+#ifdef __linux__
+        if (file.error()!=QFileDevice::NoError) return {false,Tr::tr("读取配置不完整，未修改")};
+        original = text;
+#endif
         file.close();
         if (!text.trimmed().isEmpty()) {
             QJsonParseError error;
+#ifdef __linux__
+            const auto document = QJsonDocument::fromJson(clientjson::plain(text,key==u"servers"), &error);
+#else
             const QJsonDocument document = QJsonDocument::fromJson(text, &error);
+#endif
             if (error.error != QJsonParseError::NoError || !document.isObject())
                 return {false,
                     Tr::tr("%1 不是标准的 JSON（可能带注释），没有改动它。请“复制配置”后自己加进去。")
                         .arg(QDir::toNativeSeparators(path))};
             root = document.object();
         }
+#ifdef __linux__
+        if (root.contains(key) && !root.value(key).isObject())
+            return {false,Tr::tr("配置中的服务器列表不是对象，未修改")};
+        if (root.value(key).toObject().value(kServerKey) == entry)
+            return {true,Tr::tr("已配置，无需修改")};
+        const auto backupPath = path+u".bak"_s;
+        QFile backup(QFileInfo::exists(backupPath) ? backupPath+u"."_s+QString::number(QDateTime::currentMSecsSinceEpoch()) : backupPath);
+        if (!backup.open(QIODevice::WriteOnly|QIODevice::NewOnly,QFileDevice::ReadOwner|QFileDevice::WriteOwner)
+            || backup.write(original)!=original.size() || !backup.flush() || fsync(backup.handle()))
+            return {false,Tr::tr("无法备份配置，未修改原文件")};
+        backup.close();
+#else
         QFile::remove(path + u".bak"_s);
         QFile::copy(path, path + u".bak"_s);
+#endif
     }
     QJsonObject servers = root.value(key).toObject();
     servers.insert(kServerKey, entry);
     root.insert(key, servers);
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile out(path);
+#ifdef __linux__
+    const auto content = clientjson::patch(original,key,entry,root);
+    if (content.isEmpty()) return {false,Tr::tr("无法仅修改本项，已保留原配置")};
+    if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
+        || out.write(content)!=content.size() || QFileInfo(path).isSymLink() || existed != file.exists()
+        || (existed && (!file.open(QIODevice::ReadOnly) || file.readAll()!=original)) || !out.commit())
+#else
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0
         || !out.commit())
+#endif
         return {false, Tr::tr("写不了 %1").arg(QDir::toNativeSeparators(path))};
     return {true, Tr::tr("已写入 %1。%2").arg(QDir::toNativeSeparators(path), restart)};
 }
@@ -145,6 +228,9 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
 // VS Code extension brings along (the newest).
 QString claudeCommand()
 {
+#ifdef __linux__
+    return QStandardPaths::findExecutable(u"claude"_s);
+#else
     for (const QString& dir : env("PATH").split(u';', Qt::SkipEmptyParts)) {
         for (const QString& name : {u"claude.exe"_s, u"claude.cmd"_s}) {
             const QString candidate = QDir(dir).filePath(name);
@@ -169,11 +255,16 @@ QString claudeCommand()
         return {};
     std::ranges::sort(bundled);
     return QDir::toNativeSeparators(bundled.last());
+#endif
 }
 
 QString quoted(const QString& path)
 {
+#ifdef __linux__
+    return u"'"_s+QString(path).replace(u"'"_s,u"'\\''"_s)+u"'";
+#else
     return u"\""_s + path + u"\""_s;
+#endif
 }
 
 } // namespace
@@ -188,17 +279,25 @@ QString skillPath()
     if (!g_installedSkill.isEmpty())
         return g_installedSkill;
     const QString config = env("CLAUDE_CONFIG_DIR");
+#ifdef __linux__
+    if (!config.isEmpty() && !QDir::isAbsolutePath(config))
+#else
     const bool drive = config.size() >= 3 && config[1] == u':' && config[2] == u'/'
         && ((config[0] >= u'A' && config[0] <= u'Z') || (config[0] >= u'a' && config[0] <= u'z'));
     const bool share = config.size() > 2 && config.startsWith(u"//");
     if (!config.isEmpty() && !drive && !share)
+#endif
         return {};
     return QDir::toNativeSeparators(under(config.isEmpty() ? under(home(), u".claude"_s) : config, u"skills/winshun/SKILL.md"_s));
 }
 
 QString relayPath()
 {
+#ifdef __linux__
+    const auto path = QCoreApplication::applicationDirPath()+u"/WinShunMcp"_s;
+#else
     const QString path = QCoreApplication::applicationDirPath() + u"/WinShunMcp.exe"_s;
+#endif
     return QFileInfo::exists(path) ? QDir::toNativeSeparators(path) : QString();
 }
 
@@ -207,8 +306,12 @@ std::vector<Client> detect()
     std::vector<Client> clients;
     {
         Client c {u"claude-desktop"_s, u"Claude Desktop"_s};
+#ifdef __linux__
+        c.installed = QFileInfo(claudeDesktopConfig()).dir().exists();
+#else
         c.installed = QFileInfo(under(appData(FOLDERID_RoamingAppData), u"Claude"_s)).isDir()
             || QFileInfo(under(appData(FOLDERID_LocalAppData), u"AnthropicClaude"_s)).isDir();
+#endif
         c.configPath = QDir::toNativeSeparators(claudeDesktopConfig());
         c.connected = namesRelay(claudeDesktopConfig(), u"mcpServers"_s);
         c.note = Tr::tr("完全退出并重新打开 Claude Desktop 后生效");
@@ -227,8 +330,12 @@ std::vector<Client> detect()
     }
     {
         Client c {u"cursor"_s, u"Cursor"_s};
+#ifdef __linux__
+        c.installed = QFileInfo(cursorConfig()).dir().exists() || !QStandardPaths::findExecutable(u"cursor"_s).isEmpty();
+#else
         c.installed = QFileInfo(under(home(), u".cursor"_s)).isDir()
             || QFileInfo(under(appData(FOLDERID_LocalAppData), u"Programs/cursor"_s)).isDir();
+#endif
         c.configPath = QDir::toNativeSeparators(cursorConfig());
         c.connected = namesRelay(cursorConfig(), u"mcpServers"_s);
         c.note = Tr::tr("Cursor 的设置 → MCP 里能看到它，马上可用");
@@ -236,8 +343,12 @@ std::vector<Client> detect()
     }
     {
         Client c {u"vscode"_s, u"VS Code"_s};
+#ifdef __linux__
+        c.installed = QFileInfo(vsCodeConfig()).dir().exists() || !QStandardPaths::findExecutable(u"code"_s).isEmpty();
+#else
         c.installed = QFileInfo(under(appData(FOLDERID_RoamingAppData), u"Code/User"_s)).isDir()
             || QFileInfo(under(appData(FOLDERID_LocalAppData), u"Programs/Microsoft VS Code"_s)).isDir();
+#endif
         c.configPath = QDir::toNativeSeparators(vsCodeConfig());
         c.connected = namesRelay(vsCodeConfig(), u"servers"_s);
         c.note = Tr::tr("VS Code 的 Copilot 聊天（代理模式）里能用；“MCP: 列出服务器”可以查看");
@@ -257,10 +368,21 @@ QVariantList toVariant(const std::vector<Client>& clients)
     return out;
 }
 
+#ifdef __linux__
+void asFailure(QObject* context,std::function<void(Result)> done,QString reason)
+{
+    if (context) QMetaObject::invokeMethod(context,[done=std::move(done),reason]{ done({false,reason}); }, Qt::QueuedConnection);
+    else done({false,reason});
+}
+#endif
 void connect(const QString& id, QObject* context, std::function<void(Result)> done)
 {
     if (relayPath().isEmpty()) {
+#ifdef __linux__
+        asFailure(context, std::move(done), Tr::tr("未找到 WinShunMcp，请检查安装目录"));
+#else
         done({false, Tr::tr("没找到 WinShunMcp.exe，重新安装 Win顺 就有了")});
+#endif
         return;
     }
     if (id == u"claude-desktop") {
@@ -270,6 +392,9 @@ void connect(const QString& id, QObject* context, std::function<void(Result)> do
     } else if (id == u"vscode") {
         done(mergeInto(vsCodeConfig(), u"servers"_s, serverEntry(id), Tr::tr("在 VS Code 的聊天里（代理模式）就能用了。")));
     } else if (id == u"claude-code") {
+#ifdef __linux__
+        done(mergeInto(claudeCodeConfig(),u"mcpServers"_s,serverEntry(id),Tr::tr("新开的 Claude Code 会话里生效。")));
+#else
         const QString claude = claudeCommand();
         if (claude.isEmpty()) {
             done({false, Tr::tr("没找到 claude 命令。请“复制命令”，在终端里运行它。")});
@@ -312,6 +437,7 @@ void connect(const QString& id, QObject* context, std::function<void(Result)> do
             process->deleteLater();
         });
         process->start();
+#endif
     } else {
         done({false, Tr::tr("不认识的客户端")});
     }
@@ -329,20 +455,45 @@ QString snippet(const QString& id)
 void installSkill(const QString& wsExe, QObject* context, std::function<void(Result)> done)
 {
     if (wsExe.isEmpty()) {
+#ifdef __linux__
+        done({false,Tr::tr("未找到 ws，请检查安装目录")});
+#else
         done({false, Tr::tr("没找到 ws.exe，重新安装 Win顺 就有了")});
+#endif
         return;
     }
     constexpr unsigned long kTimeoutMs = 20'000;
     std::thread([context = QPointer<QObject>(context), program = wsExe.toStdWString(), done = std::move(done)] {
         // --encoding utf8 whatever WS_ENCODING says in this program's environment: its words are read as UTF-8 here.
+#ifdef __linux__
+        QProcess child;
+        child.start(QString::fromStdWString(program), {u"skill"_s,u"--install"_s,u"claude"_s,u"--encoding"_s,u"utf8"_s});
+        struct { bool started, timedOut; int exitCode; std::string output; } run{};
+        run.started = child.waitForStarted(2000);
+        run.timedOut = run.started && !child.waitForFinished(kTimeoutMs);
+        if (run.timedOut) { child.kill(); child.waitForFinished(500); }
+        run.exitCode = child.exitStatus()==QProcess::NormalExit ? child.exitCode() : -1;
+        auto outputBytes=child.readAllStandardOutput();
+        if (run.exitCode) outputBytes+=child.readAllStandardError();
+        run.output=outputBytes.toStdString();
+#else
         const shell::Captured run = shell::runUnelevatedCaptured(program, L"skill --install claude --encoding utf8", kTimeoutMs);
+#endif
         // ws prints the path it wrote and exits 0; anything else, it says why.
         const QString output = QString::fromUtf8(run.output.data(), static_cast<qsizetype>(run.output.size())).trimmed();
         Result result;
         if (!run.started) {
+#ifdef __linux__
+            result.message = Tr::tr("没能运行 ws");
+#else
             result.message = Tr::tr("没能运行 ws.exe");
+#endif
         } else if (run.timedOut) {
+#ifdef __linux__
+            result.message = Tr::tr("ws 在 %1 秒内没有回答，已结束它").arg(kTimeoutMs / 1000);
+#else
             result.message = Tr::tr("ws.exe 在 %1 秒内没有回答，已结束它").arg(kTimeoutMs / 1000);
+#endif
         } else if (run.exitCode == 0) {
             result.ok = true;
             const QString path = output.section(u'\n', 0, 0).trimmed();
@@ -353,7 +504,11 @@ void installSkill(const QString& wsExe, QObject* context, std::function<void(Res
             QString why = output.left(300);
             if (output.size() > 300)
                 why += u"…"_s;
+#ifdef __linux__
+            result.message = Tr::tr("装 Skill 没有成功（退出码 %1）：%2").arg(run.exitCode).arg(why.isEmpty() ? Tr::tr("ws 没有说明原因") : why);
+#else
             result.message = Tr::tr("装 Skill 没有成功（退出码 %1）：%2").arg(run.exitCode).arg(why.isEmpty() ? Tr::tr("ws.exe 没有说明原因") : why);
+#endif
         }
         // On the GUI thread, which asks whether `context` is still there (it may go meanwhile).
         QMetaObject::invokeMethod(QCoreApplication::instance(), [context, done, result] {

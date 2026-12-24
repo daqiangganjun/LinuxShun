@@ -28,13 +28,21 @@ const Command kCommands[] = {
         {L"ws [find] <查询> [选项]", L"ws [find] <query> [options]"},
         {L"多个词都要命中（在名字里，或在上级文件夹的名字里）；中文名也能用拼音找（bg、baogao 都能找到 报告）。\n"
          L"\"引号\" 里是整个短语；!词 排除；*.pdf 和 ? 是通配符；ext:pdf,docx 只要这些扩展名；"
+#ifdef __linux__
+         L"文件夹/名字 要求上级文件夹的名字含“文件夹”；/home/user/项目/ 报告 只在这个文件夹里找。\n"
+#else
          L"文件夹\\名字 要求上级文件夹的名字含“文件夹”；D:\\项目\\ 报告 只在这个文件夹里找。\n"
+#endif
          L"查询要加引号：bash 会先把 * 换成当前文件夹里的文件名。第一个词正好是命令名时（recent、ls…），"
          L"写 ws find recent 或 ws -- recent（-- 之后的一切都是查询词，选项要写在 -- 前面）。",
             L"All words must match, in the name or in a parent folder's name; Chinese names match pinyin too (bg or baogao "
             L"finds 报告).\n"
             L"\"Quotes\" keep a phrase together; !word excludes; *.pdf and ? are wildcards; ext:pdf,docx keeps those "
+#ifdef __linux__
+            L"extensions; folder/name needs a parent folder named like \"folder\"; /home/user/Projects/ report searches in that "
+#else
             L"extensions; folder\\name needs a parent folder named like \"folder\"; D:\\Projects\\ report searches in that "
+#endif
             L"folder.\n"
             L"Quote the query: bash turns * into the names in the current folder first. When the first word is a command's "
             L"name (recent, ls...), write ws find recent or ws -- recent (after -- everything is the query: options go before it)."},
@@ -66,12 +74,20 @@ const Command kCommands[] = {
         {L"文档的文字带 [page 3] 这样的位置行。默认最多读 20000 字；没读完时会说从哪接着读（--from）。",
             L"A document's text comes with lines such as [page 3]. At most 20000 characters unless --max says otherwise; when "
             L"there is more, ws says where to go on from (--from)."},
+#ifdef __linux__
+        {L"ws text \"/home/user/文档/计划.docx\"\nws text 报告.pdf --from 20000 --max 0", L"ws text \"/home/user/Docs/plan.docx\"\nws text report.pdf --from 20000 --max 0"},
+#else
         {L"ws text \"D:\\文档\\计划.docx\"\nws text 报告.pdf --from 20000 --max 0", L"ws text \"D:\\Docs\\plan.docx\"\nws text report.pdf --from 20000 --max 0"},
+#endif
         kTextOptions, true, runText},
     {L"ls", {L"列出文件夹里的东西（从索引，大文件夹也快）", L"List a folder (from the index: fast even for huge folders)"},
         {L"ws ls [文件夹] [选项]", L"ws ls [folder] [options]"},
         {L"不写文件夹就是当前文件夹。文件夹在前，文件在后，按名字排。", L"The current folder unless one is given. Folders first, then files, by name."},
+#ifdef __linux__
+        {L"ws ls\nws ls \"/home/user/项目\" --files -l", L"ws ls\nws ls \"/home/user/Projects\" --files -l"}, kLsOptions, true, runLs},
+#else
         {L"ws ls\nws ls \"D:\\项目\" --files -l", L"ws ls\nws ls \"D:\\Projects\" --files -l"}, kLsOptions, true, runLs},
+#endif
     {L"open", {L"打开最匹配的那个（和在启动器里按 Enter 一样）", L"Open the best match (as Enter does in the launcher)"},
         {L"ws open <查询或路径> [选项]", L"ws open <query or path> [options]"},
         {L"是已有的路径就直接打开，否则按名字找，打开第一个，并打印打开的路径。--reveal 在文件夹里选中它，不打开。"
@@ -103,8 +119,16 @@ const Command kCommands[] = {
             L"the library shows in that window too.\n"
             L"Exit codes: 0 done; 1 WinShun is asking you: see ws plugin list once you answered (search: nothing found); 6 no "
             L"such plugin or file; 7 it could not be done."},
+#ifdef __linux__
+        {L"ws plugin list\nws plugin search 翻译\nws plugin install winshun.translate\nws plugin install ./dist/me.hello-1.0.0.wsplugin\nws plugin enable me.hello",
+#else
         {L"ws plugin list\nws plugin search 翻译\nws plugin install winshun.translate\nws plugin install .\\dist\\me.hello-1.0.0.wsplugin\nws plugin enable me.hello",
+#endif
+#ifdef __linux__
+            L"ws plugin list\nws plugin search translate\nws plugin install winshun.translate\nws plugin install ./dist/me.hello-1.0.0.wsplugin\nws plugin enable me.hello"},
+#else
             L"ws plugin list\nws plugin search translate\nws plugin install winshun.translate\nws plugin install .\\dist\\me.hello-1.0.0.wsplugin\nws plugin enable me.hello"},
+#endif
         kPluginOptions, true, runPlugin},
     {L"status", {L"Win顺 在不在运行、索引好了没", L"Whether WinShun runs and its index is ready"}, {L"ws status [选项]", L"ws status [options]"},
         {L"不会启动 Win顺，也不等索引（所以没有 --wait 和 --no-start）；只在 Win顺 刚启动、管道还没出来时多等几秒。"
@@ -114,9 +138,17 @@ const Command kCommands[] = {
             L"running, 4 the connection is off."},
         {L"ws status\nws status --json", L"ws status\nws status --json"}, kStatusOptions, true, runStatus, kStatusShared},
     {L"skill", {L"给 AI 用的说明（SKILL.md）", L"The instructions for AI agents (SKILL.md)"}, {L"ws skill [选项]", L"ws skill [options]"},
+#ifdef __linux__
+        {L"打印 SKILL.md。--install claude 把它装进 Claude Code：~/.claude/skills/winshun/SKILL.md"
+#else
         {L"打印 SKILL.md。--install claude 把它装进 Claude Code：%USERPROFILE%\\.claude\\skills\\winshun\\SKILL.md"
+#endif
          L"（设了 CLAUDE_CONFIG_DIR 就装在那里）。",
+#ifdef __linux__
+            L"Prints SKILL.md. --install claude installs it for Claude Code: ~/.claude/skills/winshun/SKILL.md "
+#else
             L"Prints SKILL.md. --install claude installs it for Claude Code: %USERPROFILE%\\.claude\\skills\\winshun\\SKILL.md "
+#endif
             L"(under CLAUDE_CONFIG_DIR when that is set)."},
         {L"ws skill\nws skill --install claude", L"ws skill\nws skill --install claude"}, kSkillOptions, false, runSkill},
     {L"help", {L"看帮助：ws help <命令>", L"Help: ws help <command>"}, {L"ws help [命令]", L"ws help [command]"}, {}, {L"ws help grep", L"ws help grep"},
@@ -208,11 +240,13 @@ std::wstring buildQuery(const Parsed& args)
 
 Result<void> noQuoteIn(std::wstring_view path)
 {
+#ifdef _WIN32
     // No path has a '"' in it, so one here is a quote that cmd and PowerShell 5.1 did not take as
     // one: "C:\My Folder\" -n 5 arrives as the single argument  C:\My Folder" -n 5  (the
     // backslash escapes the quote). Said, rather than looked for as a folder of that name.
     if (path.find(L'"') != std::wstring_view::npos)
         return Failure {Exit::Usage, fmt(msg::kQuoteInPath, path)};
+#endif
     return {};
 }
 
@@ -223,7 +257,11 @@ Result<std::vector<std::wstring>> inFolders(const Parsed& args)
         if (Result<void> clean = noQuoteIn(given); !clean)
             return std::move(clean).failure();
         std::wstring path = absolutePath(given);
+#ifdef __linux__
+        while (path.size() > 1 && path.back() == L'/')
+#else
         while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/'))
+#endif
             path.pop_back();
         switch (pathKind(path)) {
         case PathKind::None:

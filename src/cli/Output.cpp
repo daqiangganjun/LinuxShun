@@ -204,6 +204,12 @@ void Stream::flush()
     }
 }
 
+#ifdef __linux__
+ConsoleModes::ConsoleModes() = default;
+ConsoleModes::~ConsoleModes() = default;
+bool ConsoleModes::vt(HANDLE h) const noexcept { return isatty(pluginFd(h)) && qgetenv("TERM") != "dumb"; }
+void ConsoleModes::restoreNow() noexcept {}
+#else
 ConsoleModes::ConsoleModes()
 {
     const HANDLE handles[2] {::GetStdHandle(STD_OUTPUT_HANDLE), ::GetStdHandle(STD_ERROR_HANDLE)};
@@ -240,6 +246,7 @@ void ConsoleModes::restoreNow() noexcept
             ::SetConsoleMode(g_saved[i].handle, g_saved[i].mode);
     }
 }
+#endif
 
 bool wantColor(ColorMode mode, bool console, bool vt)
 {

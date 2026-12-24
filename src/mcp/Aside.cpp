@@ -4,7 +4,13 @@
 #include "Visibility.h"
 #include "Win32Util.h"
 
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <linux/ioprio.h>
+#include <unistd.h>
+#else
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <string>
@@ -85,8 +91,12 @@ QuietIo::QuietIo(bool userAway)
 
 QuietIo::~QuietIo()
 {
+#ifdef __linux__
+    if (m_background) syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, 0);
+#else
     if (m_background)
         ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+#endif
 }
 
 void QuietIo::at(const QString& path)
@@ -95,11 +105,16 @@ void QuietIo::at(const QString& path)
     const bool quiet = !m_away && diskOf(path) == Disk::Seeks;
     if (quiet == m_background)
         return;
+#ifdef __linux__
+    if (syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, quiet ? IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0) : 0) == 0)
+        m_background = quiet;
+#else
     // Begun on a thread in background mode already, it fails: only on a change.
     if (quiet)
         m_background = ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) != FALSE;
     else if (::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_END))
         m_background = false;
+#endif
 }
 
 bool AsideContext::sees(const QString& path)
@@ -151,6 +166,9 @@ bool QuietIo::solid(const QString& path)
 
 QuietIo::Disk QuietIo::diskOf(const QString& path)
 {
+#ifdef __linux__
+    return path.startsWith(u'/') ? Disk::Seeks : Disk::Other;
+#else
     if (path.size() < 2 || path[1] != u':' || path[0].unicode() >= 128 || !path[0].isLetter())
         return Disk::Other;
     const char16_t drive = path[0].toUpper().unicode();
@@ -164,6 +182,7 @@ QuietIo::Disk QuietIo::diskOf(const QString& path)
         disk = placementOf(root).seeks ? Disk::Seeks : Disk::Solid;
     m_disks.emplace(drive, disk);
     return disk;
+#endif
 }
 
 } // namespace ws::mcp

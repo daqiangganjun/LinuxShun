@@ -1,12 +1,19 @@
 #include "PipeClient.h"
 
+#ifdef __linux__
+#include "Socket.h"
+#else
 #include <sddl.h>
+#endif
 
 #include <algorithm>
 #include <vector>
 
 namespace ws::pipe {
 
+#ifdef __linux__
+#include "SocketClient.inc"
+#else
 std::wstring userSid()
 {
     HANDLE token = nullptr;
@@ -140,13 +147,20 @@ DWORD LineClient::serverProcessId() const noexcept
     return pid;
 }
 
+#endif
 bool LineClient::readLine(std::string& line, DWORD idleMs)
 {
+#ifdef __linux__
+    std::lock_guard guard(m_readMutex);
+#endif
     m_timedOut = false;
     for (;;) {
         // Only what came since the last look is searched: a long line (a
         // large result) arrives in many reads.
         if (const std::size_t at = m_buffer.find('\n', m_scanned); at != std::string::npos) {
+#ifdef __linux__
+            if (at > kMaxLineBytes) return false;
+#endif
             line.assign(m_buffer, 0, at);
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
@@ -155,10 +169,26 @@ bool LineClient::readLine(std::string& line, DWORD idleMs)
             return true;
         }
         m_scanned = m_buffer.size();
+#ifdef __linux__
+        const int fd = m_fd.load();
+        if (fd < 0 || m_buffer.size() > kMaxLineBytes)
+#else
         const HANDLE handle = m_handle;
         if (handle == INVALID_HANDLE_VALUE || m_buffer.size() > kMaxLineBytes)
+#endif
             return false;
         char chunk[64 * 1024];
+#ifdef __linux__
+        pollfd p{fd,POLLIN,0};
+        int n;
+        do n = poll(&p,1,idleMs == INFINITE ? -1 : int(std::min(idleMs,DWORD(INT_MAX)))); while (n < 0 && errno == EINTR);
+        if (n <= 0) { m_timedOut = n == 0; return false; }
+        const auto got = recv(fd,chunk,sizeof(chunk),0);
+        if (got < 0) {
+            if (errno == EINTR || errno == EAGAIN) continue;
+            return false;
+        }
+#else
         OVERLAPPED overlapped {};
         overlapped.hEvent = m_readEvent;
         ::ResetEvent(m_readEvent);
@@ -179,6 +209,7 @@ bool LineClient::readLine(std::string& line, DWORD idleMs)
                 return false;
             }
         }
+#endif
         if (got == 0)
             return false;
         m_buffer.append(chunk, got);

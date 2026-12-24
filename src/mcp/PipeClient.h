@@ -11,6 +11,10 @@
 
 #include <windows.h>
 
+#ifdef __linux__
+#include <atomic>
+inline constexpr DWORD INFINITE = ~DWORD(0);
+#endif
 #include <cstddef>
 #include <mutex>
 #include <string>
@@ -61,10 +65,17 @@ public:
     DWORD serverProcessId() const noexcept;
 
 private:
+#ifdef __linux__
+    std::atomic<int> m_fd{-1};
+    std::mutex m_readMutex;
+#else
     HANDLE m_handle = INVALID_HANDLE_VALUE; // overlapped
+#endif
     bool m_timedOut = false;
+#ifdef _WIN32
     HANDLE m_readEvent; // one read at a time, one write at a time
     HANDLE m_writeEvent;
+#endif
     std::mutex m_writeMutex;
     std::string m_buffer; // read, not yet returned
     std::size_t m_scanned = 0; // the bytes of m_buffer already searched for a newline
