@@ -149,6 +149,13 @@ function(capture_ui)
     if(compatible STREQUAL source)
         message(FATAL_ERROR "Review OcrPanel for Qt 6.10")
     endif()
+    string(REPLACE "pictureShown && fitted(roomOver) > 1.3 * fitted(roomBeside)"
+        "pictureShown && (wordsWidth + Math.max(240, Math.min(roomBeside.width, natural.width)) + 2 * pictureMargin > Screen.width || fitted(roomOver) > 1.3 * fitted(roomBeside))"
+        narrow "${compatible}")
+    if(narrow STREQUAL compatible)
+        message(FATAL_ERROR "Review narrow screen layout in OcrPanel.qml")
+    endif()
+    set(compatible "${narrow}")
     # 上游按钮仅在持有进程确认后显示成功或关闭。
     string(REPLACE "window.flashCopied()" "window.ocr.afterCopy(() => window.flashCopied())" compatible "${compatible}")
     string(REPLACE "copied = true\n            copiedBack.restart()" "ocr.afterCopy(() => { chip.copied = true; copiedBack.restart() })" compatible "${compatible}")

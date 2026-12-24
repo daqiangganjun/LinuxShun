@@ -7,7 +7,7 @@ if (mode.startsWith("installed-")) {
     const auto screens = work + u"/screens/"_s;
     auto snapshot = [&](const QString& name){
         waitMs(name.endsWith(u"-menu") ? 750 : 100);
-        return input(u"snapshot"_s) && QFile::rename(work+u"/desktop.png"_s,screens+name+u".png"_s);
+        return checkLauncher(app) && input(u"snapshot"_s) && QFile::rename(work+u"/desktop.png"_s,screens+name+u".png"_s);
     };
     auto* clip = app.m_clipboard.get();
     auto* store = app.m_clipStore.get();

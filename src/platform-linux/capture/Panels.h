@@ -4,6 +4,7 @@
 #include <functional>
 
 namespace ws::captureplugin {
+void placeFileOcr(QQuickWindow* window);
 void placePanel(QQuickWindow* window, const capture::Output& output, QPoint at, bool passive = false);
 QRect panelRect(QQuickWindow* window);
 void lowerPanel(QQuickWindow* window);

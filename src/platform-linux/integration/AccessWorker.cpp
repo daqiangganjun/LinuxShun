@@ -182,6 +182,8 @@ QJsonObject edit(const Node& window,const QJsonObject& query,QJsonObject result)
     if (query.contains(u"restore"_s)) {
         if (!filename || query.value(u"restore"_s).toString()!=field->path) return {};
         const auto previous=result.value(u"filename"_s).toString();
+        // 地址还原样留着，说明 GTK 尚未处理回车。
+        if (previous==query.value(u"entered"_s).toString() && !previous.isEmpty()) return {{u"waiting"_s,true}};
         if (!previous.isEmpty()) {
             // GTK 有时会把唯一子目录自动补全并全选，不能覆盖手动输入。
             if (!previous.endsWith(u'/') || field->call(text,u"GetNSelections"_s).value(0).toInt()!=1) return {};
@@ -243,7 +245,8 @@ public:
         if (query.contains(u"folders"_s)) {
             QJsonArray paths;
             const auto managers=query.value(u"folders"_s).toArray();
-            for (const auto& app : apps) {
+            // 途中任何一次查询超时都会漏掉整个窗口，一个目录也没取到时再走一遍。
+            for (int attempt=0; attempt<2 && paths.isEmpty() && !managers.isEmpty(); ++attempt) for (const auto& app : apps) {
                 if (!managers.contains(qint64(pids.value(app.service))) || app.id()!=u"org.kde.dolphin") continue;
                 for (const auto& frame : app.children()) {
                     if (frame.role()!=Frame) continue;

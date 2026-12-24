@@ -1,5 +1,7 @@
 #include "Desktop.h"
 #include "LayerFocus.h"
+#include "../ActiveOutput.h"
+#include "../WorkArea.h"
 #include <qpa/qplatformwindow_p.h>
 #include <qpa/qwindowsysteminterface.h>
 #include <unistd.h>
@@ -103,7 +105,7 @@ qreal WindowFrame::resizeMargin(qreal scale) const { return m_resizable ? 6 / sc
 QRect WindowFrame::availableArea(QQuickItem* item) const
 {
     auto* screen = item && item->window() ? item->window()->screen() : QGuiApplication::primaryScreen();
-    return screen->availableGeometry();
+    return workarea::relative(screen);
 }
 
 void WindowFrame::afterNextFrame()
@@ -119,10 +121,17 @@ void WindowFrame::setBrowserNavigation(bool on)
     if (m_browserNavigation != on) { m_browserNavigation = on; emit browserNavigationChanged(); }
 }
 
-Placement::Placement(QString state, QString group, QObject* parent)
-    : QObject(parent), m_stateFile(std::move(state)), m_group(std::move(group)), m_anchor(0.5, 0.2)
+Placement::Placement(QString stateFile, QString group, QObject* parent)
+    : QObject(parent), m_stateFile(std::move(stateFile)), m_group(std::move(group)), m_anchor(0.5, 0.2)
 {
+    using namespace Qt::StringLiterals;
     m_room = QGuiApplication::primaryScreen()->availableGeometry().height();
+#include "panelState.inc"
+    m_displaySettle.setSingleShot(true);
+    connect(&m_displaySettle, &QTimer::timeout, this, [this] {
+        if (m_panel && m_window && m_window->isVisible() && !m_windowSizing)
+            placePanelOn(m_window->screen());
+    });
     if (m_group == u"Clipboard") {
         m_anchor = ini::Store::of(m_stateFile).value(QStringLiteral("Clipboard/Anchor"),m_anchor).toPointF();
         m_draggedAnchor = m_anchor;
@@ -135,15 +144,67 @@ void Placement::setWindow(QWindow* window)
     m_window = window;
     if (window) window->installEventFilter(this);
 }
+
+// 搜索窗口以工作区为原点。剪贴板窗口仍以整屏为原点，拖动和摆放必须用同一个区域，否则会逐次偏移。
+static QRect areaFor(const QString& group, QScreen* screen)
+{
+    return group == u"Launcher" ? workarea::relative(screen) : screen->availableGeometry();
+}
+
 bool Placement::eventFilter(QObject* watched, QEvent* event)
 {
     using namespace Qt::StringLiterals;
     auto* mouse = dynamic_cast<QMouseEvent*>(event);
-    if (watched == m_window && event->type() == QEvent::DevicePixelRatioChange && m_window)
-        QTimer::singleShot(0, this, [this] { if (m_window) placeOn(m_window->screen()); });
+    if (watched == m_window && m_window) {
+        if (event->type() == QEvent::DevicePixelRatioChange)
+            QTimer::singleShot(0, this, [this] { if (m_window) placeOn(m_window->screen()); });
+        if (event->type() == QEvent::Resize && m_panel && !m_windowSizing && m_window->screen()) {
+            // 合成器可能刚确认切换形态前的尺寸，不能把它当作用户调整。
+            const auto expected = m_panelFilled ? workarea::relative(m_window->screen()) : panelRect(m_window->screen());
+            if (m_window->size() != expected.size()) m_displaySettle.start(0);
+        }
+    }
     if (watched != m_window || !mouse || !m_window->property("layerWindow").toBool()) return false;
     const auto point = mouse->position();
-    const bool panel = m_window->property("panel").toBool();
+    const bool panel = m_panel;
+    if (panel && !m_panelFilled && mouse->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+        Qt::Edges edges;
+        if (point.x() < 5) edges |= Qt::LeftEdge;
+        if (point.x() >= m_window->width()-5) edges |= Qt::RightEdge;
+        if (point.y() < 5) edges |= Qt::TopEdge;
+        if (point.y() >= m_window->height()-5) edges |= Qt::BottomEdge;
+        if (edges) {
+            m_windowSizing = true;
+            m_window->setProperty("panelEdges", int(edges));
+            m_moveStart = m_place;
+            m_resizeStart = m_window->size();
+            m_grab = point.toPoint();
+            emit windowSizingChanged();
+            return true;
+        }
+    }
+    if (panel && m_windowSizing) {
+        if (mouse->type() == QEvent::MouseButtonRelease || !mouse->buttons().testFlag(Qt::LeftButton)) {
+            m_windowSizing = false;
+            emit windowSizingChanged();
+            savePanel();
+            return true;
+        }
+        if (mouse->type() != QEvent::MouseMove) return false;
+        const auto area = workarea::relative(m_window->screen());
+        const auto edges = Qt::Edges::fromInt(m_window->property("panelEdges").toInt());
+        const auto delta = point.toPoint() + m_place - m_moveStart - m_grab;
+        auto rect = QRect(m_moveStart, m_resizeStart);
+        const auto minimum = m_window->minimumSize().boundedTo(area.size());
+        if (edges & Qt::LeftEdge) rect.setLeft(qBound(area.left(),rect.left()+delta.x(),rect.right()-minimum.width()+1));
+        if (edges & Qt::RightEdge) rect.setRight(qBound(rect.left()+minimum.width()-1,rect.right()+delta.x(),area.right()));
+        if (edges & Qt::TopEdge) rect.setTop(qBound(area.top(),rect.top()+delta.y(),rect.bottom()-minimum.height()+1));
+        if (edges & Qt::BottomEdge) rect.setBottom(qBound(rect.top()+minimum.height()-1,rect.bottom()+delta.y(),area.bottom()));
+        m_panelSize = rect.size();
+        m_panelAnchor = {(rect.x()-area.x()+rect.width()/2.)/area.width(), double(rect.y()-area.y())/area.height()};
+        placePanelOn(m_window->screen());
+        return true;
+    }
     if (mouse->button() == Qt::LeftButton && m_defaultWidth && !panel && (point.x() < 5 || point.x() >= m_window->width()-5)) {
         if (mouse->type() == QEvent::MouseButtonDblClick) { resetWidth(); return true; }
         if (mouse->type() == QEvent::MouseButtonPress) {
@@ -164,7 +225,10 @@ bool Placement::eventFilter(QObject* watched, QEvent* event)
             return true;
         }
         if (m_window->property("moved").toBool()) {
-            if (panel) state.setValue(m_group + u"/PanelAnchor"_s, m_panelAnchor);
+            if (panel) {
+                savePanel();
+                saveDraggedPosition();
+            }
             else {
                 m_draggedAnchor = m_anchor;
                 state.setValue(m_group + u"/Anchor"_s, m_anchor);
@@ -174,15 +238,17 @@ bool Placement::eventFilter(QObject* watched, QEvent* event)
         return false;
     }
     if (mouse->type() != QEvent::MouseMove) return false;
-    const auto area = m_window->screen()->availableGeometry();
+    const auto area = areaFor(m_group, m_window->screen());
     if (m_sizing) {
         m_wantedWidth = qBound(m_minWidth, qRound(qAbs(point.x() * 2 - m_window->width())), qMax(m_minWidth, area.width()-16));
     } else {
+        if (panel && m_panelFilled) return true;
         const auto delta = point - start.toPointF();
         if (!m_window->property("moved").toBool() && delta.manhattanLength() < qApp->styleHints()->startDragDistance()) return true;
         m_window->setProperty("moved", true);
         auto* layer = LayerShellQt::Window::get(m_window);
-        const auto pos = QHighDpi::fromNativeLocalPosition(QPoint(layer->margins().left(), layer->margins().top()), m_window.data());
+        const auto pos = QHighDpi::fromNativeLocalPosition(QPoint(layer->margins().left(), layer->margins().top()), m_window.data())
+            + m_window->screen()->geometry().topLeft() - area.topLeft();
         auto& anchor = panel ? m_panelAnchor : m_anchor;
         const int width = m_group == u"Clipboard" && m_anchorWidth ? m_anchorWidth : m_window->width();
         anchor.setX(qBound(0., (pos.x() + width/2. + delta.x()) / area.width(), 1.));
@@ -216,26 +282,23 @@ void Placement::centerOnScreen()
         m_window->setPosition(m_window->screen()->availableGeometry().center() - QRect({}, m_window->size()).center());
         return;
     }
-    m_anchor = {0.5, 0.5 - 0.5 * m_window->height() / m_window->screen()->availableGeometry().height()};
+    if (m_panel && m_panelFilled) return;
+    auto& anchor = m_panel ? m_panelAnchor : m_anchor;
+    anchor = {0.5, 0.5 - 0.5 * m_window->height() / areaFor(m_group, m_window->screen()).height()};
     placeOn(m_window->screen());
+    if (m_panel) savePanel();
 }
 void Placement::moveHome()
 {
+    if (m_panel) return;
     m_anchor = {0.5, 0.2};
     if (m_window) placeOn(m_window->screen());
 }
 void Placement::togglePanelFill()
 {
-    if (!m_window)
-        return;
-    m_panelFilled = !m_panelFilled;
-    if (m_panelFilled) {
-        m_panelUnfilled = m_window->geometry();
-        m_window->setGeometry(m_window->screen()->availableGeometry());
-    } else if (m_panelUnfilled) {
-        m_window->setGeometry(*m_panelUnfilled);
-    }
-    emit panelFilledChanged();
+    if (!m_window || !m_panel || m_moving || m_sizing || m_windowSizing) return;
+    setPanelFilled(!m_panelFilled, true);
+    placePanelOn(m_window->screen());
 }
 void Placement::resetWidth()
 {
@@ -246,8 +309,10 @@ void Placement::resetWidth()
 }
 void Placement::restoreDraggedPosition()
 {
-    m_anchor = m_draggedAnchor;
+    if (m_panel) m_panelAnchor = m_draggedPanelAnchor;
+    else m_anchor = m_draggedAnchor;
     if (m_window) placeOn(m_window->screen());
+    if (m_panel) savePanel();
 }
 
 PopupReveal::PopupReveal(QObject* parent) : QObject(parent) {}
@@ -280,7 +345,9 @@ void PopupReveal::show()
                     });
                 }
             }
-            const auto area=QHighDpi::toNativePixels(parent->screen()->size(),parent);
+            // 边距的原点由独占区决定，菜单须与所属窗口一致，否则左侧或顶部有面板时会错开。
+            const bool inWork=owner->exclusionZone()==0;
+            const auto area=QHighDpi::toNativePixels(inWork ? workarea::relative(parent->screen()).size() : parent->screen()->size(),parent);
             const auto size=QHighDpi::toNativePixels(m_window->size(),parent);
             const auto offset=QHighDpi::toNativeLocalPosition(m_window->position()-parent->position(),parent);
             layer->setScreen(parent->screen());
@@ -288,7 +355,7 @@ void PopupReveal::show()
             layer->setAnchors(Layer::Anchors(Layer::AnchorTop)|Layer::AnchorLeft);
             layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
             layer->setActivateOnShow(false);
-            layer->setExclusiveZone(-1);
+            layer->setExclusiveZone(owner->exclusionZone());
             layer->setDesiredSize(size);
             layer->setMargins(QMargins(qBound(0,origin.left()+offset.x(),qMax(0,area.width()-size.width())),
                 qBound(0,origin.top()+offset.y(),qMax(0,area.height()-size.height())),0,0));
@@ -300,7 +367,7 @@ void PopupReveal::show()
         layer->setActivateOnShow(false);
         layer->setLayer(Layer::LayerOverlay);
         layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
-        layer->setExclusiveZone(-1);
+        layer->setExclusiveZone(Layer::get(parent)->exclusionZone());
         const auto anchor = [popup=QPointer(m_window.data()),owner=QPointer(parent),layer] {
             if (!owner || !popup) return;
             const auto origin = Layer::get(owner)->margins();
@@ -466,17 +533,7 @@ void PopupReveal::setWindow(QQuickWindow* value)
 #include <QSettings>
 namespace ws {
 using namespace Qt::StringLiterals;
-QScreen* activeOutput()
-{
-    const auto screens = QGuiApplication::screens();
-    if (screens.size() > 1) {
-        const auto request = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"activeOutputName"_s);
-        QDBusReply<QString> output = QDBusConnection::sessionBus().call(request, QDBus::Block, 80);
-        for (auto* screen : screens) if (screen->name() == output.value()) return screen;
-        qWarning("Cannot resolve KWin active output");
-    }
-    return QGuiApplication::primaryScreen();
-}
+QScreen* activeOutput() { return kwinActiveOutput(); }
 
 namespace layerfocus {
 using Layer = LayerShellQt::Window;
@@ -764,11 +821,16 @@ void App::monitorOutputs()
         auto changed = [this, screen, reflow] {
             if (m_window && m_window->screen() == screen) reflow(screen);
         };
+        if (auto* probe = workarea::observe(screen)) {
+            connect(probe, &QWindow::widthChanged, this, changed);
+            connect(probe, &QWindow::heightChanged, this, changed);
+        }
         connect(screen, &QScreen::geometryChanged, this, changed);
         connect(screen, &QScreen::availableGeometryChanged, this, changed);
         connect(screen, &QScreen::logicalDotsPerInchChanged, this, changed);
     };
     for (auto* screen : QGuiApplication::screens()) track(screen);
+    workarea::settle();
     connect(qApp, &QGuiApplication::screenAdded, this, track);
     connect(qApp, &QGuiApplication::screenRemoved, this, [this, reflow](QScreen* lost) {
         if (!m_window || m_desktop->stopping) return;
@@ -797,6 +859,7 @@ void applyLayer(QQuickWindow* window, bool pinned)
     if (!layer->property("trackingSize").toBool()) {
         layer->setProperty("trackingSize", true);
         const auto resize = [window, layer] {
+            if (window->property("panel").toBool()) return;
             const auto size = QHighDpi::toNativePixels(window->size().expandedTo(QSize(1, 1)), window);
             if (layer->desiredSize() != size) layer->setDesiredSize(size);
         };
@@ -811,7 +874,7 @@ void applyLayer(QQuickWindow* window, bool pinned)
     layer->setLayer(pinned ? Layer::LayerOverlay : Layer::LayerTop);
     layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
     if (!window->property("outputName").isValid()) layer->setWantsToBeOnActiveScreen(true);
-    layer->setExclusiveZone(-1);
+    layer->setExclusiveZone(window->property("launcher").isValid() ? 0 : -1);
     layer->setCloseOnDismissed(false);
     if (!window->isVisible()) layer->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
     layer->setActivateOnShow(true);
@@ -825,62 +888,92 @@ void Placement::rememberWidth(int defaultWidth, int minimumWidth)
     m_wantedWidth = qMax(minimumWidth, store.value(m_group + u"/Width"_s, defaultWidth).toInt());
     m_anchor = store.value(m_group + u"/Anchor"_s, QPointF(0.5, 0.2)).toPointF();
     m_draggedAnchor = m_anchor;
-    m_panelAnchor = store.value(m_group + u"/PanelAnchor"_s, m_panelAnchor).toPointF();
+}
+
+static void selectOutput(QWindow* window, QScreen* screen, bool useWorkArea)
+{
+    if (!window->property("layerWindow").toBool()) return;
+    window->setProperty("outputName", screen->name());
+    auto* layer = LayerShellQt::Window::get(window);
+    layer->setScreen(screen);
+    layer->setExclusiveZone(useWorkArea ? 0 : -1);
+    if (window->screen() != screen) window->setScreen(screen);
+}
+
+static void positionWindow(QWindow* window, QScreen* screen, const QRect& rect)
+{
+    if (!window->property("layerWindow").toBool()) {
+        window->setGeometry(rect);
+        return;
+    }
+    auto* layer = LayerShellQt::Window::get(window);
+    const auto size = QHighDpi::toNativePixels(rect.size().expandedTo(QSize(1, 1)), window);
+    const auto offset = QHighDpi::toNativeLocalPosition(rect.topLeft() - screen->geometry().topLeft(), window);
+    if (layer->desiredSize() != size) layer->setDesiredSize(size);
+    layer->setMargins({offset.x(), offset.y(), 0, 0});
 }
 
 void Placement::placeOn(QScreen* screen)
 {
     if (!m_window) return;
     if (!screen) screen = m_window->screen();
-    auto* window = qobject_cast<QQuickWindow*>(m_window.data());
     if (!screen) return;
-    if (window && window->property("layerWindow").toBool()) {
-        auto* layer = LayerShellQt::Window::get(window);
-        window->setProperty("outputName", screen->name());
-        layer->setScreen(screen);
-        if (window->screen() != screen) window->setScreen(screen);
-        layer->setDesiredSize(QHighDpi::toNativePixels(window->size().expandedTo(QSize(1, 1)), window));
-    }
-    const auto area = screen->availableGeometry();
+    if (m_panel) return placePanelOn(screen);
+    selectOutput(m_window,screen,m_group == u"Launcher");
+    const auto area = areaFor(m_group, screen);
     if (m_wantedWidth > 0) {
         int width = qMin(m_wantedWidth, qMax(1, area.width() - 16));
         if (m_boxWidth != width) { m_boxWidth = width; emit boxWidthChanged(); }
     }
-    const auto anchor = m_window->property("panel").toBool() ? m_panelAnchor : m_anchor;
     const int width = m_group == u"Clipboard" && m_anchorWidth ? m_anchorWidth : m_window->width();
-    const int x = qBound(0, qRound(anchor.x() * area.width()) - width/2, qMax(0, area.width()-m_window->width()));
-    const int y = qBound(0, qRound(anchor.y() * area.height()), qMax(0, area.height()-qMax(m_roomNeeded, m_window->height())));
+    const int x = qBound(0, qRound(m_anchor.x() * area.width()) - width/2, qMax(0, area.width()-m_window->width()));
+    const int y = qBound(0, qRound(m_anchor.y() * area.height()), qMax(0, area.height()-qMax(m_roomNeeded, m_window->height())));
     if (m_room != area.height() - y) { m_room = area.height() - y; emit roomChanged(); }
-    if (window && QGuiApplication::platformName() == u"wayland") {
-        const auto origin = area.topLeft() - screen->geometry().topLeft();
-        auto* layer = LayerShellQt::Window::get(window);
-        auto offset = QHighDpi::toNativeLocalPosition(QPoint(x,y) + origin, window);
-        layer->setMargins(QMargins(offset.x(), offset.y(), 0, 0));
-    } else m_window->setPosition(area.topLeft() + QPoint(x,y));
+    positionWindow(m_window,screen,QRect(area.topLeft()+QPoint(x,y),m_window->size()));
 }
 
 void App::wake() { layerfocus::acquire(m_window); }
 void Placement::resized() { if (m_window) placeOn(m_window->screen()); }
 void Placement::keepHere() { ini::Store::of(m_stateFile).setValue(m_group+u"/Anchor"_s, m_anchor); }
+#include "panelRect.inc"
+    return {QPoint(x, y), size};
+}
+
+#include "panelFill.inc"
+#include "panelDrag.inc"
+
 void Placement::enterPanel(QScreen* screen)
 {
+    if (!m_window || m_panel) return;
     m_panel = true;
-    m_panelSize = ini::Store::of(m_stateFile).value(m_group+u"/PanelSize"_s, QSize(1160,760)).toSize();
-    m_panelFilled = m_defaultPanelFilled;
-    emit panelFilledChanged();
+    setPanelFilled(m_panelFillWanted || m_defaultPanelFilled, false);
     placePanelOn(screen);
 }
+
 void Placement::placePanelOn(QScreen* screen)
 {
-    if (!screen || !m_window) return;
-    m_window->resize(m_panelFilled ? screen->availableSize() : m_panelSize.boundedTo(screen->availableSize()));
-    placeOn(screen);
+    if (!m_panel || !screen || !m_window || screen->availableGeometry().isEmpty()) return;
+    selectOutput(m_window,screen,true);
+    const auto rect = m_panelFilled ? workarea::relative(screen) : panelRect(screen);
+    m_place = rect.topLeft();
+    if (m_window->size() != rect.size()) m_window->resize(rect.size());
+    positionWindow(m_window,screen,rect);
 }
+
+void Placement::savePanel()
+{
+    if (!m_window || !m_panel || m_panelFilled || !m_window->screen()) return;
+    const QRect frame(m_place, m_window->size());
+    const QRect area = workarea::relative(m_window->screen());
+    if (area.isEmpty() || frame.width()<640 || frame.height()<360) return;
+#include "panelSave.inc"
+
 void Placement::leavePanel()
 {
-    if (!m_panelFilled && m_window) ini::Store::of(m_stateFile).setValue(m_group+u"/PanelSize"_s, m_window->size());
-    m_panel = m_panelFilled = false;
-    emit panelFilledChanged();
+    m_displaySettle.stop();
+    m_panel = false;
+    m_windowSizing = false;
+    setPanelFilled(false,false);
 }
 void Placement::attach(const QRect& box, QScreen* screen)
 {

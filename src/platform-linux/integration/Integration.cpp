@@ -235,7 +235,8 @@ public:
         if (!dolphin && !portal && !target.transient) return;
         if (dolphin ? !panel->settings->spacePreview : !panel->settings->dialogJump || !paste::authorized()) return;
         // KWin 激活和 AT-SPI 注册并不同步，先试一次，只为尚未就绪的窗口留出时间。
-        QTimer::singleShot(0,this,[this,stamp=generation,dolphin,until=QDeadlineTimer(250)] {
+        // 单次查询最长 215 毫秒，时限要容得下一次超时后的重试。
+        QTimer::singleShot(0,this,[this,stamp=generation,dolphin,until=QDeadlineTimer(1000)] {
             if (stamp == generation && same()) discover(dolphin,until);
         });
     }
@@ -397,17 +398,23 @@ public:
                 if (!chord(target,KEY_ENTER)) return failure("enter key");
                 moving=changed.contains(u"field"_s);
                 if (!moving) return;
-                QTimer::singleShot(300,this,[this,stamp,changed] {
-                    if (stamp!=generation) return;
-                    if (!same() || !paste::authorized()) return failure("filename focus");
-                    auto restore=dialog;
-                    restore.insert(u"text"_s,changed.value(u"filename"_s));
-                    restore.insert(u"restore"_s,changed.value(u"field"_s));
-                    inspect(restore,[this](QJsonObject reply) {
-                        moving=false;
-                        if (!matches(reply)) showDesktopError(tr("原文件名未能还原，请检查另存为文件名。"));
-                    });
-                });
+                auto restore=dialog;
+                restore.insert(u"text"_s,changed.value(u"filename"_s));
+                restore.insert(u"restore"_s,changed.value(u"field"_s));
+                restore.insert(u"entered"_s,folder);
+                restoreName(restore,stamp,QDeadlineTimer(2000));
+            });
+        });
+    }
+    void restoreName(const QJsonObject& query,quint64 stamp,QDeadlineTimer until)
+    {
+        QTimer::singleShot(300,this,[this,query,stamp,until] {
+            if (stamp!=generation) return;
+            if (!same() || !paste::authorized()) return failure("filename focus");
+            inspect(query,[this,query,stamp,until](QJsonObject reply) {
+                if (reply.value(u"waiting"_s).toBool() && !until.hasExpired()) return restoreName(query,stamp,until);
+                moving=false;
+                if (!matches(reply)) showDesktopError(tr("原文件名未能还原，请检查另存为文件名。"));
             });
         });
     }

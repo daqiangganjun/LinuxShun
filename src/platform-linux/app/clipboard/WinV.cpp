@@ -110,6 +110,8 @@ bool giveBack(Desktop* desktop)
 
 bool reconcile(Desktop& desktop, bool enabled, std::function<void()> trigger)
 {
+    // 退出时已归还，排队中的设置重载不能再接管。
+    if (desktop.stopping) return true;
     if (enabled && desktop.shortcuts.contains(slot) && read(own()) == Keys{key}) return true;
     if (!giveBack(&desktop)) return false;
     if (!enabled) return true;

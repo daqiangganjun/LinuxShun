@@ -39,6 +39,7 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::MouseMove && m_window->property("movingPanel").toBool()) {
             auto delta = static_cast<QMouseEvent*>(event)->position().toPoint() - m_window->property("panelStart").toPoint();
             const auto area = m_window->screen()->geometry();
+            m_window->setProperty("centerFileOcr", false);
             auto pos = layer->margins();
             pos.setLeft(std::clamp(pos.left() + delta.x(), 0, std::max(0, area.width() - m_window->width())));
             pos.setTop(std::clamp(pos.top() + delta.y(), 0, std::max(0, area.height() - m_window->height())));

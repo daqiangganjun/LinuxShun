@@ -1,4 +1,6 @@
 #include "Panels.h"
+#include "../ActiveOutput.h"
+#include "../WorkArea.h"
 #include "Platform.h"
 #include "Protocol.h"
 #include "Capture.h"
@@ -18,37 +20,60 @@ namespace ws::captureplugin {
 using namespace Qt::StringLiterals;
 using Layer = LayerShellQt::Window;
 
-void placePanel(QQuickWindow* window, const capture::Output& output, QPoint at, bool passive)
+static void positionPanel(QQuickWindow* window, QPoint origin)
+{
+    const auto* screen = window->screen();
+    if (!screen) return;
+    const auto area = window->property("fileOcr").toBool() ? workarea::relative(window->screen()) : screen->availableGeometry();
+    const auto work = area.translated(-screen->geometry().topLeft());
+    if (window->property("centerFileOcr").toBool())
+        origin = work.topLeft() + QPoint((work.width()-window->width())/2, (work.height()-window->height())/2);
+    origin.setX(qBound(work.left(), origin.x(), qMax(work.left(), work.right()+1-window->width())));
+    origin.setY(qBound(work.top(), origin.y(), qMax(work.top(), work.bottom()+1-window->height())));
+    auto* layer = Layer::get(window);
+    layer->setMargins({origin.x(),origin.y(),0,0});
+}
+
+static void showPanelAt(QQuickWindow* window, QScreen* screen, QPoint origin, bool passive, bool center)
 {
     auto* layer = Layer::get(window);
     if (!window->property("capturePanel").toBool()) {
         const auto keepVisible = [window, layer] {
-            if (!window->screen())
-                return;
-            auto margins = layer->margins();
-            const auto size = window->screen()->size();
-            margins.setLeft(std::clamp(margins.left(), 0, std::max(0, size.width() - window->width())));
-            margins.setTop(std::clamp(margins.top(), 0, std::max(0, size.height() - window->height())));
-            if (margins != layer->margins())
-                layer->setMargins(margins);
+            const auto margins = layer->margins();
+            positionPanel(window, {margins.left(),margins.top()});
         };
         QObject::connect(window, &QWindow::widthChanged, window, keepVisible);
         QObject::connect(window, &QWindow::heightChanged, window, keepVisible);
     }
-    if (window->isVisible() && layer->screen() != output.screen)
-        window->hide();
-    window->setScreen(output.screen);
+    const bool remap = window->isVisible() && layer->screen() != screen;
+    if (remap) window->hide();
     window->setProperty("capturePanel", true);
-    layer->setScreen(output.screen);
+    window->setProperty("fileOcr", center);
+    window->setProperty("centerFileOcr", center);
+    layer->setScreen(screen);
+    window->setScreen(screen);
     layer->setScope(u"linuxshun-panel"_s);
-    layer->setExclusiveZone(-1);
+    layer->setExclusiveZone(center ? 0 : -1);
     layer->setLayer(Layer::LayerOverlay);
     layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
     layer->setKeyboardInteractivity(passive ? Layer::KeyboardInteractivityNone : Layer::KeyboardInteractivityOnDemand);
-    auto origin = (at - output.pixels.topLeft()) / output.scale;
-    origin.setX(std::clamp(origin.x(), 0, std::max(0, output.logical.width() - window->width())));
-    origin.setY(std::clamp(origin.y(), 0, std::max(0, output.logical.height() - window->height())));
-    layer->setMargins({origin.x(), origin.y(), 0, 0});
+    positionPanel(window,origin);
+    if (remap) window->show();
+}
+
+void placeFileOcr(QQuickWindow* window)
+{
+    // 文件没有屏幕选区，采用上游 placeBeside 无可用侧边时的居中规则。
+    if (auto* screen = kwinActiveOutput()) {
+        workarea::observe(screen);
+        workarea::settle();
+        showPanelAt(window,screen,{},false,true);
+    }
+}
+
+void placePanel(QQuickWindow* window, const capture::Output& output, QPoint at, bool passive)
+{
+    showPanelAt(window,output.screen,(at-output.pixels.topLeft())/output.scale,passive,false);
 }
 
 QRect panelRect(QQuickWindow* window)

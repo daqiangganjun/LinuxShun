@@ -1798,7 +1798,11 @@ QRect FilePreview::placeBeside(QSize wanted)
     QScreen* screen = m_launcher ? m_launcher->screen() : QGuiApplication::primaryScreen();
     if (!screen)
         return {};
+#ifdef _WIN32
     const QRect area = screen->availableGeometry();
+#else
+    const QRect area = linuxWorkArea(screen);
+#endif
 #ifdef _WIN32
     const QRect launcher = m_launcher && m_launcher->isVisible() ? m_launcher->geometry() : QRect();
 #else

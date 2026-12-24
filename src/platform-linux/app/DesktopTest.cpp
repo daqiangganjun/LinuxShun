@@ -2,6 +2,7 @@
 #include "ClipboardActions.h"
 #include "Backup.h"
 #include "FilePreview.h"
+#include "Placement.h"
 #include "DropPie.h"
 #include "PiePlatform.h"
 #include "platform/PageRead.h"
@@ -187,6 +188,22 @@ void observeAppTools(const std::vector<plugin::Host::AppTool>& tools) { observed
 class DesktopTest {
 public:
 #include "clipboard/Live.inc"
+    static bool checkLauncher(App& app)
+    {
+        auto* window=app.m_window.data();
+        if (!window || !window->isVisible() || !window->isExposed() || app.m_prewarming.load()) return true;
+        auto* screen=window->screen();
+        const auto area=screen->availableGeometry();
+        const auto margins=LayerShellQt::Window::get(window)->margins();
+        const QRect frame(screen->geometry().topLeft()+QPoint(margins.left(),margins.top()),window->size());
+        const bool panel=app.m_launcher->panel();
+        const auto expected=app.m_placement->panelFilled()?area:app.m_placement->panelRect(screen);
+        if (area.contains(frame) && (!panel || (frame==expected
+            && frame.size().expandedTo(QSize(640,360).boundedTo(area.size()))==frame.size()))) return true;
+        qCritical()<<"Installed launcher geometry mismatch"<<frame<<area<<panel<<expected;
+        return false;
+    }
+
     static void watchIntegration(App* app)
     {
         const auto base=qEnvironmentVariable("WORK");
@@ -203,6 +220,8 @@ public:
             const auto bytes=QJsonDocument(QJsonObject{
                 {u"query"_s,launcher->query()},{u"folder"_s,launcher->folderFilter()},{u"rows"_s,rows},
                 {u"launcher"_s,app->m_window->isExposed() && app->m_window->isActive()},
+                {u"panel"_s,launcher->panel()},{u"filled"_s,app->m_placement->panelFilled()},
+                {u"screen"_s,app->m_window->screen()->name()},
                 {u"preview"_s,shown?preview->path():QString()},{u"title"_s,shown?preview->name():QString()}})
                 .toJson(QJsonDocument::Compact);
             if (before==bytes) return;
@@ -817,7 +836,8 @@ void launchTest(App* app)
     if (qgetenv("WINSHUN_APP_TEST")=="integration") return DesktopTest::watchIntegration(app);
     if (!testProfile()) return;
     QTimer::singleShot(0, app, [app] {
-        if (!DesktopTest::run(*app)) QCoreApplication::exit(1);
+        if (!DesktopTest::run(*app) || (qgetenv("WINSHUN_APP_TEST").startsWith("installed")
+            && !DesktopTest::checkLauncher(*app))) QCoreApplication::exit(1);
         else if (qgetenv("WINSHUN_APP_TEST")=="clipboard-service" || qgetenv("WINSHUN_APP_TEST")=="clipboard-quit") return;
         else if (qgetenv("WINSHUN_APP_TEST") != "restart" && qgetenv("WINSHUN_APP_TEST") != "crash" && qgetenv("WINSHUN_APP_TEST") != "installed" && qgetenv("WINSHUN_APP_TEST") != "installed-clip") QCoreApplication::exit(0);
     });

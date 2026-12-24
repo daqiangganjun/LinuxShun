@@ -5,7 +5,7 @@ if (mode == "installed") {
     auto state = [&]{ return app.m_pluginHost->state(plugin); };
     auto image = [&](QString name) {
         waitMs(180);
-        if (!input(u"snapshot"_s)) return false;
+        if (!checkLauncher(app) || !input(u"snapshot"_s)) return false;
         qInfo() << "Installed session" << name;
         return QFile::rename(work + u"/desktop.png"_s, work + u"/screens/"_s + name + u".png"_s);
     };

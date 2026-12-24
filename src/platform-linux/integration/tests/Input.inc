@@ -16,6 +16,11 @@
         }
     } else if (mode.startsWith("integration:")) {
         for (const auto& step : QByteArray(argv[1]).mid(12).split(' ')) {
+            if (step=="press" || step=="release") {
+                org_kde_kwin_fake_input_button(device,BTN_LEFT,step=="press");
+                pause(65);
+                continue;
+            }
             if (step.contains(',')) {
                 const auto at = step.split(',');
                 if (at.size()!=2) return 5;

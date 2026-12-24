@@ -1,4 +1,5 @@
 #include "PreviewPlatform.h"
+#include "../WorkArea.h"
 #include "FileIconProvider.h"
 #include "platform/FileTypeName.h"
 #include "DocExtractor.h"
@@ -60,6 +61,7 @@ QImage FileIconProvider::largeImage(const QString& path,int px,bool)
 {
     return thumbnail(path,px,true);
 }
+QRect linuxWorkArea(QScreen* screen) { return workarea::relative(screen); }
 QRect linuxLauncherArea(QWindow* window)
 {
     if (!window || !window->isVisible()) return {};
@@ -81,7 +83,7 @@ void placeLinuxPreview(QWindow* window,QWindow* owner,QRect area,bool standalone
     layer->setActivateOnShow(false);
     layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
     layer->setAnchors(Layer::Anchors(Layer::AnchorTop)|Layer::AnchorLeft);
-    layer->setExclusiveZone(-1);
+    layer->setExclusiveZone(owner && owner->property("layerWindow").toBool() ? Layer::get(owner)->exclusionZone() : -1);
     layer->setScreen(screen);
     const auto point=QHighDpi::toNativeLocalPosition(area.topLeft()-screen->geometry().topLeft(),window);
     layer->setMargins(QMargins(point.x(),point.y(),0,0));

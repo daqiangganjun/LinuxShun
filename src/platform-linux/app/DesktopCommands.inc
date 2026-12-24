@@ -75,8 +75,7 @@ void App::runDesktopCommand(const QString& encoded)
             const auto keyword=catalog.keywordsOf(id,command).value(0);
             if (keyword.isEmpty()) return showDesktopError(tr("请先在插件设置中为压缩包搜索指定关键词。"));
             m_launcher->setScope(Launcher::All);
-            showLauncher(keyword+u' ');
-            setPanel(true);
+            showLauncher(keyword+u' ', {}, false, nullptr, nullptr, false, {}, true);
             m_launcher->setFolderFilter(path);
             return;
         }
@@ -101,8 +100,7 @@ void App::runDesktopCommand(const QString& encoded)
         m_standalonePreview->show({path,QFileInfo(path).fileName()});
     } else if (verb==u"search-in") {
         m_launcher->setScope(Launcher::Files);
-        showLauncher();
-        setPanel(true);
+        showSearchPanel();
         m_launcher->setFolderFilter(path);
     } else if (verb==u"pin" || verb==u"hang" || verb==u"read-text") {
         const auto action=verb==u"read-text"?u"ocr"_s:verb;

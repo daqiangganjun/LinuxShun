@@ -35,6 +35,16 @@ port_patch([=[        if (action != u"hang" && action != u"pin"]=] [=[        if
             return;
         }
         if (action != u"hang" && action != u"pin"]=])
+port_patch([=[#else
+    const auto output = capture::nearest(capture::currentOutputs(), where.center());
+    if (QScreen* screen = output.screen) {]=]
+    [=[#else
+    if (where.isEmpty() && window == m_ocrWindow) {
+        placeFileOcr(window);
+        return;
+    }
+    const auto output = capture::nearest(capture::currentOutputs(), where.center());
+    if (QScreen* screen = output.screen) {]=])
 port_patch("        m_capture->prewarm(3s);" "        m_capture->prewarm(standalone ? 3s : 250ms);")
 file(CONFIGURE OUTPUT "${generated}/CaptureApp.cpp" CONTENT "#include \"Jobs.h\"\n${body}" @ONLY)
 list(FILTER files EXCLUDE REGEX "(^|/)CaptureApp[.]cpp$")

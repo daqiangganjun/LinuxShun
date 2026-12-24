@@ -693,6 +693,11 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     QScreen* targetScreen = on ? on : activeOutput();
 #endif
     targetScreen = targetScreen ? targetScreen : QGuiApplication::primaryScreen();
+#ifdef __linux__
+    // 已映射的 layer surface 不能更换输出，复用窗口时需要先解除映射。
+    if (m_window->isVisible() && m_window->screen() != targetScreen)
+        m_window->hide();
+#endif
     if (openAsPanel) {
         if (m_launcher->panel()) {
             // Reopened while still in panel mode (e.g. during slide-out): follow the cursor's screen too.

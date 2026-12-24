@@ -16,6 +16,11 @@ if mode == 'draw':
     image.save(args[0])
     sys.exit(0)
 
+if mode == 'loaded':
+    image=Image.open(work/'desktop.png').convert('RGB')
+    orange=sum(n for n,(r,g,b) in image.getcolors(1<<24) if r>208 and 92<g<168 and b<84)
+    sys.exit(0 if orange>500 else 'The picture has not appeared in Dolphin')
+
 state=json.loads((work/'view.json').read_text())
 if mode.startswith('images_'):
     image=Image.open(work/'desktop.png').convert('RGB')
@@ -38,7 +43,11 @@ if mode=='model':
     shades=[p for n,p in colors if n>4500 and 50<p[0]<180 and max(p)-min(p)<12]
     assert len(shades)>=2,shades
     sys.exit(0)
-if mode=='preview':
+if mode == 'hidden':
+    ok=not state['launcher']
+elif mode == 'layout':
+    ok=state['launcher'] and state['screen']==args[1] and state['panel']==(args[0]!='box') and state['filled']==(args[0]=='full')
+elif mode=='preview':
     ok=state['preview']==args[0] and state['title']==Path(args[0]).name
 elif mode=='rows':
     ok=state['launcher'] and any(args[0] in row for row in state['rows'])

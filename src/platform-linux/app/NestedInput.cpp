@@ -2,6 +2,8 @@
 #include "../capture/Desktop.h"
 #include "../capture/SamplePage.h"
 #include <QGuiApplication>
+#include <LayerShellQt/Window>
+#include <QQuickWindow>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -53,6 +55,34 @@ int main(int argc, char** argv)
         || !qgetenv("WAYLAND_SOCKET").isEmpty()) return 2;
     auto* display = wl_display_connect("wayland-nested");
     if (!display || !nested(display)) { qCritical("Refusing non-private input session"); return 3; }
+    if (QByteArrayView(argv[1]) == "reserve") {
+        wl_display_disconnect(display);
+        QGuiApplication app(argc, argv);
+        // 上下各留一条，同时检查可用区域的大小和原点。
+        using Layer = LayerShellQt::Window;
+        QQuickWindow shelves[2];
+        int shown = 0;
+        for (const auto edge : {Layer::AnchorTop,Layer::AnchorBottom}) {
+            const int height = edge==Layer::AnchorTop ? 36 : 48;
+            auto& shelf = shelves[edge==Layer::AnchorBottom];
+            shelf.setColor(QColor("#335775"));
+            auto* layer = Layer::get(&shelf);
+            layer->setScreen(app.primaryScreen());
+            layer->setLayer(Layer::LayerTop);
+            layer->setAnchors(Layer::Anchors(Layer::AnchorLeft)|Layer::AnchorRight|edge);
+            layer->setExclusiveZone(height);
+            layer->setDesiredSize({0,height});
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+            shelf.resize(app.primaryScreen()->size().width(),height);
+            QObject::connect(&shelf,&QQuickWindow::frameSwapped,&app,[&] {
+                if (++shown!=2) return;
+                QFile ready(qEnvironmentVariable("WORK")+u"/shelf"_s);
+                if (!ready.open(QIODevice::WriteOnly|QIODevice::NewOnly)) app.exit(1);
+            },Qt::SingleShotConnection);
+            shelf.show();
+        }
+        return app.exec();
+    }
     if (QByteArrayView(argv[1]) == "page") {
         wl_display_disconnect(display);
         QGuiApplication app(argc, argv);
@@ -61,14 +91,18 @@ int main(int argc, char** argv)
         ws::captureplugin::SamplePage page(path);
         return app.exec();
     }
-    if (QByteArrayView(argv[1]) == "snapshot") {
+    if (QByteArrayView(argv[1]) == "snapshot" || QByteArrayView(argv[1]).startsWith("snapshot:")) {
+        const auto screen = QString::fromUtf8(argv[1]).section(u':',1);
         wl_display_disconnect(display);
         QGuiApplication app(argc, argv);
         std::vector<ws::capture::Output> outputs;
         QString error;
         if (!ws::capture::freeze(outputs, false, error)) { qCritical() << error; return 6; }
         const auto file = qEnvironmentVariable("WORK") + u"/desktop.png"_s;
-        return outputs.front().image.save(file) ? 0 : 7;
+        for (const auto& output : outputs)
+            if (screen.isEmpty() || output.name == screen) return output.image.save(file) ? 0 : 7;
+        qCritical() << "Output not found" << screen;
+        return 7;
     }
     QCoreApplication app(argc, argv);
     auto* registry = wl_display_get_registry(display);

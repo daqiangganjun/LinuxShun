@@ -79,7 +79,13 @@
             VERIFY(second({u"--read-text"_s,image}));
             VERIFY(until([&]{return log().contains("text read in");},7500));
             VERIFY(shot(u"words"_s));
-            VERIFY(input(u"click-140-25"_s));
+            QProcess locate;
+            locate.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+            locate.start(u"/usr/bin/python3"_s,{u"-B"_s,qEnvironmentVariable("GEOMETRY")+u"/geometry.py"_s,
+                work+u"/kwin.log"_s,u"translate"_s});
+            VERIFY(locate.waitForFinished(2000) && locate.exitCode()==0);
+            const auto click=QString::fromUtf8(locate.readAllStandardOutput()).trimmed().section(u'\n',-1);
+            VERIFY(click.startsWith(u"click-") && input(click));
             VERIFY(finished(1) && shot(u"translated"_s));
         } else {
             VERIFY(second({u"--pin"_s,image}));

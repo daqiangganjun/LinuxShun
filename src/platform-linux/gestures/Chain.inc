@@ -111,9 +111,15 @@ if (mode.startsWith(u"installed-")) {
     };
     auto pressAt=[&](int x,int y) {
         move(x,y);
-        device.button(true);
-        QTest::qWait(45);
-        device.button(false);
+        // 真实点击先经过手势助手再到 KWin。只发给 KWin 会被当作键盘活动，工具条随即收起。
+        for (int down : {1,0}) {
+            const auto n=forwarded.size();
+            const input_event batch[]={{{},EV_KEY,BTN_LEFT,down},report};
+            if (write(fd,batch,sizeof batch)!=sizeof batch || !wait([&]{return forwarded.size()>n;},600))
+                qWarning()<<"Click was not forwarded"<<x<<y<<down;
+            device.button(down);
+            QTest::qWait(45);
+        }
     };
     if (capture) {
         CHECK(draw(true) && wait([&]{return events().contains("Capture presented");}));
@@ -132,14 +138,17 @@ if (mode.startsWith(u"installed-")) {
         CHECK(!trail);
         editor.setStyleSheet(u"background: #703015; color: white; font-size: 22pt"_s);
         CHECK(draw(false));
-        auto pin=picture(u"pin"_s);
-        CHECK(!pin.isNull());
         int teal=0;
-        for (int y=0;y<pin.height();y+=4) for(int x=0;x<pin.width();x+=4) {
-            const auto color=pin.pixelColor(x,y);
-            if (color.green()-color.red()>60 && color.blue()-color.red()>60) ++teal;
-        }
-        CHECK(teal>7000 && teal<10500);
+        // 贴图画出来再数，范围不变。
+        CHECK(wait([&]{
+            const auto pin=picture(u"pin"_s);
+            teal=0;
+            for (int y=0;y<pin.height();y+=4) for(int x=0;x<pin.width();x+=4) {
+                const auto color=pin.pixelColor(x,y);
+                if (color.green()-color.red()>60 && color.blue()-color.red()>60) ++teal;
+            }
+            return teal>7000 && teal<10500;
+        }));
         device.key(KEY_ESC);
     } else {
         CHECK(select(words));
@@ -157,7 +166,8 @@ if (mode.startsWith(u"installed-")) {
             CHECK(select(payload));
             CHECK(!picture(u"bar-qr"_s).isNull());
             pressAt(606,442);
-            CHECK(!picture(u"qr"_s).isNull());
+            // 窗口画出二维码后再点，负载高时固定等待会点到窗口出现之前。
+            CHECK(wait([&]{const auto shown=picture(u"qr"_s);return !shown.isNull() && shown.pixelColor(628,495).lightness()<60;}));
             pressAt(681,556);
             CHECK(wait([]{return qApp->clipboard()->mimeData()->hasImage();}));
             const auto image=qApp->clipboard()->image();

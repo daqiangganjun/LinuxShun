@@ -44,6 +44,12 @@ WORKER
             sed -i 's/color: "black"/color: Kirigami.Theme.backgroundColor/' "$share/plasma/shells/org.kde.plasma.plasmoidviewershell/contents/views/Desktop.qml"
             if [[ $2 == panel-dark ]]; then cp /usr/share/color-schemes/BreezeDark.colors "$work/home/.config/kdeglobals"; fi
         fi
+        case $2 in
+            geometry_mixed) export NESTED_KWIN_ARGS="--output-count 2 --width 1536 --height 960" ;;
+            geometry_small) export NESTED_KWIN_ARGS="--width 640 --height 340" ;;
+            geometry_reserved) export NESTED_KWIN_ARGS="--width 1440 --height 1100" ;;
+            geometry_state|geometry_full|geometry_resize) export NESTED_KWIN_ARGS="--width 1440 --height 900" ;;
+        esac
         bash "$port/nested-session.sh" "$work" bash "$here/live.sh" --inside "$2" "${LANG:-C.UTF-8}"
         [[ $(realpath "$work") == "$base"/i.?????? && ! -L $work/prefix && ! -L $work/prefix/bin ]]
         exit
@@ -69,7 +75,16 @@ data=$XDG_DATA_HOME/WinShun
 screens=$root/build/final2-screens/$LANG
 mkdir -p "$data" "$screens"
 key() { "$bin/nested_input" "integration:$*"; }
-photo() { "$bin/nested_input" snapshot; cp desktop.png "$screens/$1.png"; }
+geometry() { python3 -B "$here/geometry.py" "$WORK/kwin.log" "$@"; }
+photo() {
+    "$bin/nested_input" snapshot
+    cp desktop.png "$screens/$1.png"
+    case $1 in
+        folder-search|blank-search|archive_menu-result) geometry panel Virtual-0 first ;;
+        images_ocr) geometry ocr ;;
+        plasma-typing|plasma-launcher|meta-s|uri-search|send_menu-result) geometry box ;;
+    esac
+}
 component=linuxshun_$(printf '%s' "$ini" | sha256sum | cut -c1-16)
 export INTEGRATION_COMPONENT=$component
 shortcut() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 "$component" open"$1" "" ""; }
@@ -106,12 +121,14 @@ mkdir -p "$XDG_CONFIG_HOME/WinShun"
 if ! $plugin_menu; then
     case $mode in
         reader) busctl --user set-property "${status[@]}" b true; wait_for access_is true ;;
-        settings|consent|restart|images*|plasma|window_find|panel-*|search_menu) ;;
+        settings|consent|restart|images*|plasma|window_find|panel-*|search_menu|geometry_*) ;;
         *) printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/WinShun/integration.ini" ;;
     esac
 fi
-"$bin/clipboard_fixture" >fixture.log 2>&1 &
-wait_for test -f ready
+if [[ $mode != geometry_* ]]; then
+    "$bin/clipboard_fixture" >fixture.log 2>&1 &
+    wait_for test -f ready
+fi
 printf 'synthetic-0' >"$data"/paste.restore
 chmod 600 "$data/paste.restore"
 capture=false; pin=false; hang=false; preview=true; ocr=false
@@ -131,7 +148,7 @@ if [[ $capture == true ]]; then
     printf '[Capture]\nLine=true\nPinKeep=false\nHistoryCount=0\n' >"$data/plugins/winshun.capture.data/capture.ini"
 fi
 language=zh
-if [[ $LANG == C* ]] && { $plugin_menu || [[ $mode == images* || $mode == dolphin || $mode == plasma || $mode == search_menu ]]; }; then
+if [[ $LANG == C* ]] && { $plugin_menu || [[ $mode == images* || $mode == dolphin || $mode == plasma || $mode == search_menu || $mode == geometry_* ]]; }; then
     language=en
 fi
 cat >"$ini" <<INI
@@ -170,12 +187,16 @@ if [[ $mode == md5_menu || $mode == sha1_menu ]]; then
         "$([[ $mode == md5_menu ]] && echo true || echo false)" "$([[ $mode == sha1_menu ]] && echo true || echo false)" >>"$ini"
 fi
 start_app() {
-    WINSHUN_APP_TEST=integration QT_QPA_PLATFORMTHEME=generic "$bin/WinShun" --background >>app.log 2>&1 &
+    WINSHUN_APP_TEST=integration QT_QPA_PLATFORMTHEME=generic "$bin/WinShun" --background "$@" >>app.log 2>&1 &
     launcher=$!
     wait_for bound 81 268435539
 }
+view() { [[ -s view.json ]] && python3 "$here/check-view.py" "$@"; }
+if [[ $mode == geometry_* ]]; then
+    source "$here/panel.sh"
+    exit
+fi
 start_app
-view() { python3 "$here/check-view.py" "$@"; }
 wait_for test -s view.json
 authorized() { test_action restore | grep -q '"ok"'; }
 wait_for authorized
@@ -335,6 +356,15 @@ if [[ $mode == idle ]]; then
 fi
 open_menu() {
     local count=$1
+    # 文件加载完才有文件菜单，否则右键落在文件夹空白处。
+    if [[ $mode == images* ]]; then
+        for _ in {1..40}; do
+            "$bin/nested_input" snapshot
+            if python3 "$here/check-view.py" loaded 2>/dev/null; then break; fi
+            sleep .1
+        done
+        python3 "$here/check-view.py" loaded
+    fi
     for _ in {1..5}; do
         key 1 102 127
         "$bin/nested_input" snapshot
@@ -403,6 +433,7 @@ if [[ $mode == dolphin ]]; then
 fi
 if [[ $mode == search_menu ]]; then
     key 623,460 273
+    sleep .25
     photo dolphin-blank
     coords=$(python3 "$here/logos.py" 1)
     key "$coords" 272

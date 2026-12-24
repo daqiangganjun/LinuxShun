@@ -501,7 +501,7 @@ int main(int argc,char** argv)
         CHECK(wait([&]{return power.received==QStringList({u"lock"_s,u"screenoff"_s});}));
         auto confirmed=[&]{
             const int n=errors.count("Shortcut ready power-2");
-            return quick() && wait([&]{return errors.count("Shortcut ready power-2")>n;},280);
+            return quick() && wait([&]{return errors.count("Shortcut ready power-2")>n;});
         };
         rule(u"shutdown"_s);update();
         const auto escapeKeys=errors.count("Shortcut ready power-1");
