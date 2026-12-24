@@ -79,3 +79,7 @@ list(FILTER sources EXCLUDE REGEX "(^|/)NestedInput[.]cpp$")
 set_property(TARGET nested_input PROPERTY SOURCES "${sources}")
 target_sources(nested_input PRIVATE "${adapted}/NestedInput.cpp")
 target_include_directories(nested_input PRIVATE "${port}/app" "${integration}/tests")
+
+include("${integration}/WindowFind.cmake")
+add_test(NAME integration_window_find COMMAND bash "${integration}/tests/live.sh" "${generated}" window_find)
+set_tests_properties(integration_window_find PROPERTIES TIMEOUT 30)

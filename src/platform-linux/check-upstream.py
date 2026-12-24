@@ -128,6 +128,10 @@ def build_sources(build, commands):
         files.add(source)
         if cmd.get("output"):
             objects.add((base / cmd["output"]).resolve())
+        # 保留目录的构建副本可精确定位原件，不能用 main.cpp 等同名文件猜测。
+        if source.is_relative_to(build / 'upstream'):
+            files.add(ROOT / 'src' / source.relative_to(build / 'upstream'))
+            continue
         for part in ('app', 'core', 'plugin', 'capture', 'capture-plugin'):
             original = ROOT / 'src' / part / source.name
             if build in source.parents and original.is_file():

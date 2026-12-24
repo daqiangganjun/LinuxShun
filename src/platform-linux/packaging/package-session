@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import socket
+import subprocess
 import struct
 import sys
 import time
@@ -72,6 +74,118 @@ def transact(clients, action, timeout=TIMEOUT):
         raise RuntimeError('; '.join(failures))
 
 
+# 仅信任已安装包的程序路径。对下载的推理引擎还须确认父进程、所有者和原始文件身份。
+def package_programs():
+    result = subprocess.run(['/usr/bin/dpkg-query','--listfiles','linuxshun'],capture_output=True,text=True)
+    if result.returncode:
+        raise RuntimeError('cannot list installed LinuxShun files')
+    entries = result.stdout.splitlines()
+    programs = {}
+    for entry in entries:
+        if not (entry.startswith('/usr/lib/linuxshun/plugins/') or entry in (
+                '/usr/bin/WinShunCapture', '/usr/bin/WinShunMcp', '/usr/bin/WinShunClipboard',
+                '/usr/lib/linuxshun/WinShunMouse', '/usr/lib/linuxshun/access-worker')):
+            continue
+        path = Path(entry)
+        if path.is_file() and not path.is_symlink() and os.access(path,os.X_OK):
+            programs[entry] = path.parent.name == 'winshun.localmodel'
+    return programs
+
+
+class Workers:
+    def __init__(self, programs):
+        self.programs = programs
+        self.tracked = {}
+
+    def close(self):
+        for handle, *_ in self.tracked.values():
+            os.close(handle)
+        self.tracked.clear()
+
+    def remember(self, pid, path, model_parent=None):
+        if pid in self.tracked:
+            return
+        handle=os.pidfd_open(pid)
+        try:
+            proc=Path('/proc')/str(pid)
+            uid=proc.stat().st_uid
+            exe=proc/'exe'
+            if str(exe.readlink())!=path:
+                return
+            if model_parent is not None:
+                parent=int((proc/'stat').read_bytes().rsplit(b')',1)[1].split()[1])
+                if parent!=model_parent or uid!=self.tracked[parent][1]:
+                    return
+            elif not exe.samefile(path):
+                return
+            info=exe.stat()
+            self.tracked[pid]=(handle,uid,info.st_dev,info.st_ino)
+            handle=None
+        finally:
+            if handle is not None:
+                os.close(handle)
+
+    def collect(self):
+        models=set()
+        servers=[]
+        for proc in Path('/proc').iterdir():
+            if not proc.name.isdecimal():
+                continue
+            pid=int(proc.name)
+            try:
+                path=str((proc/'exe').readlink())
+                if path in self.programs:
+                    self.remember(pid,path)
+                    if self.programs[path] and pid in self.tracked:
+                        models.add(pid)
+                elif path.endswith('/llama-server'):
+                    servers.append((proc,path))
+            except (FileNotFoundError,ProcessLookupError,PermissionError):
+                continue
+        for proc,path in servers:
+            try:
+                parent=int((proc/'stat').read_bytes().rsplit(b')',1)[1].split()[1])
+                if parent in models:
+                    self.remember(int(proc.name),path,parent)
+            except (FileNotFoundError,ProcessLookupError):
+                continue
+
+    def wait(self,seconds):
+        poller=select.poll()
+        by_fd={}
+        for pid,(handle,*_) in self.tracked.items():
+            poller.register(handle,select.POLLIN)
+            by_fd[handle]=pid
+        end=time.monotonic()+seconds
+        while by_fd:
+            ready=poller.poll(max(0,int((end-time.monotonic())*1000)))
+            if not ready:
+                break
+            for handle,event in ready:
+                poller.unregister(handle)
+                self.tracked.pop(by_fd.pop(handle))
+                os.close(handle)
+
+    def finish(self):
+        self.collect()
+        self.wait(1)
+        # 先等宿主发送 shutdown。只对仍存活且未换程序的原进程发 TERM。
+        for pid,(handle,uid,device,inode) in self.tracked.items():
+            try:
+                proc=Path('/proc')/str(pid)
+                info=(proc/'exe').stat()
+                if proc.stat().st_uid==uid and (info.st_dev,info.st_ino)==(device,inode):
+                    signal.pidfd_send_signal(handle,signal.SIGTERM)
+            except (FileNotFoundError,ProcessLookupError):
+                continue
+        self.wait(4)
+        self.collect()
+        self.wait(0)
+        if self.tracked:
+            raise RuntimeError('; '.join(f'PID {pid}, UID {item[1]}, plugin or helper is still running'
+                                         for pid,item in self.tracked.items()))
+
+
 def stop(action):
     sockets = Path('/proc/net/unix')
     if not sockets.exists():
@@ -102,17 +216,24 @@ def stop(action):
             except FileNotFoundError:
                 continue
             failures.append(f'PID {pid}, UID {uid}, connection: {error}')
-    if clients:
-        pending.write_text(action + '\n')
-        try:
-            transact(clients, action)
-        except RuntimeError as error:
-            failures.append(str(error))
-        finally:
-            if failures:
-                pending.unlink(missing_ok=True)
-    if failures:
-        raise RuntimeError('; '.join(failures))
+    workers=Workers(package_programs())
+    workers.collect()
+    try:
+        if clients:
+            pending.write_text(action + '\n')
+            try:
+                transact(clients,action)
+            except RuntimeError as error:
+                failures.append(str(error))
+        if failures:
+            raise RuntimeError('; '.join(failures))
+        workers.finish()
+    except BaseException:
+        if clients:
+            pending.unlink(missing_ok=True)
+        raise
+    finally:
+        workers.close()
 
 
 if __name__ == '__main__':

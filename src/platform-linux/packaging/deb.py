@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from email.utils import format_datetime
 import base
+import layout
 import gzip
 import signal
 import hashlib
@@ -18,13 +19,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 MAINTAINER = 'LinuxShun Maintainers <daqiangganjun@users.noreply.github.com>'
 HOMEPAGE = 'https://github.com/daqiangganjun/LinuxShun'
-PROGRAMS = ('WinShun', 'WinShunCapture', 'WinShunExtract', 'WinShunClipboard')
+PROGRAMS = layout.PROGRAMS
 # QML 插件、平台插件和按需启动的系统程序不会出现在 ELF NEEDED 里。
 RUNTIME = '''qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
 qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-window
 qml6-module-qtquick-layouts qml6-module-qtquick-effects qml6-module-qtquick-shapes
 libqt6sql6-sqlite qt6-svg-plugins qt6-wayland qt6-qpa-plugins ca-certificates pkexec openssl
-python3 at-spi2-core apt hicolor-icon-theme'''.split()
+python3 at-spi2-core apt hicolor-icon-theme desktop-file-utils shared-mime-info'''.split()
 
 
 def output(*args, **kw):
@@ -34,7 +35,8 @@ def output(*args, **kw):
 def dependencies(work, files):
     (work/'debian/control').write_text('Source: linuxshun\nSection: utils\nPriority: optional\nMaintainer: '
                                       + MAINTAINER + '\n\nPackage: linuxshun\nArchitecture: amd64\nDescription: Desktop search\n')
-    deps = output('dpkg-shlibdeps', '-O', '-ldebian/linuxshun/usr/lib/linuxshun',
+    libdirs = {f.parent.relative_to(work) for f in files if '.so' in f.name}
+    deps = output('dpkg-shlibdeps','-O',*[f'-l{p}' for p in sorted(libdirs)],
                   *[f'-e{f.relative_to(work)}' for f in files], cwd=work)
     if not deps.startswith('shlibs:Depends='):
         raise ValueError('Cannot determine shared library dependencies')
@@ -82,12 +84,18 @@ def documentation(prefix, version):
     (doc/'changelog.gz').write_bytes(gzip.compress(change.encode(), mtime=0))
     man = prefix/'share/man/man1'
     man.mkdir(parents=True)
-    for name, summary in zip((*PROGRAMS, "linuxshun-before-uninstall"), ('search files and launch applications', 'capture the screen', 'extract document text', 'keep copied data available', 'close a session and restore shortcuts before uninstalling')):
+    summaries = ('search files and launch applications', 'capture the screen', 'extract document text',
+                 'keep copied data available', 'search and control WinShun from the command line',
+                 'relay Model Context Protocol messages over standard input and output',
+                 'close a session and restore shortcuts before uninstalling')
+    for name, summary in zip((*PROGRAMS, "linuxshun-before-uninstall"),summaries,strict=True):
         page = (f'.TH {name.upper()} 1 "{date:%Y-%m-%d}" "LinuxShun {version}"\n.SH NAME\n'
                 f'{name} \\- {summary}\n.SH SYNOPSIS\n.B {name}\n.SH DESCRIPTION\n'
                 + ('Use the tray menu to configure search and keyboard shortcuts.\n.SH OPTIONS\n'
                    '.TP\n.B \\-\\-background\nStart without opening the panel.\n.TP\n.B \\-\\-quit\nQuit the running instance.\n'
-                   if name == 'WinShun' else 'Pass the optional profile to WinShun and request a clean shutdown.\n' if name == 'linuxshun-before-uninstall' else 'Helper used by WinShun. Start it from the application.\n'))
+                   if name == 'WinShun' else 'Run ws help to list commands and ws help COMMAND for options.\n' if name == 'ws'
+                   else 'Use this program as a local stdio server from a configured MCP client.\n' if name == 'WinShunMcp'
+                   else 'Pass the optional profile to WinShun and request a clean shutdown.\n' if name == 'linuxshun-before-uninstall' else 'Helper used by WinShun. Start it from the application.\n'))
         (man/f'{name}.1.gz').write_bytes(gzip.compress(page.encode(), mtime=0))
 
 
@@ -103,13 +111,6 @@ def validate(prefix):
         for codec in ('utf-8', 'utf-16le', 'utf-16be'):
             if str(ROOT).encode(codec) in data or str(Path.home()).encode(codec) in data:
                 raise ValueError(f'Build path in {f.name}')
-    for desktop in (prefix/'share/applications').glob('*.desktop'):
-        entry = desktop.read_text()
-        executable = 'WinShunCapture' if desktop.name.endswith('.capture.desktop') else 'WinShun'
-        if f'Exec="/usr/bin/{executable}"' not in entry:
-            raise ValueError(f'Wrong Exec: {desktop.name}')
-        if executable == 'WinShunCapture' and 'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2' not in entry:
-            raise ValueError('Missing KWin permissions')
 
 
 def build(out, dest):
@@ -142,18 +143,21 @@ def stage_package(work, out, dest, name, version):
     subprocess.run([cmake, '--install', out, '--prefix', '/usr'], check=True,
                    env=dict(os.environ, DESTDIR=str(stage), LD_LIBRARY_PATH=str(cmake.parents[1]/'lib/x86_64-linux-gnu')))
     libs = prefix/'lib/linuxshun'
-    files = [prefix/'bin'/prog for prog in PROGRAMS] + [libs/'access-worker', libs/'libpdfium.so']
+    files = layout.binaries(prefix)
     control = stage/'DEBIAN'
     control.mkdir()
-    if hashlib.sha256(files[-1].read_bytes()).hexdigest() != 'e995a89f11d48605a79a0e44f101ca3a621e5c3ef9ee311a1405e03b44dc5b19':
+    if hashlib.sha256((libs/"libpdfium.so").read_bytes()).hexdigest() != 'e995a89f11d48605a79a0e44f101ca3a621e5c3ef9ee311a1405e03b44dc5b19':
         raise ValueError('Review PDFium dependencies before changing the bundled library')
     overrides = prefix/'share/lintian/overrides'
     overrides.mkdir(parents=True)
     shutil.copyfile(HERE/'lintian-overrides', overrides/'linuxshun')
+    executable = {f for f in files if f.stat().st_mode & 0o111 and '.so' not in f.name}
     for target in files:
         subprocess.run(['strip', '--strip-unneeded', '--remove-section=.gnu_debuglink', target], check=True)
         if '.debug_' in output('readelf', '-WS', target):
             raise ValueError(f'Debug data in {target}')
+    layout.normalize(prefix)
+    files = layout.binaries(prefix)
     for prog in ('package-session', 'login', 'install-update'):
         shutil.copyfile(HERE/prog, libs/prog)
         (libs/prog).chmod(0o755)
@@ -169,9 +173,12 @@ def stage_package(work, out, dest, name, version):
         if item.is_dir():
             item.chmod(0o755)
             continue
-        item.chmod(0o755 if item.parent.name == 'bin' or item.name in ('package-session','login','install-update','access-worker') else 0o644)
+        program = item in executable or (item in files and '.so' not in item.name)
+        script = item.parent==prefix/'bin' or (item.parent==libs and item.name in ('package-session','login','install-update'))
+        item.chmod(0o755 if program or script else 0o644)
         sums.append(hashlib.md5(item.read_bytes(), usedforsecurity=False).hexdigest() + '  ' + str(item.relative_to(stage)))
     (control/'md5sums').write_text('\n'.join(sums) + '\n')
+    layout.validate(prefix)
     depends = dependencies(work, files)
     base.verify(depends)
     size = output('du', '-sk', prefix).split()[0]
@@ -185,6 +192,7 @@ Homepage: {HOMEPAGE}
 Installed-Size: {size}
 Depends: {depends}
 Recommends: kdialog, plasma-workspace
+Suggests: dolphin, libreoffice-writer, libreoffice-calc, libreoffice-impress, libvulkan1, mesa-vulkan-drivers, ffmpeg
 Description: Desktop search and screen capture for Plasma Wayland
  LinuxShun indexes file names and document contents, launches applications
  and provides a clipboard history and a native screen capture tool.

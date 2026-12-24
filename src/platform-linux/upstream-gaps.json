@@ -3910,58 +3910,6 @@
       "/wEbHw=="
     ]
   },
-  "src/app/platform/FormulaModel.cpp": {
-    "ranges": [
-      [
-        96,
-        96
-      ],
-      [
-        120,
-        122
-      ],
-      [
-        255,
-        258
-      ],
-      [
-        447,
-        447
-      ],
-      [
-        467,
-        467
-      ]
-    ],
-    "sha256": "5471c3525d389e366a86777773708383a2e0cacc3b7b72658bc65830e7130750",
-    "lines": [
-      "GsdmnvknsL7LHnAjOaMwJD9Ewt2b9OFP13eimw5QkkRxzfvaAMXnSg=="
-    ]
-  },
-  "src/app/platform/OcrFiles.cpp": {
-    "ranges": [
-      [
-        38,
-        38
-      ]
-    ],
-    "sha256": "49adbf8196041d9420ad6b5e5b9eb0841c5bfbb13300df84c31800118eb5ce61",
-    "lines": [
-      "BATRfw=="
-    ]
-  },
-  "src/app/platform/OcrFiles.h": {
-    "ranges": [
-      [
-        8,
-        8
-      ]
-    ],
-    "sha256": "2a3eeaa11663159d0901e6f02186cacf7f2bef599683d8223802ed102892ec6c",
-    "lines": [
-      "/wEbHw=="
-    ]
-  },
   "src/app/platform/OcrPackage.cpp": {
     "ranges": [
       [
@@ -10921,20 +10869,20 @@
         10
       ],
       [
-        31,
-        88
+        32,
+        89
       ],
       [
-        156,
-        156
+        157,
+        157
       ],
       [
-        210,
-        210
+        215,
+        215
       ],
       [
-        280,
-        280
+        285,
+        285
       ]
     ],
     "sha256": "3b6b7238cf13e81266375a7f4f0045df2792ea9d5715992a2fdbd3bb6f8526bd",

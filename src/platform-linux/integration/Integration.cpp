@@ -91,11 +91,15 @@ public:
     Favorites* favorites;
     std::function<void(QString)> command;
     QHash<QString,QString> programs;
+signals:
+    void AccessibilityChanged(bool enabled);
 public slots:
     bool AccessibilityEnabled() const { return accessibility().enabled(); }
     void RequestAccessibility()
     {
-        if (!paste::screenLocked() && !AccessibilityEnabled()) command(u"settings:integration,3"_s);
+        QTimer::singleShot(0,this,[this] {
+            if (!paste::screenLocked() && !AccessibilityEnabled()) command(u"settings:integration,3"_s);
+        });
     }
     void Open(const QString& text)
     {
@@ -413,7 +417,10 @@ void attach(App* app, QTimer* reload, Desktop* desktop, Settings* settings, AppC
     panel->command=std::move(command);
     auto bus=QDBusConnection::sessionBus();
     if (bus.registerService(u"org.linuxshun.Search"_s))
-        bus.registerObject(u"/Search"_s,panel,QDBusConnection::ExportAllSlots);
+        bus.registerObject(u"/Search"_s,panel,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals);
+    QObject::connect(&accessibility(),&Accessibility::changed,panel,[panel] {
+        emit panel->AccessibilityChanged(accessibility().enabled());
+    });
     QObject::connect(&accessibility(),&Accessibility::changed,jump,&Jump::focus);
     QObject::connect(reload,&QTimer::timeout,jump,&Jump::update,Qt::QueuedConnection);
     QTimer::singleShot(0,jump,[jump] {

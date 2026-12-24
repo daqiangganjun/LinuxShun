@@ -39,13 +39,19 @@ sha256sum --strict --check SHA256SUMS
 
 仅将签名与核准的发行物转回。核对后，由发布负责人将 .deb、SHA256SUMS、SHA256SUMS.sig 和修改好的说明用于 daqiangganjun/LinuxShun 的对应 v四段版本号 Release。首个可信包须手动验证安装。后续只有在本机 dpkg 管理且编入受信公钥的版本内才提供一键安装。更换密钥时须先由旧密钥签发含新公钥的过渡包。旧密钥泄露后应停止自动发布，重新分发经独立验证的可信包。
 
+## 随包程序
+
+制包目标 linuxshun_runtime 构建主程序、ws、WinShunMcp 和输出到 lib/linuxshun/plugins 下的全部插件程序。每个插件在 share/linuxshun/plugins/插件标识/plugin.json 中声明入口。纯清单插件不需要程序。已有宿主校验截图工具的 bin 规范路径，因此同时在截图插件目录放置同一文件的硬链接。
+
+命令行可用 `ws --version` 和 `ws help` 检查。使用 AI 助手前请在设置里开启对应权限。MCP 的 stdio 程序为 `/usr/bin/WinShunMcp`。AI 截屏仍需逐次确认。桌面菜单与 MIME 数据库由 desktop-file-utils 和 shared-mime-info 的 dpkg 触发器更新。LibreOffice、Vulkan 和 ffmpeg 等可选功能依赖列为 Suggests。
+
 ## 桌面入口
 
 在“设置 → 系统整合”里开启 Dolphin 菜单、winshun:// 链接或 Meta+S。关闭菜单会在用户的 XDG 数据目录留下对应的 Hidden 覆盖项，重新启用时只删除本程序写入的覆盖项。Dolphin 右键预览可独立使用。Ctrl+Alt+Space 快捷键只读选区，保留剪贴板。
 
 右键 Plasma 面板选择“添加部件”，搜索“Win顺”。点击搜索框或在部件聚焦时打字，右键可选择固定启动器。安装不会修改现有面板。
 
-要用 Ctrl+Alt+Space 和 Ctrl+G，请在“系统整合”的文件管理器或对话框页打开“允许读取 Dolphin 选中项和文件对话框”。两处共用同一开关，默认关闭。开启会打开 KDE 辅助功能，部分程序可能略微变慢。退出时还原由 Win顺 开启的状态，下次启动时按选择恢复。原先已开启的辅助功能和读屏软件不受影响。
+要用窗内定位、Ctrl+Alt+Space 和 Ctrl+G，请在“系统整合”的文件管理器或对话框页打开“允许读取 Dolphin 选中项和文件对话框”。两处共用同一开关，默认关闭。开启会打开 KDE 辅助功能，部分程序可能略微变慢。退出时还原由 Win顺 开启的状态，下次启动时按选择恢复。原先已开启的辅助功能和读屏软件不受影响。
 
 Ctrl+G 还需在剪贴板设置里授权自动粘贴所用的键盘权限。仅在有父窗口的 KDE、GTK 文件选择器或 KDE 文件门户中生效。对话框旁的搜索框需要准确的外部窗口坐标和焦点联动，Wayland 下停用。
 
@@ -56,4 +62,4 @@ python3 src/platform-linux/packaging/base.py dist/linuxshun_0.99.16.1_amd64.deb
 bash src/platform-linux/packaging/verify-deb.sh dist/linuxshun_0.99.16.1_amd64.deb dist/test-signed/linuxshun_0.99.16.2_amd64.deb
 ```
 
-第二条命令要求新版同目录包含临时签名、公钥和清单。使用独立 KWin、私有总线和无特权 bwrap，命名空间内的 /usr、/etc/xdg 与 dpkg 数据库只写临时文件系统。维护脚本只请求运行中的实例退出，不读写用户主目录。系统登录入口随卸载移除，用户首选项、配置和索引在删除和 purge 后保留。
+第二条命令要求新版同目录包含临时签名、公钥和清单。使用独立 KWin、私有总线和无特权 bwrap，命名空间内的 /usr、/etc/xdg 与 dpkg 数据库只写临时文件系统。维护脚本先请求宿主正常退出，等待插件清理后仅向仍存活、身份核对一致的随包进程和本地模型的推理子进程发送 TERM。若仍未退出会中止安装，不强杀，不读写用户主目录。系统登录入口随卸载移除，用户首选项、配置和索引在删除和 purge 后保留。

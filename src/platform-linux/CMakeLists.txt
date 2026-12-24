@@ -87,3 +87,4 @@ target_precompile_headers(wscapture PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<QFile$<A
 
 include(packaging/Package.cmake)
 include(integration/Integration.cmake)
+include(packaging/Runtime.cmake)

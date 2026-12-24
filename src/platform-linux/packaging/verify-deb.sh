@@ -42,18 +42,28 @@ for dir in /usr /etc/xdg /var/lib/dpkg; do
     [[ $(findmnt --noheadings -o FSTYPE --mountpoint "$dir") == tmpfs ]]
 done
 if [[ $1 == --setup ]]; then
-    ln -s /system/bin/* /usr/bin/
+    tools=()
+    for tool in /system/bin/*; do
+        case ${tool##*/} in ws|WinShun*|linuxshun-before-uninstall) continue;; esac
+        tools+=("$tool")
+    done
+    ln -s "${tools[@]}" /usr/bin/
     ln -s /system/libexec /usr/libexec
     mkdir -p /usr/share/dbus-1
     cp /system/share/dbus-1/session.conf /usr/share/dbus-1/
     export XDG_DATA_DIRS=/usr/share:/system/share
     for dir in /system/share/* /system/lib/*; do
-        case ${dir##*/} in doc|man|applications|icons|kio|plasma|dbus-1|lintian|linuxshun|x86_64-linux-gnu) continue;; esac
+        case ${dir##*/} in doc|man|applications|mime|icons|kio|plasma|dbus-1|lintian|linuxshun|x86_64-linux-gnu) continue;; esac
         ln -s "$dir" "/usr/${dir#/system/}"
     done
     export PATH=/usr/bin:/usr/sbin:/bin:/sbin
     mkdir -p /var/lib/dpkg/{info,updates,triggers} /etc/xdg/autostart
     cp /system-dpkg/status /var/lib/dpkg/
+    cp -R /system/share/mime /usr/share/mime
+    grep -E '^/usr/share/(applications|mime/packages) ' /system-dpkg/triggers/File >/var/lib/dpkg/triggers/File
+    for dep in desktop-file-utils shared-mime-info; do
+        cp "/system-dpkg/info/$dep.postinst" "/system-dpkg/info/$dep.triggers" /var/lib/dpkg/info/
+    done
     ln -s /system-dpkg/info/*.list /var/lib/dpkg/info/
     exec bash /session "$WORK" bash /probe/verify-deb.sh --inside
 fi
@@ -64,6 +74,14 @@ fi
 export QT_QUICK_BACKEND=software
 version() { dpkg-query -W -f='${Version}' linuxshun; }
 install_deb() { dpkg --no-triggers -i "$1"; }
+refresh() {
+    local dep
+    for dep in desktop-file-utils shared-mime-info; do
+        if [[ -n $(dpkg-query -W -f='${Triggers-Pending}' "$dep") ]]; then
+            dpkg --triggers-only "$dep"
+        fi
+    done
+}
 old=$(dpkg-deb -f /input/old.deb Version)
 new=$(dpkg-deb -f /input/new.deb Version)
 dpkg --compare-versions "$new" gt "$old"
@@ -82,18 +100,55 @@ wait_new() {
     echo "Missing session endpoint" >&2
     exit 1
 }
+check_install() {
+    python3 -I /probe/layout.py
+    local reported
+    reported=$(/usr/bin/ws --version)
+    [[ $reported == "ws ${1%.*}" || $reported == "ws $1" ]]
+    echo "Installed CLI: $reported"
+    for desktop in /usr/share/applications/org.linuxshun.*.desktop; do desktop-file-validate "$desktop"; done
+    grep -Fx 'Exec="/usr/bin/WinShun"' /usr/share/applications/org.linuxshun.WinShun.desktop
+    grep -Fx 'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2' /usr/share/applications/org.linuxshun.WinShun.desktop
+    grep -Fx 'Exec="/usr/bin/WinShunCapture" --capture' /usr/share/applications/org.linuxshun.capture.desktop
+    grep -Fx 'x-scheme-handler/winshun=org.linuxshun.URL.desktop;' /usr/share/applications/mimeinfo.cache
+    if [[ -e /usr/share/mime/packages/linuxshun-models.xml ]]; then
+        grep -F ':model/fbx:*.fbx' /usr/share/mime/globs2
+        grep -F 'model/fbx=org.linuxshun.models.desktop;' /usr/share/applications/mimeinfo.cache
+        grep -F 'model/obj=org.linuxshun.models.desktop;' /usr/share/applications/mimeinfo.cache
+    else
+        if grep -Fq org.linuxshun.models.desktop /usr/share/applications/mimeinfo.cache; then exit 1; fi
+    fi
+    if [[ -e /usr/lib/linuxshun/WinShunMouse ]]; then
+        [[ $(stat -c '%u:%g:%a' /usr/lib/linuxshun/WinShunMouse) == 0:0:755 ]]
+        echo 'Mouse helper: root:root 0755, no setuid'
+    fi
+    # 保存包拥有的文件名，卸载后逐个复核。
+    while IFS= read -r path; do
+        if [[ -f $path || -L $path ]]; then echo "$path"; fi
+    done </var/lib/dpkg/info/linuxshun.list >>installed.paths
+}
+start_plugin() {
+    local label=$1
+    mkfifo "$WORK/$label.fifo"
+    exec 8<>"$WORK/$label.fifo"
+    /usr/lib/linuxshun/plugins/winshun.tools/WinShunTools <&8 8>&- >"$label.reply" 2>"$label.err" &
+    resident=$!
+    printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"locale":"en","dataDir":"%s","settings":{}}}\n' "$WORK/profile" >&8
+    for _ in {1..100}; do grep -Fq winshun.tools "$label.reply" && break; sleep .05; done
+    grep -Fq winshun.tools "$label.reply"
+    [[ $(readlink /proc/$resident/exe) == /usr/lib/linuxshun/plugins/winshun.tools/WinShunTools ]]
+}
+plugin_gone() {
+    [[ ! -e /proc/$resident ]]
+    wait "$resident" || true
+    exec 8>&-
+    echo "Resident plugin exited during $1"
+}
 install_deb /input/old.deb
+refresh
 [[ $(version) == "$old" && -L $entry && -z $(pid) ]]
 [[ $(WinShun --version) == "WinShun $old" ]]
-[[ -x /usr/lib/linuxshun/access-worker && ! -e /usr/lib/linuxshun/access.py ]]
-ldd -r /usr/lib/linuxshun/access-worker >access-worker.ldd
-! grep -E 'not found|undefined symbol|/build/' access-worker.ldd || exit 1
-for tool in WinShun WinShunCapture WinShunExtract WinShunClipboard; do
-    ldd -r "/usr/bin/$tool" >"$tool.ldd"
-    ! grep -E 'not found|undefined symbol|/build/' "$tool.ldd" || exit 1
-done
-for desktop in /usr/share/applications/org.linuxshun.*.desktop; do desktop-file-validate "$desktop"; done
-grep -F 'Exec="/usr/bin/WinShunCapture" --capture' /usr/share/applications/org.linuxshun.capture.desktop
+check_install "$old"
 # 只在容器里给旧版提供临时公钥，直接检查授权端，apt-get 在进入命名空间时已替换。
 cp release.pem /usr/share/linuxshun/release.pem
 digest=$(cut -c1-64 SHA256SUMS)
@@ -157,6 +212,7 @@ refuse_upgrade() {
     grep -F "PID $first, UID 0" refused.log | grep -F "$1" | grep -F 'Quit LinuxShun first and retry'
     [[ $(pid) == "$first" && $(version) == "$old" && $(shortcut) == "$bound" && $(original) == "$released" ]]
 }
+start_plugin before_upgrade
 ini=profile/WinShun/WinShun.ini
 mkdir "$ini.lock"
 refuse_upgrade 'settings write failed'
@@ -167,7 +223,11 @@ refuse_upgrade 'index snapshot write failed'
 rmdir profile/index/scope.json
 mv scope.saved profile/index/scope.json
 echo 'Rejected upgrades kept the original process, version and Meta+V binding'
+[[ -e /proc/$resident ]]
 install_deb /input/new.deb
+plugin_gone upgrade
+refresh
+check_install "$new"
 wait_new "$first"
 second=$current
 access_is true
@@ -193,6 +253,7 @@ echo 'Failed upgrade left the previous version running'
 access_is true
 for _ in {1..100}; do [[ $(shortcut) != "$bound" ]] || break; sleep .05; done
 [[ $(shortcut) == "$bound" && $(original) == "$released" ]]
+start_plugin before_remove
 # 回滚后重新启动的实例可能尚在核对快照。只接受这一种安全拒绝。
 for attempt in {1..10}; do
     if dpkg --no-triggers --remove linuxshun >removal.log 2>&1; then cat removal.log; break; fi
@@ -202,6 +263,9 @@ for attempt in {1..10}; do
     access_is true
     sleep .25
 done
+plugin_gone removal
+refresh
+if grep -Fq 'org.linuxshun.' /usr/share/applications/mimeinfo.cache; then echo "Stale MIME handler" >&2; exit 1; fi
 access_is false
 echo 'Removal restored the original KDE accessibility setting'
 echo "Shortcut after removal: $(shortcut)"
@@ -213,3 +277,21 @@ dpkg --no-triggers --purge linuxshun
 grep -Fqx 'must survive' profile/user-data
 [[ -s profile/index/index.bin && ! -e /usr/lib/linuxshun/package-session ]]
 echo 'Removal and purge preserved the profile'
+
+while IFS= read -r file; do
+    [[ ! -e $file && ! -L $file ]] || { echo "Leftover package file: $file" >&2; exit 1; }
+done <installed.paths
+[[ ! -e /usr/lib/linuxshun && ! -e /usr/share/linuxshun ]]
+python3 -I - <<'PYTHON'
+from pathlib import Path
+import os
+files=set(Path('installed.paths').read_text().splitlines())
+for link in Path('/proc').glob('[0-9]*/exe'):
+    try:
+        program=os.readlink(link).removesuffix(' (deleted)')
+    except FileNotFoundError:
+        continue
+    if program in files or program.endswith('/llama-server'):
+        raise SystemExit('Process survived removal: '+program)
+print('No package files or processes remain')
+PYTHON

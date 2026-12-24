@@ -36,6 +36,13 @@ WORKER
         chmod +x "$work/prefix/bin/WinShun"
         LD_LIBRARY_PATH="$root/build/deps/tools/usr/lib/x86_64-linux-gnu" "$root/build/deps/tools/usr/bin/cmake" \
             -DCMAKE_INSTALL_PREFIX="$work/prefix" -P "$here/../Install.cmake"
+        if [[ $2 == window_find ]]; then
+            lib="$work/prefix/lib/linuxshun/plugins/winshun.window-find"
+            mkdir -p "$lib" "$share/linuxshun/plugins/winshun.window-find"
+            cp "$out/lib/linuxshun/plugins/winshun.window-find/WinShunWindowFind" "$lib/"
+            cp "$out/share/linuxshun/plugins/winshun.window-find/plugin.json" "$share/linuxshun/plugins/winshun.window-find/"
+            sed "s|^Exec=.*|Exec=\"$lib/WinShunWindowFind\"|" "$out/share/applications/org.linuxshun.window-find.desktop" >"$apps/org.linuxshun.window-find.desktop"
+        fi
         unset LD_LIBRARY_PATH LD_PRELOAD
         export PATH=/usr/bin:/bin NESTED_DATA_DIRS="$share:/usr/share"
         if [[ $2 == panel-* ]]; then
@@ -100,7 +107,7 @@ wait_for access_is false
 mkdir -p "$XDG_CONFIG_HOME/WinShun"
 case $mode in
     reader) busctl --user set-property "${status[@]}" b true; wait_for access_is true ;;
-    settings|consent|restart|images|plasma|panel-*) ;;
+    settings|consent|restart|images|plasma|window_find|panel-*) ;;
     *) printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/WinShun/integration.ini" ;;
 esac
 "$bin/clipboard_fixture" >fixture.log 2>&1 &
@@ -145,6 +152,10 @@ settings_page() {
     done
     [[ $(stat -c %s desktop.png) -ge 30000 ]]
 }
+if [[ $mode == window_find ]]; then
+    python3 -B "$here/window-permission.py"
+    exit
+fi
 if [[ $mode == settings || $mode == reader || $mode == consent || $mode == restart ]]; then
     if [[ $mode != reader ]]; then access_is false; fi
     granted false

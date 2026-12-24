@@ -31,7 +31,7 @@ bash "$here/../app/dependencies.sh"
     export LINUXSHUN_PACKAGE=1
     cmake -S "$here/.." -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
         -DLINUXSHUN_REVISION="${LINUXSHUN_REVISION:-1}" -DLINUXSHUN_PUBLIC_KEY="$key"
-    cmake --build "$out" -j "$jobs" --target WinShun
+    cmake --build "$out" -j "$jobs" --target linuxshun_runtime
 )
 source "$here/tools.sh"
 python3 -B "$here/deb.py" "$root/build/cc" "$dest"
