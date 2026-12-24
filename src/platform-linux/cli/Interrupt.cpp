@@ -1,4 +1,5 @@
 #include "Interrupt.h"
+#include "Result.h"
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -12,7 +13,8 @@ int event = -1;
 void signalReceived(int)
 {
     const auto saved=errno;
-    interrupted=true;
+    // 主线程可能在写 stdout，取消线程也可能正等宿主。兜底不能依赖这两条线程。
+    if (!interrupted.exchange(true)) ::alarm(2);
     eventfd_write(event,1);
     errno=saved;
 }
@@ -20,14 +22,21 @@ void signalReceived(int)
 void install()
 {
     event=eventfd(0,EFD_CLOEXEC|EFD_NONBLOCK);
+    static_assert(std::atomic_bool::is_always_lock_free);
     signal(SIGPIPE,SIG_IGN);
+    signal(SIGALRM,[](int){ ::_exit(static_cast<int>(Exit::Interrupted)); });
     signal(SIGINT,signalReceived);
     signal(SIGTERM,signalReceived);
     watcher=std::jthread([](std::stop_token stop) {
         pollfd p{event,POLLIN,0};
         while (!stop.stop_requested() && !interrupted) poll(&p,1,100);
-        std::lock_guard lock(guard);
-        if (interrupted && action) action();
+        while (interrupted && !stop.stop_requested()) {
+            {
+                std::lock_guard lock(guard);
+                if (action) action();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
     });
 }
 bool requested() noexcept { return interrupted; }
@@ -46,6 +55,7 @@ void finished() noexcept
     watcher.join();
     signal(SIGINT,SIG_DFL);
     signal(SIGTERM,SIG_DFL);
+    ::alarm(0);
     ::close(event);
 }
 }

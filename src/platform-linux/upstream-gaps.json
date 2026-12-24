@@ -660,156 +660,160 @@
   "src/app/AppAi.cpp": {
     "ranges": [
       [
-        21,
-        89
+        23,
+        91
       ],
       [
-        112,
-        112
+        114,
+        114
       ],
       [
-        124,
-        124
+        126,
+        126
       ],
       [
-        141,
-        141
+        143,
+        143
       ],
       [
-        147,
-        147
+        149,
+        149
       ],
       [
-        156,
-        156
+        158,
+        158
       ],
       [
-        287,
-        288
+        289,
+        290
       ],
       [
-        298,
-        300
+        300,
+        302
       ],
       [
-        308,
-        308
+        310,
+        310
       ],
       [
-        329,
-        329
+        331,
+        331
       ],
       [
-        333,
-        334
+        335,
+        336
       ],
       [
-        357,
-        357
+        364,
+        364
       ],
       [
-        372,
-        372
+        384,
+        384
       ],
       [
-        396,
-        417
+        411,
+        432
       ],
       [
-        511,
-        511
+        453,
+        454
       ],
       [
-        592,
-        594
+        542,
+        542
       ],
       [
-        617,
-        630
+        623,
+        625
       ],
       [
-        652,
-        659
+        648,
+        661
       ],
       [
-        668,
-        675
+        683,
+        690
       ],
       [
-        733,
-        734
+        699,
+        706
       ],
       [
-        750,
-        759
+        764,
+        765
       ],
       [
-        766,
-        768
-      ],
-      [
-        784,
+        781,
         790
       ],
       [
-        1015,
-        1015
+        797,
+        799
       ],
       [
-        1053,
-        1053
+        815,
+        821
       ],
       [
-        1057,
-        1058
+        1046,
+        1046
       ],
       [
-        1081,
-        1081
+        1084,
+        1084
       ],
       [
-        1135,
-        1135
+        1088,
+        1089
       ],
       [
-        1141,
-        1141
+        1117,
+        1117
       ],
       [
-        1157,
-        1157
+        1176,
+        1176
       ],
       [
-        1186,
-        1186
+        1182,
+        1182
       ],
       [
-        1190,
-        1191
+        1198,
+        1198
       ],
       [
-        1197,
-        1197
+        1227,
+        1227
       ],
       [
-        1201,
-        1206
+        1231,
+        1232
       ],
       [
-        1229,
-        1229
+        1238,
+        1238
+      ],
+      [
+        1242,
+        1247
+      ],
+      [
+        1270,
+        1270
       ]
     ],
-    "sha256": "cd2e27fe825d775349aab21301b5233a1914b8a9e3414fccb607d3a857329645",
+    "sha256": "d1fe38943e187235e41ccc79bf1cc523f6c3fff0c0c62daacc209f072647754a",
     "lines": [
       "jh83OvoQI9yY/riHh7TAwA3kVwkLv7bYuPCFQUZFLZ+7EwYaMToVhjFdFrunhHLvfaTI8FsAHmfzAdYjAoYFtNmzk30g0l9e628MtMehqTxbte9bPn1tKc0j/Gzuf338",
       "2MHczrHgJ02hkY1wum0BF9j96nVhMZ7aABiirGvxDCSw/qK2nCyDntnocVvSVaUUhXC3Giu1aytbztjWA2EQGTguFvb74bB2Z/VT17u8TjJSr9IpKT6wlqPVUzPVQONA",
       "aZe669Aepz+oHAzcw98t043B1oyds/ff6TRgb8CBSSstXkET4Tida9nHj6vVFvg9t4tC8ycPj3ZaESjmFKLmLAoJbWqF04Xx/lG57dd8q9vkNv8m0mzSMk/LDKls5DRK",
       "c291mBSmexWN5HqmhCm7EZrwauzAC4CCgeOaWjbej6LjqkkGYlf1Jze8JqE+n3iX3wIgZ+wt+5Tg9H5oRJuYjzTVd/401Xf+8ECexhy/4lmJADnN7+aDd7/RUzbfRhbf",
-      "/BDYdeawRJGMdAR0wgUPn3Q45i0qYiW59M7/TPwQ2HXmsESRHuOHMpoxUjAoqwUGgw4uT0hKTb2BQZgx+X7Hyj+Z4r9dMKyWjodzoq2eElQdSEc7DvmmVXw9QfsxtNyz",
-      "kYhPD/mPHYnmsESRhomxra2eElQQB76ZDPvtCJASepFjF8Vauq1opwPgIAfto3nMrkLywNs4CHdevbNB022GIWuBGzhIk/QOjlmXar0zoky+Wgg5JF3sniZrlhKgNGQU",
-      "JWbwAZXQPOZoATQBpvGhBpU+ifoKzvHxrPzTa+KQJpgVRQkXtn7kjTfLZ7SUybvmJ3HtIjgiHLoOf9nyOolE+hkegItsoqUHVSLELHy7FgHjqkkGYlf1Jze8JqE+n3iX",
-      "ohIw2De8JqFEMHRymAifVhhzXNNGgGZ8rEUGOtYd8ccemeXJ3UGdJiNySO6Uw+JuWcE1kEQwdHI="
+      "/BDYdeawRJGMdAR0wgUPn3Q45i0qYiW59M7/TPwQ2HXmsESRHuOHMpoxUjBnr+gEhyUYOyirBQaDDi5PSEpNvYFBmDH5fsfKP5niv10wrJaOh3OirZ4SVB1IRzsO+aZV",
+      "fD1B+zG03LORiE8P+Y8dieawRJGGibGtrZ4SVBAHvpkM++0IkBJ6kWMXxVq6rWinA+AgB+2jecyuQvLA2zgId169s0HTbYYha4EbOEiT9A6OWZdqvTOiTL5aCDkkXeye",
+      "JmuWEqA0ZBQlZvABldA85mgBNAGm8aEGlT6J+grO8fGs/NNr4pAmmBVFCRe2fuSNN8tntJTJu+Ynce0iOCIcug5/2fI6iUT6GR6Ai2yipQdVIsQsfLsWAeOqSQZiV/Un",
+      "N7wmoT6feJeiEjDYN7wmoUQwdHKYCJ9WGHNc00aAZnysRQY61h3xxx6Z5cndQZ0mI3JI7pTD4m5ZwTWQRDB0cg=="
     ]
   },
   "src/app/AppClipboardWindow.cpp": {
@@ -3042,113 +3046,131 @@
   "src/app/McpClients.cpp": {
     "ranges": [
       [
-        28,
-        28
+        34,
+        34
       ],
       [
-        54,
-        54
+        60,
+        60
       ],
       [
-        66,
-        69
+        72,
+        75
       ],
       [
-        79,
-        79
+        85,
+        85
       ],
       [
-        97,
-        97
+        103,
+        103
       ],
       [
-        108,
-        108
+        114,
+        114
       ],
       [
-        139,
-        139
+        145,
+        145
       ],
       [
-        146,
-        146
+        152,
+        152
       ],
       [
-        184,
-        184
+        169,
+        169
       ],
       [
-        204,
+        205,
         205
       ],
       [
-        220,
-        221
+        245,
+        246
       ],
       [
-        234,
-        257
+        253,
+        253
       ],
       [
-        266,
-        266
+        258,
+        258
       ],
       [
-        285,
-        288
-      ],
-      [
-        299,
-        299
+        296,
+        297
       ],
       [
         312,
-        313
+        335
       ],
       [
-        336,
-        337
+        344,
+        344
       ],
       [
-        349,
-        350
+        363,
+        366
       ],
       [
-        384,
-        384
+        377,
+        377
       ],
       [
-        398,
-        439
+        390,
+        391
       ],
       [
-        461,
-        461
+        414,
+        415
       ],
       [
-        480,
-        480
+        427,
+        428
       ],
       [
-        489,
-        489
+        462,
+        462
       ],
       [
-        495,
-        495
+        488,
+        492
       ],
       [
         510,
         510
+      ],
+      [
+        517,
+        517
+      ],
+      [
+        564,
+        564
+      ],
+      [
+        583,
+        583
+      ],
+      [
+        592,
+        592
+      ],
+      [
+        598,
+        598
+      ],
+      [
+        613,
+        613
       ]
     ],
-    "sha256": "3f88d540af707f687771519ea1515c8abd6f78f527a48e37ec3c2e4906914efd",
+    "sha256": "ca0c8de43573db3f3a0dc2c2d2b1535c513c56c090614a02153b33bbe48b172f",
     "lines": [
-      "1r0L4urTu46Kzi3ZpvsI/cPhgpRBLKNFbWRr7rknhG9Mive2knN3/t7o3/D7icTrEuhpF2YSlnlll9kUi3v2Qv/pofBMPwO1RZusx3yS7wHy/+s25rBEkUiT9A7PwaQY",
-      "5vstN+AX1T2sDgYhifMwvX+FiN5BR40Ab9X7CQFG+J/A1MHSmOpwYMtJ/xhIk/QOD9VEz+AX1T3NCZ6QZqP1LnbjBs4nA88Em/289ArBDdD0JT7SzIR9p7YMhXGYBi7y",
-      "s9z471VI2hd+Y9iBTxYpap3ktTUsG+y+qfA+aMA4YHb8ENh15rBEkRNxyuzlWrLlxZCu49RFIcSbMhY2BJev4tANSOjuf/VN70MRdxjOzpXA1Lph/klT7EUZUBnGFOMk",
-      "hYYGODLik6q6lXE2jYBrI1rOBYYj6wngTkYr2OblXpp0GYCwFoRWBBTnhckj6wngTkYr2NMQiI+BOwzBWcE1kGrekOURRhzA3UUAT3QrvDaBOwzBWcE1kL9Ne7qJb12E",
-      "t/7ehQya2wzRtEpPTLQiFQ=="
+      "1r0L4urTu46Kzi3ZpvsI/cPhgpRBLKNFbWRr7rknhG9Mive2knN3/t7o3/AYXP5G+4nE6xLoaRdmEpZ5IU9v+54FKUVll9kUi3v2Qv/pofBMPwO1RZusx3yS7wHy/+s2",
+      "5rBEkUiT9A7PwaQY5vstN+AX1T2sDgYhifMwvX+FiN5BR40Ab9X7CQFG+J/A1MHSmOpwYMtJ/xhIk/QOD9VEz+AX1T3NCZ6QZqP1LnbjBs4nA88Em/289ArBDdD0JT7S",
+      "zIR9p7YMhXGYBi7ys9z471VI2hd+Y9iBTxYpap3ktTUsG+y+qfA+aMA4YHb8ENh15rBEke9DEXf+SVPsiW9dhLf+3oUMmtsM0bRKT0y0IhU="
     ]
   },
   "src/app/PluginGallery.cpp": {
@@ -10053,21 +10075,34 @@
         12
       ],
       [
-        97,
-        98
+        27,
+        28
       ],
       [
-        112,
-        116
+        40,
+        40
       ],
       [
-        172,
-        184
+        93,
+        93
+      ],
+      [
+        133,
+        134
+      ],
+      [
+        148,
+        152
+      ],
+      [
+        208,
+        220
       ]
     ],
-    "sha256": "c9e4562c856b9af85ec4b77c5994c436b0dbc14a9a7de897a56630aee1eb29a8",
+    "sha256": "de0342c3606c658029e78959ab2d83881ea1de1c21ed20ab0f9ebc212fddbabe",
     "lines": [
-      "9T4CPO409EaAjBR4JRe62s5ON/RTBfGh6QBWHDpVi1lnc/K1z4uAmZCGMOEsOO6ERKbGvMsXgnI0jKG7xHFxNzFWTtu9DMRki+JaCB6UZljnVGaT"
+      "9T4CPOZ4iU6m+wj9NJSfR/wrJdjuNPRGgIwUeCUXutrOTjf0UwXxoekAVhw6VYtZZ3Pytc+LgJmQhjDhLDjuhESmxrzLF4JyNIyhu8RxcTcxVk7bvQzEZIviWggelGZY",
+      "51Rmkw=="
     ]
   },
   "src/mcp/Launch.cpp": {
@@ -10156,136 +10191,204 @@
   "src/mcp/McpTools.cpp": {
     "ranges": [
       [
-        299,
-        303
+        300,
+        304
       ],
       [
-        403,
-        406
+        404,
+        407
       ],
       [
-        422,
-        432
+        423,
+        433
       ],
       [
-        441,
-        441
+        442,
+        442
       ],
       [
-        451,
-        454
+        452,
+        455
       ],
       [
-        651,
-        653
+        652,
+        654
       ],
       [
-        818,
-        823
+        819,
+        824
       ],
       [
-        863,
-        903
+        864,
+        904
       ],
       [
-        923,
-        923
+        924,
+        924
       ],
       [
-        935,
-        937
+        936,
+        938
       ],
       [
-        963,
-        1010
+        964,
+        1011
       ],
       [
-        1237,
+        1239,
         1239
       ],
       [
-        1251,
-        1256
+        1288,
+        1290
       ],
       [
-        1529,
-        1534
+        1340,
+        1345
       ],
       [
-        1644,
+        1640,
         1645
       ],
       [
-        1656,
-        1657
+        1664,
+        1664
       ],
       [
-        1925,
-        1925
+        1771,
+        1772
       ],
       [
-        2018,
-        2018
+        1783,
+        1784
       ],
       [
-        2361,
-        2361
+        1842,
+        1842
       ],
       [
-        2767,
-        2767
+        2056,
+        2056
       ],
       [
-        2780,
-        2780
+        2149,
+        2149
       ],
       [
-        2829,
-        2837
+        2492,
+        2492
       ],
       [
-        2843,
-        2843
+        2659,
+        2659
       ],
       [
-        3103,
-        3103
+        2666,
+        2666
       ],
       [
-        3110,
-        3111
+        2697,
+        2697
       ],
       [
-        3168,
-        3168
+        2871,
+        2871
       ],
       [
-        3229,
-        3229
+        2915,
+        2915
       ],
       [
-        3236,
-        3237
+        2928,
+        2928
       ],
       [
-        3284,
-        3284
+        2959,
+        2959
       ],
       [
-        3376,
-        3378
+        2981,
+        2989
+      ],
+      [
+        2995,
+        2995
+      ],
+      [
+        3053,
+        3053
+      ],
+      [
+        3134,
+        3135
+      ],
+      [
+        3149,
+        3155
+      ],
+      [
+        3285,
+        3285
+      ],
+      [
+        3292,
+        3293
+      ],
+      [
+        3309,
+        3309
+      ],
+      [
+        3354,
+        3354
+      ],
+      [
+        3415,
+        3415
+      ],
+      [
+        3422,
+        3423
+      ],
+      [
+        3432,
+        3432
+      ],
+      [
+        3474,
+        3474
+      ],
+      [
+        3566,
+        3568
       ]
     ],
-    "sha256": "7e1c5f131700b7624ecd94461ace3f5945c451ee28e361960e8fb11b7c00e786",
+    "sha256": "2bacba0654b26302c3b7ef1bab092f627d5d7fab6980616f181db9a274577015",
     "lines": [
       "FFGRnbq0t5Lvp0XHtr1WMQu1Vs0Y0lJxMXkfLJ+A7eFzBs5V+CVL94aJsa1wmpCv2TFjVk4BEKw6OkyhFts7VJANBGqEFoeWSJP0DjiWJPvkCWdonoSxBTWcDkn5whfT",
       "NZwOSV1BXnmUvNB0r6WJa21sJQ7ITv7hf7VfrPpeXbuEFoeWSJP0DolCABKm+wj9fWRf7SqCheqbvCbjhhBgVgntMXfDVtQS7WZsQUETh/fmsESRFvqlDpXW0zfJQNo3",
       "KbFDhWIQycYlW8Bs6PbvCoGLw1vf8WyUSJP0DujGXMpBLKNFAbpHGXODJvKhljD40GciP6ubEJgbj67LlCUq46b7CP3z18q86EBsXJXW0zfiZCzhJLxFylA5rJ2EFoeW",
       "SJP0DjiWJPtBLKNF8Vn8RtYKu54BukcZrxjB+hem/C599d/SJAmGst7J1OtvGGNTCumrR0iT9A5hZIxfvntgZoGCeCa/opsspLbTicvh+QjQ4+LjL9chTmNA/GhDSCqe",
       "A4+OmTd8IwYLrlVxglD6u9bt0csU2mBY1uqnoeawRJEK6atHSJP0DgmNdBHOQgbvff62Di0Xaiqz8OcdCn3XO9M8IB3msESRavMLd0iT9A7E4nErdKOxSGMnOCyyiu8s",
-      "QYKfbu/hTEIKfdc70zwgHeawRJFIk/QO56chLHW+XaeEoziybQRJEK5UQVeGibGtTvx1RN5Cdl1G+68nWswRN/pScaKKbLpTYlc67PwQ2HXmsESR3AXuIEu9ApZ3pxhC",
-      "QbNE0qWaVxdjt9lbMCmk2iQEmLaDonvUWKsHpvAx4hN7JOXjhs65mV2ekNRpttLER71K/sUxSgPRkxJ1fIxUOzVNwVsoK5Dnj7Vi6Zk8fZGqiRxKKCuQ54+1YumZPH2R",
-      "qokcSjcbEO9KHSNIzBndYw=="
+      "QYKfbu/hTEIKfdc70zwgHeawRJFIk/QO56chLLs7tq51vl2nhKM4sm0ESRCuVEFXhomxrU78dUTeQnZdRvuvJ1rMETf6UnGiimy6U2JXOuz8ENh15rBEkdwF7iD+aW1v",
+      "S70ClnenGEJBs0TSpZpXF2MxVVhjt9lbMCmk2iQEmLbglOqpXPaDukeswYneprrvg6J71FirB6bsDfG28DHiE3sk5eOGzrmZXZ6Q1Gm20sRHvUr+xTFKA9GTEnV8jFQ7",
+      "NU3BW0aTuqvEhxc5FZ7cJMdw38UswpbK8NDiiSwxWei6TqbPVYLOoV+u2JkoK5Dnj7Vi6Zk8fZHkv4ekqokcSigrkOePtWLpmTx9kcLFZnaqiRxKNxsQ70odI0jMGd1j"
+    ]
+  },
+  "src/mcp/McpTools.h": {
+    "ranges": [
+      [
+        464,
+        470
+      ],
+      [
+        480,
+        480
+      ]
+    ],
+    "sha256": "2cfd5e4f030fc719986629adc09b36b5aa6fc7b0976834e5b0ab99356e1de863",
+    "lines": [
+      "B9ttuZ5ClwT6TuCKpG/RcrThpC9quFzsIOsFel/mTsI="
     ]
   },
   "src/mcp/Pipe.h": {

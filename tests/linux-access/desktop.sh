@@ -11,7 +11,7 @@ for name in window-find explorer-tabs; do
     if [[ -f "$out/share/applications/org.linuxshun.$name.desktop" ]]; then cp "$out/share/applications/org.linuxshun.$name.desktop" "$apps/"; fi
 done
 printf '[Desktop Entry]\nType=Application\nName=Input\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$out/app/nested_input" >"$apps/nested_input.desktop"
-sed "s|$out/app/nested_input|$out/cli/access_input|" "$apps/nested_input.desktop" >"$apps/access_input.desktop"
+sed "s|$out/app/nested_input|$out/cli/access_input|;s/org_kde_kwin_fake_input/org_kde_kwin_fake_input,org_kde_plasma_window_management/" "$apps/nested_input.desktop" >"$apps/access_input.desktop"
 printf '[Desktop Entry]\nType=Application\nName=LinuxShun\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$out/bin/WinShun" >"$apps/org.linuxshun.WinShun.desktop"
 export NESTED_KWIN_ARGS="--width 1280 --height 860"
 bash "$fixtures/../../src/platform-linux/nested-session.sh" "$work" bash -euc '

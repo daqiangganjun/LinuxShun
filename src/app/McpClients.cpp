@@ -23,6 +23,12 @@
 #include <QLockFile>
 #include "../platform-linux/cli/ClientJson.h"
 #include <QDateTime>
+#include <QTemporaryFile>
+#include <QUuid>
+#include <QScopeGuard>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #else
 #include <shlobj.h>
@@ -150,19 +156,33 @@ bool namesRelay(const QString& path, const QString& key)
 // Puts the relay into the JSON file, keeping everything else in it. The
 // file is backed up first; one that is not plain JSON (comments: VS Code
 // allows them) is left alone.
+#ifdef __linux__
+struct ClaudePlan {
+    std::shared_ptr<QLockFile> lock;
+    bool existing=false;
+    bool launch=false;
+};
+
+Result mergeInto(const QString& path,const QString& key,const QJsonObject& entry,const QString& restart,
+                 ClaudePlan* claude=nullptr)
+#else
 Result mergeInto(const QString& path, const QString& key, const QJsonObject& entry, const QString& restart)
+#endif
 {
     if (path.isEmpty())
         return {false, Tr::tr("无法确定用户配置目录")};
 #ifdef __linux__
     if (!QDir::isAbsolutePath(path) || !QDir().mkpath(QFileInfo(path).absolutePath()))
         return {false,Tr::tr("无法创建配置目录，请检查路径及写入权限")};
-    QLockFile lock(path+u".linuxshun.lock"_s);
-    if (!lock.tryLock(0)) return {false,Tr::tr("配置正在修改，请稍后重试")};
+    auto lock=std::make_shared<QLockFile>(path+u".linuxshun.lock"_s);
+    if (!lock->tryLock(0)) return {false,Tr::tr("配置正在修改，请稍后重试")};
     const QFileInfo info(path);
     if (info.isSymLink() || (info.exists() && (!info.isFile() || info.ownerId()!=geteuid() || info.size() > 32*1024*1024)))
         return {false,Tr::tr("配置必须是当前用户拥有的普通文件，大小不超过 32 MB")};
     QByteArray original;
+    QJsonObject merged=entry;
+    struct stat baseline{};
+    auto conflict=[] { return Result{false,Tr::tr("配置刚刚发生变化，请重试。已保留其他程序的修改。")}; };
 #endif
     QJsonObject root;
     QFile file(path);
@@ -174,6 +194,7 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
 #ifdef __linux__
         if (file.error()!=QFileDevice::NoError) return {false,Tr::tr("读取配置不完整，未修改")};
         original = text;
+        if (fstat(file.handle(),&baseline) || !S_ISREG(baseline.st_mode) || baseline.st_uid!=geteuid()) return conflict();
 #endif
         file.close();
         if (!text.trimmed().isEmpty()) {
@@ -192,10 +213,30 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
 #ifdef __linux__
         if (root.contains(key) && !root.value(key).isObject())
             return {false,Tr::tr("配置中的服务器列表不是对象，未修改")};
-        if (root.value(key).toObject().value(kServerKey) == entry)
-            return {true,Tr::tr("已配置，无需修改")};
+        const auto old=root.value(key).toObject().value(kServerKey);
+        if (!old.isUndefined()) {
+            if (!old.isObject()) return {false,Tr::tr("现有 winshun 项不是对象，已保留原配置。")};
+            merged=old.toObject();
+            const auto args=merged.value(u"args"_s);
+            if (!args.isUndefined() && args!=entry.value(u"args"_s) && (!args.isArray() || !args.toArray().isEmpty()))
+                return {false,Tr::tr("检测到自定义启动参数，已保留原配置。请手动核对 winshun 的 command 和 args。")};
+            if (merged.contains(u"type"_s) && merged.value(u"type"_s)!=u"stdio"_s)
+                return {false,Tr::tr("现有连接不是 stdio 类型，已保留原配置。")};
+            merged.insert(u"command"_s,entry.value(u"command"_s));
+            merged.insert(u"args"_s,entry.value(u"args"_s));
+            if (merged==old.toObject()) return {true,Tr::tr("已配置，无需修改")};
+            if (claude) {
+                claude->existing=true;
+                // remove/add 会重建整项。不能把现有环境变量值公开到进程参数里。
+                auto extra=merged;
+                for (const auto& k:{u"type"_s,u"command"_s,u"args"_s}) extra.remove(k);
+                if (extra.value(u"env"_s)==QJsonObject{}) extra.remove(u"env"_s);
+                if (!extra.isEmpty())
+                    return {false,Tr::tr("Claude Code 的命令会重建此项，无法保留自定义字段。请手动更新 command，原配置未改动。")};
+            }
+        }
         const auto backupPath = path+u".bak"_s;
-        QFile backup(QFileInfo::exists(backupPath) ? backupPath+u"."_s+QString::number(QDateTime::currentMSecsSinceEpoch()) : backupPath);
+        QFile backup(QFileInfo::exists(backupPath) ? backupPath+u"."_s+QUuid::createUuid().toString(QUuid::Id128) : backupPath);
         if (!backup.open(QIODevice::WriteOnly|QIODevice::NewOnly,QFileDevice::ReadOwner|QFileDevice::WriteOwner)
             || backup.write(original)!=original.size() || !backup.flush() || fsync(backup.handle()))
             return {false,Tr::tr("无法备份配置，未修改原文件")};
@@ -206,16 +247,51 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
 #endif
     }
     QJsonObject servers = root.value(key).toObject();
+#ifdef __linux__
+    servers.insert(kServerKey, merged);
+#else
     servers.insert(kServerKey, entry);
+#endif
     root.insert(key, servers);
     QDir().mkpath(QFileInfo(path).absolutePath());
+#ifdef _WIN32
     QSaveFile out(path);
+#endif
 #ifdef __linux__
     const auto content = clientjson::patch(original,key,entry,root);
     if (content.isEmpty()) return {false,Tr::tr("无法仅修改本项，已保留原配置")};
-    if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
-        || out.write(content)!=content.size() || QFileInfo(path).isSymLink() || existed != file.exists()
-        || (existed && (!file.open(QIODevice::ReadOnly) || file.readAll()!=original)) || !out.commit())
+    // 先完成所有可能耗时的写入。最后重读、比对原文件及目录项身份，紧接着发布。
+    auto unchanged=[&] {
+        struct stat current{};
+        if (!existed) return ::lstat(QFile::encodeName(path).constData(),&current)<0 && errno==ENOENT;
+        auto fd=::open(QFile::encodeName(path).constData(),O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
+        if (fd<0) return false;
+        const auto close=qScopeGuard([&]{ ::close(fd); });
+        auto same=[&] {
+            return current.st_dev==baseline.st_dev && current.st_ino==baseline.st_ino
+                && current.st_size==baseline.st_size && current.st_ctim.tv_sec==baseline.st_ctim.tv_sec
+                && current.st_ctim.tv_nsec==baseline.st_ctim.tv_nsec;
+        };
+        if (::fstat(fd,&current) || !same()) return false;
+        QFile check;
+        return check.open(fd,QIODevice::ReadOnly) && check.read(original.size()+1)==original
+            && check.error()==QFile::NoError && !::lstat(QFile::encodeName(path).constData(),&current) && same();
+    };
+    if (claude) {
+        if (!unchanged()) return conflict();
+        claude->lock=std::move(lock);
+        claude->launch=true;
+        return {true,{}};
+    }
+    QTemporaryFile out(path+u".linuxshun-XXXXXX");
+    if (!out.open() || out.write(content)!=content.size() || !out.flush() || fsync(out.handle()))
+        return {false,Tr::tr("写不了 %1").arg(path)};
+    const auto stage=QFile::encodeName(out.fileName()), target=QFile::encodeName(path);
+    if (!unchanged()) return conflict();
+    const auto result=::syscall(SYS_renameat2,AT_FDCWD,stage.constData(),AT_FDCWD,target.constData(),existed?0:RENAME_NOREPLACE);
+    if (!result) out.setAutoRemove(false);
+    else if (errno==EEXIST) return conflict();
+    else
 #else
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0
         || !out.commit())
@@ -229,7 +305,9 @@ Result mergeInto(const QString& path, const QString& key, const QJsonObject& ent
 QString claudeCommand()
 {
 #ifdef __linux__
-    return QStandardPaths::findExecutable(u"claude"_s);
+    auto command=QStandardPaths::findExecutable(u"claude"_s);
+    if (command.isEmpty()) command=QStandardPaths::findExecutable(u"claude"_s,{under(home(),u".local/bin"_s)});
+    return command;
 #else
     for (const QString& dir : env("PATH").split(u';', Qt::SkipEmptyParts)) {
         for (const QString& name : {u"claude.exe"_s, u"claude.cmd"_s}) {
@@ -393,13 +471,26 @@ void connect(const QString& id, QObject* context, std::function<void(Result)> do
         done(mergeInto(vsCodeConfig(), u"servers"_s, serverEntry(id), Tr::tr("在 VS Code 的聊天里（代理模式）就能用了。")));
     } else if (id == u"claude-code") {
 #ifdef __linux__
-        done(mergeInto(claudeCodeConfig(),u"mcpServers"_s,serverEntry(id),Tr::tr("新开的 Claude Code 会话里生效。")));
+        const QString claude=claudeCommand();
+        ClaudePlan plan;
+        auto prepared=mergeInto(claudeCodeConfig(),u"mcpServers"_s,serverEntry(id),
+                                Tr::tr("新开的 Claude Code 会话里生效。"),claude.isEmpty()?nullptr:&plan);
+        if (!plan.launch) {
+            done(prepared);
+            return;
+        }
+        auto completion=std::move(done);
+        done=[lock=plan.lock,completion=std::move(completion)](Result result) {
+            lock->unlock();
+            completion(std::move(result));
+        };
 #else
         const QString claude = claudeCommand();
         if (claude.isEmpty()) {
             done({false, Tr::tr("没找到 claude 命令。请“复制命令”，在终端里运行它。")});
             return;
         }
+#endif
         // Its own command keeps its file in order: remove any old entry (a
         // different path, say), then add this one, in the user scope.
         auto* process = new QProcess(context);
@@ -408,10 +499,23 @@ void connect(const QString& id, QObject* context, std::function<void(Result)> do
         process->setProcessChannelMode(QProcess::MergedChannels);
         // Either of the two ends says how it went: each has a copy of `done`.
         // (errorOccurred also tells of a crash, which finished() tells as well.)
+#ifdef __linux__
+        QObject::connect(process, &QProcess::finished, process, [process, claude, done, existing=plan.existing](int code, QProcess::ExitStatus status) {
+            if (status!=QProcess::NormalExit || (existing && code!=0)) {
+                done({false,Tr::tr("claude mcp remove 没有成功（退出码 %1）。请检查 Claude Code 后重试。").arg(code)});
+                process->deleteLater();
+                return;
+            }
+#else
         QObject::connect(process, &QProcess::finished, context, [process, claude, done](int, QProcess::ExitStatus) {
+#endif
             auto* add = new QProcess(process->parent());
             add->setProgram(claude);
+#ifdef __linux__
+            add->setArguments({u"mcp"_s,u"add"_s,u"--scope"_s,u"user"_s,QString(kServerKey),u"--"_s,relayPath(),u"--start-winshun"_s});
+#else
             add->setArguments({u"mcp"_s, u"add"_s, u"--scope"_s, u"user"_s, QString(kServerKey), u"--"_s, relayPath()});
+#endif
             add->setProcessChannelMode(QProcess::MergedChannels);
             QObject::connect(add, &QProcess::finished, add, [add, done](int code, QProcess::ExitStatus status) {
                 const QString output = QString::fromUtf8(add->readAll()).trimmed();
@@ -437,7 +541,6 @@ void connect(const QString& id, QObject* context, std::function<void(Result)> do
             process->deleteLater();
         });
         process->start();
-#endif
     } else {
         done({false, Tr::tr("不认识的客户端")});
     }

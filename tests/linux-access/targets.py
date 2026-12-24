@@ -299,6 +299,6 @@ elif mode in ('firefox','chromium','kate'):
     window_find(mode)
 elif mode=='dolphin':
     dolphin()
-elif mode=='host':
+elif mode in ('host','lifecycle'):
     from host import exercise
-    exercise(out,work,shot,until,locale,device)
+    exercise(out,work,shot,until,locale,device,mode)

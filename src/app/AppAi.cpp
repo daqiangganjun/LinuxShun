@@ -13,6 +13,8 @@
 #include "PluginSettings.h"
 #include "Version.h"
 #include "AiScreen.h"
+#include "Confirmation.h"
+#include "ScreenFiles.h"
 #include <QStandardPaths>
 #include <QSaveFile>
 #include <QKeySequence>
@@ -351,6 +353,11 @@ void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function
     connect(window, &QWindow::heightChanged, window, centre);
     ask->window = window;
     m_screenshotAsk = std::move(ask);
+#ifdef __linux__
+    mcp::watchConfirmation(this,window,30,[this,card=QPointer<QQuickWindow>(window)](int how) {
+        if (m_screenshotAsk && m_screenshotAsk->window==card) screenshotAnswered(how);
+    });
+#endif
     window->show();
     window->raise();
 #ifdef _WIN32
@@ -362,6 +369,11 @@ void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function
 
 void App::screenshotAnswered(int how)
 {
+#ifdef __linux__
+    if (!m_screenshotAsk) return;
+    if (auto* from=qobject_cast<QQuickWindow*>(sender()); from && from!=m_screenshotAsk->window) return;
+    if (mcp::confirmationExpired(m_screenshotAsk->window)) how=-1;
+#endif
     std::unique_ptr<ScreenshotAsk> ask = std::move(m_screenshotAsk);
     if (!ask)
         return;
@@ -387,10 +399,13 @@ void App::screenshotAnswered(int how)
         return;
     }
     auto request = std::shared_ptr<ScreenshotAsk>(std::move(ask));
-    QTimer::singleShot(150,this,[this,request,geometry=request->monitor->geometry()] {
+    auto files=m_mcpHost->screenFiles();
+    const auto generation=files.lock()->generation;
+    QTimer::singleShot(150,m_mcpHost.get(),[this,request,files,generation,geometry=request->monitor->geometry()] {
+        if (auto current=files.lock(); !current || current->generation!=generation) return;
         if (!m_settings.mcp || !m_settings.mcpScreenshot || !request->monitor || request->monitor->geometry()!=geometry)
             return request->done({u"Permission withdrawn or output removed"_s});
-        takeConfirmedScreen(request->monitor,request->label,request->done);
+        takeConfirmedScreen(request->monitor,request->label,files,generation,request->done);
     });
 #else
     const QString folder = QDir::tempPath() + u"/WinShun/mcp"_s;
@@ -429,8 +444,15 @@ void App::applyMcp()
         m_aiBridge.reset();
         m_mcpServer.reset();
         m_mcpHost.reset();
+#ifdef __linux__
+        // 搜索引擎借用宿主的索引。停用接口时取消搜索，保留空闲引擎供下次启用。
+        // 不能在界面线程同步析构仍在访问挂载点的引擎。
+        if (m_mcpEngine) m_mcpEngine->cancel();
+        if (m_mcpContentEngine) m_mcpContentEngine->cancel();
+#else
         m_mcpEngine.reset();
         m_mcpContentEngine.reset();
+#endif
         refreshMcpStatus();
         return;
     }
@@ -465,7 +487,13 @@ void App::applyMcp()
         // (milliseconds) would otherwise wait behind: an AI agent runs
         // several ws commands at once. Made now: an idle engine is a dozen or
         // so sleeping threads (its worker and pool), no work for the CPU.
+#ifdef __linux__
+        if (!m_mcpEngine)
+#endif
         m_mcpEngine = std::make_unique<SearchEngine>(m_index.get(), m_apps.get(), m_places.get());
+#ifdef __linux__
+        if (!m_mcpContentEngine)
+#endif
         m_mcpContentEngine = std::make_unique<SearchEngine>(m_index.get());
         mcp::Services services = toolServices();
         services.engine = m_mcpEngine.get();
@@ -474,6 +502,9 @@ void App::applyMcp()
         services.takeScreenshot = [this](const mcp::ScreenshotRequest& request, std::function<void(mcp::ScreenshotTaken)> done) {
             confirmScreenshot(request, std::move(done));
         };
+#ifdef __linux__
+        services.cancelScreenshot=[this] { screenshotAnswered(0); };
+#endif
         // Likewise the AI's alone: the settings tools.
         services.getSettings = [this](const mcp::SettingsQuery& query) { return describeAiSettings(query); };
         services.planSettings = [this](const QJsonArray& changes) { return planAiSettings(changes); };
@@ -1075,6 +1106,11 @@ void App::confirmSettingsChange(const mcp::SettingsAsk& ask, std::function<void(
     connect(window, &QWindow::heightChanged, window, centre);
     slot->window = window;
     m_settingsAsk = std::move(slot);
+#ifdef __linux__
+    mcp::watchConfirmation(this,window,60,[this,card=QPointer<QQuickWindow>(window)](int how) {
+        if (m_settingsAsk && m_settingsAsk->window==card) settingsAnswered(how,false);
+    });
+#endif
     window->show();
     window->raise();
 #ifdef _WIN32
@@ -1099,6 +1135,11 @@ void App::closeSettingsConfirm()
 
 void App::settingsAnswered(int answer, bool always)
 {
+#ifdef __linux__
+    if (!m_settingsAsk) return;
+    if (auto* from=qobject_cast<QQuickWindow*>(sender()); from && from!=m_settingsAsk->window) return;
+    if (mcp::confirmationExpired(m_settingsAsk->window)) answer=-1;
+#endif
     std::unique_ptr<SettingsAskSlot> ask = std::move(m_settingsAsk);
     if (!ask)
         return;

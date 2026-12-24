@@ -8,8 +8,8 @@
 #include <QDeadlineTimer>
 #include <QThread>
 #include <QScopeGuard>
-#include <QTemporaryFile>
-#include <QStandardPaths>
+#include <QBuffer>
+#include "ScreenFiles.h"
 #include <QDir>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -21,7 +21,8 @@ namespace ws::capture {
 #include "mcpTransfer.inc"
 #include "mcpReadFrame.inc"
 }
-void ws::takeConfirmedScreen(QScreen* screen,const QString& label,std::function<void(mcp::ScreenshotTaken)> done)
+void ws::takeConfirmedScreen(QScreen* screen,const QString& label,std::weak_ptr<mcp::ScreenFiles> files,quint64 generation,
+                             std::function<void(mcp::ScreenshotTaken)> done)
 {
     // 只请求用户确认的那一个输出，目标消失或几何改变时丢弃。
     std::vector<capture::Output> outputs{{screen,screen->name(),screen->geometry()}};
@@ -32,11 +33,13 @@ void ws::takeConfirmedScreen(QScreen* screen,const QString& label,std::function<
         done({u"Cannot capture that display. Check Plasma and the KWin ScreenShot2 desktop permission."_s});
         return;
     }
-    const auto dir=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    QTemporaryFile file(dir+u"/linuxshun-XXXXXX.png");
+    auto active=files.lock();
+    if (!active || active->generation!=generation) return;
     const auto& image=outputs[0].image;
-    if (dir.isEmpty() || !file.open() || !image.save(&file,"PNG") || !file.flush())
-        return done({u"Cannot save screenshot in the private runtime directory"_s});
-    file.setAutoRemove(false);
-    done({{},file.fileName(),image.width(),image.height(),label});
+    QBuffer png;
+    if (!png.open(QIODevice::WriteOnly) || !image.save(&png,"PNG"))
+        return done({u"Cannot encode screenshot"_s});
+    const auto path=active->save(png.data());
+    if (path.isEmpty()) return done({u"Cannot save screenshot. Check runtime storage or retry after 30 seconds (16 files, 64 MiB limit)."_s});
+    done({{},path,image.width(),image.height(),label});
 }

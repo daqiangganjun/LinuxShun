@@ -62,6 +62,31 @@ get_test_property(tst_cli ENVIRONMENT isolation)
 set_tests_properties(access_security PROPERTIES TIMEOUT 30 ENVIRONMENT "${isolation}" LABELS access)
 # 嵌套输入复用原探针的会话、UID 与合成器检查，只给这份测试程序加点击。
 cli_read("${port}/app/NestedInput.cpp")
+string(PREPEND body "#include \"${port}/plugins/Desktop.h\"\n#include <QThreadPool>\n#include <QTimer>\n")
+string(REPLACE [=[    if (QByteArrayView(argv[1]) == "page") {]=] [=[
+    if (QByteArrayView(argv[1]).startsWith("close,")) {
+        wl_display_disconnect(display);
+        QGuiApplication app(argc,argv);
+        auto& desktop=ws::plugins::desktop();
+        const auto pid=QByteArray(argv[1]).mid(6).toUInt();
+        for (int n=0;n<100;++n) {
+            app.processEvents();
+            for (auto* win:desktop.windows()) {
+                if (win->pid()!=pid || !win->title().startsWith(u"AI ")) continue;
+                QObject::connect(win,&KWayland::Client::PlasmaWindow::unmapped,&app,&QCoreApplication::quit);
+                QTimer::singleShot(1500,&app,[]{QCoreApplication::exit(9);});
+                win->requestClose();
+                // KWayland 在工作线程上解码窗口图标，须在 QGuiApplication 之前收尾。
+                const int result=app.exec();
+                QThreadPool::globalInstance()->waitForDone();
+                return result;
+            }
+            QThread::msleep(10);
+        }
+        qWarning("No matching confirmation for PID %u (%lld windows)",pid,(long long)desktop.windows().size());
+        return 8;
+    }
+    if (QByteArrayView(argv[1]) == "page") {]=] body "${body}")
 string(REPLACE "    if (mode == \"focus\") {" [=[
     if (mode.startsWith("click,")) {
         const auto xy = QByteArray(argv[1]).split(',');
@@ -78,9 +103,11 @@ add_executable(access_input "${CMAKE_CURRENT_BINARY_DIR}/AccessInput.cpp")
 set(kde "${repo}/build/deps/kde/usr")
 client_protocol(access_input fake-input "${kde}/share/plasma-wayland-protocols/fake-input.xml")
 target_include_directories(access_input PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${port}/app" "${kde}/include")
-target_link_libraries(access_input PRIVATE Qt6::Core -l:libwayland-client.so.0 wscapture)
+target_link_libraries(access_input PRIVATE Qt6::Core -l:libwayland-client.so.0 wscapture plugin_desktop)
 add_dependencies(official_plugins2 access_input)
-foreach(mode window dolphin host kate firefox chromium)
+add_library(access_clock SHARED "${fixtures}/BootClock.cpp")
+add_dependencies(official_plugins2 access_clock)
+foreach(mode window dolphin host lifecycle kate firefox chromium)
     if(mode STREQUAL firefox AND NOT EXISTS "${repo}/build/deps/access/browsers/usr/lib/firefox-esr/firefox-esr")
         continue()
     endif()
@@ -90,3 +117,15 @@ foreach(mode window dolphin host kate firefox chromium)
     add_test(NAME access_${mode} COMMAND bash "${fixtures}/desktop.sh" "${generated}" ${mode})
     set_tests_properties(access_${mode} PROPERTIES TIMEOUT 30 LABELS access)
 endforeach()
+
+add_executable(access_repairs "${fixtures}/Repairs.cpp" ${app}/McpClients.cpp)
+target_include_directories(access_repairs PRIVATE ${app} ${app}/platform)
+target_link_libraries(access_repairs PRIVATE wsmcp Qt6::Test Qt6::Gui)
+target_link_options(access_repairs PRIVATE -Wl,--wrap=fsync -Wl,--wrap=clock_gettime -Wl,--wrap=_ZNK9QFileInfo17canonicalFilePathEv
+    -Wl,--wrap=_ZN2ws5posix8openPathERK10QByteArrayij)
+set_target_properties(access_repairs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
+add_dependencies(access_repairs WinShunMcp)
+add_dependencies(official_plugins2 access_repairs)
+add_test(NAME access_repairs COMMAND access_repairs)
+add_test(NAME access_backpressure COMMAND python3 "${fixtures}/backpressure.py" "$<TARGET_FILE:ws>")
+set_tests_properties(access_repairs access_backpressure PROPERTIES ENVIRONMENT "${isolation}" TIMEOUT 20 LABELS access)

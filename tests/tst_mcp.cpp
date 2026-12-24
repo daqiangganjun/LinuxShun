@@ -2917,8 +2917,13 @@ private slots:
         timer.start();
         f.host.reset();
         const qint64 took = timer.elapsed();
+#ifdef __linux__
+        QVERIFY2(took < 400, qPrintable(QString::number(took)));
+        QTRY_COMPARE_WITH_TIMEOUT(f.hold->held(),0,1500);
+#else
         QVERIFY2(took >= 550 && took < 1400, qPrintable(QString::number(took)));
         QTest::qWait(50);
+#endif
         QCOMPARE(answered, 0);
         QCOMPARE(f.hold->held(), 0);
     }

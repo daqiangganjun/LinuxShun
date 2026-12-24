@@ -43,7 +43,7 @@ class Relay:
             raise
 
 
-def exercise(out,work,shot,until,locale,device):
+def exercise(out,work,shot,until,locale,device,mode):
     assert os.getenv('WINSHUN_NESTED')=='1'
     profile=work/'profile'
     ini=profile/'WinShun/WinShun.ini'
@@ -93,6 +93,9 @@ Screenshot=true
         return subprocess.run([out/'bin/ws',*args],env=env,capture_output=True,timeout=5)
     config(False)
     assert ws('find','sample','--no-start').returncode==4
+    if mode=='lifecycle':
+        confirmation_checks(out,work,env,profile_args,config,until)
+        return
     with (work/'host.log').open('w') as log:
         host=subprocess.Popen(profile_args+['--settings','--settings-at','ai,0'],env=env,stdout=log,stderr=log)
         relay=None
@@ -180,6 +183,7 @@ Screenshot=true
                 shot(name)
             config(False)
             until(lambda:not path.exists(),5)
+            assert not captured.exists(), 'Capture survived shutdown'
             assert ws('find','sample','--no-start').returncode==4
             with socket.socket(socket.AF_UNIX) as client:
                 assert client.connect_ex(str(path))!=0
@@ -195,3 +199,49 @@ Screenshot=true
                 except subprocess.TimeoutExpired:
                     host.terminate()
                     host.wait(3)
+
+
+def confirmation_checks(out,work,env,profile_args,config,until):
+    config(True)
+    clock=work/'sleep'
+    host_env=dict(env,LD_PRELOAD=str(out/'cli/libaccess_clock.so'),TEST_SLEEP_SECONDS=str(clock))
+    log=work/'confirmation.log'
+    with log.open('w') as stream:
+        host=subprocess.Popen(profile_args+['--background'],stdout=stream,stderr=stream,env=host_env)
+    relay=None
+    try:
+        until(lambda:any(p.is_socket() for p in (work/'run').glob('ls-*')),8)
+        relay=Relay(out,env)
+        relay.send('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'cards','version':'1'})
+        assert 'result' in relay.get()
+        relay.send('notifications/initialized')
+        elapsed=0
+        for tool,args in [('take_screenshot',{}),('change_settings',{'changes':[{'key':'Appearance/OpenAnimation','value':False}],
+                                                                    'reason':'Confirmation lifetime'})]:
+            def ask():
+                marker=tool+': asking the user'
+                n=log.read_text().count(marker)
+                relay.send('tools/call',name=tool,arguments=args)
+                until(lambda:log.read_text().count(marker)>n,3)
+                time.sleep(.25)
+            ask()
+            relay.send('notifications/cancelled',requestId=relay.seq)
+            ask()
+            subprocess.run([out/'cli/access_input',f'close,{host.pid}'],check=True,timeout=3)
+            assert relay.get()['result']['isError']
+            ask()
+            elapsed+=65
+            clock.write_text(str(elapsed))
+            reply=relay.get()['result']
+            assert reply['isError'] and 'did not answer' in str(reply), reply
+        assert not list((work/'run').glob('linuxshun-*.png'))
+        assert 'OpenAnimation=true' in (work/'profile/WinShun/WinShun.ini').read_text()
+    finally:
+        if relay: relay.close()
+        if host.poll() is None:
+            subprocess.run(profile_args+['--quit'],env=env,timeout=5)
+            try: host.wait(4)
+            except subprocess.TimeoutExpired:
+                host.kill()
+                host.wait()
+                raise

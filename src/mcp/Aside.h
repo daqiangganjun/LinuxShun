@@ -11,6 +11,9 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#ifdef __linux__
+#include <memory>
+#endif
 #include <map>
 #include <mutex>
 #include <stop_token>
@@ -47,6 +50,11 @@ private:
         std::stop_source stop {std::nostopstate};
         Job job;
     };
+#ifdef __linux__
+    // 超时后只有队列和运行中的任务留在线程上，不保留宿主对象。
+    struct State {
+        std::size_t alive=0;
+#endif
     void work(std::size_t slot);
 
     std::mutex m_mutex;
@@ -54,6 +62,10 @@ private:
     std::deque<Item> m_queue;
     std::vector<std::stop_source> m_running; // each thread's job now, to be stopped when going
     bool m_quitting = false;
+#ifdef __linux__
+    };
+    std::shared_ptr<State> state=std::make_shared<State>();
+#endif
     std::vector<std::jthread> m_threads; // last: started once the rest is there
 };
 

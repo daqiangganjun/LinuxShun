@@ -414,6 +414,12 @@ private:
         }
         if (message->isNotification()) {
             logLine("<- %s", qUtf8Printable(message->method));
+#ifdef __linux__
+            if (message->method==u"notifications/cancelled") {
+                const std::lock_guard lock(m_mutex);
+                m_pending.erase(jsonrpc::idKey(message->params.value(u"requestId"_s)));
+            }
+#endif
             if (connected() && !forward(line, QJsonValue::Undefined, message->method))
                 logLine("could not forward %s", qUtf8Printable(message->method));
             return;

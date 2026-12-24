@@ -85,10 +85,10 @@ private slots:
         auto expected=QJsonDocument::fromJson(clientjson::plain(original,true)).object();
         auto group=expected[u"servers"].toObject();
         QJsonObject entry{{u"command"_s,u"LinuxShun"_s}};
-        group[u"winshun"_s]=entry;
+        group[u"winshun"_s]=QJsonObject{{u"command"_s,u"LinuxShun"_s},{u"old"_s,true}};
         expected[u"servers"_s]=group;
         auto exact=original;
-        exact.replace("{\"old\":true}","{\"command\":\"LinuxShun\"}");
+        exact.replace("{\"old\":true}","{\"command\":\"LinuxShun\",\"old\":true}");
         QCOMPARE(clientjson::patch(original,u"servers"_s,entry,expected),exact);
     }
     void clients()
@@ -96,6 +96,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         qputenv("HOME",dir.path().toUtf8());
+        qputenv("PATH",dir.path().toUtf8());
         qputenv("XDG_CONFIG_HOME",dir.filePath(u"config"_s).toUtf8());
         qputenv("CLAUDE_CONFIG_DIR",dir.filePath(u"claude-code"_s).toUtf8());
         const auto detected=mcpclients::detect();

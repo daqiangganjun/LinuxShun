@@ -31,6 +31,7 @@
 #include <windows.h>
 #ifdef __linux__
 #include "PosixPath.h"
+#include "ScreenFiles.h"
 #include "ContentIo.h"
 #include <sys/stat.h>
 #include <QStorageInfo>
@@ -1128,6 +1129,11 @@ struct ToolHost::Call {
     Done done;
     QElapsedTimer timer;
     bool cancelled = false;
+#ifdef __linux__
+    bool screenshotCard=false;
+    bool waitingPaths=false;
+    std::optional<quint64> pathVersion;
+#endif
     bool settingsCard = false; // change_settings: the card asking the user is up for this call
     HANDLE token = nullptr; // the caller's, for Visibility; null: the default
     bool cli = false; // CallOptions::cli
@@ -1169,10 +1175,43 @@ struct ToolHost::Lane {
     QTimer timeout; // search_content's timeout_ms
 };
 
+#ifdef __linux__
+// 挂载恢复时宿主可能已经销毁。线程保留独立的扫描资源，投递和撤销收件人互斥。
+struct ToolHost::Background {
+    std::mutex delivery;
+    bool closed=false;
+    std::mutex scan;
+    WorkerPool pool{WorkerPool::defaultThreadCount()};
+};
+namespace {
+struct IndexSnapshot {
+    std::shared_ptr<FileIndex> files;
+    IndexService::State status;
+    auto index() const { return files; }
+    auto state() const { return status; }
+};
+std::optional<IndexSnapshot> snapshotOf(IndexService* service)
+{
+    if (!service) return {};
+    return IndexSnapshot{service->index(),service->state()};
+}
+bool fileTool(const QString& name)
+{
+    return name==u"search_files" || name==u"search_content" || name==u"recent_files"
+        || name==u"get_file_info" || name==u"list_folder" || name==u"read_file_text"
+        || name==u"open_item" || name==u"show_in_folder" || name==u"list_documents" || name==u"list_files";
+}
+}
+#endif
 ToolHost::ToolHost(Services services, QObject* parent)
     : QObject(parent)
     , m_services(std::move(services))
 {
+#ifdef __linux__
+    m_background=std::make_shared<Background>();
+    m_screenFiles=std::make_shared<ScreenFiles>();
+    if (!m_services.offline) m_services.offline=[](const QString&){return false;};
+#endif
     if (!m_services.offline) {
         IndexService* service = m_services.index;
         m_services.offline = [service](const QString& path) {
@@ -1190,7 +1229,15 @@ ToolHost::ToolHost(Services services, QObject* parent)
 
 // m_workers goes first (the last member): every job told to stop, then
 // waited for, while all they use is still there.
+#ifdef __linux__
+ToolHost::~ToolHost()
+{
+    const std::lock_guard lock(m_background->delivery);
+    m_background->closed=true;
+}
+#else
 ToolHost::~ToolHost() = default;
+#endif
 
 // Each engine's answers go to its own lane: the request ids are the
 // engine's own (two engines both count from 1), and a content search's
@@ -1221,32 +1268,74 @@ ToolHost::Lane& ToolHost::laneOf(const Tool& tool)
 void ToolHost::setPolicy(Policy policy)
 {
     const QStringList before = toolNames();
+#ifdef __linux__
+    const bool refresh=m_policy.excludedPaths!=policy.excludedPaths;
+#endif
     m_policy = std::move(policy);
+#ifdef __linux__
+    if (refresh) {
+        ++m_pathVersion;
+        m_resolveStop.request_stop();
+#endif
     m_excluded.clear();
     for (const QString& path : m_policy.excludedPaths) {
         QString folder = nativePath(path);
         if (folder.isEmpty() || folder == u".")
             continue;
 #ifdef __linux__
-        if (folder.startsWith(u'/')) {
-            m_excluded.push_back(folder);
-            const auto resolved = QFileInfo(folder).canonicalFilePath();
-            if (!resolved.isEmpty() && resolved != folder) m_excluded.push_back(resolved);
-        }
+        if (folder.startsWith(u'/')) m_excluded.push_back(folder);
 #else
         if (!folder.endsWith(u'\\'))
             folder.append(u'\\');
         m_excluded.push_back(folder.toCaseFolded());
 #endif
     }
+#ifdef __linux__
+        resolveExclusions();
+    }
+#endif
     if (toolNames() != before)
         emit toolsChanged();
 }
 
+#ifdef __linux__
+void ToolHost::resolveExclusions()
+{
+    m_resolving=!m_excluded.empty();
+    if (!m_resolving) return resumeFileCalls();
+    m_resolveStop=m_workers->post([this,bg=m_background,paths=m_excluded,version=m_pathVersion](const std::stop_token& stop) {
+        std::vector<QString> aliases;
+        for (const auto& path:paths) {
+            if (stop.stop_requested()) return;
+            const auto resolved=QFileInfo(path).canonicalFilePath();
+            if (!resolved.isEmpty() && resolved!=path) aliases.push_back(resolved);
+        }
+        const std::lock_guard lock(bg->delivery);
+        if (bg->closed || stop.stop_requested()) return;
+        QMetaObject::invokeMethod(this,[this,version,aliases=std::move(aliases)] {
+            if (version!=m_pathVersion) return;
+            m_excluded.insert(m_excluded.end(),aliases.begin(),aliases.end());
+            m_resolving=false;
+            resumeFileCalls();
+        },Qt::QueuedConnection);
+    });
+}
+void ToolHost::resumeFileCalls()
+{
+    const auto pending=m_others;
+    for (const auto& c:pending) {
+        if (!c->waitingPaths || c->cancelled) continue;
+        std::erase(m_others,c);
+        c->waitingPaths=false;
+        call(c->id,c->client,c->tool->name,c->arguments,std::move(c->done),{c->token,c->cli,c->encode});
+    }
+}
+
+#endif
 bool ToolHost::excluded(const QString& path) const
 {
 #ifdef __linux__
-    return excludedIndexPath(m_excluded,nativePath(path));
+    return m_resolving || excludedIndexPath(m_excluded,nativePath(path));
 #else
     if (m_excluded.empty())
         return false;
@@ -1412,6 +1501,22 @@ void ToolHost::call(std::uint64_t id, const QString& client, const QString& tool
         finish(call, {{}, true, u"Unknown tool: "_s + tool});
         return;
     }
+#ifdef __linux__
+    if (fileTool(tool)) {
+        call->pathVersion=m_pathVersion;
+        if (m_resolving) {
+            call->waitingPaths=true;
+            m_others.push_back(call);
+            QTimer::singleShot(2000,this,[this,weak=std::weak_ptr<Call>(call)] {
+                auto c=weak.lock();
+                if (!c || !c->waitingPaths || c->cancelled) return;
+                std::erase(m_others,c);
+                finish(c,failure(u"Still checking excluded folders. Check the mount and try again."_s));
+            });
+            return;
+        }
+    }
+#endif
     if (call->tool->external) {
         // Its owner runs it and answers when it will; the call waits among
         // the others so that cancel() finds it.
@@ -1485,6 +1590,12 @@ void ToolHost::cancel(std::uint64_t id)
             m_others.erase(it);
             if (call->tool && call->tool->external && call->tool->cancelExternal)
                 call->tool->cancelExternal(id);
+#ifdef __linux__
+            if (call->screenshotCard) {
+                ++m_screenFiles->generation;
+                if (m_services.cancelScreenshot) m_services.cancelScreenshot();
+            }
+#endif
             if (call->settingsCard && m_services.cancelSettings)
                 m_services.cancelSettings(); // the card goes with the call
             return;
@@ -1536,6 +1647,9 @@ void ToolHost::aside(const std::shared_ptr<Call>& call, AsideWork work, std::fun
     }
     const bool encode = answer && call->encode;
     call->stop = m_workers->post([this, weak = std::weak_ptr<Call>(call), work = std::move(work), back = std::move(back), token,
+#ifdef __linux__
+                                     bg=m_background,
+#endif
                                      roots = remoteRoots(), encode, cli = call->cli,
                                      tool = call->tool ? call->tool->name : QString(),
                                      starting = m_services.asideStarting](const std::stop_token& stop) mutable {
@@ -1543,13 +1657,22 @@ void ToolHost::aside(const std::shared_ptr<Call>& call, AsideWork work, std::fun
             starting(tool, stop);
         QuietIo quiet;
         Visibility view(static_cast<HANDLE>(token.get()), std::move(roots)); // null: the default token
+#ifdef __linux__
+        if (stop.stop_requested()) return;
+        AsideContext context {stop,view,quiet,nullptr};
+#else
         AsideContext context {stop, view, quiet, &m_checks};
+#endif
         ToolResult result = work(context);
         work = nullptr; // what it held goes here, not on the GUI thread
         if (stop.stop_requested())
             return;
         if (encode)
             encodeAnswer(result, cli);
+#ifdef __linux__
+        const std::lock_guard delivery(bg->delivery);
+        if (bg->closed) return;
+#endif
         QMetaObject::invokeMethod(this,
             [weak, back = std::move(back), result = std::move(result), checks = view.checks(), us = view.microseconds()]() mutable {
                 if (const std::shared_ptr<Call> call = weak.lock()) {
@@ -1596,6 +1719,10 @@ void ToolHost::finish(const std::shared_ptr<Call>& call, ToolResult result)
 {
     if (call->cancelled)
         return;
+#ifdef __linux__
+    if (call->pathVersion && *call->pathVersion!=m_pathVersion)
+        result=notFound(u"Excluded folders changed during the request. Try again."_s);
+#endif
     logCall(*call, result);
     if (call->done)
         call->done(std::move(result));
@@ -1709,7 +1836,11 @@ void ToolHost::onResults(Lane& lane, quint64 requestId, const SearchResults& res
     AsideWork work = [results, kind = active->kind, limit = active->limit, requestLimit = active->requestLimit,
                          folders = active->folders, shape = call.shape(active->sizes), cli = call.cli,
                          encode = call.encode, excluded = m_excluded, offline = m_services.offline,
+#ifdef __linux__
+                         index = snapshotOf(m_services.index), totalMatches, elapsedUs](AsideContext& aside) -> ToolResult {
+#else
                          index = m_services.index, totalMatches, elapsedUs](AsideContext& aside) -> ToolResult {
+#endif
         // A folder asked for that the caller cannot list is, to it, not
         // there: the same answer as for one the index does not have.
         if (std::optional<ToolResult> problem = checkFolders(aside, folders, offline))
@@ -2522,10 +2653,18 @@ void ToolHost::recentFiles(const std::shared_ptr<Call>& call)
 
     // The scan of the index (millions of entries), and the checks and sizes
     // from the disk: aside.
+#ifdef __linux__
+    AsideWork work = [bg=m_background, folder, wanted = std::move(wanted), skipped = std::move(skipped),
+#else
     AsideWork work = [this, folder, wanted = std::move(wanted), skipped = std::move(skipped),
+#endif
                          skippedNames = std::move(skippedNames), days, kind, system, hidden, limit,
                          shape = call->shape(sizes), cli = call->cli, excluded = m_excluded, offline = m_services.offline,
+#ifdef __linux__
+                         service = snapshotOf(m_services.index)](AsideContext& aside) -> ToolResult {
+#else
                          service = m_services.index](AsideContext& aside) -> ToolResult {
+#endif
         QElapsedTimer timer;
         timer.start();
         struct Hit {
@@ -2551,7 +2690,12 @@ void ToolHost::recentFiles(const std::shared_ptr<Call>& call)
             // One scan at a time, the pool taken before the index (it waits
             // for no other scan holding a lock); the index read for long
             // without holding up its searches (longReadLock).
+#ifdef __linux__
+            const std::lock_guard scan(bg->scan);
+            auto& m_pool=bg->pool;
+#else
             const std::lock_guard scan(m_scanMutex);
+#endif
             const auto lock = index->longReadLock();
             EntryId under = kNoEntry;
             if (!folder.isEmpty()) {
@@ -2721,7 +2865,11 @@ void ToolHost::listFolder(const std::shared_ptr<Call>& call)
     // A large folder holds tens of thousands, each with its size from the
     // disk unless asked not to: aside.
     AsideWork work = [path, kind, limit, shape = call->shape(sizes), cli = call->cli, excluded = m_excluded,
+#ifdef __linux__
+                         offline = m_services.offline, service = snapshotOf(m_services.index)](AsideContext& aside) -> ToolResult {
+#else
                          offline = m_services.offline, service = m_services.index](AsideContext& aside) -> ToolResult {
+#endif
         const auto index = service->index();
         // A folder the caller cannot list is, to it, not there: the same
         // answer as for one that is not in the index; nor is a file it
@@ -2805,7 +2953,11 @@ void ToolHost::fileInfo(const std::shared_ptr<Call>& call)
     if (std::optional<ToolResult> problem = pathProblem(m_excluded, remoteRoots(), given, path))
         return finish(call, *std::move(problem));
     // The disk (a share: the network): aside.
+#ifdef __linux__
+    AsideWork work = [path, excluded = m_excluded, offline = m_services.offline, service = snapshotOf(m_services.index)](AsideContext& aside) -> ToolResult {
+#else
     AsideWork work = [path, excluded = m_excluded, offline = m_services.offline, service = m_services.index](AsideContext& aside) -> ToolResult {
+#endif
         const Opened opened = openGiven(aside, path, excluded, offline);
         QJsonObject out {{u"exists"_s, false}, {u"path"_s, path}};
         if (opened.reach == Reach::Unreachable)
@@ -2820,9 +2972,9 @@ void ToolHost::fileInfo(const std::shared_ptr<Call>& call)
         const auto& data = opened.info;
         const QString name = QFileInfo(path).fileName();
         out = {{u"exists"_s,true},{u"path"_s,path},{u"name"_s,name},{u"type"_s,opened.isDir()?u"folder"_s:u"file"_s},
-            {u"created"_s,QFileInfo(path).birthTime().toString(Qt::ISODate)},
-            {u"modified"_s,isoTime(data.st_mtim.tv_sec*1000LL+data.st_mtim.tv_nsec/1000000)},
-            {u"accessed"_s,isoTime(data.st_atim.tv_sec*1000LL+data.st_atim.tv_nsec/1000000)},
+            {u"created"_s,isoTime(QFileInfo(path).birthTime().toSecsSinceEpoch())},
+            {u"modified"_s,isoTime(data.st_mtim.tv_sec)},
+            {u"accessed"_s,isoTime(data.st_atim.tv_sec)},
             {u"hidden"_s,name.startsWith(u'.')},{u"read_only"_s,::faccessat(opened.handle.fd->fd,"",W_OK,AT_EMPTY_PATH|AT_EACCESS)!=0},
             {u"system"_s,false},{u"cloud_placeholder"_s,false}};
 #else
@@ -2886,8 +3038,20 @@ void ToolHost::openItem(const std::shared_ptr<Call>& call, bool reveal)
         // What the path led to, as it was checked (a link's target, the long
         // names), is what opens.
         const QString target = checked.structured.value(u"path"_s).toString();
+#ifdef __linux__
+        if (call->pathVersion!=m_pathVersion) {
+            std::erase(m_others,call);
+            return finish(call,notFound(u"Excluded folders changed"_s));
+        }
+#endif
         const auto& action = reveal ? m_services.reveal : m_services.open;
+#ifdef __linux__
+        action(target, [this, bg=m_background, call, target](bool ok) {
+            const std::lock_guard delivery(bg->delivery);
+            if (bg->closed) return;
+#else
         action(target, [this, call, target](bool ok) {
+#endif
             // Any thread: back to ours.
             QMetaObject::invokeMethod(this, [this, call, target, ok] {
                 std::erase(m_others, call);
@@ -2966,8 +3130,10 @@ void ToolHost::screenshotHistory(const std::shared_ptr<Call>& call)
         return finish(call, {{{u"items"_s, QJsonArray()}, {u"returned"_s, 0},
             {u"reason"_s, u"Win顺's screen capture is turned off (Settings → 插件 → 截图), so there is no screenshot history to list."_s}}});
     }
+#ifdef _WIN32
     const QString folder = tempFolder();
     QDir().mkpath(folder);
+#endif
     QJsonArray items;
     for (const ScreenshotSummary& shot : m_services.screenshots(query, limit)) {
         if (items.size() >= limit)
@@ -2975,6 +3141,11 @@ void ToolHost::screenshotHistory(const std::shared_ptr<Call>& call)
         QJsonObject item {{u"id"_s, shot.id}, {u"taken"_s, isoTimeMs(shot.created)}, {u"width"_s, shot.width},
             {u"height"_s, shot.height}, {u"text"_s, shot.ocr}};
         if (!shot.imagePath.isEmpty()) {
+#ifdef __linux__
+            const auto copy=m_screenFiles->copy(shot.id,shot.imagePath,m_services.tempFolder);
+            if (!copy.isEmpty()) item.insert(u"image_path"_s,copy);
+            else item.insert(u"note"_s,u"Cannot export this image. Check runtime storage or retry after 30 seconds."_s);
+#else
             const QFileInfo source(shot.imagePath);
             const QString copy = folder + u'/' + QString::number(shot.id) + u'.' + source.suffix();
             const QFileInfo there(copy);
@@ -2982,6 +3153,7 @@ void ToolHost::screenshotHistory(const std::shared_ptr<Call>& call)
                 QFile::remove(copy);
             if (QFileInfo::exists(copy) || QFile::copy(shot.imagePath, copy))
                 item.insert(u"image_path"_s, QDir::toNativeSeparators(copy));
+#endif
         }
         items.push_back(item);
     }
@@ -2999,6 +3171,13 @@ void ToolHost::takeScreenshot(const std::shared_ptr<Call>& call)
     m_others.push_back(call);
     std::weak_ptr<Call> weak = call;
     QPointer<ToolHost> self(this);
+#ifdef __linux__
+    if (std::ranges::any_of(m_others,[](const auto& c){return c->screenshotCard;})) {
+        std::erase(m_others,call);
+        return finish(call,failure(u"Another screenshot request is waiting for the user's answer."_s));
+    }
+    call->screenshotCard=true;
+#endif
     m_services.takeScreenshot({call->client, monitor}, [self, weak](ScreenshotTaken taken) {
         QMetaObject::invokeMethod(qApp, [self, weak, taken = std::move(taken)] {
             const std::shared_ptr<Call> c = weak.lock();
@@ -3032,6 +3211,9 @@ void ToolHost::readFileText(const std::shared_ptr<Call>& call)
     filetext::Sources sources {m_services.index->index(), m_services.index->contentIndex(), m_extractor.get()};
     // The access checks, the disk and the extractor: aside.
     AsideWork work = [path, sources, sizeLimits = m_policy.contentSizeLimits, offset, maxChars, cli = call->cli, excluded = m_excluded,
+#ifdef __linux__
+                         extractor=m_extractor,
+#endif
                          offline = m_services.offline](AsideContext& aside) -> ToolResult {
         // Only what the caller could read itself; the rest is, to it, not
         // there. What the path led to is what is checked, and read: through
@@ -3121,7 +3303,11 @@ void ToolHost::listDocuments(const std::shared_ptr<Call>& call)
     }
 
     // The index's lock and the access checks: aside.
+#ifdef __linux__
+    AsideWork work = [content, service = snapshotOf(m_services.index), folders = std::move(folders), wanted = std::move(wanted), system, cursor,
+#else
     AsideWork work = [content, service = m_services.index, folders = std::move(folders), wanted = std::move(wanted), system, cursor,
+#endif
                          limit, cli = call->cli, reading = m_services.index->readingContent(),
                          excluded = m_excluded](AsideContext& aside) -> ToolResult {
         struct Row {
@@ -3240,7 +3426,11 @@ void ToolHost::listFiles(const std::shared_ptr<Call>& call)
     }
 
     // The index's lock and the access checks: aside.
+#ifdef __linux__
+    AsideWork work = [service = snapshotOf(m_services.index), folders = std::move(folders), wanted = std::move(wanted), system, cursor, limit,
+#else
     AsideWork work = [service = m_services.index, folders = std::move(folders), wanted = std::move(wanted), system, cursor, limit,
+#endif
                          cli = call->cli, excluded = m_excluded](AsideContext& aside) -> ToolResult {
         struct Row {
             QString path;

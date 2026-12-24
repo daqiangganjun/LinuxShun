@@ -18,15 +18,34 @@
 namespace ws::mcp {
 
 AsideWorkers::AsideWorkers(int threads)
+#ifdef __linux__
+{
+    auto& m_running=state->m_running;
+    m_running.resize(static_cast<std::size_t>(std::max(1,threads)),std::stop_source(std::nostopstate));
+    state->alive=m_running.size();
+#else
     : m_running(static_cast<std::size_t>(std::max(1, threads)), std::stop_source(std::nostopstate))
 {
+#endif
     m_threads.reserve(m_running.size());
     for (std::size_t slot = 0; slot < m_running.size(); ++slot)
+#ifdef __linux__
+        m_threads.emplace_back([state=state,slot] {
+            state->work(slot);
+            const std::lock_guard lock(state->m_mutex);
+            --state->alive;
+            state->m_wake.notify_all();
+        });
+#else
         m_threads.emplace_back([this, slot] { work(slot); });
+#endif
 }
 
 AsideWorkers::~AsideWorkers()
 {
+#ifdef __linux__
+    auto& [alive,m_mutex,m_wake,m_queue,m_running,m_quitting]=*state;
+#endif
     std::vector<std::stop_source> stops;
     {
         const std::lock_guard lock(m_mutex);
@@ -40,11 +59,24 @@ AsideWorkers::~AsideWorkers()
     // seconds to give up), and only then the threads waited for.
     for (std::stop_source& stop : stops)
         stop.request_stop();
+#ifdef __linux__
+    {
+        std::unique_lock lock(m_mutex);
+        if (!m_wake.wait_for(lock,std::chrono::milliseconds(100),[&]{return !state->alive;})) {
+            for (auto& worker:m_threads) worker.detach();
+        }
+    }
+#endif
     m_threads.clear();
 }
 
 std::stop_source AsideWorkers::post(Job job)
 {
+#ifdef __linux__
+    auto& m_mutex=state->m_mutex;
+    auto& m_queue=state->m_queue;
+    auto& m_wake=state->m_wake;
+#endif
     Item item {std::stop_source(), std::move(job)};
     std::stop_source stop = item.stop;
     {
@@ -55,7 +87,11 @@ std::stop_source AsideWorkers::post(Job job)
     return stop;
 }
 
+#ifdef __linux__
+void AsideWorkers::State::work(std::size_t slot)
+#else
 void AsideWorkers::work(std::size_t slot)
+#endif
 {
     for (;;) {
         Item item;
