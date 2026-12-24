@@ -94,6 +94,13 @@ int main(int argc, char** argv)
         org_kde_kwin_fake_input_button(device,button,1);
         pause(50);
         org_kde_kwin_fake_input_button(device,button,0);
+    } else if (mode=="window-default" || mode=="window-custom") {
+        const auto modifier=mode=="window-default"?KEY_LEFTMETA:KEY_LEFTCTRL;
+        org_kde_kwin_fake_input_keyboard_key(device,modifier,1);
+        org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTALT,1);
+        key(mode=="window-default"?KEY_F:KEY_Y);
+        org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTALT,0);
+        org_kde_kwin_fake_input_keyboard_key(device,modifier,0);
     } else if (mode == "focus") {
         char action;
         while (::read(STDIN_FILENO,&action,1)==1) {

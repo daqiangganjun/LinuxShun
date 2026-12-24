@@ -1,4 +1,7 @@
 #ifdef __linux__
+#include "BundledGallery.h"
+#endif
+#ifdef __linux__
 #include "Unsupported.h"
 #endif
 #include "PluginGallery.h"
@@ -534,22 +537,7 @@ bool PluginGallery::useOfflineList()
     m_index = std::move(*offline);
 #else
     if (!m_settings->m_host) return false;
-    m_index = {};
-    for (const auto& e : m_settings->m_host->catalog().entries()) {
-        if (!e.manifest || e.source!=plugin::Entry::Source::Bundled) continue;
-        gallery::Item item;
-        item.id=e.id;
-        item.name=e.manifest->name;
-        item.description=e.manifest->description;
-        item.version=e.manifest->version;
-        item.author=e.manifest->author;
-        item.bundled=true;
-        item.review=gallery::Review::Official;
-        item.permissions=e.manifest->permissions.names();
-        for (const auto& cmd : e.manifest->commands)
-            item.keywords.append(m_settings->m_host->catalog().keywordsOf(e.id,cmd.id));
-        m_index.items.push_back(std::move(item));
-    }
+    m_index = plugin::bundled::galleryIndex(m_settings->m_host->catalog());
 #endif
     m_hasIndex = true;
     m_offlineList = true;

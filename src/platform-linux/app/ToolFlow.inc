@@ -2,20 +2,19 @@ if (mode == "tools") {
     const auto releaseTools = qScopeGuard([]{observed.clear();});
     QTcpServer server;
     VERIFY(server.listen(QHostAddress::LocalHost));
-    QSettings ini(Settings::filePath(),QSettings::IniFormat);
-    ini.beginGroup(u"Plugin.winshun.translate"_s);
-    ini.setValue(u"Setting.provider"_s,u"openai"_s);
-    ini.setValue(u"Setting.endpoint"_s,u"http://127.0.0.1:%1/v1"_s.arg(server.serverPort()));
-    ini.setValue(u"Setting.model"_s,u"example"_s);
-    ini.sync();
-    app.m_pluginHost->setPluginSettings(u"winshun.translate"_s,{{u"provider"_s,u"openai"_s},
-        {u"endpoint"_s,u"http://127.0.0.1:%1/v1"_s.arg(server.serverPort())},{u"model"_s,u"example"_s}});
+    // 常驻插件在初始化时也会回写设置。测试的服务地址必须在宿主的设置快照里。
+    auto& provider=app.m_settings.pluginConfig(u"winshun.translate"_s);
+    provider.enabled=true;
+    provider.settings={{u"provider"_s,u"openai"_s},{u"endpoint"_s,u"http://127.0.0.1:%1/v1"_s.arg(server.serverPort())},
+                       {u"model"_s,u"example"_s}};
+    VERIFY(app.m_settings.saveChecked());
+    app.applyPlugins();
     using Result = mcp::ToolResult;
     auto results = std::make_shared<QHash<int,QList<Result>>>();
-    auto call = [&](int tag,QStringView name,QJsonObject args) {
+    auto call = [&](int tag,QStringView name,QJsonObject args,QString owner=u"winshun.capture"_s) {
         auto it=std::ranges::find(observed,name,&plugin::Host::AppTool::name);
         if (it==observed.end()) return false;
-        it->run(u"winshun.capture"_s,work,args,[results,tag](Result result) { (*results)[tag].append(std::move(result)); });
+        it->run(owner,work,args,[results,tag](Result result) { (*results)[tag].append(std::move(result)); });
         return true;
     };
     auto done = [&](int tag,bool success) {
@@ -84,6 +83,15 @@ if (mode == "tools") {
     VERIFY(call(15,u"sync_merge",{{u"files"_s,QJsonArray{ledger}}}) && until([&]{return done(15,true);}));
     VERIFY(results->value(15).first().structured.value(u"merged"_s).toInt()==1);
     VERIFY(call(16,u"backup_restore",{{u"file"_s,cloud+u"/../archive.zip"_s}}) && done(16,false));
+    VERIFY(call(18,u"translate_text",request(u"gesture"_s),u"winshun.gestures"_s) && until([&]{return server.hasPendingConnections();}));
+    auto* gesture=server.nextPendingConnection();
+    VERIFY(until([&]{return gesture->bytesAvailable()>0;}));
+    VERIFY(call(19,u"translate_text",{{u"cancel"_s,u"gesture"_s}}) && done(19,true));
+    VERIFY(!results->value(19).first().structured.value(u"cancelled"_s).toBool());
+    gesture->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+        + QByteArray::number(data.size()) + "\r\n\r\n" + data);
+    gesture->disconnectFromHost();
+    VERIFY(until([&]{return done(18,true);}) && results->value(18).first().structured.value(u"text"_s).toString()==u"translated");
     VERIFY(call(7,u"show_ocr_setup",{}) && done(7,true));
     VERIFY(until([&]{auto* win=app.m_settingsWindow.data(); return win && win->isVisible()
         && win->property("currentPage")==win->property("clipboardPage");}));

@@ -87,6 +87,7 @@ target_link_libraries(archive_index PUBLIC plugin_sdk)
 official(archive ${ar}/main.cpp ${src}/archive-reader/Lister.cpp)
 target_link_libraries(WinShunArchive PRIVATE archive_index -l:libarchive.so.13)
 
+official(gestures)
 official(web)
 official(go)
 set(dev "${src}/devtools-plugin")

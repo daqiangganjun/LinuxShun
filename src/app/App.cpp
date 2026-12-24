@@ -156,6 +156,10 @@
 
 #else
 #include "Desktop.h"
+#include "Tools.h"
+#include "McpServer.h"
+#include "PluginCommands.h"
+#include "AiBridge.h"
 #include "BackgroundStatus.h"
 #include "HealthMonitor.h"
 #include "MissingFiles.h"
@@ -584,6 +588,11 @@ App::~App()
     m_dialogBar.reset(); // after its window
     m_serviceNav.reset(); // after the two that use it (members would go the other way round)
 #else
+    m_settings.mcp=false;
+    applyMcp();
+    delete m_noticeWindow.data();
+    m_noticeFrame.reset();
+    delete m_pointerNote.data();
     if (m_desktop && !m_desktop->stopping && !prepareToQuit()) qWarning("Meta+V restoration pending");
     resetDesktop();
 #endif
@@ -2931,6 +2940,7 @@ void App::applySettings(bool initial)
                 s.desktopTyping, s.pasteFileEnabled, s.pasteFileCtrlV, s.spacePreview, s.spacePreviewFolders,
                 s.spacePreviewSkipTypes, s.dialogBar, s.dialogTyping);
         });
+#endif
     const bool mcpChanged = pluginsListChanged
         || changed([](const Settings& s) {
             return std::tie(s.mcp, s.mcpAllowOpen, s.mcpClipboard, s.clipboard, s.mcpScreenshot, s.mcpSettings,
@@ -2939,6 +2949,7 @@ void App::applySettings(bool initial)
                 s.kindOrder);
         });
 
+#ifdef _WIN32
     applyFolderMenu(); // before the listener, which tells it double clicks
     if (appearanceChanged || changed([](const Settings& s) { return std::tie(s.dropPie, s.dropPieHotkey); }))
         applyDropPie(); // likewise its key
@@ -2960,9 +2971,9 @@ void App::applySettings(bool initial)
         m_messages->setTrayTooltip(trayTooltip()); // which Ctrl
     if (appearanceChanged || taskbarChanged)
         updateSearchBoxLook();
+#endif
     if (mcpChanged)
         applyMcp();
-#endif
     if (changed([](const Settings& s) { return std::tie(s.portableFolders, s.appNames, s.hiddenApps); }))
         m_apps->setUserApps(m_settings.userApps()); // portable programs and the names given to apps (#505)
 #ifdef _WIN32
@@ -3210,7 +3221,7 @@ void App::applySettings(bool initial)
 #ifdef _WIN32
     if (pluginsChanged)
 #else
-    if (initial || pluginsListChanged || appearanceChanged || changed([](const Settings& s) { return s.captureKeyword; }))
+    if (initial || mcpChanged || appearanceChanged || changed([](const Settings& s) { return std::tie(s.captureKeyword,s.pluginMaxResident,s.webShortcuts,s.webBrowser,s.webFallback,s.webSuggestions); }))
 #endif
         applyPlugins();
     if (!initial) {

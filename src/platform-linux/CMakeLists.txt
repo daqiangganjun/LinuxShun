@@ -72,6 +72,7 @@ add_subdirectory(capture)
 add_subdirectory(app)
 add_subdirectory(preview)
 add_subdirectory(plugins)
+add_subdirectory(gestures)
 install(CODE [=[
     set(data "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share")
     foreach(type mime applications)

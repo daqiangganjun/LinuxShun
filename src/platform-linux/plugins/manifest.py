@@ -26,6 +26,13 @@ if plugin == 'winshun.topmost':
     replace('Win顺 以管理员身份运行时，管理员窗口也能置顶', '需要 KDE Plasma Wayland 会话')
     replace('With WinShun running as administrator, administrator windows can be kept on top too',
             'Requires KDE Plasma on Wayland')
+elif plugin == 'winshun.gestures':
+    runtime['args'] = ['--plugin']
+    manifest['permissions'] = ['ui', 'winshun:open', 'clipboard:write', 'notifications', 'selection:read']
+    manifest['description'] = label('按住右键、中键或侧键画手势，也可设置角落、屏幕边和划词动作。先打开手势设置的常规页，选择鼠标并授权。紧急停用按 Ctrl+Alt+Shift+F12。',
+        'Draw with a mouse button, or use corners, edges and selected text. Choose a mouse in General. Press Ctrl+Alt+Shift+F12 to release it.')
+    for key in ('mouse', 'keyboard', 'pointer'):
+        manifest['settings'].append(dict(key=key, type='text' if key == 'mouse' else 'bool', title=key, hidden=True))
 elif plugin == 'winshun.switches':
     settings['powerCommands']['hint'] = label('关机、重启、睡眠、休眠、锁屏、注销和关闭屏幕。除锁屏外会先确认',
         'Shut down, restart, sleep, hibernate, lock, sign out and turn off the display. All but lock ask first')

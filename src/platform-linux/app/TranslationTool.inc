@@ -15,7 +15,7 @@
                     showPluginSettings(m_pluginHost->catalog().translators().front().pluginId);
                     return done({});
                 }
-                showDesktopError(tr("翻译插件暂未启用。截图沿用 WinShun.ini 中的翻译服务设置。"));
+                showDesktopError(tr("翻译插件暂未启用。截图和手势沿用 WinShun.ini 中的翻译服务设置。"));
                 return done({{{u"state"_s, u"service"_s}}});
             }
             const auto id = prefix+args.value(u"requestId"_s).toString(QUuid::createUuid().toString());

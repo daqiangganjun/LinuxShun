@@ -41,6 +41,8 @@ class Handler(BaseHTTPRequestHandler):
             (work/"embedded").touch()
             return self.send({"data":[{"embedding":[1.0]+[0.0]*127,"index":i} for i in range(len(rows))]})
         text = str(payload.get("messages", ""))
+        if "sample in orbit" in text:
+            (work/"requested").write_text(text)
         if "stall-request" in text:
             (work/"blocked").touch()
             time.sleep(.35)

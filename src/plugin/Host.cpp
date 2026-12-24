@@ -30,6 +30,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <signal.h>
+#include <sys/stat.h>
 #endif
 
 #include <algorithm>
@@ -929,7 +930,14 @@ QString Host::dataDirFor(const Entry& e)
         && !labelLow(dir))
         log(u"%1: 无法给 %2 打低完整性标签"_s.arg(e.id, dir));
 #else
-    if (!QFileInfo(dir).isDir() || QFileInfo(dir).canonicalFilePath() != dir || QFileInfo(dir).ownerId() != getuid()) return {};
+    struct stat st{};
+    if (QFileInfo(dir).canonicalFilePath()!=dir || lstat(QFile::encodeName(dir),&st) ||
+        !S_ISDIR(st.st_mode) || st.st_uid!=getuid()) return {};
+    if (e.id==u"winshun.capture") {
+        if (lstat(QFile::encodeName(dir+u"/capture.ini"_s),&st)) {
+            if (errno!=ENOENT) return {};
+        } else if (!S_ISREG(st.st_mode) || st.st_uid!=getuid() || st.st_nlink!=1) return {};
+    }
 #endif
     return dir;
 }
@@ -1494,7 +1502,7 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     const QString dataDir = dataDirFor(e);
 #ifdef __linux__
     if (dataDir.isEmpty()) {
-        if (error) *error = u"Unsafe plugin data directory"_s;
+        if (error) *error = u"Unsafe plugin directory or settings file. Check ownership and symbolic links"_s;
         return {};
     }
 #endif

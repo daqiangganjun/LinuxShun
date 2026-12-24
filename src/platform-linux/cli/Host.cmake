@@ -1,44 +1,12 @@
-# 只处理 AI 页所需的构建副本，避免与并行移植中的宿主源码交叉写入。
 set(hostdir "${generated}/app/linux")
-function(cli_replace_source target original replacement)
-    get_target_property(all "${target}" SOURCES)
-    get_filename_component(name "${original}" NAME)
-    list(FILTER all EXCLUDE REGEX "(^|/)${name}$")
-    list(APPEND all "${replacement}")
-    set_property(TARGET "${target}" PROPERTY SOURCES "${all}")
-endfunction()
-function(cli_omit before after)
-    string(FIND "${body}" "${before}" start)
-    string(FIND "${body}" "${after}" end)
-    if(start LESS 0 OR end LESS_EQUAL start)
-        message(FATAL_ERROR "Review AI host integration: ${before}")
-    endif()
-    string(SUBSTRING "${body}" 0 ${start} head)
-    string(SUBSTRING "${body}" ${end} -1 tail)
-    set(body "${head}${tail}" PARENT_SCOPE)
-endfunction()
 function(cli_read path)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
     file(READ "${path}" text)
     set(body "${text}" PARENT_SCOPE)
 endfunction()
-function(cli_save target name)
-    set(copy "${CMAKE_CURRENT_BINARY_DIR}/host/${name}.cpp")
-    file(CONFIGURE OUTPUT "${copy}" CONTENT "${body}" @ONLY)
-    cli_replace_source(${target} "${name}.cpp" "${copy}")
-endfunction()
-
-cli_read("${port}/app/UnsupportedApp.cpp")
-cli_omit("auto cli::binFolder()" "void FilePreview::setDark(")
-cli_omit("auto mcpclients::relayPath()" "void PluginUpdates::setList(")
-cli_save(WinShun UnsupportedApp)
-cli_read("${port}/app/UnavailableActions.cpp")
-cli_omit("void SettingsEditor::copyMcpSnippet(" "} // namespace ws")
-cli_save(WinShun UnavailableActions)
-cli_read("${port}/app/UnsupportedDesktop.cpp")
-cli_omit("void mcpclients::connect(" "auto taskbar::isWindows11()")
-cli_save(linux_actions UnsupportedDesktop)
 target_sources(linux_actions PRIVATE "${app}/McpClients.cpp")
+target_link_libraries(linux_actions PUBLIC wsmcp_proto)
+target_sources(WinShun PRIVATE "${src}/plugin/Tools.cpp")
 target_sources(WinShun PRIVATE "${app}/CommandLine.cpp" "${app}/AppAi.cpp" "${app}/PluginCommands.cpp" AiScreen.cpp)
 target_link_libraries(WinShun PRIVATE wsmcp)
 target_include_directories(WinShun PRIVATE "${port}/core")
@@ -49,53 +17,9 @@ upstream_block(aiCatalog "${app}/App.h" "    aisettings::State aiState()" "    m
 upstream_block(aiBatch "${app}/App.h" "    struct AiFailure {" "    // The drop pie's copies")
 upstream_block(aiMembers "${app}/App.h" "    struct ScreenshotAsk {" "    QString m_winVState;")
 upstream_block(aiServices "${app}/App.h" "    std::unique_ptr<SearchEngine> m_mcpEngine;" "    std::unique_ptr<plugin::AiBridge> m_aiBridge;")
-upstream_block(aiPluginSwitch "${app}/AppPlugins.cpp" "void App::setPluginSwitch(" "#endif\nvoid App::applyPlugins()")
-cli_read("${port}/app/LinuxApp.inc")
-string(REPLACE "    void showSettingsFor(const QString&);" "public:\n    Q_INVOKABLE void showSettingsFor(const QString&);\n    Q_INVOKABLE QVariantMap undoSettingsBatch(quint64);\nprivate:" body "${body}")
 file(READ "${generated}/aiMembers.inc" fields)
 string(REPLACE "HMONITOR monitor" "QPointer<QScreen> monitor" fields "${fields}")
-string(APPEND body "
-#include \"aiMethods.inc\"
-#include \"aiCatalog.inc\"
-#include \"aiBatch.inc\"
-    void applyAiBridge();
-    mcp::Services toolServices() const;
-    void confirmScreenshot(const mcp::ScreenshotRequest&,std::function<void(mcp::ScreenshotTaken)>);
-    Q_INVOKABLE void screenshotAnswered(int);
-    void setPluginSwitch(const QString&,bool);
-    PluginSettings* pluginPage(const QString&);
-    QString m_mcpPipe;
-    QTimer m_cliTallyTimer;
-${fields}
-#include \"aiServices.inc\"
-    std::unique_ptr<plugin::AiBridge> m_aiBridge;
-    std::unique_ptr<PluginCommands> m_pluginCommands;
-")
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/host/LinuxApp.inc" CONTENT "${body}" @ONLY)
-target_include_directories(WinShun BEFORE PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/host")
-cli_read("${app}/App.cpp")
-string(PREPEND body "#include \"McpServer.h\"\n#include \"McpTools.h\"\n#include \"PluginCommands.h\"\n#include \"AiBridge.h\"\n")
-string(REPLACE "    m_appliedSettings = m_settings;" "    applyMcp();\n    m_appliedSettings = m_settings;" body "${body}")
-string(REPLACE "App::~App()\n{" "App::~App()\n{\n    m_settings.mcp = false;\n    applyMcp();" body "${body}")
-cli_save(WinShun App)
-file(READ "${hostdir}/SettingsWindow.qml" body)
-foreach(section AiAccessSection AiCommandLineSection AiClientsSection AiPrivacySection)
-    string(REPLACE "${section} {\n                linuxUnavailable: true\n                enabled: false\n" "${section} {\n" body "${body}")
-endforeach()
-string(REPLACE "import WinShun\n" "import WinShun\nimport \"linuxai\" as LinuxAi\n" body "${body}")
-foreach(section AiAccessSection AiCommandLineSection AiClientsSection)
-    # 保留源字符串和翻译上下文，显示已翻译的文字时才去除平台后缀。
-    set(original "${app}/qml/${section}.qml")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
-    file(READ "${original}" qml)
-    string(REGEX REPLACE [=[(qsTr\("[^"]*\.exe[^"]*"\))]=] [=[\1.replace(".exe", "")]=] qml "${qml}")
-    set(copy "${CMAKE_CURRENT_BINARY_DIR}/linuxai/${section}.qml")
-    file(CONFIGURE OUTPUT "${copy}" CONTENT "${qml}" @ONLY)
-    list(APPEND ai_views "${copy}")
-    string(REPLACE "${section} {" "LinuxAi.${section} {" body "${body}")
-endforeach()
-qt_add_resources(WinShun ai_pages PREFIX /qt/qml/WinShun BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${ai_views})
-file(CONFIGURE OUTPUT "${hostdir}/SettingsWindow.qml" CONTENT "${body}" @ONLY)
+file(CONFIGURE OUTPUT "${generated}/aiLinuxMembers.inc" CONTENT "${fields}" @ONLY)
 upstream_block(mcpTransfer "${port}/capture/Desktop.cpp" "namespace {\nstruct Transfer {" "QImage Output::allocateRaw")
 upstream_block(mcpReadFrame "${port}/capture/Desktop.cpp" "static bool transferFrames(" "bool freeze(")
 

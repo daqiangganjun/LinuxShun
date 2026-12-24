@@ -501,13 +501,15 @@ private slots:
         route.move(460, 270);
         app.hangByUser(image, {});
         QTRY_VERIFY(app.m_line && app.m_line->revealed() && app.m_line->handle());
-        route.move(640, 52);
         QTRY_VERIFY(!app.m_line->window().cardRects().empty());
+        const auto cards=app.m_line->window().cardRects();
+        QCOMPARE(cards.size(),1u);
+        // 截图编码也可能耗尽两秒展示期，先把指针移到卡片上方。
+        route.move(cards.front().center().x(), 1);
         QTest::qWait(500);
         record(u"36-line"_s);
         QVERIFY(app.m_line->revealed());
-        const auto card=app.m_line->window().cardRects().front().center();
-        route.move(card.x(), card.y());
+        route.move(cards.front().center().x(), cards.front().center().y());
         QTest::qWait(700);
         record(u"37-zoom"_s);
         route.button(true);

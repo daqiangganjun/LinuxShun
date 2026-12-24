@@ -17,9 +17,4 @@ void ContentPane::printReport()
     emit reportChanged();
 }
 
-void SettingsEditor::copyMcpSnippet(const QString&)
-{
-    unsupported("SettingsEditor::copyMcpSnippet");
-    setMcpMessage(tr("Linux 版暂不支持复制 MCP 配置"));
-}
 } // namespace ws

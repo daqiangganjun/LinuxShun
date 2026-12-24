@@ -15,78 +15,10 @@
 
 namespace ws {
 
-auto cli::binFolder() -> QString
-{
-    unsupported("cli::binFolder");
-    return {};
-}
-
-auto cli::wsExe(const QString &) -> QString
-{
-    unsupported("cli::wsExe");
-    return {};
-}
-
-auto cli::probe(const Locations &) -> Status
-{
-    unsupported("cli::probe");
-    return {};
-}
-
-auto cli::toVariant(const Status &) -> QVariantMap
-{
-    unsupported("cli::toVariant");
-    return {};
-}
-
-auto cli::addToUserPath(const QString &, const Locations &) -> DWORD
-{
-    unsupported("cli::addToUserPath");
-    return ERROR_NOT_SUPPORTED;
-}
-
-auto cli::removeFromUserPath(const QString &, const Locations &) -> DWORD
-{
-    unsupported("cli::removeFromUserPath");
-    return ERROR_NOT_SUPPORTED;
-}
-
 void diagnostics::watchHighlightFont(const QFont &)
 {
     unsupported("diagnostics::watchHighlightFont");
 }
-
-auto mcpclients::relayPath() -> QString
-{
-    unsupported("mcpclients::relayPath");
-    return {};
-}
-
-auto mcpclients::detect() -> std::vector<Client>
-{
-    unsupported("mcpclients::detect");
-    return {};
-}
-
-auto mcpclients::toVariant(const std::vector<Client> &) -> QVariantList
-{
-    unsupported("mcpclients::toVariant");
-    return {};
-}
-
-
-auto mcpclients::snippet(const QString &) -> QString
-{
-    unsupported("mcpclients::snippet");
-    return {};
-}
-
-auto mcpclients::skillPath() -> QString
-{
-    unsupported("mcpclients::skillPath");
-    return {};
-}
-
 
 void PluginUpdates::setList(const QByteArray &)
 {

@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <vector>
+#ifdef __linux__
+#include "EditorProcess.h"
+#endif
 
 using winshun::Json;
 
@@ -11,6 +14,7 @@ namespace gestures {
 
 namespace {
 
+#ifdef _WIN32
 // The window's own start: this exe again, with --editor.
 std::wstring ownPath()
 {
@@ -21,6 +25,7 @@ std::wstring ownPath()
     path.resize(length);
     return path;
 }
+#endif
 
 Json withType(Json state, const char* type)
 {
@@ -57,7 +62,9 @@ bool EditorHost::show(Json state)
     if (m_alive) {
         // The right to the foreground: the host gave it to the plugin for
         // this request, and it is handed on to the window that is open.
+#ifdef _WIN32
         ::AllowSetForegroundWindow(m_pid);
+#endif
         writeLocked(Json::Object {{"type", "show"}});
         return true;
     }
@@ -119,6 +126,7 @@ bool EditorHost::startLocked()
 {
     if (m_reader.joinable())
         m_reader.join(); // the one before has ended (m_alive is false)
+#ifdef _WIN32
     const std::wstring exe = ownPath();
     if (exe.empty())
         return false;
@@ -194,8 +202,14 @@ bool EditorHost::startLocked()
     m_process = process.hProcess;
     m_pid = process.dwProcessId;
     m_stdin = inWrite;
+#else
+    HANDLE outRead=nullptr;
+    if (!desktop::openEditor(m_pid,m_stdin,outRead)) return false;
+#endif
     m_alive = true;
+#ifdef _WIN32
     ::AllowSetForegroundWindow(m_pid);
+#endif
     if (m_hooks.own)
         m_hooks.own(m_pid);
     writeLocked(withType(m_state, "init"));
@@ -219,6 +233,9 @@ void EditorHost::readLoop(HANDLE read)
             return;
         }
         const std::string type = (*message)["type"].toString();
+#ifdef __linux__
+        if (type=="reconnect" && m_hooks.retry) m_hooks.retry();
+#endif
         if (type == "save") {
             Json values = savedValues(*message);
             if (!values.toObject().empty() && m_hooks.save)
@@ -242,6 +259,9 @@ void EditorHost::readLoop(HANDLE read)
         }
     }
     ::CloseHandle(read);
+#ifdef __linux__
+    desktop::waitEditor(m_pid);
+#endif
     const std::lock_guard lock(m_mutex);
     finishLocked();
 }
@@ -274,13 +294,21 @@ void EditorHost::close()
         if (m_alive) {
             writeLocked(Json::Object {{"type", "quit"}});
             // Our copy: the reader ending the window's entry closes the original.
+#ifdef _WIN32
             ::DuplicateHandle(::GetCurrentProcess(), m_process, ::GetCurrentProcess(), &process, SYNCHRONIZE | PROCESS_TERMINATE, FALSE, 0);
+#else
+            process=desktop::processHandle(m_pid);
+#endif
         }
     }
     if (process) {
+#ifdef _WIN32
         if (::WaitForSingleObject(process, 2000) == WAIT_TIMEOUT)
             ::TerminateProcess(process, 1);
         ::CloseHandle(process);
+#else
+        desktop::closeEditor(process);
+#endif
     }
     if (m_reader.joinable())
         m_reader.join(); // its pipe closes with the process

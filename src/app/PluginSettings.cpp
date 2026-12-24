@@ -387,6 +387,7 @@ void PluginSettings::setHost(plugin::Host* host)
     // the plugin hears settingsChanged for a change (App::applyPlugins), and
     // nothing for what it had already, so two sides cannot answer each other
     // without end.
+#ifdef _WIN32
     connect(host, &plugin::Host::settingsUpdateRequested, this, [this](const QString& id, const QJsonObject& values) {
         const plugin::Entry* entry = m_host->catalog().find(id);
         if (!entry || !entry->manifest)
@@ -400,6 +401,9 @@ void PluginSettings::setHost(plugin::Host* host)
         m_editor->commit();
         rebuild();
     });
+#else
+    connect(host,&plugin::Host::settingsUpdateRequested,this,[this]{rebuild();});
+#endif
     connect(&host->catalog(), &plugin::Catalog::changed, this, &PluginSettings::rebuild);
     connect(host, &plugin::Host::traced, this,
         [this](const QString& pluginId, const QString& direction, const QString& summary, const QString& detail, int elapsedMs) {

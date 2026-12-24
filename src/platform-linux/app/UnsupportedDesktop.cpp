@@ -28,28 +28,6 @@ void failOnWorker(std::function<void(bool)> done)
 }
 }
 
-void mcpclients::connect(const QString& id, QObject* context, std::function<void(Result)> done)
-{
-    unsupported("mcpclients::connect");
-    if (!done) return;
-    auto fail = [done = std::move(done)] { done({.message = QStringLiteral("not implemented on Linux: mcpclients::connect")}); };
-    if (id == QStringLiteral("claude-code") && context)
-        QMetaObject::invokeMethod(context, std::move(fail), Qt::QueuedConnection);
-    else
-        fail();
-}
-
-void mcpclients::installSkill(const QString&, QObject* context, std::function<void(Result)> done)
-{
-    unsupported("mcpclients::installSkill");
-    if (!done) return;
-    auto fail = [done = std::move(done)] { done({.message = QStringLiteral("not implemented on Linux: mcpclients::installSkill")}); };
-    if (context && context->thread() != QThread::currentThread())
-        QMetaObject::invokeMethod(context, std::move(fail), Qt::QueuedConnection);
-    else
-        fail();
-}
-
 auto taskbar::isWindows11() -> bool
 {
     unsupported("taskbar::isWindows11");

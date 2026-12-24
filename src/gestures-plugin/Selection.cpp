@@ -11,6 +11,12 @@ SelectionReader::SelectionReader(Read read)
 }
 
 SelectionReader::~SelectionReader()
+#ifdef __linux__
+{
+    stop();
+}
+void SelectionReader::stop()
+#endif
 {
     {
         std::lock_guard lock(m_mutex);
@@ -25,6 +31,9 @@ void SelectionReader::ask(HWND root, std::function<void(Selected)> answer, bool 
 {
     {
         std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        if (m_quit) return;
+#endif
         m_root = root;
         m_copy = copy;
         m_answer = std::move(answer);
@@ -47,7 +56,18 @@ void SelectionReader::run()
             copy = m_copy;
             answer = std::exchange(m_answer, nullptr);
         }
+#ifdef _WIN32
         answer(m_read ? m_read(root, copy) : Selected {});
+#else
+        try {
+            auto result=m_read?m_read(root,copy):Selected{};
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_quit) break;
+            }
+            answer(std::move(result));
+        } catch (...) { std::fprintf(stderr,"Gesture selection reader failed\n"); }
+#endif
     }
 }
 

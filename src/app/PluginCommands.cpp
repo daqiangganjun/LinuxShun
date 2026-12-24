@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "BundledGallery.h"
+#endif
 #include "PluginCommands.h"
 
 #include "Catalog.h"
@@ -206,6 +209,7 @@ void PluginCommands::list(Done done) const
 void PluginCommands::search(const QJsonObject& arguments, Done done)
 {
     const QString filter = arguments.value(u"query"_s).toString().trimmed();
+#ifdef _WIN32
     QThreadPool::globalInstance()->start(
         [self = QPointer(this), filter, source = m_env.librarySource, web = m_env.web, kept = m_env.keptList, done = std::move(done)]() mutable {
             Listed listed = fetchList(source, web, kept);
@@ -214,6 +218,10 @@ void PluginCommands::search(const QJsonObject& arguments, Done done)
                     return; // Win顺 is leaving
                 if (!listed.index)
                     return done(failed(tr("拿不到插件库的列表：连不上 GitHub。检查网络，或在 Win顺 的设置里搜“网络代理”，给它配一个")));
+#else
+                const auto self=this;
+                const Listed listed{plugin::bundled::galleryIndex(m_env.host->catalog()),{}};
+#endif
                 plugin::Host* host = self->m_env.host;
                 const QString locale = self->m_env.locale();
                 QJsonArray plugins;
@@ -239,12 +247,20 @@ void PluginCommands::search(const QJsonObject& arguments, Done done)
                         ? tr("连不上插件库，这是 %1 存下的列表").arg(shown.toString(listed.keptAt, QLocale::ShortFormat))
                         : QString(),
                     {{u"plugins"_s, plugins}}));
+#ifdef _WIN32
             }, Qt::QueuedConnection);
         });
+#endif
 }
 
 void PluginCommands::install(const QJsonObject& arguments, Done done)
 {
+#ifdef __linux__
+    const auto bundled=describe(arguments.value(u"id"_s).toString().trimmed());
+    if (!bundled.isEmpty())
+        return done(finished(tr("此插件已随包安装，使用 ws plugin enable 启用。"), {{u"plugin"_s,bundled}}));
+    return done(failed(tr("Linux 版仅支持随包插件，无法安装外部插件。")));
+#else
     const QString path = arguments.value(u"path"_s).toString();
     const QString id = arguments.value(u"id"_s).toString().trimmed();
     if (!path.isEmpty())
@@ -252,8 +268,10 @@ void PluginCommands::install(const QJsonObject& arguments, Done done)
     if (!id.isEmpty())
         return installListed(id, std::move(done));
     done(failed(tr("要装哪个插件：给一个插件包、插件文件夹，或插件库里的 id")));
+#endif
 }
 
+#ifdef _WIN32
 // A package or a folder of the user's own (one they made, or downloaded):
 // in place at once, as the page's 从压缩包安装 puts it, minus the question
 // about the version already there, which running the command answered.
@@ -343,6 +361,7 @@ void PluginCommands::installListed(const QString& id, Done done)
     });
 }
 
+#endif
 void PluginCommands::setSwitch(const QJsonObject& arguments, Done done)
 {
     const QString id = arguments.value(u"id"_s).toString().trimmed();

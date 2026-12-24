@@ -87,8 +87,8 @@ string(REPLACE [=[    if (QByteArrayView(argv[1]) == "page") {]=] [=[
         return 8;
     }
     if (QByteArrayView(argv[1]) == "page") {]=] body "${body}")
-string(REPLACE "    if (mode == \"focus\") {" [=[
-    if (mode.startsWith("click,")) {
+string(REPLACE "    } else if (mode == \"focus\") {" [=[
+    } else if (mode.startsWith("click,")) {
         const auto xy = QByteArray(argv[1]).split(',');
         if (xy.size()!=3) return 2;
         org_kde_kwin_fake_input_pointer_motion_absolute(device,wl_fixed_from_int(xy[1].toInt()),wl_fixed_from_int(xy[2].toInt()));
@@ -107,7 +107,7 @@ target_link_libraries(access_input PRIVATE Qt6::Core -l:libwayland-client.so.0 w
 add_dependencies(official_plugins2 access_input)
 add_library(access_clock SHARED "${fixtures}/BootClock.cpp")
 add_dependencies(official_plugins2 access_clock)
-foreach(mode window dolphin host lifecycle kate firefox chromium)
+foreach(mode window dolphin host lifecycle kate firefox chromium bridge shortcuts)
     if(mode STREQUAL firefox AND NOT EXISTS "${repo}/build/deps/access/browsers/usr/lib/firefox-esr/firefox-esr")
         continue()
     endif()

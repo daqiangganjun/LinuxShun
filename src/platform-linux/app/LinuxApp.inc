@@ -130,7 +130,27 @@
     void showPluginUpdates();
     mcp::ToolResult openAiSettings(const QString&, const QString&);
     std::optional<std::function<void(QQuickWindow*)>> m_pendingSettings;
-    void showSettingsFor(const QString&);
+public:
+    Q_INVOKABLE void showSettingsFor(const QString&);
+    Q_INVOKABLE QVariantMap undoSettingsBatch(quint64);
+private:
+#include "aiMethods.inc"
+#include "aiCatalog.inc"
+#include "aiBatch.inc"
+    void applyAiBridge();
+    plugin::Tools& pluginTools();
+    mcp::Services toolServices() const;
+    void confirmScreenshot(const mcp::ScreenshotRequest&,std::function<void(mcp::ScreenshotTaken)>);
+    Q_INVOKABLE void screenshotAnswered(int);
+    void setPluginSwitch(const QString&,bool);
+    PluginSettings* pluginPage(const QString&);
+    QString m_mcpPipe;
+    QTimer m_cliTallyTimer;
+#include "aiLinuxMembers.inc"
+#include "aiServices.inc"
+    std::unique_ptr<plugin::AiBridge> m_aiBridge;
+    std::unique_ptr<plugin::Tools> m_pluginTools;
+    std::unique_ptr<PluginCommands> m_pluginCommands;
     void showSettingsAt(const winshunuri::Request&);
     void tryFeature(const QString&);
     void applyClipboard(bool initial=false);

@@ -124,8 +124,6 @@ namespace ws {
 
 #ifdef _WIN32
 using namespace appparts;
-#else
-#include "aiPluginSwitch.inc"
 #endif
 
 // ---- AI 助手: the MCP server --------------------------------------------------
@@ -983,7 +981,6 @@ QVariantMap App::undoSettingsBatch(quint64 batchId)
 
 // open_settings, and the notice's 打开设置: the window at the setting's page and
 // tab, its row found by its title (SettingsWindow.qml's showSetting).
-#ifdef _WIN32
 mcp::ToolResult App::openAiSettings(const QString& key, const QString& section)
 {
     QString page; // its id; none: the window as it is
@@ -1044,7 +1041,6 @@ void App::showSettingsFor(const QString& key)
 }
 
 // ---- the screens: the confirmation card and the notice ---------------------------------
-#endif
 
 // The screen with the mouse, or the main one.
 static QScreen* screenWithMouse()

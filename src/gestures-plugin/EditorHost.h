@@ -28,6 +28,9 @@ public:
         // Declared settings changed in the window: the keys EditorWire.h lists. Called on the reader thread.
         std::function<void(winshun::Json values)> save;
         // 暂停鼠标手势 turned on or off in the window. Called on the reader thread.
+#ifdef __linux__
+        std::function<void()> retry;
+#endif
         std::function<void(bool paused)> pause;
         // The window's process, for the engine to leave its windows alone (0: it ended). Not on the serve thread.
         std::function<void(DWORD pid)> own;

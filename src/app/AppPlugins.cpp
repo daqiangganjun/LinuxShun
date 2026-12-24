@@ -90,7 +90,8 @@
 
 #else
 #include "Desktop.h"
-#include "IndexTools.h"
+#include "SwitchPlaces.h"
+#include "Tools.h"
 #include "DesktopSearch.h"
 #include "platform/Paster.h"
 #include "TranslationService.h"
@@ -1172,7 +1173,6 @@ void App::setUpAppTools()
 // The plugins' tools: not the AI's host (its switch is the AI's, and its
 // engine would make the two cancel each other), one of their own, made
 // when a plugin first asks (plugin::Tools, the plugin design §6.3).
-#ifdef _WIN32
 plugin::Tools& App::pluginTools()
 {
     if (!m_pluginTools) {
@@ -1184,7 +1184,6 @@ plugin::Tools& App::pluginTools()
 
 // ---- 插件: the plugin host ------------------------------------------------------
 
-#endif
 void App::createPluginHost()
 {
     const QString dataDir = Settings::dataDir();
@@ -1388,16 +1387,21 @@ void App::createPluginHost()
     }
     if (changed) m_settings.save();
     connect(m_pluginHost.get(), &plugin::Host::settingsUpdateRequested, this, [this](const QString& id, const QJsonObject& values) {
-        if (m_settingsEditor) return;
         const auto* entry = m_pluginHost->catalog().find(id);
         if (!entry || !entry->manifest || !m_pluginHost->catalog().enabled(id)) return;
         auto& config = m_settings.pluginConfig(id);
-        bool changed = false;
+        const auto before=config.settings;
         for (const auto& [key, text] : plugin::secrets::acceptedUpdate(*entry->manifest, values))
-            changed = plugin::secrets::store(id, *entry->manifest, key, text, config.settings) || changed;
-        if (!changed) return;
-        m_settings.save();
+            plugin::secrets::store(id, *entry->manifest, key, text, config.settings);
+        if (before==config.settings) return;
+        if (!m_settings.saveChecked()) {
+            config.settings=before;
+            qWarning()<<"Cannot persist plugin settings for"<<id;
+            showDesktopError(tr("插件设置保存失败，请检查配置目录权限和剩余空间。"));
+            return;
+        }
         m_pluginHost->setPluginSettings(id, plugin::secrets::settingsOf(id,*entry->manifest,config.settings));
+        if (m_settingsEditor) m_settingsEditor->setSettings(m_settings);
         if (m_backup) m_backup->soon();
     });
 #endif
@@ -1544,7 +1548,6 @@ void App::createPluginHost()
     // 本地模型's 复制接口地址: put on the clipboard as a row's Copy is.
     connect(m_pluginHost.get(), &plugin::Host::statusCopy, this, [](const QString&, const QString& text) { shell::copyText(text); });
     // Its winshun/tool calls: the plugins' own tools, made when first asked.
-#ifdef _WIN32
     plugin::ToolBridge bridge;
     bridge.call = [this](std::uint64_t callId, const QString& client, const QString& tool, const QJsonObject& arguments,
                       std::function<void(mcp::ToolResult)> done) { pluginTools().host().call(callId, client, tool, arguments, std::move(done)); };
@@ -1554,11 +1557,11 @@ void App::createPluginHost()
     };
     bridge.known = [this](const QString& tool) { return pluginTools().host().known(tool); };
     m_pluginHost->setToolBridge(std::move(bridge));
+#ifdef _WIN32
     pluginsChanged();
     m_pluginHost->catalog().setWatching(true); // a folder put into plugins\ is a plugin at once
 #endif
 #ifdef __linux__
-    m_pluginHost->setToolBridge(indexTools(m_pluginHost.get(),m_index.get(),[this]{return m_settings;}));
     connect(m_launcher.get(),&Launcher::pluginPasteRequested,this,[this](const QString& text,const QString& exclude) {
         const auto target=m_launcherTarget;
         const auto program=QString::fromStdWString(paste::programNameOf(target));
@@ -1799,6 +1802,7 @@ void App::pluginsChanged()
         setPluginRecoveryState({});
 }
 
+#endif
 void App::setPluginSwitch(const QString& id, bool on)
 {
     PluginConfig& config = m_settings.pluginConfig(id);
@@ -1818,7 +1822,6 @@ PluginSettings* App::pluginPage(const QString& id)
     return m_settingsEditor ? m_settingsEditor->plugins() : nullptr;
 }
 
-#endif
 void App::applyPlugins()
 {
     if (!m_pluginHost)
@@ -1830,9 +1833,9 @@ void App::applyPlugins()
 #ifdef _WIN32
     if (m_pluginUpdates)
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
+#endif
     if (m_pluginTools)
         m_pluginTools->setPolicy(mcpPolicy());
-#endif
     plugin::Catalog& catalog = m_pluginHost->catalog();
     QSet<QString> enabled;
     QHash<QString, QStringList> confirmed;
@@ -1881,9 +1884,7 @@ void App::applyPlugins()
         const PluginConfig* c = m_settings.plugin(e.id);
         m_pluginHost->setPluginSettings(e.id, plugin::secrets::settingsOf(e.id, *e.manifest, c ? c->settings : QList<std::pair<QString, QString>>()));
     }
-#ifdef _WIN32
     applyAiBridge(); // the cards' "给 AI 用" switches
-#endif
     pluginPicturesChanged(); // 贴到屏幕 and 编辑 come and go with the screenshot plugin's switch
     applySwitches();
 #ifdef __linux__

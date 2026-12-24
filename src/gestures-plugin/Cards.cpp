@@ -4,8 +4,13 @@
 
 #include "Cards.h"
 
+#ifdef _WIN32
 #include <dwmapi.h>
 #include <shellscalingapi.h>
+#else
+#include "Drawing.h"
+#include "Unsupported.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +20,9 @@
 #include <vector>
 using std::max;
 using std::min;
+#ifdef _WIN32
 #include <gdiplus.h>
+#endif
 
 // What the gestures show besides the trail, in three kinds:
 // - the note (flash): a pill with an icon, drawn like the trail's hint on a
@@ -91,6 +98,7 @@ float fl(double v)
     return static_cast<float>(v);
 }
 
+#ifdef _WIN32
 // IDC_ARROW and IDC_HAND are narrow strings unless UNICODE is defined; the W
 // call wants these.
 HCURSOR cursor(bool hand)
@@ -123,6 +131,9 @@ private:
 
 // ---- the screen ----
 
+#else
+struct DpiScope {};
+#endif
 struct Screen {
     RECT work {0, 0, 1920, 1080};
     double scale = 1;
@@ -136,12 +147,14 @@ Screen screenAt(POINT at)
     MONITORINFO info {sizeof info};
     if (::GetMonitorInfoW(monitor, &info))
         screen.work = info.rcWork;
+#ifdef _WIN32
     else
         ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen.work, 0);
     UINT dpiX = 96;
     UINT dpiY = 96;
     if (SUCCEEDED(::GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) && dpiX > 0)
         screen.scale = dpiX / 96.0;
+#endif
     return screen;
 }
 
@@ -164,6 +177,7 @@ RECT place(POINT at, int w, int h, int offset, const RECT& work)
 
 // A top-down 32-bit bitmap, drawn on by GDI+: UpdateLayeredWindow takes the
 // note's from it, and BitBlt the card's and the bubble's.
+#ifdef _WIN32
 class Surface {
 public:
     Surface() = default;
@@ -244,6 +258,19 @@ void raise(HWND window)
 {
     ::SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
+#else
+struct Surface : QImage {
+    const void* bits() const {return constBits();}
+    void* bits(){return QImage::bits();}
+    bool ensure(int w,int h) {
+        if (w<=0 || h<=0 || w>16384 || h>16384) return false;
+        static_cast<QImage&>(*this)=QImage(w,h,QImage::Format_ARGB32_Premultiplied);
+        return !isNull();
+    }
+    void reset(){static_cast<QImage&>(*this)=QImage();}
+};
+void present(HWND window,const Surface& surface,POINT origin,BYTE alpha){window->present(surface,origin,alpha);}
+#endif
 
 // ---- drawing ----
 
@@ -416,6 +443,7 @@ void drawText(Gdiplus::Graphics& g, const std::wstring& text, const Gdiplus::Fon
 // letters. A label is put by that, not by its line box (which has room for
 // accents above and for descenders below), so that it looks centred, and so
 // that labels side by side share a baseline whatever they say.
+#ifdef _WIN32
 float inkCentre(const Gdiplus::Font& font, bool cjk, float lineHeight)
 {
     const std::wstring reference = cjk ? L"国" : L"H";
@@ -450,6 +478,12 @@ float inkCentre(const Gdiplus::Font& font, bool cjk, float lineHeight)
     if (first < 0)
         return lineHeight / 2;
     return fl(first + last + 1) / 2 - fl(pad);
+#else
+float inkCentre(const Gdiplus::Font& font,bool,float)
+{
+    QFontMetricsF m(font);
+    return m.ascent()+m.tightBoundingRect(QStringLiteral("H")).center().y();
+#endif
 }
 
 void roundRect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r)
@@ -585,6 +619,7 @@ enum class Icon : wchar_t {
 
 // The icon font, from the exe's resource into a private collection of GDI+
 // for as long as this object lives (a drawing).
+#ifdef _WIN32
 class Icons {
 public:
     Icons()
@@ -629,6 +664,20 @@ private:
     Gdiplus::FontFamily m_family;
     bool m_ok = false;
 };
+#else
+class Icons {
+public:
+    void draw(Gdiplus::Graphics& g,Icon icon,int size,float cx,float cy,uint32_t argb) const
+    {
+        static const int id=QFontDatabase::addApplicationFont(QStringLiteral(":/gestures/PhosphorGestures.ttf"));
+        QFont font(QFontDatabase::applicationFontFamilies(id).value(0));
+        font.setPixelSize(size);
+        g.p.setFont(font);
+        g.p.setPen(QColor::fromRgba(argb));
+        g.p.drawText(QRectF(cx-size,cy-size,size*2,size*2),Qt::AlignCenter,QString(QChar(ushort(icon))));
+    }
+};
+#endif
 
 // ---- what the caller says ----
 
@@ -768,6 +817,7 @@ std::vector<std::wstring> wrapLines(Probe& probe, std::wstring text, const Gdipl
 // non-client area, in the look's corners and light or dark. Returns true
 // when DWM accepts DWMWA_BORDER_COLOR (Windows 11); Windows 10 draws no
 // border here, so drawCard/drawBubble draw a square 1 px edge instead.
+#ifdef _WIN32
 bool styleFrame(HWND window, const Look& look)
 {
     const int corner = look.rounded ? kCornerRound : kCornerSquare;
@@ -781,6 +831,9 @@ bool styleFrame(HWND window, const Look& look)
     ::DwmExtendFrameIntoClientArea(window, &margins);
     return nativeBorder;
 }
+#else
+bool styleFrame(HWND,const Look&){return false;}
+#endif
 
 void drawWindowEdge(Gdiplus::Graphics& g, int width, int height, double scale, std::uint32_t argb)
 {
@@ -791,6 +844,7 @@ void drawWindowEdge(Gdiplus::Graphics& g, int width, int height, double scale, s
     fillRectangle(g, width - edge, 0, edge, height, argb);
 }
 
+#ifdef _WIN32
 void blit(HDC dc, const Surface& surface)
 {
     if (dc && surface.dc())
@@ -854,6 +908,10 @@ bool frameMessage(HWND window, UINT message, WPARAM w, const Surface& surface, L
 }
 
 // The keys a card holds while it is up: Esc, and Enter on the confirm card.
+#else
+void placeFrame(HWND window,POINT at,SIZE size){window->origin=at;window->size={size.cx,size.cy};}
+void blitWindow(HWND window,const Surface& image){window->present(image,window->origin);}
+#endif
 struct Keys {
     bool esc = false;
     bool enter = false;
@@ -1014,6 +1072,7 @@ struct Cards::Impl {
     void setBarHover(int button);
     LRESULT onBar(HWND window, UINT message, WPARAM w, LPARAM l);
 
+#ifdef _WIN32
     // One window procedure per kind, all of them this.
     template <LRESULT (Impl::*Handler)(HWND, UINT, WPARAM, LPARAM)>
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM w, LPARAM l)
@@ -1031,9 +1090,12 @@ struct Cards::Impl {
         return ::DefWindowProcW(window, message, w, l);
     }
 
+#endif
     Look look;
     bool created = false;
+#ifdef _WIN32
     HINSTANCE instance = nullptr;
+#endif
     Note note;
     Card card;
     Bubble bubble;
@@ -1042,6 +1104,7 @@ struct Cards::Impl {
 
 // ---- the windows ----
 
+#ifdef _WIN32
 bool Cards::Impl::create()
 {
     if (created)
@@ -1122,6 +1185,57 @@ void Cards::Impl::destroy()
 }
 
 // The look changed while a card was up: it is drawn again in the new one.
+#else
+bool Cards::Impl::create()
+{
+    if (created) return true;
+    card.window=new HWND__([this](UINT m,WPARAM p,LPARAM l){onCard(card.window,m,p,l);},true);
+    card.window->shortcutGroup=QStringLiteral("power");
+    card.window->pressed=[this](POINT p){card.pressed=hitCard(p);setCardHover(card.pressed);};
+    card.window->hovered=[this](POINT p){setCardHover(hitCard(p));};
+    card.window->clicked=[this](POINT p){
+        auto first=std::exchange(card.pressed,kNoButton);
+        if (first!=kNoButton && hitCard(p)==first) endConfirm(first==kNowButton);
+    };
+    note.window=new HWND__([this](UINT m,WPARAM p,LPARAM l){onNote(note.window,m,p,l);});
+    bubble.window=new HWND__([this](UINT m,WPARAM p,LPARAM) {
+        if (m==WM_HOTKEY) closeBubble();
+        else if (p==kDotsTimer && bubble.active) {drawBubble();blitWindow(bubble.window,bubble.surface);}
+        else if (p==kKeysTimer && (++bubble.keys.tries>6 || grabKeys(bubble.window,bubble.keys,false)))
+            KillTimer(bubble.window,kKeysTimer);
+    },true);
+    bubble.window->shortcutGroup=QStringLiteral("bubble");
+    bubble.window->clicked=[this](POINT){
+        auto fn=std::move(bubble.clicked);
+        closeBubble();
+        if (fn) fn();
+    };
+    bubble.window->hovered=[this](POINT){setBubbleHover(true);};
+    bar.window=new HWND__({},true);
+    bar.window->hovered=[this](POINT p){setBarHover(hitBar(p));};
+    bar.window->clicked=[this](POINT p){
+        auto i=hitBar(p);
+        auto fn=std::move(bar.chosen);
+        closeBar();
+        if (i>=0 && fn) fn(i);
+    };
+    created=true;
+    return true;
+}
+void Cards::Impl::destroy()
+{
+    if (!created) return;
+    closeBar();
+    closeBubble();
+    hideNote();
+    endConfirm(false);
+    delete std::exchange(card.window,nullptr);
+    delete std::exchange(bar.window,nullptr);
+    delete std::exchange(bubble.window,nullptr);
+    delete std::exchange(note.window,nullptr);
+    created=false;
+}
+#endif
 void Cards::Impl::relook()
 {
     if (!created)
@@ -1227,7 +1341,9 @@ void Cards::Impl::flash(POINT at, NoteIcon noteIcon, const std::wstring& leadTex
         drawText(g, spec.main, plain ? *font : *strong, x, top, fl(mainShown) + (trim ? 0.f : 2.f), lineSize.h, look.text, false, trim);
     }
     present(note.window, note.surface, POINT {spot.left - margin, spot.top - margin}, 255);
+#ifdef _WIN32
     raise(note.window);
+#endif
     note.shown = true;
     ::SetTimer(note.window, kHideTimer, static_cast<UINT>(std::max(ms, 1)), nullptr);
 }
@@ -1240,8 +1356,12 @@ void Cards::Impl::fadeStep()
         return;
     }
     const BYTE alpha = static_cast<BYTE>(255 - 255 * gone / kFadeMs);
+#ifdef _WIN32
     BLENDFUNCTION blend {AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
     ::UpdateLayeredWindow(note.window, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &blend, ULW_ALPHA);
+#else
+    present(note.window,note.surface,note.window->origin,alpha);
+#endif
 }
 
 LRESULT Cards::Impl::onNote(HWND window, UINT message, WPARAM w, LPARAM l)
@@ -1256,6 +1376,7 @@ LRESULT Cards::Impl::onNote(HWND window, UINT message, WPARAM w, LPARAM l)
             fadeStep();
         }
         return 0;
+#ifdef _WIN32
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_NCHITTEST:
@@ -1264,6 +1385,9 @@ LRESULT Cards::Impl::onNote(HWND window, UINT message, WPARAM w, LPARAM l)
         return 0; // its size is set whenever it is put on a screen
     default:
         return ::DefWindowProcW(window, message, w, l);
+#else
+    default: return 0;
+#endif
     }
 }
 
@@ -1460,8 +1584,10 @@ void Cards::Impl::endConfirm(bool result)
     if (card.window) {
         ::KillTimer(card.window, kRingTimer);
         ::KillTimer(card.window, kKeysTimer);
+#ifdef _WIN32
         if (::GetCapture() == card.window)
             ::ReleaseCapture();
+#endif
         ::ShowWindow(card.window, SW_HIDE);
     }
     dropKeys(card.window, card.keys);
@@ -1500,6 +1626,7 @@ void Cards::Impl::setCardHover(Button button)
 
 LRESULT Cards::Impl::onCard(HWND window, UINT message, WPARAM w, LPARAM l)
 {
+#ifdef _WIN32
     LRESULT result = 0;
     if (frameMessage(window, message, w, card.surface, result))
         return result;
@@ -1550,6 +1677,9 @@ LRESULT Cards::Impl::onCard(HWND window, UINT message, WPARAM w, LPARAM l)
     case WM_CAPTURECHANGED:
         card.pressed = kNoButton;
         return 0;
+#else
+    switch (message) {
+#endif
     case WM_HOTKEY:
         if (card.active) {
             if (w == kEscId)
@@ -1576,11 +1706,18 @@ LRESULT Cards::Impl::onCard(HWND window, UINT message, WPARAM w, LPARAM l)
     default:
         break;
     }
+#ifdef _WIN32
     return ::DefWindowProcW(window, message, w, l);
+#else
+    return 0;
+#endif
 }
 
 // ---- the bubble ----
 
+#ifdef __linux__
+void Cards::cancelConfirm(){d->endConfirm(false);}
+#endif
 void Cards::Impl::openBubble(POINT at, std::function<void()> clicked, const QrCode* code, const std::wstring& words)
 {
     if (!created)
@@ -1653,8 +1790,10 @@ void Cards::Impl::closeBubble()
     if (bubble.window) {
         ::KillTimer(bubble.window, kKeysTimer);
         ::KillTimer(bubble.window, kDotsTimer);
+#ifdef _WIN32
         if (::GetCapture() == bubble.window)
             ::ReleaseCapture();
+#endif
         if (was)
             ::ShowWindow(bubble.window, SW_HIDE);
     }
@@ -1890,6 +2029,7 @@ void Cards::Impl::setBubbleHover(bool hover)
     }
 }
 
+#ifdef _WIN32
 LRESULT Cards::Impl::onBubble(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     LRESULT result = 0;
@@ -1967,6 +2107,7 @@ LRESULT Cards::Impl::onBubble(HWND window, UINT message, WPARAM w, LPARAM l)
 // guessed at. Under the end of the drag, the pointer's own line left clear;
 // over it when the drag went upwards (the words are below then) or the work
 // area ends.
+#endif
 void Cards::Impl::openBar(POINT from, POINT to, std::vector<BarButton> buttons, std::function<void(int)> chosen)
 {
     if (!created || buttons.empty())
@@ -2009,10 +2150,12 @@ void Cards::Impl::openBar(POINT from, POINT to, std::vector<BarButton> buttons, 
     }
     placeFrame(bar.window, bar.origin, bar.size);
     blitWindow(bar.window, bar.surface);
+#ifdef _WIN32
     // Told of the keys pressed anywhere while it is up (and only then): any
     // key takes it away, and goes where it was going.
     const RAWINPUTDEVICE keyboard {0x01, 0x06, RIDEV_INPUTSINK, bar.window};
     ::RegisterRawInputDevices(&keyboard, 1, sizeof keyboard);
+#endif
 }
 
 void Cards::Impl::drawBar()
@@ -2048,11 +2191,15 @@ void Cards::Impl::closeBar()
     bar.active = false;
     bar.hover = bar.pressed = -1;
     bar.chosen = nullptr;
+#ifdef _WIN32
     const RAWINPUTDEVICE keyboard {0x01, 0x06, RIDEV_REMOVE, nullptr};
     ::RegisterRawInputDevices(&keyboard, 1, sizeof keyboard);
+#endif
     if (bar.window) {
+#ifdef _WIN32
         if (::GetCapture() == bar.window)
             ::ReleaseCapture();
+#endif
         ::ShowWindow(bar.window, SW_HIDE);
     }
     bar.surface.reset();
@@ -2080,6 +2227,7 @@ void Cards::Impl::setBarHover(int button)
     }
 }
 
+#ifdef _WIN32
 LRESULT Cards::Impl::onBar(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     LRESULT result = 0;
@@ -2142,6 +2290,7 @@ LRESULT Cards::Impl::onBar(HWND window, UINT message, WPARAM w, LPARAM l)
     return ::DefWindowProcW(window, message, w, l);
 }
 
+#endif
 // ---- the interface ----
 
 Cards::Cards() : d(std::make_unique<Impl>())

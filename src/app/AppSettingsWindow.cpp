@@ -697,6 +697,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
 #ifdef __linux__
     m_settingsEditor->setSettings(m_settings);
     m_settingsEditor->refreshAutostart();
+    refreshMcpStatus();
     refreshIndexStatus();
     if (!m_backup->folder().isEmpty() || !m_backup->walletProblem().isEmpty()) m_backup->probeWallet();
 #endif

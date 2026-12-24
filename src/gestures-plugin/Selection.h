@@ -23,6 +23,9 @@ namespace gestures {
 struct Selected {
     std::wstring text;
     bool readable = true; // false: a window it cannot read (an administrator's)
+#ifdef __linux__
+    unsigned revision=0;
+#endif
 };
 
 class SelectionReader {
@@ -33,6 +36,9 @@ public:
     using Read = std::function<Selected(HWND root, bool copy)>;
 
     explicit SelectionReader(Read read);
+#ifdef __linux__
+    void stop();
+#endif
     ~SelectionReader();
     SelectionReader(const SelectionReader&) = delete;
     SelectionReader& operator=(const SelectionReader&) = delete;

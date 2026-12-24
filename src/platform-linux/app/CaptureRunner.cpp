@@ -1,7 +1,9 @@
 #include "Runner.h"
 #include "BundledPlugins.h"
 #include <QDeadlineTimer>
+#include "../gestures/HostPulse.h"
 #include <QCoreApplication>
+#include <QDir>
 #include <QVariant>
 #include <QFileInfo>
 #include <QProcess>
@@ -14,6 +16,7 @@ using namespace Qt::StringLiterals;
 namespace ws::plugin {
 struct Runner::Child {
     QProcess process;
+    HostPulse pulse;
     QByteArray output, errors;
     QStringList tail;
     quint64 id = 0;
@@ -42,6 +45,14 @@ std::uint64_t Runner::launch(const Spec& spec)
 {
     const auto id = m_nextInstance++;
     const auto path = spec.exe;
+    const bool gestures=QFileInfo(spec.cwd).fileName()==u"winshun.gestures";
+    if (gestures && (spec.strict || std::ranges::any_of(m_children,[&](const auto& pair){
+        const auto& process=pair.second->process;
+        return process.program()==path && process.state()!=QProcess::NotRunning;
+    }))) {
+        QTimer::singleShot(0,this,[this,id,path]{emit failed(id,u"launch"_s,EBUSY,u"Gesture instance already active"_s,path);});
+        return id;
+    }
     if (!running() || spec.elevated || path.isEmpty() ||
         bundled::program(spec.cwd, QFileInfo(spec.cwd).fileName(), QFileInfo(path).fileName()) != path) {
         QTimer::singleShot(0, this, [this,id,path] { emit failed(id, u"launch"_s, EACCES, u"invalid bundled executable"_s, path); });
@@ -79,10 +90,17 @@ std::uint64_t Runner::launch(const Spec& spec)
         box<<u"--"_s<<path;
         args=box+args;
     }
+    env.remove(u"WS_GESTURE_PULSE"_s);
+    if (gestures && !child->pulse.attach(env,*process)) {
+        m_children.erase(id);
+        QTimer::singleShot(0,this,[this,id,path]{emit failed(id,u"pulse"_s,EMFILE,{},path);});
+        return id;
+    }
     process->setProcessEnvironment(env);
     process->setWorkingDirectory(spec.cwd);
     const auto owner = getpid();
-    process->setChildProcessModifier([owner] {
+    process->setChildProcessModifier([owner,fd=child->pulse.inherited()] {
+        if (fd>=0 && fcntl(fd,F_SETFD,0)) _exit(125);
         if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != owner) _exit(125);
     });
     connect(process, &QProcess::started, this, [this,id,process] { emit started(id, process->processId()); });

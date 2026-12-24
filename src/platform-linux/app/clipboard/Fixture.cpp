@@ -21,14 +21,13 @@
 #include <QThread>
 #include <QTimer>
 #include <KGlobalAccel>
-#include <libeis.h>
+#include "../../RemoteInputFixture.h"
 #include "capture/control.h"
 #include <unistd.h>
 #include <signal.h>
 
 using namespace Qt::StringLiterals;
 namespace {
-const auto path = u"/org/freedesktop/portal/desktop"_s;
 const auto name = u"org.freedesktop.portal.Desktop"_s;
 class Delayed final : public QObject {
     wl_display* display = wl_display_connect(nullptr);
@@ -97,104 +96,6 @@ public:
         ext_data_control_source_v1_offer(source,"text/plain");
         ext_data_control_device_v1_set_selection(device,source);
         wl_display_flush(display);
-    }
-};
-
-class Portal final : public QObject, protected QDBusContext {
-    Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface","org.freedesktop.portal.RemoteDesktop")
-public:
-    eis* server = eis_new(nullptr);
-    QStringList sent;
-    eis_client* active=nullptr;
-    QString session;
-    std::function<void(int,bool)> key;
-    int attempts=0;
-    bool granted = false;
-    bool denyEis = false;
-    bool resumed = false;
-    bool selected = false;
-    int sessions = 0;
-    Portal()
-    {
-        if (eis_setup_backend_fd(server)) qFatal("Cannot set up EIS");
-        auto* input = new QSocketNotifier(eis_get_fd(server),QSocketNotifier::Read,this);
-        connect(input,&QSocketNotifier::activated,this,[this] {
-            eis_dispatch(server);
-            while (auto* event = eis_get_event(server)) {
-                auto* client = eis_event_get_client(event);
-                switch (eis_event_get_type(event)) {
-                case EIS_EVENT_CLIENT_CONNECT: {
-                    active=client;
-                    eis_client_connect(client);
-                    auto* seat = eis_client_new_seat(client,"test");
-                    eis_seat_configure_capability(seat,EIS_DEVICE_CAP_KEYBOARD);
-                    eis_seat_add(seat);
-                    eis_seat_unref(seat);
-                    break;
-                }
-                case EIS_EVENT_SEAT_BIND: {
-                    if (!eis_event_seat_has_capability(event,EIS_DEVICE_CAP_KEYBOARD)) break;
-                    auto* device = eis_seat_new_device(eis_event_get_seat(event));
-                    eis_device_configure_name(device,"clipboard");
-                    eis_device_configure_capability(device,EIS_DEVICE_CAP_KEYBOARD);
-                    eis_device_add(device);
-                    eis_device_resume(device);
-                    eis_device_unref(device);
-                    break;
-                }
-                case EIS_EVENT_CLIENT_DISCONNECT:
-                    if (client==active) active=nullptr;
-                    break;
-                case EIS_EVENT_KEYBOARD_KEY:
-                    if (key) key(eis_event_keyboard_get_key(event),eis_event_keyboard_get_key_is_press(event));
-                    sent.append(QString::number(int(eis_event_keyboard_get_key(event)) * (eis_event_keyboard_get_key_is_press(event) ? 1 : -1)));
-                    break;
-                default: break;
-                }
-                eis_event_unref(event);
-            }
-        });
-    }
-    ~Portal() override { eis_unref(server); }
-    QDBusObjectPath reply(const QVariantMap& options, uint status, QVariantMap data)
-    {
-        auto sender = message().service().mid(1).replace(u'.',u'_');
-        const auto handle = path + u"/request/"_s + sender + u'/' + options.value(u"handle_token"_s).toString();
-        QTimer::singleShot(10,this,[handle,status,data] {
-            auto signal = QDBusMessage::createSignal(handle,u"org.freedesktop.portal.Request"_s,u"Response"_s);
-            signal << status << data;
-            QDBusConnection::sessionBus().send(signal);
-        });
-        return QDBusObjectPath(handle);
-    }
-public slots:
-    QDBusObjectPath CreateSession(const QVariantMap& opts)
-    {
-        ++attempts;
-        session=path + u"/session/clip/"_s + opts.value(u"session_handle_token"_s).toString();
-        return reply(opts,0,{{u"session_handle"_s,session}});
-    }
-    QDBusObjectPath SelectDevices(const QDBusObjectPath&,const QVariantMap& opts)
-    {
-        selected = opts.value(u"types"_s).toUInt() == 1 && opts.value(u"persist_mode"_s).toUInt() == 2;
-        resumed = opts.value(u"restore_token"_s).toString() == u"synthetic-%1"_s.arg(sessions);
-        return reply(opts,selected ? 0u : 2u,{});
-    }
-    QDBusObjectPath Start(const QDBusObjectPath&,const QString&,const QVariantMap& opts)
-    {
-        if (!granted && !resumed) return reply(opts,1,{});
-        return reply(opts,0,{{u"devices"_s,1u},{u"restore_token"_s,u"synthetic-%1"_s.arg(++sessions)}});
-    }
-    QDBusUnixFileDescriptor ConnectToEIS(const QDBusObjectPath&,const QVariantMap&)
-    {
-        if (denyEis) {
-            sendErrorReply(u"org.freedesktop.portal.Error.NotAllowed"_s,u"Keyboard access denied"_s);
-            return {};
-        }
-        QDBusUnixFileDescriptor fd;
-        fd.giveFileDescriptor(eis_backend_fd_add_client(server));
-        return fd;
     }
 };
 
@@ -448,7 +349,7 @@ int main(int argc, char** argv)
     Peer peer;
     auto bus = QDBusConnection::sessionBus();
     bus.registerService(u"org.kde.plasmashell"_s);
-    if (!bus.registerObject(path,&peer.portal,QDBusConnection::ExportAllSlots) || !bus.registerService(name)
+    if (!bus.registerObject(portalPath,&peer.portal,QDBusConnection::ExportAllSlots) || !bus.registerService(name)
         || !bus.registerObject(u"/test"_s,&peer,QDBusConnection::ExportAllSlots) || !bus.registerService(u"org.linuxshun.Test"_s))
         qFatal("Cannot register test portal");
     if (!QFile(work+u"/ready"_s).open(QIODevice::WriteOnly|QIODevice::NewOnly)) qFatal("Cannot publish test readiness");

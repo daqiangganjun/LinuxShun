@@ -67,8 +67,11 @@ if (mode.startsWith("installed-")) {
         VERIFY(until([]{return paste::authorized();}));
         auto settings=app.m_settings;
         settings.clipboardWinV=true;
+        // 同 SettingsEditor::commit 一样先保存，常驻插件的配置通知会触发重读。
+        VERIFY(settings.saveChecked());
         app.settingsEdited(settings);
-        VERIFY(app.m_winVState==u"on");
+        app.reloadSettings();
+        VERIFY(app.m_settings.clipboardWinV && app.m_winVState==u"on");
         VERIFY(send(u"merge-paste-2026"_s)==u"ok" && until([&]{return !store->clips().empty();}));
         VERIFY(send(u"consume-0"_s)==u"ok" && input(u"meta-v"_s) && until(shown));
         VERIFY(snapshot(u"14-clipboard"_s));

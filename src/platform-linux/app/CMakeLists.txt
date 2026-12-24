@@ -39,7 +39,7 @@ qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/Settin
     IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
     PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 target_sources(WinShun PRIVATE ${app}/platform/TextRecognizer.cpp)
-add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${src}/mcp/JsonRpc.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
+add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
@@ -66,7 +66,7 @@ endforeach()
 file(GLOB qml_files CONFIGURE_DEPENDS "${app}/qml/*.qml")
 include(LinuxSources.cmake)
 include(Pages.cmake)
-include(IndexTools.cmake)
+target_sources(WinShun PRIVATE SwitchPlaces.cpp)
 # Qt 6.10 尚未提供 Accessible.expanded，只在构建副本中移除这一处绑定。
 set(share_controls "${app}/qml/ShareScanControls.qml")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${share_controls}")
@@ -115,7 +115,6 @@ target_link_libraries(tst_contextmenuguard PRIVATE wscore Qt6::Test Qt6::Quick)
 add_test(NAME tst_contextmenuguard COMMAND tst_contextmenuguard)
 
 # 上游的编辑器、安装与导入单元夹有平台入口。共用权限、初始化和名称规则。
-upstream_block(openSetting "${app}/AppAi.cpp" "mcp::ToolResult App::openAiSettings(" "// ---- the screens:")
 upstream_block(editorInit "${app}/SettingsEditor.cpp" "void SettingsEditor::useOcrPackage" "    TaskbarWatch& watch")
 upstream_block(doubleKey "${app}/SettingsEditor.cpp" "void SettingsEditor::setDoubleCtrl(bool" "void SettingsEditor::setClipboardDoubleTap(")
 upstream_block(processFamily "${app}/platform/ProcessUsage.cpp" "std::vector<const Process*> family(" "namespace {\n\nenum class Owner")

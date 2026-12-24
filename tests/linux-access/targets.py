@@ -299,6 +299,14 @@ elif mode in ('firefox','chromium','kate'):
     window_find(mode)
 elif mode=='dolphin':
     dolphin()
+elif mode in ('bridge','shortcuts'):
+    from bundled import exercise
+    target = start('qt') if mode=='shortcuts' else None
+    try:
+        exercise(work,shot,until,locale,device,mode)
+    finally:
+        if target:
+            stop(target)
 elif mode in ('host','lifecycle'):
     from host import exercise
     exercise(out,work,shot,until,locale,device,mode)

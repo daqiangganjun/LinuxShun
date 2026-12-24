@@ -130,6 +130,7 @@ if (mode == "installed") {
     VERIFY(app.m_settingsEditor->indexFolder() == Settings::dataDir() + u"/index"_s);
     VERIFY(!app.m_index->property("storageError").toBool() && app.m_settingsEditor->indexFolderProblem().isEmpty());
     VERIFY(app.m_settingsEditor->plugins()->count() >= 1 && app.m_settingsEditor->plugins()->hasPlugin(plugin));
+    VERIFY(app.m_pluginHost->catalog().find(u"winshun.gestures"_s));
     app.m_settingsEditor->plugins()->showSettings(plugin);
     waitMs(900);
     VERIFY(image(u"11-settings"_s));
@@ -173,7 +174,8 @@ if (mode == "installed") {
     for (auto* item : d.menu->actions()) {
         if (item->text() != App::tr("退出")) continue;
         VERIFY(put(work + u"/tray-quit"_s, "ok"));
-        QTimer::singleShot(0, item, &QAction::trigger);
+        // 插件的托盘应答会重建菜单，下一轮事件循环时这一项可能已经销毁。
+        item->trigger();
         return true;
     }
     VERIFY(false);

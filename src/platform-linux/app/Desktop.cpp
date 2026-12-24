@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "Tools.h"
 #include "DesktopSearch.h"
 #include "FilePreview.h"
 #include "BackgroundStatus.h"
@@ -323,7 +324,7 @@ bool App::openHistory()
     });
     return false;
 }
-#include "openSetting.inc"
+
 
 void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem>& rows, std::function<void(int)> selected)
 {
@@ -565,6 +566,9 @@ void App::resetDesktop()
     m_switches.reset();
     m_switchPlugin.reset();
     m_pluginHost.reset();
+    m_pluginTools.reset();
+    m_mcpEngine.reset();
+    m_mcpContentEngine.reset();
     m_pluginKeyRelay.reset();
     m_engine.reset();
     m_desktop->index.close(std::move(m_index));

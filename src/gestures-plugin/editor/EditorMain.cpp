@@ -16,12 +16,18 @@
 #include "EditorLink.h"
 #include "GestureEditor.h"
 #include "Phosphor.h"
+#ifdef _WIN32
 #include "PluginWindow.h"
+#else
+#include "EditorPlatform.h"
+#endif
 #include "QmlRuntime.h"
 #include "SystemTheme.h"
 #include "WindowFrame.h"
+#ifdef _WIN32
 #include "platform/ClipboardTextMime.h"
 #include "platform/WindowEffects.h"
+#endif
 
 #include <QCoreApplication>
 #include <QCursor>
@@ -142,12 +148,21 @@ QList<QPointF> gesturePoints(const QString& gesture, const QPointF& from)
 
 } // namespace
 
+#ifdef _WIN32
 extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* host)
 {
     const QString appDir = QString::fromWCharArray(host);
     qInstallMessageHandler(countWarningsAndLog);
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     const QStringList arguments = ws::pluginwindow::arguments();
+#else
+int main(int argc,char** argv)
+{
+    QStringList arguments;
+    for (int i=0;i<argc;++i) arguments << QString::fromUtf8(argv[i]);
+    const auto appDir=QFileInfo(QStringLiteral("/proc/self/exe")).canonicalPath();
+    qInstallMessageHandler(countWarningsAndLog);
+#endif
     const auto option = [&](const QString& name, const QString& fallback = {}) {
         const int index = arguments.indexOf(name);
         return index >= 0 && index + 1 < arguments.size() ? arguments[index + 1] : fallback;
@@ -178,24 +193,38 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         qputenv("QT_SCALE_FACTOR", option(u"--scale"_s, u"1"_s).toLatin1());
         if (software)
             qputenv("QT_QUICK_BACKEND", "software");
+#ifdef _WIN32
         qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
     } else {
         qputenv("QT_QPA_PLATFORM", software ? "windows:fontengine=gdi" : "windows:fontengine=freetype");
+#else
+        qputenv("QT_QPA_PLATFORM","offscreen");
+#endif
     }
     ws::qmlruntime::prepare();
+#ifdef _WIN32
     QCoreApplication::setLibraryPaths({appDir});
+#endif
     QCoreApplication::setOrganizationName(u"WinShun"_s);
     QCoreApplication::setApplicationName(u"WinShunGestures"_s);
+#ifdef _WIN32
     int argc = 1;
     char name[] = "WinShunGestures";
     char* argv[] = {name, nullptr};
     QGuiApplication app(argc, argv);
     ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
     qunsetenv("QT_QPA_PLATFORM");
+#else
+    QApplication app(argc,argv);
+    QGuiApplication::setDesktopFileName(u"org.linuxshun.gestures.editor"_s);
+    ws::pluginwindow::registerTypes();
+#endif
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
     QGuiApplication::setQuitOnLastWindowClosed(true);
+#ifdef _WIN32
     if (!preview || !software)
         QQuickWindow::setGraphicsApi(software ? QSGRendererInterface::Software : QSGRendererInterface::Direct3D11);
+#endif
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     QImageReader::setAllocationLimit(64);
     ws::SystemTheme::setBackdropAvailable(false);
@@ -206,8 +235,12 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
     GestureEditor editor;
     QQmlApplicationEngine engine;
     engine.addImportPath(appDir + u"/qml"_s);
+#ifdef _WIN32
     engine.addImageProvider(u"gesturesappicon"_s, new ws::pluginwindow::AppIcon(QDir(appDir).filePath(u"WinShun.exe"_s)));
     ws::WindowFrame::setIcon(u"image://gesturesappicon/app"_s);
+#else
+    ws::WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+#endif
     QQuickWindow* window = nullptr;
     // Win顺's look, as it says it (init, then appearance as it changes).
     const auto applyAppearance = [&](const QJsonObject& look) {
@@ -219,8 +252,10 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         QGuiApplication::setApplicationDisplayName(chinese ? u"Win顺"_s : u"WinShun"_s);
         editor.setChinese(chinese);
         engine.retranslate();
+#ifdef _WIN32
         if (window && !preview)
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
     };
     applyAppearance(appearance);
 
@@ -253,11 +288,13 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         }
         window->create();
         frame.setWindow(window);
+#ifdef _WIN32
         if (!offscreen) {
             // DWM corners, native 1px border (Windows 11) and drop shadow (#419).
             ws::win::styleFramelessWindow(window, false);
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
         }
+#endif
         editor.setWindow(window);
         return true;
     };
@@ -280,10 +317,16 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             return false;
         if (!window->isVisible())
             place();
+#ifdef _WIN32
         ws::win::showInItsState(window);
+#else
+        window->show();
+#endif
         window->raise();
         window->requestActivate();
+#ifdef _WIN32
         ::SetForegroundWindow(reinterpret_cast<HWND>(window->winId()));
+#endif
         return true;
     };
 
@@ -316,6 +359,11 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             line.insert(u"type"_s, u"save"_s);
             link->send(line);
         });
+#ifdef __linux__
+        QObject::connect(&editor,&GestureEditor::retryMouse,link.get(),[&]{
+            link->send({{u"type"_s,u"reconnect"_s}});
+        });
+#endif
         QObject::connect(&editor, &GestureEditor::pauseRequested, link.get(), [&](bool paused) {
             link->send({{u"type"_s, u"pause"_s}, {u"paused"_s, paused}});
         });
