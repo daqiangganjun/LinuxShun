@@ -258,6 +258,7 @@ QStringList runningCopyQ()
     }
     ::CloseHandle(snapshot);
 #else
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) return programs;
     const QDir proc(QStringLiteral("/proc"));
     for (const auto& pid : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         if (!pid.front().isDigit()) continue;

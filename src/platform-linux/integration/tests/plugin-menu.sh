@@ -1,0 +1,85 @@
+# 由 live.sh 在隔离的安装前缀和会话下加载。
+plugin() {
+    "$bin/ws" plugin "$1" "winshun.$2" --no-start
+}
+prepare_plugin() {
+    folder="$HOME/目标"
+    menus=$XDG_DATA_HOME/kio/servicemenus
+    wait_for test -f "$menus/linuxshun-search-in.desktop"
+    case $mode in
+        json_menu|send_menu)
+            folder="$HOME/文档"
+            mkdir -p "$folder"
+            printf '{"linuxshun":"fixture 2026","count":42}' >"$folder/document & 1.json"
+            if [[ $mode == json_menu ]]; then owner=devtools; name=json
+            else owner=localsend; name=send; fi ;;
+        plugin_menus|md5_menu|sha1_menu)
+            folder="$HOME/文件"
+            mkdir -p "$folder"
+            printf 'sample input' >"$folder/file & 1.txt"
+            owner=tools; hash=sha256
+            if [[ $mode != plugin_menus ]]; then hash=${mode%_menu}; fi
+            name=hash-$hash ;;
+        archive_menu)
+            folder="$HOME/目标/known"
+            python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1],"w");z.writestr("unique-orbit.txt","text");z.close()' "$folder/test & 1.zip"
+            owner=archive; name=find ;;
+        model_menu)
+            folder="$HOME/模型"
+            mkdir -p "$folder"
+            cp "$root/src/modelview-plugin/tests/data/cube.fbx" "$folder/模型 & 1.fbx"
+            owner=models; name=models ;;
+        ocr_menu) owner=ocr-search; name=find ;;
+    esac
+    entry=$menus/linuxshun-plugin-winshun.$owner-$name.desktop
+    [[ ! -e $entry ]]
+    plugin enable "$owner"
+    wait_for test -x "$entry"
+    grep -F -- "--plugin-files winshun.$owner/$name " "$entry"
+}
+run_plugin() {
+    open_menu 1
+    key "$(head -1 rows)" 272
+    case $mode in
+        json_menu) wait_for grep -sF "winshun.$owner/WinShun" "$data/plugins.log"; sleep .55 ;;
+        send_menu) wait_for view rows 'document & 1.json' ;;
+        plugin_menus|md5_menu|sha1_menu)
+            expected=$("${hash}sum" "$folder/file & 1.txt" | cut -d" " -f1)
+            key 56+15
+            copied() { test_action read | grep -iq "$expected"; }
+            wait_for copied
+            key 56+15
+            plugin disable tools
+            wait_for test ! -e "$entry"
+            open_menu 0
+            key 1
+            if [[ $mode != plugin_menus ]]; then return; fi
+            for pair in localsend:send devtools:json models:models ocr-search:find archive:find; do
+                owner=${pair%:*}
+                entry="$menus/linuxshun-plugin-winshun.$owner-${pair#*:}.desktop"
+                plugin enable "$owner"
+                wait_for test -x "$entry"
+                plugin disable "$owner"
+                wait_for test ! -e "$entry"
+            done
+            return ;;
+        archive_menu)
+            wait_for view folder "$folder/test & 1.zip"
+            key 24 19 48 23 20
+            wait_for view rows unique-orbit.txt
+            ;;
+        model_menu)
+            sleep .95
+            grep -F "winshun.models/WinShunModels" "$data/plugins.log"
+            ;;
+        ocr_menu)
+            wait_for grep -q '^folders=' "$data/plugins/winshun.ocr-search.data/ocr-search.ini"
+            grep -F 'known' "$data/plugins/winshun.ocr-search.data/ocr-search.ini"
+            ;;
+    esac
+    sleep .45
+    photo "$mode-result"
+    if [[ $mode == model_menu ]]; then view model; fi
+    plugin disable "$owner"
+    wait_for test ! -e "$entry"
+}

@@ -10,6 +10,8 @@
 #include <KWayland/Client/plasmawindowmanagement.h>
 #include <QCoreApplication>
 #include "../../RemoteInput.h"
+#include "../../integration/Accessibility.h"
+#include "../../integration/Bridge.h"
 #include <QGuiApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -25,6 +27,7 @@ namespace {
 QString tokenPath() { return Settings::dataDir() + u"/paste.restore"_s; }
 QPointer<RemoteInput> keyboard;
 QPointer<PlasmaWindowManagement> manager;
+std::function<void()> whenReady;
 QHash<quintptr,QPointer<PlasmaWindow>> targets;
 quintptr nextId = 0;
 quint64 epoch=0;
@@ -82,6 +85,7 @@ void watchWindows(QObject* parent, wl_display* display)
     auto* registry = new Registry(parent);
     QObject::connect(registry,&Registry::plasmaWindowManagementAnnounced,registry,[registry](quint32 id, quint32 version) {
         manager = registry->createPlasmaWindowManagement(id,version,registry);
+        if (manager && whenReady) std::exchange(whenReady,{})();
         QObject::connect(manager,&PlasmaWindowManagement::windowCreated,registry,[registry](PlasmaWindow* window) {
             QObject::connect(window,&PlasmaWindow::titleChanged,registry,refreshTasks);
             QObject::connect(window,&PlasmaWindow::appIdChanged,registry,refreshTasks);
@@ -209,3 +213,5 @@ Activation activate(const SearchResult& row)
     return Activation::Switched;
 }
 }
+
+#include "../../integration/Focus.inc"

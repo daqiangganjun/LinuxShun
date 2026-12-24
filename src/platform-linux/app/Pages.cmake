@@ -1,5 +1,7 @@
 # Qt 的原生多页控件按可见行异步渲染并提供文字选区。
 set(qtPdf "${kde}/lib/x86_64-linux-gnu")
+# 系统安装使用发行版的 PDF 组件，私有前缀自带对应 Qt 模块。
+if(NOT "$ENV{LINUXSHUN_PACKAGE}" STREQUAL "1")
 file(COPY "${qtPdf}/qt6/plugins/imageformats/libqpdf.so" DESTINATION "${generated}/bin/imageformats")
 install(FILES "${qtPdf}/qt6/plugins/imageformats/libqpdf.so" DESTINATION bin/imageformats)
 file(COPY "${qtPdf}/qt6/qml/QtQuick/Pdf" DESTINATION "${generated}/bin/QtQuick")
@@ -10,6 +12,7 @@ foreach(package libqt6pdfquick6 qml6-module-qtquick-pdf qt6-image-formats-plugin
 endforeach()
 target_link_libraries(WinShun PRIVATE "-Wl,--no-as-needed" "${qtPdf}/libQt6PdfQuick.so.6" "-Wl,--as-needed")
 set_target_properties(WinShun PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/linuxshun")
+endif()
 target_sources(WinShun PRIVATE OfficePreview.cpp)
 copy_source(qml/PreviewBody.qml)
 adapt("import QtQuick\n" "import QtQuick\nimport QtQuick.Pdf as Pdf\n")

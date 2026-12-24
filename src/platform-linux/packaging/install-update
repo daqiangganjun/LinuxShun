@@ -1,0 +1,62 @@
+#!/usr/bin/python3 -I
+"""仅接收签名清单对应的安装包。特权端独立验签、校验私有副本并交给 apt。"""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+KEY = '/usr/share/linuxshun/release.pem'
+LIMIT = 256 * 1024 * 1024
+
+
+def install(version, digest, signature):
+    if (not re.fullmatch(r'[0-9]{1,8}(?:\.[0-9]{1,8}){3}', version)
+            or not re.fullmatch('[0-9a-f]{64}', digest) or not re.fullmatch('[0-9a-f]{128}', signature)):
+        sys.exit('Invalid update arguments')
+    name = f'linuxshun_{version}_amd64.deb'
+    work = Path(tempfile.mkdtemp(prefix='linuxshun-', dir='/var/cache'))
+    os.environ['TMPDIR'] = str(work)
+    manifest, sig, deb = work/'SHA256SUMS', work/'SHA256SUMS.sig', work/name
+    try:
+        manifest.write_bytes(f'{digest}  {name}\n'.encode())
+        sig.write_bytes(bytes.fromhex(signature))
+        subprocess.run(['/usr/bin/openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', KEY, '-rawin',
+                        '-in', manifest, '-sigfile', sig], check=True)
+        actual = hashlib.sha256()
+        with deb.open('xb') as out:
+            while chunk := sys.stdin.buffer.read(1024 * 1024):
+                if out.tell() + len(chunk) > LIMIT:
+                    sys.exit('Update package too large')
+                actual.update(chunk)
+                out.write(chunk)
+        if actual.hexdigest() != digest:
+            sys.exit('Update checksum mismatch')
+        for field, value in [('Package', 'linuxshun'), ('Architecture', 'amd64'), ('Version', version)]:
+            if subprocess.check_output(['/usr/bin/dpkg-deb', '-f', deb, field], text=True).strip() != value:
+                sys.exit(f'Unexpected package {field}')
+        current = subprocess.check_output(['/usr/bin/dpkg-query', '-W', '-f=${Version}', 'linuxshun'], text=True)
+        subprocess.run(['/usr/bin/dpkg', '--compare-versions', version, 'gt', current], check=True)
+        # 只有已验证的公开文件向 apt 的低权限下载账户开放。
+        deb.chmod(0o644)
+        work.chmod(0o711)
+        return subprocess.run(['/usr/bin/apt-get', '-y', '--no-remove', '--only-upgrade', 'install', deb],
+                              stdin=subprocess.DEVNULL).returncode
+    finally:
+        for path in (manifest, sig, deb):
+            path.unlink(missing_ok=True)
+        work.rmdir()
+
+
+if os.geteuid() or len(sys.argv) != 4:
+    sys.exit('Expected authorization and a signed update')
+os.environ.clear()
+os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LANG='C.UTF-8', DEBIAN_FRONTEND='noninteractive')
+os.chdir('/')
+os.umask(0o077)
+try:
+    sys.exit(install(*sys.argv[1:]))
+except (OSError, subprocess.CalledProcessError) as error:
+    sys.exit(f'Cannot verify or install update: {error}')

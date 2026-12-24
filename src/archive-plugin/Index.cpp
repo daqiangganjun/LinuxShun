@@ -52,6 +52,9 @@ std::string extensionOf(std::string_view name)
 bool under(std::string_view path, const std::vector<std::string>& folders)
 {
     return std::ranges::any_of(folders, [&](const std::string& folder) {
+#ifdef __linux__
+        if (path.starts_with('/') && path==folder) return true;
+#endif
         if (folder.empty() || path.size() <= folder.size())
             return false;
 #ifdef __linux__

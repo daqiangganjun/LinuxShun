@@ -115,6 +115,7 @@
 
 #else
 #include "Desktop.h"
+#include "ClipImportJob.h"
 #include "SavedWindowSize.h"
 #include "FilePreview.h"
 #include "ThumbnailProvider.h"
@@ -437,7 +438,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 applyClipboard();
 #endif
         });
-#ifdef _WIN32
         connect(editor, &SettingsEditor::clipboardImportRequested, this, [this, editor](const QString& path, int split) {
             clipimport::Report none;
             if (m_clipImport) {
@@ -445,7 +445,11 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 editor->setClipboardImportDone(none, {});
                 return;
             }
+#ifdef _WIN32
             if (!m_clipStore || (!m_clipStore->isOpen() && !m_clipStore->open(QDateTime::currentMSecsSinceEpoch()))) {
+#else
+            if (!m_clipStore || (!m_clipStore->isOpen() && !openHistory())) {
+#endif
                 none.error = clipimport::Error::NoHistory;
                 editor->setClipboardImportDone(none, {});
                 return;
@@ -475,7 +479,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         });
         // The clipboard history into a zip, and back from one (ClipBackupFiles.h):
         // off the GUI thread, the store's queued writes on disk first.
-#endif
         connect(editor, &SettingsEditor::clipboardBackupRequested, this, [this, editor](const QString& path) {
 #ifdef __linux__
             if (!m_clipStore->isOpen()) { editor->setClipboardBackupDone(tr("请先开启可用的剪贴板历史。")); return; }

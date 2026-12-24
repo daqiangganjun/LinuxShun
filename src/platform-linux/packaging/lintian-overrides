@@ -1,0 +1,5 @@
+# PDFium Chromium 8086 的固定 Linux 构建使用 Chromium 自带的栅格化与图像库。
+# Ubuntu 26.04 无独立的 PDFium ABI 包。变更二进制摘要时必须重新审核依赖与安全修复。
+linuxshun: embedded-library freetype [usr/lib/linuxshun/libpdfium.so]
+linuxshun: embedded-library lcms2 [usr/lib/linuxshun/libpdfium.so]
+linuxshun: embedded-library openjpeg [usr/lib/linuxshun/libpdfium.so]

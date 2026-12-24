@@ -156,6 +156,7 @@
 
 #else
 #include "Desktop.h"
+#include "ClipImportJob.h"
 #include "Tools.h"
 #include "McpServer.h"
 #include "PluginCommands.h"
@@ -588,6 +589,7 @@ App::~App()
     m_dialogBar.reset(); // after its window
     m_serviceNav.reset(); // after the two that use it (members would go the other way round)
 #else
+    m_clipImport.reset();
     m_settings.mcp=false;
     applyMcp();
     delete m_noticeWindow.data();
@@ -2986,6 +2988,9 @@ void App::applySettings(bool initial)
 #endif
     if (!initial && appearanceChanged)
         applyAppearance();
+#ifdef __linux__
+    if (appearanceChanged) refreshTrayBadge();
+#endif
 #ifdef _WIN32
     if (changed([](const Settings& s) { return s.explorerMenu; }))
         shellmenu::apply(m_settings.explorerMenu); // in Windows' language, not Win顺's (GitHub #190)

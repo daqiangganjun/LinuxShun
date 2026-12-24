@@ -2,13 +2,26 @@ void addDesktopOptions(QCommandLineParser& parser)
 {
     for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s})
         parser.addOption({QString(name),QStringLiteral("Open a desktop action."),QStringLiteral("path")});
+    parser.addOption({u"plugin-files"_s,u"Open a bundled plugin file action."_s,u"plugin/command"_s});
     parser.addPositionalArgument(u"links"_s,u"More image paths or a winshun:// link."_s);
+}
+
+static bool validDesktopCount(QStringView verb, qsizetype count)
+{
+    if (verb.startsWith(u"files/")) return count>0 && count<=1000;
+    if (verb==u"pin" || verb==u"hang") return count>0 && count<=100;
+    return count==1;
 }
 
 std::optional<QString> desktopCommand(const QCommandLineParser& parser)
 {
     auto paths=parser.positionalArguments();
     QString verb;
+    if (parser.isSet(u"plugin-files"_s)) {
+        const auto action=parser.value(u"plugin-files"_s);
+        if (action.count(u'/')!=1 || action.size()>256) return {};
+        verb=u"files/"_s+action;
+    }
     for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s}) {
         if (!parser.isSet(name)) continue;
         if (!verb.isEmpty()) return {};
@@ -20,7 +33,7 @@ std::optional<QString> desktopCommand(const QCommandLineParser& parser)
         if (paths.size()!=1 || !paths.front().startsWith(u"winshun://",Qt::CaseInsensitive)) return {};
         verb=u"url"_s;
     } else {
-        if (paths.isEmpty() || paths.size()>100 || (verb!=u"pin" && verb!=u"hang" && paths.size()!=1)) return {};
+        if (!validDesktopCount(verb,paths.size())) return {};
         for (auto& path : paths) {
             if (path.isEmpty()) return {};
             if (path.startsWith(u"file://")) {
@@ -41,7 +54,7 @@ void App::runDesktopCommand(const QString& encoded)
     const auto data=QJsonDocument::fromJson(encoded.toUtf8()).object();
     const auto verb=data.value(u"verb"_s).toString();
     auto paths=data.value(u"paths"_s).toVariant().toStringList();
-    if (paths.isEmpty() || paths.size()>100) return showDesktopError(tr("无法识别桌面命令。"));
+    if (!validDesktopCount(verb,paths.size())) return showDesktopError(tr("无法识别桌面命令。"));
     const auto path=paths.first();
     if (verb==u"url") {
         const auto request=winshunuri::parse(path);
@@ -51,7 +64,29 @@ void App::runDesktopCommand(const QString& encoded)
     }
     if (std::ranges::any_of(paths,[](const auto& name){return !name.startsWith(u'/') || name.contains(QChar::Null);}))
         return showDesktopError(tr("只支持本机绝对路径。"));
-    if (verb==u"show-preview") {
+    if (verb.startsWith(u"files/")) {
+        const auto id=verb.section(u'/',1,1);
+        const auto command=verb.section(u'/',2);
+        const auto* entry=m_pluginHost ? m_pluginHost->catalog().find(id) : nullptr;
+        if (!entry || !entry->usable() || entry->source!=plugin::Entry::Source::Bundled || !m_pluginHost->catalog().enabled(id))
+            return showDesktopError(tr("插件未启用，请检查插件设置。"));
+        auto& catalog=m_pluginHost->catalog();
+        if (id==u"winshun.archive" && command==u"find" && paths.size()==1 && integration::archiveFile(path)) {
+            const auto keyword=catalog.keywordsOf(id,command).value(0);
+            if (keyword.isEmpty()) return showDesktopError(tr("请先在插件设置中为压缩包搜索指定关键词。"));
+            m_launcher->setScope(Launcher::All);
+            showLauncher(keyword+u' ');
+            setPanel(true);
+            m_launcher->setFolderFilter(path);
+            return;
+        }
+        QList<bool> folders;
+        for (const auto& name:paths) folders.append(QFileInfo(name).isDir());
+        if (!plugin::Catalog::hasFileCommand(catalog.fileCommands(paths,folders),id,command))
+            return showDesktopError(tr("插件不支持当前选择，请检查文件类型、数量和插件设置。"));
+        if (id==u"winshun.localsend" && command==u"send") return lanSend({},paths,false);
+        m_launcher->runPluginCommand(id,command,u"files"_s,{},paths);
+    } else if (verb==u"show-preview") {
         if (!m_standalonePreview) {
             m_standalonePreview=std::make_unique<FilePreview>(u"quicklook"_s,false);
             m_qml->addImageProvider(u"quicklook"_s,m_standalonePreview->imageProvider());

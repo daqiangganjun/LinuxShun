@@ -25,7 +25,7 @@ struct SettingsEditor::TaskbarWatch {};
     m_searchBoxCanChooseSide = false;
     setProperty("globalHotkeysAvailable", false);
     setProperty("systemCatalogAvailable", false);
-    setProperty("clipboardImportAvailable", false);
+    setProperty("clipboardImportAvailable", true);
     setProperty("shareDiscoveryAvailable", false);
     unsupported("SettingsEditor::TaskbarWatch");
 }
@@ -53,25 +53,6 @@ QString SettingsEditor::recordClipboardDoubleTap(int key, int)
 void SettingsEditor::setDoubleCtrlKey(const QString&) { unsupported("SettingsEditor::setDoubleCtrlKey"); }
 #include "clipboardTap.inc"
 
-QString SettingsEditor::pickClipboardImportFile()
-{
-    importClipboard({}, 0);
-    return {};
-}
-bool SettingsEditor::clipboardImportAsksSplit(const QString&) const
-{
-    unsupported("SettingsEditor::clipboardImportAsksSplit");
-    return false;
-}
-QString SettingsEditor::dittoDatabase() const { unsupported("SettingsEditor::dittoDatabase"); return {}; }
-QString SettingsEditor::copyqData() const { unsupported("SettingsEditor::copyqData"); return {}; }
-void SettingsEditor::importClipboard(const QString&, int)
-{
-    unsupported("SettingsEditor::importClipboard");
-    m_clipboardImportMessage = tr("Linux 版暂不支持导入剪贴板历史");
-    m_clipboardImporting = false;
-    emit clipboardImportChanged();
-}
 void SettingsEditor::startWslShare(int) { unsupported("SettingsEditor::startWslShare"); }
 void SettingsEditor::listServerShares(const QString& server)
 {

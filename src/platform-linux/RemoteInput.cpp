@@ -320,6 +320,7 @@ void RemoteInput::dispatch()
 void RemoteInput::lockChanged(bool on)
 {
     locked=on;
+    emit changed();
     if (!on && reconnect) start(true);
 }
 

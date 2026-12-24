@@ -62,6 +62,7 @@ get_test_property(tst_cli ENVIRONMENT isolation)
 set_tests_properties(access_security PROPERTIES TIMEOUT 30 ENVIRONMENT "${isolation}" LABELS access)
 # 嵌套输入复用原探针的会话、UID 与合成器检查，只给这份测试程序加点击。
 cli_read("${port}/app/NestedInput.cpp")
+string(REPLACE "#include \"../integration/tests/Input.inc\"" "" body "${body}")
 string(PREPEND body "#include \"${port}/plugins/Desktop.h\"\n#include <QThreadPool>\n#include <QTimer>\n")
 string(REPLACE [=[    if (QByteArrayView(argv[1]) == "page") {]=] [=[
     if (QByteArrayView(argv[1]).startsWith("close,")) {

@@ -66,6 +66,7 @@ class Updater : public QObject {
     Q_PROPERTY(QVariantList highlights READ highlights NOTIFY changed FINAL) // [{symbol, text}]
 #ifdef Q_OS_LINUX
     Q_PROPERTY(bool noReleases READ noReleases NOTIFY changed FINAL)
+    Q_PROPERTY(bool packageInstall READ packageInstall NOTIFY changed FINAL)
 #endif
     Q_PROPERTY(QString problem READ problem NOTIFY changed FINAL) // why the last manual check failed
     Q_PROPERTY(QDateTime lastChecked READ lastChecked NOTIFY changed FINAL)
@@ -95,6 +96,7 @@ public:
     QString currentVersion() const;
 #ifdef Q_OS_LINUX
     bool noReleases() const { return m_noReleases; }
+    bool packageInstall() const;
 #endif
     bool checking() const { return m_checking; }
     bool available() const { return m_release.has_value(); }

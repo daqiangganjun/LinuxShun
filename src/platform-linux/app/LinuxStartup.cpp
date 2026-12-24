@@ -1,6 +1,7 @@
 #include "LinuxStartup.h"
 #include "clipboard/WinV.h"
 #include "Desktop.h"
+#include "../integration/ServiceMenus.h"
 #include "BundledPlugins.h"
 #include "FilePreview.h"
 #include "QmlRuntime.h"

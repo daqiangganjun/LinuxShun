@@ -1,6 +1,7 @@
 #include "DesktopSearch.h"
 #include "FileFacts.h"
 #include "FontFile.h"
+#include "../BundledFont.h"
 #include "FileIconProvider.h"
 #include "UiFont.h"
 #include "Phosphor.h"
@@ -21,7 +22,7 @@ namespace ws {
 
 QJsonObject uifont::initialize(bool freeType)
 {
-    const auto path = QCoreApplication::applicationDirPath() + u"/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s;
+    const auto path = bundledFont();
     const auto family = QFontDatabase::applicationFontFamilies(addInterfaceFont(path, freeType)).value(0);
     if (!family.isEmpty())
         apply(family);

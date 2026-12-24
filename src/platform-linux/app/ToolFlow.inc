@@ -95,6 +95,21 @@ if (mode == "tools") {
     VERIFY(call(7,u"show_ocr_setup",{}) && done(7,true));
     VERIFY(until([&]{auto* win=app.m_settingsWindow.data(); return win && win->isVisible()
         && win->property("currentPage")==win->property("clipboardPage");}));
+    const auto imported=work+u"/import-test.txt"_s;
+    QFile sample(imported);
+    VERIFY(sample.open(QIODevice::NewOnly|QIODevice::WriteOnly) && sample.write("Imported one\nImported two\n")>0);
+    sample.close();
+    VERIFY(app.m_settingsEditor->clipboardImportAsksSplit(imported));
+    app.m_settingsEditor->importClipboard(imported,0);
+    VERIFY(until([&]{return !app.m_settingsEditor->clipboardImporting();}));
+    VERIFY(std::ranges::count_if(app.m_clipStore->clips(),[](const auto& item){return item.group && item.text.startsWith(u"Imported ");})==2);
+    auto target=work+u"/paste-into"_s;
+    VERIFY(QDir().mkpath(target));
+    shell::copyFiles({imported});
+    std::optional<bool> pasted;
+    pasteLocalFiles(target,[&](bool ok){pasted=ok;});
+    VERIFY(until([&]{return pasted.has_value();}) && *pasted && QFileInfo(target+u"/import-test.txt"_s).size()==sample.size());
+    qInfo("Confirmed history import and KIO paste");
     qInfo("Host tools confirmed clipboard failure, model state, OCR setup and independent translation cancellation");
     return true;
 }

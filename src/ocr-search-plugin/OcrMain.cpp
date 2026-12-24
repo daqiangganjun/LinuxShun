@@ -266,6 +266,19 @@ int main()
                     else
                         protocol->respondError(id, -32002, u"Cannot open the plugin window"_s);
                 } else if (method == u"action") {
+#ifdef __linux__
+                    if (p.value(u"trigger"_s).toString()==u"files") {
+                        const auto paths=p.value(u"files"_s).toArray();
+                        const auto folder=paths.size()==1 ? paths.first().toString() : QString();
+                        if (!folder.startsWith(u'/') || !QDir(folder).exists() || editor.busy() || !showWindow()) {
+                            protocol->respondError(id,-32002,u"Cannot add folder. Check access or wait for the current scan."_s);
+                            return;
+                        }
+                        editor.addPath(folder);
+                        protocol->respond(id,QJsonObject{});
+                        return;
+                    }
+#endif
                     const auto item = p.value(u"item"_s).toObject();
                     const auto data = item.value(u"data"_s).toObject();
                     if (item.value(u"id"_s).toString() == u"manage") {

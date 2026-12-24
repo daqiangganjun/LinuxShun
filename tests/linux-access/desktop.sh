@@ -37,5 +37,31 @@ bash "$fixtures/../../src/platform-linux/nested-session.sh" "$work" bash -euc '
     registry=$!
     trap "kill $registry $broker 2>/dev/null || true; wait $registry $broker 2>/dev/null || true" EXIT
     sleep .5
+    case "$3" in
+        shortcuts)
+            mkdir -p "$XDG_CONFIG_HOME/WinShun"
+            printf "accessibility=true\n" >"$XDG_CONFIG_HOME/WinShun/integration.ini"
+            ;;
+        window|kate|firefox|chromium)
+            mkdir -p profile/WinShun "$XDG_CONFIG_HOME/WinShun" files
+            printf "accessibility=true\n" >"$XDG_CONFIG_HOME/WinShun/integration.ini"
+            printf "[Launcher]\nExplorerMenu=false\nUriProtocol=false\nDoubleCtrl=false\nDialogJump=false\nSpacePreview=false\n[Update]\nAutomatic=false\n[Plugin.winshun.capture]\nEnabled=false\n[Index]\nScope=folders\nFolders=%s/files\n" "$WORK" >profile/WinShun/WinShun.ini
+            frontend=$2/bin/WinShun
+            "$frontend" --profile "$WORK/profile" --background >frontend.log 2>&1 &
+            application=$!
+            cleanup() {
+                "$frontend" --profile "$WORK/profile" --quit >>frontend.log 2>&1 || true
+                wait "$application" || true
+                kill "$registry" "$broker" 2>/dev/null || true
+                wait || true
+            }
+            trap cleanup EXIT
+            for i in {1..100}; do
+                if busctl --user call org.linuxshun.Search /Search org.linuxshun.Search AccessibilityEnabled 2>/dev/null | grep -q true; then break; fi
+                sleep .05
+            done
+            busctl --user call org.linuxshun.Search /Search org.linuxshun.Search AccessibilityEnabled | grep -q true
+            ;;
+    esac
     /usr/bin/python3 "$1/targets.py" "$3" "$2"
 ' nested "$fixtures" "$out" "$2" "${LC_ALL:-${LANG:-C.UTF-8}}"

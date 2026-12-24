@@ -73,6 +73,24 @@ add_subdirectory(app)
 add_subdirectory(preview)
 add_subdirectory(plugins)
 add_subdirectory(gestures)
+include(Integration.cmake)
+include(ParallelTests.cmake)
+add_subdirectory(cli)
+# 对含有实际不变量的核心代码保留断言。
+set_source_files_properties("${core}/FileIndex.cpp" DIRECTORY "${port}/core" PROPERTIES COMPILE_OPTIONS "-UNDEBUG")
+target_compile_options(tst_core_index PRIVATE -UNDEBUG)
+foreach(header QFile QDir QTimer QQuickWindow QQmlEngine QJsonObject)
+    target_precompile_headers(WinShun PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
+endforeach()
+target_precompile_headers(wscore PRIVATE <QString> <QFile> <QDir> <QTimer> <vector> <functional> <thread>)
+target_precompile_headers(wscapture PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<QFile$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<QQuickWindow$<ANGLE-R>>")
+
+include(packaging/Package.cmake)
+include(integration/Integration.cmake)
+include(packaging/Runtime.cmake)
+
+if(NOT "$ENV{LINUXSHUN_PACKAGE}" STREQUAL "1")
 install(CODE [=[
     set(data "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share")
     foreach(type mime applications)
@@ -87,15 +105,4 @@ install(CODE [=[
         endif()
     endforeach()
 ]=])
-include(Integration.cmake)
-include(ParallelTests.cmake)
-add_subdirectory(cli)
-# 对含有实际不变量的核心代码保留断言。
-set_source_files_properties("${core}/FileIndex.cpp" DIRECTORY "${port}/core" PROPERTIES COMPILE_OPTIONS "-UNDEBUG")
-target_compile_options(tst_core_index PRIVATE -UNDEBUG)
-foreach(header QFile QDir QTimer QQuickWindow QQmlEngine QJsonObject)
-    target_precompile_headers(WinShun PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
-endforeach()
-target_precompile_headers(wscore PRIVATE <QString> <QFile> <QDir> <QTimer> <vector> <functional> <thread>)
-target_precompile_headers(wscapture PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<QFile$<ANGLE-R>>"
-    "$<$<COMPILE_LANGUAGE:CXX>:<QQuickWindow$<ANGLE-R>>")
+endif()

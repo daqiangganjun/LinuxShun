@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "ClipboardActions.h"
 #include "Backup.h"
 #include "FilePreview.h"
 #include "DropPie.h"
@@ -45,6 +46,7 @@
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QFile>
+#include <QSaveFile>
 #include <sys/resource.h>
 
 using namespace Qt::StringLiterals;
@@ -183,6 +185,30 @@ void observeAppTools(const std::vector<plugin::Host::AppTool>& tools) { observed
 class DesktopTest {
 public:
 #include "clipboard/Live.inc"
+    static void watchIntegration(App* app)
+    {
+        const auto base=qEnvironmentVariable("WORK");
+        if (base.isEmpty() || !Settings::dataDir().startsWith(base+u"/home/"_s)
+                || QCoreApplication::applicationFilePath()!=base+u"/prefix/bin/WinShun"_s) return;
+        auto* timer=new QTimer(app);
+        QObject::connect(timer,&QTimer::timeout,app,[app,base,before=QByteArray()]() mutable {
+            auto* launcher=app->m_launcher.get();
+            if (!launcher || !app->m_window || app->m_desktop->stopping) return;
+            auto* preview=app->m_standalonePreview.get();
+            const bool shown=preview && preview->window() && preview->window()->isExposed();
+            QJsonArray rows;
+            for(int i=0;i<qMin(8,launcher->results()->count());++i) rows.append(launcher->results()->at(i)->name);
+            const auto bytes=QJsonDocument(QJsonObject{
+                {u"query"_s,launcher->query()},{u"folder"_s,launcher->folderFilter()},{u"rows"_s,rows},
+                {u"launcher"_s,app->m_window->isExposed() && app->m_window->isActive()},
+                {u"preview"_s,shown?preview->path():QString()},{u"title"_s,shown?preview->name():QString()}})
+                .toJson(QJsonDocument::Compact);
+            if (before==bytes) return;
+            QSaveFile file(base+u"/view.json"_s);
+            if (file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size() && file.commit()) before=bytes;
+        });
+        timer->start(65);
+    }
     static bool run(App& app)
     {
         auto& d = *app.m_desktop;
@@ -786,6 +812,7 @@ void launchTest(App* app)
         if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) qFatal("Cannot signal legacy instance");
         return;
     }
+    if (qgetenv("WINSHUN_APP_TEST")=="integration") return DesktopTest::watchIntegration(app);
     if (!testProfile()) return;
     QTimer::singleShot(0, app, [app] {
         if (!DesktopTest::run(*app)) QCoreApplication::exit(1);

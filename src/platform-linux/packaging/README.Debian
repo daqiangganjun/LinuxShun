@@ -1,0 +1,65 @@
+# LinuxShun 本地打包与离线签名
+
+目标为 Ubuntu / Kubuntu 26.04 amd64。在工作树根目录执行。需要项目的 Qt 6.10.2、Plasma 运行环境和 OpenSSL 3。构建脚本使用现有 bootstrap 及本地开发包，缺少的打包工具也只解到 build/deps。默认使用三个编译线程。只生成本地文件。
+
+## 制包
+
+单独生成未配置公钥的安装包用 `bash src/platform-linux/packaging/build-deb.sh`。如需同时生成校验清单和发布说明草稿，执行下面的命令。Linux 的第四位从 1 起，每次同一上游版本发版时递增。不要重复发布相同版本号。
+
+```bash
+export LINUXSHUN_REVISION=1 JOBS=2
+bash src/platform-linux/packaging/release.sh --unsigned
+```
+
+此时 dist/ 中的包仅提供手动更新。测试签名用 `LINUXSHUN_REVISION=2 bash src/platform-linux/packaging/release.sh --test-sign`。临时私钥用完删除，测试发行物留在 dist/test-signed/，不可发布。
+
+## 首次建立信任
+
+请发布负责人在离线设备的加密存储中执行以下命令。设置私钥口令，另存一份离线加密备份。私钥、口令都不要复制进仓库、构建机或 CI。以独立渠道公布公钥指纹。
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -aes-256-cbc -out linuxshun-private.pem
+openssl pkey -in linuxshun-private.pem -pubout -out linuxshun-public.pem
+openssl pkey -pubin -in linuxshun-public.pem -outform DER | sha256sum
+```
+
+仅将公钥传到构建机，用 `LINUXSHUN_REVISION=1 bash src/platform-linux/packaging/release.sh --prepare /path/to/linuxshun-public.pem` 构建。核对权限、依赖、版本、公钥指纹和变更说明。每次发布须跟进 PDFium 及其内嵌库的安全修复。仅对经核对的 PDFium 8086 固定摘要保留 freetype、lcms2 和 openjpeg 三条 Lintian 例外，其他 error 会阻断出包。
+
+## 离线签名与验证
+
+将 dist/ 下本次的 .deb、SHA256SUMS 和 RELEASE.md 传到离线设备的可信工作树 dist/。独立核对待签版本、安装包内容、SHA256SUMS 与构建记录。不要直接运行随待签文件收到的脚本。使用审阅过的脚本和私钥绝对路径执行下列命令。签名为二进制 Ed25519，覆盖 SHA256SUMS 的全部原始字节。清单只含本版一个 amd64 包，文件名精确匹配，使用两个空格和末尾 LF。
+
+```bash
+bash src/platform-linux/packaging/release.sh --sign /offline/linuxshun-private.pem
+cd dist
+openssl pkeyutl -verify -pubin -inkey /offline/linuxshun-public.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum --strict --check SHA256SUMS
+```
+
+仅将签名与核准的发行物转回。核对后，由发布负责人将 .deb、SHA256SUMS、SHA256SUMS.sig 和修改好的说明用于 daqiangganjun/LinuxShun 的对应 v四段版本号 Release。首个可信包须手动验证安装。后续只有在本机 dpkg 管理且编入受信公钥的版本内才提供一键安装。更换密钥时须先由旧密钥签发含新公钥的过渡包。旧密钥泄露后应停止自动发布，重新分发经独立验证的可信包。
+
+## 随包程序
+
+制包目标 linuxshun_runtime 构建主程序、ws、WinShunMcp 和输出到 lib/linuxshun/plugins 下的全部插件程序。每个插件在 share/linuxshun/plugins/插件标识/plugin.json 中声明入口。纯清单插件不需要程序。已有宿主校验截图工具的 bin 规范路径，因此同时在截图插件目录放置同一文件的硬链接。
+
+命令行可用 `ws --version` 和 `ws help` 检查。使用 AI 助手前请在设置里开启对应权限。MCP 的 stdio 程序为 `/usr/bin/WinShunMcp`。AI 截屏仍需逐次确认。桌面菜单与 MIME 数据库由 desktop-file-utils 和 shared-mime-info 的 dpkg 触发器更新。LibreOffice、Vulkan 和 ffmpeg 等可选功能依赖列为 Suggests。
+
+## 桌面入口
+
+在“设置 → 系统整合”里开启 Dolphin 菜单、winshun:// 链接或 Meta+S。关闭菜单会在用户的 XDG 数据目录留下对应的 Hidden 覆盖项，重新启用时只删除本程序写入的覆盖项。Dolphin 右键预览可独立使用。Ctrl+Alt+Space 快捷键只读选区，保留剪贴板。
+
+右键 Plasma 面板选择“添加部件”，搜索“Win顺”。点击搜索框或在部件聚焦时打字，右键可选择固定启动器。安装不会修改现有面板。
+
+要用窗内定位、Ctrl+Alt+Space 和 Ctrl+G，请在“系统整合”的文件管理器或对话框页打开“允许读取 Dolphin 选中项和文件对话框”。两处共用同一开关，默认关闭。开启会打开 KDE 辅助功能，部分程序可能略微变慢。退出时还原由 Win顺 开启的状态，下次启动时按选择恢复。原先已开启的辅助功能和读屏软件不受影响。
+
+Ctrl+G 还需在剪贴板设置里授权自动粘贴所用的键盘权限。仅在有父窗口的 KDE、GTK 文件选择器或 KDE 文件门户中生效。对话框旁的搜索框需要准确的外部窗口坐标和焦点联动，Wayland 下停用。
+
+## 隔离验证
+
+```bash
+python3 src/platform-linux/packaging/base.py dist/linuxshun_0.99.16.1_amd64.deb
+bash src/platform-linux/packaging/verify-deb.sh dist/linuxshun_0.99.16.1_amd64.deb dist/test-signed/linuxshun_0.99.16.2_amd64.deb
+```
+
+第二条命令要求新版同目录包含临时签名、公钥和清单。使用独立 KWin、私有总线和无特权 bwrap，命名空间内的 /usr、/etc/xdg 与 dpkg 数据库只写临时文件系统。维护脚本先请求宿主正常退出，等待插件清理后仅向仍存活、身份核对一致的随包进程和本地模型的推理子进程发送 TERM。若仍未退出会中止安装，不强杀，不读写用户主目录。系统登录入口随卸载移除，用户首选项、配置和索引在删除和 purge 后保留。

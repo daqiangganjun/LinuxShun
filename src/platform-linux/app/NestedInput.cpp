@@ -85,6 +85,7 @@ int main(int argc, char** argv)
     };
     const auto mode = QByteArrayView(argv[1]);
     qint64 released=0;
+#include "../integration/tests/Input.inc"
     if (mode.startsWith("click-") || mode.startsWith("context-")) {
         const auto coords=QByteArray(argv[1]).split('-');
         if (coords.size()!=3) return 2;

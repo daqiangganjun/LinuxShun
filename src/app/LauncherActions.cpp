@@ -184,8 +184,15 @@ void Launcher::pasteInto(const SearchResult& folder)
     const auto paste = [this, path = folder.path, name = folder.name] {
         if (!m_window)
             return;
+#ifdef _WIN32
         const bool pasted = shellcontext::invoke({path}, L"paste", reinterpret_cast<HWND>(m_window->winId()));
         flash(pasted ? tr("已粘贴到“%1”").arg(name) : tr("没能粘贴到“%1”").arg(name));
+#else
+        pasteLocalFiles(path,[self=QPointer(this),name](bool copied){
+            if (self) self->flash(copied ? tr("已粘贴到“%1”").arg(name)
+                : tr("粘贴未完成，请检查目标权限、同名文件和 KDE 文件操作服务。"));
+        });
+#endif
     };
     if (onServer(folder.path)) {
         // Asked off the UI thread first, as before its menu (showSystemMenu):

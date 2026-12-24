@@ -3575,7 +3575,6 @@ void SettingsEditor::setClipboardCount(int count)
     emit clipboardCountChanged();
 }
 
-#ifdef Q_OS_WIN
 QString SettingsEditor::pickClipboardImportFile()
 {
     if (m_clipboardImporting)
@@ -3615,7 +3614,6 @@ void SettingsEditor::importClipboard(const QString& path, int split)
     emit clipboardImportChanged();
     emit clipboardImportRequested(path, split);
 }
-#endif
 
 void SettingsEditor::setClipboardImportProgress(int done, int total)
 {

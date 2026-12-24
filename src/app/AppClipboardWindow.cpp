@@ -193,10 +193,8 @@ void App::applyClipboard(bool initial)
             m_textCaret.reset();
 #endif
             m_clipboard->suspendHistory();
-#ifdef _WIN32
             // An explicit import keeps its store until its last batch lands.
             if (!m_clipImport)
-#endif
                 m_clipStore->close();
 #ifdef _WIN32
             m_qml->trimComponentCache();

@@ -189,6 +189,7 @@ private:
     std::unique_ptr<SearchEngine> m_engine;
     std::unique_ptr<Launcher> m_launcher;
     std::unique_ptr<ClipStore> m_clipStore;
+    std::unique_ptr<ClipImportJob> m_clipImport;
     std::unique_ptr<ClipboardWatcher> m_clipWatcher;
     std::unique_ptr<Clipboard> m_clipboard;
     std::unique_ptr<MissingFiles> m_missingFiles;

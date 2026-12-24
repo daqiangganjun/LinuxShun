@@ -2,6 +2,7 @@
 #include "WindowFrame.h"
 #include "UiFont.h"
 #include "FontFile.h"
+#include "../BundledFont.h"
 #include "platform/WindowEffects.h"
 #include <LayerShellQt/Window>
 #include <QGuiApplication>

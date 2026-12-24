@@ -1,5 +1,9 @@
 #include "Desktop.h"
 #include "Tools.h"
+#include <QPainter>
+#include <QPainterPath>
+#include "monoLogo.inc"
+} // namespace ws::monologo
 #include "DesktopSearch.h"
 #include "FilePreview.h"
 #include "BackgroundStatus.h"
@@ -9,6 +13,8 @@
 #include "LayerFocus.h"
 #include "clipboard/WinV.h"
 #include "clipboard/Restore.h"
+#include "../packaging/Session.h"
+#include "../integration/Bridge.h"
 #include "AiSettings.h"
 #include "McpTools.h"
 #include "FavoritesSettings.h"
@@ -37,6 +43,9 @@ void showDesktopError(const QString& message)
 namespace {
 QString autostartPath()
 {
+    if (package::installed())
+        return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+            + u"/WinShun/login-"_s + instanceId() + u".conf"_s;
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
         + u"/autostart/"_s + instanceId() + u".desktop"_s;
 }
@@ -73,6 +82,10 @@ bool writeAutostart(bool on)
     if (!QDir().mkpath(QFileInfo(path).path())) return false;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return false;
+    if (package::installed()) {
+        const auto bytes = Settings::profile().toUtf8();
+        return file.write(bytes) == bytes.size() && file.commit();
+    }
     auto cmd = quoteExec(QCoreApplication::applicationFilePath()) + u" --background"_s;
     if (!Settings::profile().isEmpty()) cmd += u" --profile "_s + quoteExec(Settings::profile());
     if (cmd.contains(u'\n') || cmd.contains(u'\r')) return false;
@@ -357,7 +370,9 @@ void App::refreshTrayBadge()
 {
     if (!m_desktop->tray) return;
     const bool badge = m_updater->badge();
-    auto pixmap = qApp->windowIcon().pixmap(64, 64);
+    const auto color=qApp->palette().color(QPalette::WindowText);
+    auto pixmap=m_settings.taskbarIcon==u"mono" ? QPixmap::fromImage(monologo::image(64,color))
+                                              : qApp->windowIcon().pixmap(64,64);
     if (badge) {
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
@@ -395,6 +410,20 @@ void App::syncCaptureKeys(bool refresh)
 
 void App::attachDesktop()
 {
+    integration::attach(this, &m_settingsReload, m_desktop.get(), &m_settings, m_apps.get(), m_history.get(), m_favorites.get(),
+        [this]() -> QQmlEngine* { if (!m_qml && !createWindow()) return nullptr; return m_qml.get(); },
+        [this](const QString& command) { handleCommand(command); }, m_pluginHost.get());
+    m_launcher->setTextCopier([this](const QString& text){
+        if (QGuiApplication::focusWindow()) return shell::copyText(text);
+        if (!m_clipboard || !m_clipWatcher || !m_clipWatcher->running()) {
+            showDesktopError(tr("系统剪贴板不可用，请检查 Wayland 数据控制支持。"));
+            return;
+        }
+        m_clipboard->confirmedCopy([this,text] {
+            m_clipboard->copyText(text,!m_clipWatcher->consumeIgnore() && m_settings.clipboard && !m_clipboardPaused);
+        },[](bool ok){if (!ok) showDesktopError(tr("未能写入系统剪贴板，请重试。"));});
+    });
+    package::listen(this, &m_settings, m_index.get(), [this] { return prepareToQuit(); });
     auto& d = *m_desktop;
     auto* linkError = new QAction(qApp);
     qApp->setProperty("linkError", QVariant::fromValue(linkError));
@@ -404,6 +433,7 @@ void App::attachDesktop()
     connect(m_index.get(), &IndexService::activityChanged, this, &App::refreshIndexStatus);
     connect(m_index.get(), &IndexService::foldersChanged, this, &App::refreshIndexStatus);
     setupTray();
+    connect(qApp->styleHints(),&QStyleHints::colorSchemeChanged,this,&App::refreshTrayBadge,Qt::QueuedConnection);
     d.note("startup",0);
     auto* idle=new QTimer(this);
     idle->setInterval(5000);
@@ -419,6 +449,7 @@ void App::attachDesktop()
     connect(m_index.get(),&IndexService::stateChanged,this,[this]{
         if (m_index) m_desktop->note("index-state",int(m_index->state()));
     });
+    m_updater->afterStart();
     // 只有已拿到本配置单实例锁的进程才回收自己的动作。
     auto unregister = [](int id) {
         auto message = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, u"/kglobalaccel"_s, u"org.kde.KGlobalAccel"_s, u"unregister"_s);

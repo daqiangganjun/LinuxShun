@@ -1,5 +1,6 @@
 #pragma once
 #include "SystemTheme.h"
+#include "../BundledFont.h"
 #include "StyleHook.h"
 #include "PadReader.h"
 #include "PhosphorGlyph.h"
@@ -22,7 +23,7 @@ inline void registerTypes()
 }
 inline void writeToStderr(QByteArray text){fwrite(text.data(),1,text.size(),stderr);}
 inline void logToStderrAsUtf8(QtMsgType,const QMessageLogContext&,const QString& text){writeToStderr(text.toUtf8()+'\n');}
-inline QString uiFontFile(const QString& root){return root+QStringLiteral("/fonts/AlibabaPuHuiTi-3-55-Regular.ttf");}
+inline QString uiFontFile(const QString&) { return bundledFont(); }
 inline void useUiFont(const QString& path)
 {
     auto fonts=QFontDatabase::applicationFontFamilies(QFontDatabase::addApplicationFont(path));

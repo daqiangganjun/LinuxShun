@@ -44,26 +44,6 @@ QVariantList SettingsEditor::drives() const
 }
 
 
-QString copyq::dataFolder()
-{
-    unsupported("copyq::dataFolder");
-    return {};
-}
-namespace copyq {
-namespace {
-#include "copyqTabs.inc"
-}
-#include "copyqFile.inc"
-}
-namespace clipimport {
-#include "importSource.inc"
-Report importFile(const QString&, const Options&, const Hooks&)
-{
-    unsupported("clipimport::importFile");
-    return {.failed = 1, .error = Error::Unreadable};
-}
-}
-
 ShortcutCapture::~ShortcutCapture() = default;
 
 SoundClip::SoundClip(QObject* parent) : QObject(parent), m_failed(true) { unsupported("SoundClip::SoundClip"); }

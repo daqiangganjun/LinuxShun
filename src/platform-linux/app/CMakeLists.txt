@@ -13,7 +13,7 @@ set(app_files
     Launcher LauncherActions LauncherHints LauncherHome LauncherPanel LauncherPlugins LauncherPreview
     LauncherRows LauncherScope LauncherSearch ResultModel FavoritesSettings UserAppsSettings
     SystemTheme PluginSettings PluginGallery ContentPane Phosphor Backup CliSetup
-    ActivityText ArchiveRows AuthorMark BackupFiles ClipBackupFiles ClipImportJob ColorSwatch
+    ActivityText ArchiveRows AuthorMark BackupFiles ClipBackupFiles ClipImportJob ClipImport CopyQFiles ColorSwatch
     ColorText ContentTable ContextMenuGuard DisplayProfile DisplayRows DragPicture DropPieText Elide
     FolderSizes FrameReveal GleaningScene IconBadge LineHighlighter MarkdownPreview PanelColumns
     PhosphorGlyph PictureEdits PieGeometry PieLabels PluginReadme PointerAfterKeys PointerAim ReadingStyle
@@ -28,10 +28,8 @@ list(TRANSFORM plugin_files PREPEND "${src}/plugin/")
 list(TRANSFORM plugin_files APPEND ".cpp")
 set_source_files_properties(${src}/plugin/Merge.cpp PROPERTIES COMPILE_OPTIONS "-include;QDir")
 upstream_block(unconfirmed "${src}/plugin/Install.cpp" "QStringList unconfirmed(" "} // namespace ws::plugin::install")
-upstream_block(copyqTabs "${app}/CopyQFiles.cpp" "struct TabFile {" "// How many items")
-upstream_block(copyqFile "${app}/CopyQFiles.cpp" "bool isCopyQ(" "Open tabs(")
+upstream_block(monoLogo "${app}/platform/MonoLogo.cpp" "namespace ws::monologo {" "HICON icon(")
 upstream_block(fileFacts "${app}/FileFacts.cpp" "FileFacts::FileFacts(" "} // namespace ws")
-upstream_block(importSource "${app}/ClipImport.cpp" "Source sourceOf(" "QString decodeText(")
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
@@ -107,7 +105,7 @@ qt_add_resources(WinShun ocr PREFIX /components FILES "${repo}/resources/ocr/pac
 set_target_properties(WinShun PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 set(ui_font AlibabaPuHuiTi-3-55-Regular.ttf)
-configure_file("${repo}/resources/fonts/${ui_font}" "${generated}/bin/fonts/${ui_font}" COPYONLY)
+configure_file("${repo}/resources/fonts/${ui_font}" "${generated}/share/linuxshun/fonts/${ui_font}" COPYONLY)
 
 add_executable(tst_contextmenuguard ${repo}/tests/tst_contextmenuguard.cpp ${app}/ContextMenuGuard.cpp)
 target_include_directories(tst_contextmenuguard PRIVATE ${app})

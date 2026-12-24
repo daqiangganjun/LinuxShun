@@ -52,6 +52,33 @@ bool launchUri(const QByteArray& uri)
     return ok;
 }
 }
+void pasteLocalFiles(const QString& folder,std::function<void(bool)> done)
+{
+    const auto* mime=QGuiApplication::clipboard()->mimeData();
+    if (!mime || !folder.startsWith(u'/')) return done(false);
+    const bool cut=mime->data(u"application/x-kde-cutselection"_s)=="1";
+    QStringList args{u"--noninteractive"_s, cut ? u"move"_s : u"copy"_s};
+    for (const auto& url:mime->urls()) {
+        if (!url.isLocalFile() || !url.host().isEmpty() || url.toLocalFile()==u"/") return done(false);
+        args.append(url.toString(QUrl::FullyEncoded));
+    }
+    if (args.size()==2) return done(false);
+    args.append(QUrl::fromLocalFile(folder+u'/').toString(QUrl::FullyEncoded));
+    auto* job=new QProcess(qApp);
+    auto env=QProcessEnvironment::systemEnvironment();
+    for (auto* name:privateKeys) env.remove(QString::fromLatin1(name));
+    job->setProcessEnvironment(env);
+    job->setStandardOutputFile(QProcess::nullDevice());
+    job->setStandardErrorFile(QProcess::nullDevice());
+    auto finish=[job,done](bool ok){
+        if (!ok) qWarning("KIO paste failed");
+        job->deleteLater();
+        done(ok);
+    };
+    QObject::connect(job,&QProcess::finished,job,[finish](int code,QProcess::ExitStatus status){finish(!code && status==QProcess::NormalExit);});
+    QObject::connect(job,&QProcess::errorOccurred,job,[finish](QProcess::ProcessError e){if (e==QProcess::FailedToStart) finish(false);});
+    job->start(u"/usr/bin/kioclient"_s,args);
+}
 void pieplatform::transfer(const std::vector<std::wstring>& files,const QString& folder,bool move,std::function<void(bool)> done)
 {
     QThreadPool::globalInstance()->start([files,folder,move,done] {

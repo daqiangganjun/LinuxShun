@@ -22,7 +22,7 @@ split_qt_test(tst_index_service tst_index_service 3)
 split_qt_test(index_test native_index 3)
 # 截图第二阶段已按用例分组。联网安装夹具不进入离线 CTest。
 set_tests_properties(capture_memory_load DIRECTORY "${port}/capture" PROPERTIES COST 100)
-set_tests_properties(capture_wayland DIRECTORY "${port}/capture" PROPERTIES COST 65)
+set_tests_properties(capture_wayland DIRECTORY "${port}/capture" PROPERTIES COST 65 RUN_SERIAL TRUE)
 set_tests_properties(desktop_session DIRECTORY "${port}/app" PROPERTIES COST 50)
 set_tests_properties(installed_session PROPERTIES COST 55)
 add_test(NAME linux_glyphs COMMAND python3 "${port}/app/check-glyphs.py")

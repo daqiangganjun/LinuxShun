@@ -1,4 +1,13 @@
 #include "Updater.h"
+#include "PackageConfig.h"
+#include "../packaging/Session.h"
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <openssl/evp.h>
 #include "Settings.h"
 #include "platform/Http.h"
 #include "Unsupported.h"
@@ -56,9 +65,30 @@ void http::setProxy(http::Proxy mode, const QString& server)
     } else networkProxy = QNetworkProxy(mode == Proxy::None ? QNetworkProxy::NoProxy : QNetworkProxy::DefaultProxy);
 }
 
+namespace {
+QNetworkAccessManager* networkFor(QObject* parent, const QUrl& url)
+{
+    auto* network = new QNetworkAccessManager(parent);
+    if (url.scheme() == u"http") network->setProxy(QNetworkProxy::NoProxy);
+    else if (updateProxy().type() == QNetworkProxy::DefaultProxy)
+        network->setProxyFactory(new QNetworkProxyFactoryForSystem);
+    else network->setProxy(updateProxy());
+    return network;
+}
+
+void configure(QNetworkRequest& request)
+{
+    request.setTransferTimeout(15000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setRawHeader("User-Agent", "LinuxShun");
+}
+}
+
 void Updater::check(bool manual)
 {
-    if (m_checking) return;
+    if (m_checking || m_stage != Stage::Idle) return;
     if (m_retryAfter > QDateTime::currentDateTimeUtc()) {
         if (manual) finishCheck(429, {}, 0, {}, true);
         return;
@@ -71,17 +101,9 @@ void Updater::check(bool manual)
     m_problem.clear();
     m_checking = true;
     emit changed();
-    auto* network = new QNetworkAccessManager(this);
-    if (url.scheme() == u"http") network->setProxy(QNetworkProxy::NoProxy);
-    else if (updateProxy().type() == QNetworkProxy::DefaultProxy)
-        network->setProxyFactory(new QNetworkProxyFactoryForSystem);
-    else network->setProxy(updateProxy());
+    auto* network = networkFor(this, url);
     QNetworkRequest request(url);
-    request.setTransferTimeout(15000);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    request.setRawHeader("User-Agent", "LinuxShun");
+    configure(request);
     request.setRawHeader("Accept", "application/vnd.github+json");
     if (!m_etag.isEmpty()) request.setRawHeader("If-None-Match", m_etag.toLatin1());
     auto* reply = network->get(request);
@@ -121,6 +143,7 @@ void Updater::finishCheck(int status, const QByteArray& body, unsigned long erro
             || (!notes.isUndefined() && !notes.isNull() && !notes.isString()))
             return failCheck(tr("GitHub 发布信息格式错误"));
         info->notes.remove(QRegularExpression(uR"(!\[[^\]\n]*\](?:\([^\n]*?\)|\[[^\]\n]*\])?|<[^>]*>)"_s));
+        if (availableVersion() != info->version) m_installProblem.clear();
         m_noReleases = false;
         m_release = release::isNewer(info->version, currentVersion()) ? info : std::nullopt;
         m_etag = etag;
@@ -145,12 +168,29 @@ void Updater::finishCheck(int status, const QByteArray& body, unsigned long erro
     }
 }
 void Updater::openDownloadPage() { QDesktopServices::openUrl(releasePage(availableVersion())); }
-void Updater::openDownloads() { QDesktopServices::openUrl(releasePage({})); }
-void Updater::install() { openDownloadPage(); }
+void Updater::openDownloads() { openDownloadPage(); }
+#include "../packaging/UpdateJob.inc"
 void Updater::setReporting(bool on) { if (on) unsupported("Updater::setReporting"); }
 void Updater::fetchUserCounts() { unsupported("Updater::fetchUserCounts"); }
-void Updater::afterStart() { unsupported("Updater::afterStart"); }
-void Updater::cancelInstall() { unsupported("Updater::cancelInstall"); }
+void Updater::afterStart()
+{
+    if (!packageInstall()) return;
+    const auto target = state().value(u"PendingVersion"_s).toString();
+    if (target.isEmpty()) return;
+    state().setValue(u"PendingVersion"_s, QString());
+    if (!versionPattern.match(target).hasMatch()) return;
+    QTimer::singleShot(1s, this, [this, target] {
+        if (!release::isNewer(target, currentVersion())) {
+            emit notice(tr("Win顺 已更新"), currentVersion());
+            return;
+        }
+        m_release.emplace();
+        m_release->version = target;
+        m_installProblem = tr("未能完成安装，当前仍为 %1。请检查软件包管理器的错误记录。").arg(currentVersion());
+        emit changed();
+        emit found(true);
+    });
+}
 void Updater::copyScoopCommand() { unsupported("Updater::copyScoopCommand"); }
 void Updater::skipPluginsWait() { unsupported("Updater::skipPluginsWait"); }
 }
