@@ -9,7 +9,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 
 using namespace Qt::StringLiterals;
 using namespace ws;
@@ -69,6 +71,7 @@ private slots:
         QCOMPARE(QImage(exported.paths[1]).pixel(0, 0), qRgb(255, 0, 0));
         QCOMPARE(clipfiles::images(store, selected, dir.filePath(u"exports"_s), u"剪贴板图片"_s).paths, exported.paths);
 
+#ifdef _WIN32
         QVERIFY(SUCCEEDED(::OleInitialize(nullptr)));
         {
             const auto data = dragout::dataObject(exported.paths);
@@ -86,6 +89,7 @@ private slots:
             ::ReleaseStgMedium(&medium);
         }
         ::OleUninitialize();
+#endif
         // Removing an export never changes the history's original.
         QVERIFY(QFile::remove(exported.paths[0]));
         QVERIFY(QFile::exists(store.payload(blue).imagePath));
@@ -193,9 +197,14 @@ private slots:
 
     void uploadFileNames()
     {
+#ifdef _WIN32
         QCOMPARE(clipfiles::fileNames({u"C:/报告 甲.txt"_s}), u"\"C:\\报告 甲.txt\""_s);
         QCOMPARE(clipfiles::fileNames({u"C:/甲/a.txt"_s, u"\\\\nas\\共享\\b 乙.txt"_s}),
             u"\"C:\\甲\\a.txt\" \"\\\\nas\\共享\\b 乙.txt\""_s);
+#else
+        QCOMPARE(clipfiles::fileNames({u"/报告 甲.txt"_s}), u"\"/报告 甲.txt\""_s);
+        QCOMPARE(clipfiles::fileNames({u"/甲/a.txt"_s, u"/共享/b 乙.txt"_s}), u"\"/甲/a.txt\" \"/共享/b 乙.txt\""_s);
+#endif
         QVERIFY(clipfiles::fileNames({u"C:/ok.txt"_s, u"bad\"name"_s}).isEmpty());
         QVERIFY(clipfiles::fileNames({u"C:/ok.txt\nD:/other.txt"_s}).isEmpty());
         QVERIFY(clipfiles::fileNames({}).isEmpty());

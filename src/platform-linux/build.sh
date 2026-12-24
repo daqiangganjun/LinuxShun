@@ -19,4 +19,4 @@ ldd -r "$out/bin/WinShun" > "$out/ldd.log" 2>&1
 if grep -E 'not found|undefined symbol' "$out/ldd.log"; then
     exit 1
 fi
-ctest --test-dir "$out" --parallel "${TEST_JOBS:-6}" -V 2>&1 | tee "$out/ctest.log"
+ctest --test-dir "$out" --parallel "${TEST_JOBS:-4}" -V 2>&1 | tee "$out/ctest.log"

@@ -126,7 +126,11 @@ for my $key (sort keys %status) {
     my $where = join('、',map {$_->[0].':'.$_->[1]} @sites);
     $later{$key}='截图和贴图插件' if $key =~ /::(pinText|pin|editPicture|edit)Requested$/;
     my ($label,$reason);
-    if ($key eq 'SettingsEditor::folderVerifyRequested' || $key =~ /^IndexService::(state|activity|folders)Changed$/) {
+    if ($key =~ /^Clipboard::hold(Picked|Interrupted)$/) {
+        $label='已接通';
+        $reason='AppClipboardWindow 的 ClipboardHold 处理选择和中断，结束时检查 holding';
+    }
+    elsif ($key eq 'SettingsEditor::folderVerifyRequested'  || $key =~ /^IndexService::(state|activity|folders)Changed$/) {
         $label='已接通';
         $reason=$connected{$key}//'Desktop.cpp 订阅，在主线程刷新设置状态';
     }

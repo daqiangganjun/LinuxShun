@@ -39,8 +39,10 @@ void ComWorker::post(std::function<void()> task)
 void ComWorker::run()
 {
     const std::stop_token stop = m_stop.get_token();
+#ifdef _WIN32
     const DWORD model = m_apartment == Apartment::MultiThreaded ? COINIT_MULTITHREADED : COINIT_APARTMENTTHREADED;
     const HRESULT com = ::CoInitializeEx(nullptr, model | COINIT_DISABLE_OLE1DDE);
+#endif
     for (;;) {
         std::function<void()> task;
         {
@@ -62,8 +64,10 @@ void ComWorker::run()
         } catch (...) {
         }
     }
+#ifdef _WIN32
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#endif
 }
 
 } // namespace ws

@@ -1,4 +1,5 @@
 #include "LinuxStartup.h"
+#include "clipboard/WinV.h"
 #include "Desktop.h"
 #include "QmlRuntime.h"
 #include <QCryptographicHash>
@@ -165,7 +166,7 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
         socket.write(command.toUtf8().toBase64() + '\n');
         return socket.waitForReadyRead(5000) && socket.readAll() == "OK" ? 0 : 3;
     }
-    if (quit) return 0;
+    if (quit) return winv::giveBack(nullptr) ? 0 : 3;
     if (capture) {
         const auto root = Settings::dataDir() + u"/plugins"_s;
         const auto path = root + u"/winshun.capture.data"_s;
@@ -229,6 +230,14 @@ void installSession(App* app)
             QObject::connect(socket, &QLocalSocket::readyRead, app, [socket, app] {
                 if (!socket->canReadLine()) return;
                 const auto cmd = QString::fromUtf8(QByteArray::fromBase64(socket->readLine()));
+                if (cmd==u"quit") {
+                    if (!app->prepareToQuit()) {
+                        qWarning("Meta+V still pending, refusing quit");
+                        socket->write("PENDING");
+                        socket->disconnectFromServer();
+                        return;
+                    }
+                }
                 socket->write("OK");
                 socket->flush();
                 socket->disconnectFromServer();

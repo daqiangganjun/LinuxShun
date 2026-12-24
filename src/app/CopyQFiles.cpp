@@ -11,7 +11,11 @@
 #include <QVariantMap>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <tlhelp32.h>
+#else
+#include <QStandardPaths>
+#endif
 
 #include <algorithm>
 #include <memory>
@@ -235,6 +239,7 @@ bool readItem(QDataStream& in, const QString& tabFolder, Item& item, bool& locke
 QStringList runningCopyQ()
 {
     QStringList programs;
+#ifdef _WIN32
     const HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE)
         return programs;
@@ -252,6 +257,14 @@ QStringList runningCopyQ()
         }
     }
     ::CloseHandle(snapshot);
+#else
+    const QDir proc(QStringLiteral("/proc"));
+    for (const auto& pid : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (!pid.front().isDigit()) continue;
+        const QString exe = QFileInfo(proc.filePath(pid + u"/exe"_s)).symLinkTarget();
+        if (exe.endsWith(u"/copyq")) programs.append(exe);
+    }
+#endif
     return programs;
 }
 
@@ -259,10 +272,14 @@ QStringList runningCopyQ()
 QStringList installedFolders()
 {
     QStringList folders;
+#ifdef _WIN32
     if (const QString local = qEnvironmentVariable("LOCALAPPDATA"); !local.isEmpty())
         folders << local + u"/copyq/copyq"_s;
     if (const QString roaming = qEnvironmentVariable("APPDATA"); !roaming.isEmpty())
         folders << roaming + u"/copyq"_s;
+#else
+    folders << QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/copyq"_s;
+#endif
     return folders;
 }
 

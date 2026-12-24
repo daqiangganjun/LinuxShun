@@ -6,10 +6,11 @@ set -euo pipefail
 mkdir -p "$1"
 work=$(realpath "$1"); shift
 mkdir -p -m 700 "$work/run" "$work/tmp"
-sed "s@unix:tmpdir=/tmp@unix:path=$work/run/bus@" /usr/share/dbus-1/session.conf > "$work/dbus.conf"
+# 只用本会话主动启动的服务。否则 KWin 建立显示前就会激活系统门户，反复失败并挂载文档目录。
+sed "s@unix:tmpdir=/tmp@unix:path=$work/run/bus@;/<standard_session_servicedirs/d" /usr/share/dbus-1/session.conf > "$work/dbus.conf"
 mkdir -p "$work/home/.config" "$work/home/.local/share" "$work/home/.cache"
 exec 3>&2
-env -i TMPDIR="$work/tmp" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/run/no-system-bus"  NESTED_KWIN_ARGS="${NESTED_KWIN_ARGS:-}" NESTED_RESTART="${NESTED_RESTART:-0}" LINUXSHUN_CAPTURE_TESTS="${LINUXSHUN_CAPTURE_TESTS:-}" WORK="$work" PATH="$PATH" LANG=C.UTF-8 HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+env -i SYSTEMD_NSS_DYNAMIC_BYPASS=1 SYSTEMD_BYPASS_USERDB=1 LP_NUM_THREADS=2 TMPDIR="$work/tmp" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/run/no-system-bus"  NESTED_KWIN_ARGS="${NESTED_KWIN_ARGS:-}" NESTED_RESTART="${NESTED_RESTART:-0}" LINUXSHUN_CAPTURE_TESTS="${LINUXSHUN_CAPTURE_TESTS:-}" WORK="$work" PATH="$PATH" LANG=C.UTF-8 HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share" \
     XDG_CACHE_HOME="$work/home/.cache" XDG_DATA_DIRS="${NESTED_DATA_DIRS:-/usr/share}" \
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true \

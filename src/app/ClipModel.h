@@ -157,7 +157,16 @@ private:
         QString image;
         QString swatch;
     };
+#ifdef __linux__
+    friend class Clipboard;
+    mutable quint64 m_probeNumber=0;
+#endif
     struct FileProbe {
+#ifdef __linux__
+        quint64 pending=0;
+        qint64 size=0;
+        bool regular=false;
+#endif
         bool exists = false;
         bool isDir = false;
         qint64 modifiedMs = 0;

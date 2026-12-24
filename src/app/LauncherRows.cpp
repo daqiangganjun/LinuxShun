@@ -796,6 +796,12 @@ QVariantList Launcher::menuItems(int row) const
         };
         if (danger)
             map.insert(u"danger"_s, true);
+#ifdef __linux__
+        if (action == Preview || action == SystemMenu || action == OpenTerminalAdmin || action == RunAsAdmin || action == PasteInto) {
+            map.insert(u"enabled"_s, false);
+            map.insert(u"text"_s, text + tr("（Linux 暂不支持）"));
+        }
+#endif
         return map;
     };
     const QVariantMap separator {{u"separator"_s, true}};

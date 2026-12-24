@@ -1,5 +1,6 @@
 // C++/WinRT before Qt's headers: Qt's "signals" and "slots" macros would
 // rewrite what is in it.
+#ifdef _WIN32
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Globalization.h>
@@ -8,6 +9,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.UserProfile.h>
 
+#endif
 #include "TextRecognizer.h"
 #include "OcrFiles.h"
 
@@ -24,14 +26,19 @@
 #include <QPainter>
 #include <QStringList>
 
+#ifdef _WIN32
 #include <windows.h>
 
+#else
+#include <QThread>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <exception>
 #include <string_view>
 
 using namespace Qt::StringLiterals;
+#ifdef _WIN32
 using winrt::Windows::Globalization::Language;
 using winrt::Windows::Graphics::Imaging::BitmapAlphaMode;
 using winrt::Windows::Graphics::Imaging::BitmapPixelFormat;
@@ -39,10 +46,12 @@ using winrt::Windows::Graphics::Imaging::SoftwareBitmap;
 using winrt::Windows::Media::Ocr::OcrEngine;
 using winrt::Windows::Media::Ocr::OcrLine;
 
+#endif
 namespace ws {
 
 namespace {
 
+#ifdef _WIN32
 QString toQString(const winrt::hstring& s)
 {
     return QString::fromWCharArray(s.c_str(), static_cast<qsizetype>(s.size()));
@@ -143,6 +152,9 @@ SoftwareBitmap loadBitmap(const QString& file, int maxSide)
     return bitmap;
 }
 
+#else
+constexpr bool windowsReadsBetter() { return false; }
+#endif
 // What a crash while reading it would want to know: its size and kind, from its header.
 QString pictureActivity(const QString& file)
 {
@@ -224,7 +236,11 @@ bool TextRecognizer::running() const
 QString TextRecognizer::engine() const
 {
     if (!m_paddle)
+#ifdef _WIN32
         return u"windows"_s;
+#else
+        return {};
+#endif
     if (const ocr::OwnModel own = ocr::ownModel(); !own.file.isEmpty())
         return own.id;
     return ocr::preciseModel().isEmpty() ? u"ppocr-v6-tiny"_s : u"ppocr-v6-small"_s;
@@ -243,15 +259,21 @@ void TextRecognizer::work(const std::stop_token& stop)
 {
     // A screenshot takes a few tenths of a second by PP-OCRv6 (1902 × 1316 px:
     // ~0.7 s), a tenth by Windows' recognizer (1560 × 1197 px: 107 ms).
+#ifdef _WIN32
     ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
+#else
+    QThread::currentThread()->setPriority(QThread::LowPriority);
+#endif
     {
         const QString folder = QCoreApplication::applicationDirPath();
         // Its own threads besides this one: up to 4, half the processors.
         const int threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 4);
         std::unique_ptr<PaddleOcr> paddle;
+#ifdef _WIN32
         OcrEngine engine {nullptr};
         bool none = false; // no recognizer, found in this batch
+#endif
         for (;;) {
             Job job;
             QString guard;
@@ -278,7 +300,9 @@ void TextRecognizer::work(const std::stop_token& stop)
                 marker.close();
             }
             const QString activity = pictureActivity(job.file); // made now: no memory may be left in a catch
+#ifdef _WIN32
             crashrecord::setActivity(activity);
+#endif
             QString words;
             bool ok = true;
             // Whatever is thrown in here (out of memory with a big picture)
@@ -288,7 +312,11 @@ void TextRecognizer::work(const std::stop_token& stop)
                     QString error;
                     paddle = PaddleOcr::load(folder, threads, &error);
                     if (!paddle) {
+#ifdef _WIN32
                         qWarning().noquote() << "Text recognition: PP-OCRv6 did not load, Windows' instead:" << error;
+#else
+                        qWarning().noquote() << "Text recognition: PP-OCRv6 failed to load:" << error;
+#endif
                         m_paddle = false;
                     }
                 }
@@ -305,6 +333,7 @@ void TextRecognizer::work(const std::stop_token& stop)
                         ok = false;
                     }
                 } else {
+#ifdef _WIN32
                     if (!engine && !none) {
                         engine = pickEngine();
                         none = !engine;
@@ -332,6 +361,10 @@ void TextRecognizer::work(const std::stop_token& stop)
                 // every picture left without words for good.
                 qWarning().noquote() << "Text recognition failed:" << toQString(e.message());
                 ok = false;
+#else
+                    ok = false;
+                }
+#endif
             } catch (const std::exception& e) {
                 // This picture's doing: left without words rather than tried,
                 // and run out of memory, at every start.
@@ -341,13 +374,17 @@ void TextRecognizer::work(const std::stop_token& stop)
                 qWarning().noquote() << "Text recognition gave up a picture: an unknown exception," << activity;
                 words.clear();
             }
+#ifdef _WIN32
             crashrecord::clearActivity();
+#endif
             if (!guard.isEmpty())
                 marker.remove();
             emit done(job.id, words, ok);
         }
     }
+#ifdef _WIN32
     winrt::uninit_apartment();
+#endif
 }
 
 } // namespace ws

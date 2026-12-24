@@ -191,7 +191,11 @@ Summary pack(const QString& clipFolder, const QString& zipPath, const QString& v
     }
 
     QSaveFile out(zipPath);
+#ifdef __linux__
+    if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) {
+#else
     if (!out.open(QIODevice::WriteOnly)) {
+#endif
         summary.problem = cannotWrite(zipPath);
         return summary;
     }
@@ -334,6 +338,9 @@ Summary unpack(const QString& zipPath, const QString& folder)
         QFile out(folder + u'/' + e.name);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return fail(cannotWrite(folder));
+#ifdef __linux__
+        if (!out.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) return fail(cannotWrite(folder));
+#endif
         // Checked against the entry's checksum as it is read.
         const bool extracted = mz_zip_reader_extract_to_callback(&zip, e.index, writeDevice, &out, 0);
         const bool written = out.flush();

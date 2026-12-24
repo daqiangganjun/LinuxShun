@@ -44,6 +44,7 @@ QString fromCodePage(UINT codePage, const QByteArray& bytes)
 {
     if (bytes.isEmpty())
         return {};
+#ifdef _WIN32
     const int size = ::MultiByteToWideChar(codePage, 0, bytes.constData(), static_cast<int>(bytes.size()), nullptr, 0);
     if (size <= 0)
         return {};
@@ -51,6 +52,12 @@ QString fromCodePage(UINT codePage, const QByteArray& bytes)
     ::MultiByteToWideChar(codePage, 0, bytes.constData(), static_cast<int>(bytes.size()),
         reinterpret_cast<wchar_t*>(text.data()), size);
     return text;
+#else
+    if (codePage == CP_UTF8) return QString::fromUtf8(bytes);
+    const auto name = codePage == 936 ? QByteArray("GB18030") : QByteArray("CP") + QByteArray::number(codePage);
+    QStringDecoder decoder(name, QStringConverter::Flag::Stateless);
+    return decoder.isValid() ? QString(decoder(bytes)) : QString::fromUtf8(bytes);
+#endif
 }
 
 QByteArray withoutTrailingNuls(QByteArray bytes)

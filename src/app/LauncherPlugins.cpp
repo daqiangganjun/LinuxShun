@@ -359,7 +359,9 @@ void Launcher::performScreenshot(const SearchResult& result, Action action)
     case CopyItem:
         if (m_shotHooks.copy)
             m_shotHooks.copy(id);
+#ifdef _WIN32
         flash(tr("已复制截图"));
+#endif
         return;
     case CopyName:
     case CopyPath:
@@ -1054,6 +1056,9 @@ void Launcher::prepareMenuWindow(QWindow* menu) const
         return;
     // Showing it must not take the focus from the launcher: losing it
     // dismisses the launcher, and the search box keeps handling the keys.
+#ifdef __linux__
+    menu->setProperty("layerOwner",QVariant::fromValue(m_window.data()));
+#endif
     menu->setProperty("_q_showWithoutActivating", true);
     const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
     win::styleFramelessWindow(menu);

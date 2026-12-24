@@ -1,6 +1,7 @@
 #include "ClipStore.h"
 #ifdef __linux__
 #include "PosixPath.h"
+#include "../platform-linux/app/clipboard/PrivateFiles.h"
 #endif
 
 #include "LinkPage.h"
@@ -127,6 +128,10 @@ ClipKind kindOfText(const QString& text)
         return ClipKind::Text;
     for (const QString& line : lines) {
         const QString p = unquoted(line);
+#ifdef __linux__
+        if (p.startsWith(u'/') && p.size() <= 4096 && !p.contains(QChar::Null))
+            continue;
+#endif
         if (p.size() > 1024 || !path.match(p).hasMatch())
             return ClipKind::Text;
     }
@@ -549,8 +554,12 @@ bool ClipStore::open(qint64 now)
         m_context = std::make_unique<QObject>();
     if (!m_writer)
         m_writer = std::make_unique<Writer>(m_connection);
+#ifdef _WIN32
     QDir().mkpath(m_folder + u"/images"_s);
     QDir().mkpath(m_folder + u"/projects"_s);
+#else
+    if (!clipprivate::history(m_folder,true)) return false;
+#endif
     struct Loaded {
         bool ok = false;
         std::vector<ClipGroup> groups;
@@ -690,7 +699,11 @@ bool ClipStore::open(qint64 now)
 
         QSqlQuery clips(db);
         clips.setForwardOnly(true);
+#ifdef _WIN32
         clips.prepare(u"SELECT id, kind, substr(text, 1, %1), length, hash, created, used, source, sourcePath, groupId, "
+#else
+        clips.prepare(u"SELECT id, kind, CASE WHEN kind=3 THEN text ELSE substr(text, 1, %1) END, length, hash, created, used, source, sourcePath, groupId, "
+#endif
                       u"width, height, bytes, html IS NOT NULL, rtf IS NOT NULL, ocr, rank, screenshot, project, "
                       u"formats IS NOT NULL, imageFormat, animated, pasted, note, masked, look, noteColor, hotkey, "
                       u"title, summary "
@@ -738,6 +751,9 @@ bool ClipStore::open(qint64 now)
             }
             loaded.clips.push_back(std::move(clip));
         }
+#ifdef __linux__
+        if (clips.lastError().isValid() || groups.lastError().isValid()) return loaded;
+#endif
         QSqlQuery last(db);
         last.prepare(u"SELECT seq FROM sqlite_sequence WHERE name = 'clips'"_s);
         if (run(last, "Reading the last id") && last.next())
@@ -796,6 +812,10 @@ void ClipStore::flush()
         return;
     m_writer->call([](QSqlDatabase&) {});
     QCoreApplication::sendPostedEvents(m_context.get(), QEvent::MetaCall);
+#ifdef __linux__
+    m_writer->call([](QSqlDatabase&) {});
+    QCoreApplication::sendPostedEvents(m_context.get(), QEvent::MetaCall);
+#endif
 }
 
 void ClipStore::close()
@@ -807,6 +827,10 @@ void ClipStore::close()
     m_clips = std::vector<Clip>{};
     m_groups = std::vector<ClipGroup>{};
     m_picturesPending.clear();
+#ifdef __linux__
+    m_inserting.clear();
+    m_pruneAfterInsert = 0;
+#endif
     m_hidden.clear();
     m_judged = false;
 }
@@ -1018,6 +1042,9 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now, std::optional<AddD
     clip.id = id;
     clip.kind = capture.kind;
     clip.text = capture.text.left(kTextInMemory);
+#ifdef __linux__
+    if (clip.kind == ClipKind::Files) clip.text = capture.text;
+#endif
     clip.textLength = capture.text.size();
     clip.hash = hash;
     clip.created = now;
@@ -1047,6 +1074,9 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now, std::optional<AddD
         m_picturesPending.insert(id);
     // The text, its formats and the picture can be megabytes: listed now,
     // written after.
+#ifdef __linux__
+    m_inserting.insert(id);
+#endif
     m_writer->post([this, context = m_context.get(), id, hash, now, capture, look, secret](QSqlDatabase& db) {
         QSqlQuery query(db);
         query.prepare(u"INSERT INTO clips (id, kind, text, length, html, rtf, hash, created, used, source, sourcePath, "
@@ -1072,15 +1102,26 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now, std::optional<AddD
         query.addBindValue(static_cast<int>(capture.imageFormat));
         query.addBindValue(capture.animated ? 1 : 0);
         query.addBindValue(secret ? kMaskedSecret : 0);
+#ifdef _WIN32
         bool ok = run(query, "Saving an entry");
+#else
+        bool ok = db.transaction() && run(query,"Saving an entry");
+        if (ok) clipprivate::checkpoint("insert");
+#endif
         if (ok && capture.kind == ClipKind::Image) {
             QSaveFile file(imagePath(id, capture.imageFormat));
+#ifdef _WIN32
             if (!file.open(QIODevice::WriteOnly) || file.write(capture.imageData) != capture.imageData.size() || !file.commit()) {
+#else
+            if (!clipprivate::open(file) || file.write(capture.imageData) != capture.imageData.size() || !file.commit()) {
+#endif
                 qWarning().noquote() << "Clipboard history: cannot save a picture:" << file.errorString();
+#ifdef _WIN32
                 QSqlQuery drop(db);
                 drop.prepare(u"DELETE FROM clips WHERE id = ?"_s);
                 drop.addBindValue(id);
                 run(drop, "Removing an entry");
+#endif
                 ok = false;
             } else if (!capture.project.isEmpty() && !writeProject(id, capture.project)) {
                 // The picture alone is a whole entry; project() would find
@@ -1088,9 +1129,39 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now, std::optional<AddD
                 QSqlQuery none(db);
                 none.prepare(u"UPDATE clips SET project = 0 WHERE id = ?"_s);
                 none.addBindValue(id);
+#ifdef _WIN32
                 run(none, "Marking a lost project");
+#else
+                ok=run(none,"Marking a lost project");
+                QMetaObject::invokeMethod(context,[this,id] {
+                    if (auto it=std::ranges::find(m_clips,id,&Clip::id);it!=m_clips.end()) it->project=false;
+                    if (m_listener.lost) m_listener.lost();
+                },Qt::QueuedConnection);
+#endif
             }
         }
+#ifdef __linux__
+        if (ok && capture.kind == ClipKind::Image) clipprivate::checkpoint("attachment");
+        if (!ok || !db.commit()) {
+            db.rollback();
+            ok = false;
+        }
+        QMetaObject::invokeMethod(context,[this,id,ok,now] {
+            m_inserting.remove(id);
+            if (ok) m_pruneAfterInsert=now;
+            if (!ok) {
+                m_picturesPending.remove(id);
+                std::erase_if(m_clips,[id](const Clip& c) { return c.id == id; });
+                if (m_listener.lost) m_listener.lost();
+            }
+            if (m_inserting.isEmpty() && (ok || m_pruneAfterInsert)) {
+                const auto before=m_clips.size();
+                prune(std::exchange(m_pruneAfterInsert,0));
+                if (before != m_clips.size() && m_listener.pruned) m_listener.pruned();
+            }
+        }, Qt::QueuedConnection);
+        if (!ok) return;
+#endif
         if (ok && look) {
             writeLook(db, context, id, capture);
             return;
@@ -1100,7 +1171,9 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now, std::optional<AddD
     });
     if (!copiedTitle.isEmpty())
         setPage(id, copiedTitle, {}); // written after the row it belongs to
+#ifdef _WIN32
     prune(now);
+#endif
     return id;
 }
 
@@ -1111,7 +1184,11 @@ void ClipStore::writeLook(QSqlDatabase& db, QObject* context, qint64 id, const C
     // listed with a picture it does not have.
     QDir().mkpath(m_folder + u"/images"_s);
     QSaveFile file(imagePath(id, ClipImageFormat::Png));
+#ifdef _WIN32
     bool ok = file.open(QIODevice::WriteOnly) && file.write(capture.look) == capture.look.size() && file.commit();
+#else
+    bool ok = clipprivate::open(file) && file.write(capture.look) == capture.look.size() && file.commit();
+#endif
     if (!ok) {
         qWarning().noquote() << "Clipboard history: cannot save how a text looked:" << file.errorString();
     } else {
@@ -1131,7 +1208,11 @@ bool ClipStore::writeProject(qint64 id, const QByteArray& bytes) const
     // The folder may have been cleared away since open().
     QDir().mkpath(m_folder + u"/projects"_s);
     QSaveFile file(projectPath(id));
+#ifdef _WIN32
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+#else
+    if (!clipprivate::open(file) || file.write(bytes) != bytes.size() || !file.commit()) {
+#endif
         qWarning().noquote() << "Clipboard history: cannot save a project:" << file.errorString();
         return false;
     }
@@ -1147,6 +1228,9 @@ void ClipStore::saved(qint64 id, bool ok)
             it->look = false;
             it->formula = ClipFormula::None;
             it->width = it->height = 0;
+#ifdef __linux__
+            if (m_listener.lost) m_listener.lost();
+#endif
         }
         if (m_listener.pictureSaved)
             m_listener.pictureSaved(id);
@@ -1197,8 +1281,13 @@ std::vector<ClipRecord> ClipStore::remove(std::span<const qint64> ids)
     if (records.empty())
         return records;
     // The whole of each, for undo, read as written.
+#ifdef _WIN32
     m_writer->call([&records](QSqlDatabase& db) {
         db.transaction();
+#else
+    const bool committed = m_writer->call([&records](QSqlDatabase& db) {
+        if (!db.transaction()) return false;
+#endif
         QSqlQuery read(db);
         read.prepare(u"SELECT text, html, rtf, formats FROM clips WHERE id = ?"_s);
         QSqlQuery drop(db);
@@ -1210,14 +1299,33 @@ std::vector<ClipRecord> ClipStore::remove(std::span<const qint64> ids)
                 record.html = read.value(1).toByteArray();
                 record.rtf = read.value(2).toByteArray();
                 record.formats = read.value(3).toByteArray();
+#ifdef __linux__
+            } else {
+                db.rollback();
+                return false;
+#endif
             }
             read.finish();
             drop.addBindValue(record.clip.id);
+#ifdef _WIN32
             run(drop, "Removing an entry");
         }
         db.commit();
     });
     QSet<qint64> gone;
+#else
+            if (!run(drop,"Removing an entry")) { db.rollback(); return false; }
+        }
+        if (db.commit()) return true;
+        db.rollback();
+        return false;
+    });
+    if (!committed) {
+        if (m_listener.lost) m_listener.lost();
+        return {};
+    }
+    QSet<qint64> gone;
+#endif
     for (const ClipRecord& record : records)
         gone.insert(record.clip.id);
     std::erase_if(m_clips, [&](const Clip& c) { return gone.contains(c.id); });
@@ -1236,8 +1344,13 @@ void ClipStore::restore(std::vector<ClipRecord> records)
             record.clip.hotkey.clear(); // another entry took those keys meanwhile
     }
     const std::vector<bool> written = m_writer->call([&records](QSqlDatabase& db) {
+#ifdef _WIN32
         std::vector<bool> written;
         db.transaction();
+#else
+        std::vector<bool> written;
+        if (!db.transaction()) return std::vector<bool>(records.size(),false);
+#endif
         QSqlQuery query(db);
         query.prepare(u"INSERT OR REPLACE INTO clips (id, kind, text, length, html, rtf, hash, created, used, source, "
                       u"sourcePath, groupId, width, height, bytes, ocr, rank, screenshot, project, formats, imageFormat, animated, "
@@ -1277,10 +1390,20 @@ void ClipStore::restore(std::vector<ClipRecord> records)
             query.addBindValue(text(c.hotkey));
             written.push_back(run(query, "Restoring an entry"));
         }
+#ifdef __linux__
+        if (!db.commit()) {
+            db.rollback();
+            std::fill(written.begin(),written.end(),false);
+        }
+#else
         db.commit();
+#endif
         return written;
     });
     for (std::size_t i = 0; i < records.size(); ++i) {
+#ifdef __linux__
+        if (!written[i] && m_listener.lost) m_listener.lost();
+#endif
         if (!written[i])
             continue;
         Clip& c = records[i].clip;
@@ -1300,8 +1423,17 @@ void ClipStore::discardImages(std::span<const qint64> ids)
     }
     if (gone.empty())
         return;
+#ifdef _WIN32
     m_writer->post([this, gone](QSqlDatabase&) {
         for (const qint64 id : gone) {
+#else
+    m_writer->post([this,gone](QSqlDatabase& db) {
+        QSqlQuery live(db);
+        live.prepare(u"SELECT 1 FROM clips WHERE id=?"_s);
+        for (const auto id : gone) {
+            live.bindValue(0,id);
+            if (!live.exec() || live.next() || live.lastError().isValid()) continue;
+#endif
             removeImageFiles(id);
             QFile::remove(projectPath(id));
         }
@@ -1313,18 +1445,45 @@ void ClipStore::dropRows(const std::vector<qint64>& ids)
     if (ids.empty())
         return;
     const QSet<qint64> gone(ids.begin(), ids.end());
+#ifdef __linux__
+    std::vector<Clip> removed;
+    for (const auto& c : m_clips) if (gone.contains(c.id)) removed.push_back(c);
+#endif
     std::erase_if(m_clips, [&](const Clip& c) { return gone.contains(c.id); });
     for (const qint64 id : ids)
         m_picturesPending.remove(id);
+#ifdef _WIN32
     m_writer->post([this, ids](QSqlDatabase& db) {
         db.transaction();
+#else
+    m_writer->post([this, ids, context=m_context.get(),removed=std::move(removed)](QSqlDatabase& db) {
+        bool ok=db.transaction();
+#endif
         QSqlQuery query(db);
         query.prepare(u"DELETE FROM clips WHERE id = ?"_s);
         for (const qint64 id : ids) {
             query.addBindValue(id);
+#ifdef _WIN32
             run(query, "Removing an entry");
         }
         db.commit();
+#else
+            if (!ok || !run(query,"Removing an entry")) { ok=false; break; }
+        }
+        if (ok) clipprivate::checkpoint("delete");
+        if (!ok || !db.commit()) {
+            db.rollback();
+            QMetaObject::invokeMethod(context,[this,removed] {
+                for (const auto& c : removed) if (!clip(c.id)) m_clips.push_back(c);
+                std::ranges::sort(m_clips, [](const Clip& a,const Clip& b) {
+                    return a.used != b.used ? a.used > b.used : a.id > b.id;
+                });
+                if (m_listener.lost) m_listener.lost();
+            },Qt::QueuedConnection);
+            return;
+        }
+        clipprivate::checkpoint("deleted");
+#endif
         for (const qint64 id : ids) {
             removeImageFiles(id);
             QFile::remove(projectPath(id));
@@ -1334,6 +1493,12 @@ void ClipStore::dropRows(const std::vector<qint64>& ids)
 
 void ClipStore::prune(qint64 now)
 {
+#ifdef __linux__
+    if (!m_inserting.isEmpty()) {
+        m_pruneAfterInsert = now;
+        return;
+    }
+#endif
     const qint64 cutoff = m_limits.maxDays > 0 ? now - m_limits.maxDays * kDayMs : std::numeric_limits<qint64>::min();
     std::vector<qint64> drop;
     int kept = 0;
@@ -1697,6 +1862,9 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
         clip.id = m_nextId++;
         clip.kind = item.kind;
         clip.text = item.text.left(kTextInMemory);
+#ifdef __linux__
+        if (clip.kind == ClipKind::Files) clip.text = item.text;
+#endif
         clip.textLength = item.text.size();
         clip.hash = hash;
         clip.created = item.created;
@@ -1742,7 +1910,21 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
 
     m_writer->post([this, context = m_context.get(), fresh = std::move(fresh), written = std::move(written)](QSqlDatabase& db) {
         std::vector<std::pair<qint64, bool>> pictures; // id, saved
+#ifdef __linux__
+        if (!db.transaction()) {
+            QMetaObject::invokeMethod(context,[this,fresh] {
+                for (const auto& p : fresh) {
+                    m_picturesPending.remove(p.clip.id);
+                    std::erase_if(m_clips,[id=p.clip.id](const Clip& c){return c.id==id;});
+                }
+                if (m_listener.lost) m_listener.lost();
+            },Qt::QueuedConnection);
+            if (written) written();
+            return;
+        }
+#else
         db.transaction();
+#endif
         QSqlQuery query(db);
         query.prepare(u"INSERT INTO clips (id, kind, text, length, html, rtf, hash, created, used, source, sourcePath, "
                       u"groupId, rank, width, height, bytes, imageFormat, animated, note) "
@@ -1770,7 +1952,11 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
             bool ok = run(query, "Importing an entry");
             if (c.kind == ClipKind::Image) {
                 QSaveFile file(imagePath(c.id, c.imageFormat));
+#ifdef _WIN32
                 if (ok && (!file.open(QIODevice::WriteOnly) || file.write(p.imageData) != p.imageData.size() || !file.commit())) {
+#else
+                if (ok && (!clipprivate::open(file) || file.write(p.imageData) != p.imageData.size() || !file.commit())) {
+#endif
                     qWarning().noquote() << "Clipboard history: cannot save a picture:" << file.errorString();
                     QSqlQuery drop(db);
                     drop.prepare(u"DELETE FROM clips WHERE id = ?"_s);
@@ -1783,11 +1969,30 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
                 pictures.emplace_back(c.id, false);
             }
         }
+#ifdef __linux__
+        if (!db.commit()) {
+            db.rollback();
+            pictures.clear();
+            for (const auto& p : fresh) pictures.emplace_back(p.clip.id,false);
+        }
+#else
         db.commit();
+#endif
         if (!pictures.empty()) {
             QMetaObject::invokeMethod(context, [this, pictures] {
+#ifdef __linux__
+                for (const auto& [id,ok] : pictures) {
+                    if (ok) saved(id,true);
+                    else {
+                        m_picturesPending.remove(id);
+                        std::erase_if(m_clips,[id](const Clip& c){return c.id==id;});
+                        if (m_listener.lost) m_listener.lost();
+                    }
+                }
+#else
                 for (const auto& [id, ok] : pictures)
                     saved(id, ok);
+#endif
             }, Qt::QueuedConnection);
         }
         if (written)
@@ -1878,6 +2083,34 @@ int ClipStore::clearHistory()
 
 ClipPayload ClipStore::payload(qint64 id) const
 {
+#ifdef __linux__
+    return payloadReader(id)();
+}
+
+std::function<ClipPayload()> ClipStore::payloadReader(qint64 id) const
+{
+    const Clip* c=clip(id);
+    if (!c) return []{return ClipPayload{};};
+    const bool load=c->truncated() || c->html || c->rtf || c->formats;
+    const auto path=c->kind==ClipKind::Image ? imagePath(id) : QString();
+    const auto words=c->text;
+    if (!load && !imagePending(id)) return [path,words] {
+        ClipPayload data;
+        data.text=words;
+        data.imagePath=path;
+        return data;
+    };
+    auto promise=std::make_shared<std::promise<ClipPayload>>();
+    auto result=promise->get_future().share();
+    m_writer->post([id,words,path,load,promise](QSqlDatabase& db) {
+        ClipPayload payload;
+        payload.imagePath=path;
+        if (!load) {
+            payload.text=words;
+            promise->set_value(std::move(payload));
+            return;
+        }
+#else
     ClipPayload payload;
     const Clip* c = clip(id);
     if (!c)
@@ -1892,6 +2125,7 @@ ClipPayload ClipStore::payload(qint64 id) const
         return payload;
     }
     m_writer->call([id, &payload](QSqlDatabase& db) {
+#endif
         QSqlQuery query(db);
         query.prepare(u"SELECT text, html, rtf, formats FROM clips WHERE id = ?"_s);
         query.addBindValue(id);
@@ -1901,8 +2135,14 @@ ClipPayload ClipStore::payload(qint64 id) const
             payload.rtf = query.value(2).toByteArray();
             payload.formats = query.value(3).toByteArray();
         }
+#ifdef __linux__
+        promise->set_value(std::move(payload));
+    });
+    return [result] { return result.get(); };
+#else
     });
     return payload;
+#endif
 }
 
 QString ClipStore::value(const QString& key) const

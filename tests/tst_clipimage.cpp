@@ -2,7 +2,9 @@
 #include "ClipImage.h"
 #include "ClipThumbnailProvider.h"
 #include "ColorSwatch.h"
+#ifdef _WIN32
 #include "PrivateClipboard.h"
+#endif
 #include "PhosphorGlyph.h"
 #include "StyleHook.h"
 #include "SystemTheme.h"
@@ -35,11 +37,21 @@
 #include <QUrl>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <shlobj.h> // DROPFILES
 #include <wincodec.h>
 #include <wrl/client.h>
 #undef small // rpcndr.h's, for MIDL: a name below
 
+#else
+#include "clipboard/Dib.h"
+#include "platform/WindowEffects.h"
+#include "Unsupported.h"
+namespace ws::win {
+void setCloaked(QWindow*, bool) { unsupported("win::setCloaked"); }
+}
+
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -48,10 +60,13 @@
 
 using namespace ws;
 using namespace Qt::StringLiterals;
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace {
 
+#ifdef _WIN32
 // A JPEG XR file of `image`, by Windows Imaging Component: a picture Windows
 // reads and no Qt image plugin does (as WebP is on a user's PC, where Win顺
 // ships none for it).
@@ -82,6 +97,7 @@ bool writeJpegXr(const QImage& image, const QString& path)
         && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 
+#endif
 QByteArray fixture(const QString& name)
 {
     QFile file(QStringLiteral(WINSHUN_TEST_DATA "/") + name);
@@ -98,6 +114,7 @@ QByteArray still(const char* format)
     return image.save(&buffer, format) ? bytes : QByteArray();
 }
 
+#ifdef _WIN32
 bool putGlobal(UINT format, const void* bytes, std::size_t size)
 {
     HGLOBAL handle = ::GlobalAlloc(GMEM_MOVEABLE, size);
@@ -171,6 +188,7 @@ QByteArray clipboardBytes(const wchar_t* name)
     return bytes;
 }
 
+#endif
 } // namespace
 
 QQuickItem* itemNamed(QQuickItem* root, const QString& name)
@@ -318,6 +336,7 @@ private slots:
         QVERIFY(rejected.firstFrame.isNull());
     }
 
+#ifdef _WIN32
     void nativeCaptureAndCopy_data()
     {
         QTest::addColumn<QString>("name");
@@ -396,6 +415,7 @@ private slots:
     // CF_DIB's and CF_DIBV5's pixels are written from the picture's own rows
     // (GitHub #467: no copies of a full screen in between), whichever of the
     // three 32-bit formats it is in; read back, they are the picture.
+#endif
     void dibRowsFromEach32BitFormat_data()
     {
         QTest::addColumn<QImage::Format>("format");
@@ -528,6 +548,7 @@ private slots:
 
     // A screenshot comes with its pixels (ClipWrite::image): the clipboard
     // gets those, its PNG as it was handed over.
+#ifdef _WIN32
     void pixelsInHandAreWrittenAsTheyAre()
     {
         if (!m_isolated)
@@ -737,6 +758,7 @@ private slots:
         QCOMPARE(captures[4].text, text);
     }
 
+#endif
     // The rows' thumbnails: the size and pixels Qt itself makes of a file
     // for a sourceSize, kept for the next request, errors as Qt reports them.
     void clipThumbnailsMatchQtAndAreKept()
@@ -809,6 +831,7 @@ private slots:
     // A picture copied as a file that no Qt decoder Win顺 ships reads (WebP,
     // HEIC ... on a user's PC: GitHub #373): its thumbnail by Windows' own
     // decoder, fitted to the slot as Qt's would be, not the file's icon.
+#ifdef _WIN32
     void clipThumbnailsOfPicturesQtCannotRead()
     {
         QTemporaryDir dir;
@@ -847,6 +870,7 @@ private slots:
     // picture. The job then has no one to give it to and touches nothing of
     // what was deleted (it wrote into it: a crash on a pool thread); it keeps
     // the picture for the next time.
+#endif
     void clipThumbnailOutlivesItsResponse()
     {
         QTemporaryDir dir;
@@ -1011,6 +1035,7 @@ private:
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
     // copyPutBackByAnotherProgramIsDropped's other program, on the test's
     // private desktop (inherited).
     if (const QString text = qEnvironmentVariable("WINSHUN_TEST_CLIP_PUT_BACK"); !text.isEmpty())
@@ -1018,6 +1043,9 @@ int main(int argc, char** argv)
     bool isolated = false;
     if (const int code = ws::test::runOnPrivateClipboard(argc, argv, &isolated); code >= 0)
         return code;
+#else
+    bool isolated = false;
+#endif
     QGuiApplication app(argc, argv);
     // Match the application's Unicode-path font loading, not the offscreen
     // platform's default Latin-only font database.
@@ -1035,8 +1063,10 @@ int main(int argc, char** argv)
         QCoreApplication::setLibraryPaths({pluginRoot});
     ClipImageTest test(isolated);
     const int result = QTest::qExec(&test, argc, argv);
+#ifdef _WIN32
     QGuiApplication::clipboard()->clear();
     ws::test::emptyPrivateClipboard();
+#endif
     return result;
 }
 

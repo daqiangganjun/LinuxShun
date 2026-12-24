@@ -64,11 +64,6 @@ Report importFile(const QString&, const Options&, const Hooks&)
 }
 }
 
-ComWorker::ComWorker(Apartment mode, std::function<void()> last) : m_apartment(mode), m_last(std::move(last))
-{
-    unsupported("ComWorker::ComWorker");
-}
-ComWorker::~ComWorker() = default;
 ShortcutCapture::~ShortcutCapture() = default;
 
 SoundClip::SoundClip(QObject* parent) : QObject(parent), m_failed(true) { unsupported("SoundClip::SoundClip"); }

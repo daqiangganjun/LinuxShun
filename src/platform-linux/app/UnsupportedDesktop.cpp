@@ -50,18 +50,6 @@ void mcpclients::installSkill(const QString&, QObject* context, std::function<vo
         fail();
 }
 
-void ClipboardWatcher::recordHeldNow()
-{
-    unsupported("ClipboardWatcher::recordHeldNow");
-}
-
-auto paste::usableTarget(HWND) -> HWND
-{
-    unsupported("paste::usableTarget");
-    return {};
-}
-
-
 auto taskbar::isWindows11() -> bool
 {
     unsupported("taskbar::isWindows11");
@@ -132,18 +120,6 @@ auto reportprint::print(const contentreport::Report &, const std::function<bool 
 {
     unsupported("reportprint::print");
     return Result::Failed;
-}
-
-auto dragout::drag(const QStringList &, HWND, bool, const QImage &, QPoint) -> Outcome
-{
-    unsupported("dragout::drag");
-    return Outcome::Failed;
-}
-
-auto dragout::inProgress() -> bool
-{
-    unsupported("dragout::inProgress");
-    return false;
 }
 
 auto filemanager::customProgram(const QString &) -> QString

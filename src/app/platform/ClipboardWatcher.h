@@ -22,7 +22,15 @@
 namespace ws {
 
 // What a paste puts on the clipboard.
+#ifdef __linux__
+namespace exports { struct Batch; }
+#endif
 struct ClipWrite {
+#ifdef __linux__
+    std::shared_ptr<exports::Batch> exports;
+    std::function<ClipPayload()> payload;
+    bool asPlain = false;
+#endif
     QString text; // CF_UNICODETEXT
     QByteArray html; // "HTML Format", as it was copied
     QByteArray rtf; // "Rich Text Format"
@@ -47,6 +55,9 @@ struct ClipWrite {
 
     bool empty() const
     {
+#ifdef __linux__
+        if (payload) return false;
+#endif
         return text.isEmpty() && files.isEmpty() && imagePath.isEmpty() && imageData.isEmpty() && formats.isEmpty();
     }
 };
@@ -144,8 +155,16 @@ public:
     // The history is about to be looked at: a copy held back (see above)
     // goes into it now. Any thread.
     void recordHeldNow();
+#ifdef __linux__
+    DWORD sequence() const;
+    void ignoreNext();
+    void restoreAfterPaste(DWORD sequence, HWND destination);
+    void writeGuarded(ClipWrite data, DWORD number, bool restore, std::function<bool()> valid,
+        std::function<void(std::optional<DWORD>)> done);
+#endif
 
 private:
+#ifdef _WIN32
     struct WriteJob;
     struct ReadPlainTextJob;
     // A copy held back, and the process that made it.
@@ -175,8 +194,13 @@ private:
     qint64 m_readAttempts = 0; // guarded by m_diagnosticsMutex
     std::mutex m_lifecycleMutex; // starting, posting writes, and retiring an idle writer
     std::atomic<HWND> m_window {nullptr};
+#else
+    struct State;
+    std::unique_ptr<State> m_state;
+#endif
     std::atomic<bool> m_running {false};
     std::atomic<bool> m_listening {false};
+#ifdef _WIN32
     std::atomic<unsigned> m_pendingWrites {0};
     std::thread m_thread;
     // Only touched on the watcher's thread:
@@ -188,6 +212,7 @@ private:
     std::chrono::steady_clock::time_point m_lastTextAt;
     std::unordered_map<std::wstring, QString> m_programNames;
     std::optional<Held> m_held;
+#endif
 };
 
 } // namespace ws

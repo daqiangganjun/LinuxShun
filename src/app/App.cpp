@@ -156,6 +156,14 @@
 
 #else
 #include "Desktop.h"
+#include "LayerFocus.h"
+#include "platform/OcrFiles.h"
+#include "platform/OcrPackage.h"
+#include "ClipThumbnailProvider.h"
+#include "clipboard/WinV.h"
+#include "clipboard/Restore.h"
+#include "clipboard/PrivateFiles.h"
+#include <QQuickItem>
 #endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
@@ -556,6 +564,7 @@ App::~App()
     m_dialogBar.reset(); // after its window
     m_serviceNav.reset(); // after the two that use it (members would go the other way round)
 #else
+    if (m_desktop && !winv::giveBack(m_desktop.get())) qWarning("Meta+V restoration pending");
     resetDesktop();
 #endif
 }
@@ -570,8 +579,8 @@ bool App::start(const StartOptions& options)
     m_clipDisplayProbe = options.clipboardDisplayProbe;
     m_settingsProbe = options.settingsProbe;
     m_mcpPipe = options.mcpPipe;
-    ocr::setComponentsRoot(Settings::dataDir() + u"/components"_s);
 #endif
+    ocr::setComponentsRoot(Settings::dataDir() + u"/components"_s);
     const bool firstRun = !Settings::exists();
     // Updated from a version without the clipboard history: tell about it once.
     const bool clipboardIsNew = !firstRun && !Settings::hasClipboardSettings();
@@ -593,8 +602,8 @@ bool App::start(const StartOptions& options)
     applyAutostartLevel(); // may set the mode (an old elevated task): before the index is made
 #endif
     applyAppearance(); // before any window: the first frame is already in the chosen theme and language
-#ifdef _WIN32
     m_ocrPackage = std::make_unique<OcrPackage>();
+#ifdef _WIN32
     m_renderer = Settings::resolveRenderer(m_settings.renderer);
     if (m_renderer == u"software")
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
@@ -1308,7 +1317,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
 #ifdef _WIN32
     m_clipStore = std::make_unique<ClipStore>(dataDir + u"\\clipboard"_s);
 #else
+    cliprestore::apply(dataDir);
     m_clipStore = std::make_unique<ClipStore>(dataDir + u"/clipboard"_s);
+    if (!m_settings.clipboard && QFileInfo::exists(m_clipStore->folder())
+        && !clipprivate::history(m_clipStore->folder(),false))
+        qWarning("Cannot secure inactive clipboard history");
 #endif
     // The user's limits before open(), which prunes: with the defaults it
     // would drop what a longer limit (or none) keeps, on every start.
@@ -1321,18 +1334,23 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     if (m_settings.clipboard && !openHistory())
 #endif
         qWarning() << "Clipboard history: cannot be kept";
-#ifdef _WIN32
     ClipboardWatcher::Callbacks clipCallbacks;
     // On the watcher's thread: hop to the GUI thread.
     clipCallbacks.captured = [this](ClipCapture capture) {
         auto copied = std::make_shared<ClipCapture>(std::move(capture));
         QMetaObject::invokeMethod(this, [this, copied] { clipCaptured(*copied); }, Qt::QueuedConnection);
     };
+#ifdef _WIN32
     clipCallbacks.startMenuName = [this](const QString& programPath) { // the list is safe to read on that thread
         const std::shared_ptr<const AppList> apps = m_apps->apps();
         return apps ? startMenuNameOf(*apps, programPath) : QString();
     };
     clipCallbacks.isBrowser = &shell::isBrowser;
+#else
+    clipCallbacks.skippedTooBig = [this](qint64) {
+        m_messages->showNotification(tr("剪贴板历史"), tr("内容过大，未记入历史。"));
+    };
+#endif
     clipCallbacks.reused = [this](qint64 id) { // pasted from the history: it moves up
         QMetaObject::invokeMethod(this, [this, id] {
             if (!m_settings.clipboard || !m_clipStore->isOpen())
@@ -1342,11 +1360,19 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         }, Qt::QueuedConnection);
     };
     m_clipWatcher = std::make_unique<ClipboardWatcher>(clipboardOptions(), std::move(clipCallbacks));
-#endif
-#ifdef _WIN32
     m_clipboard = std::make_unique<Clipboard>(m_clipStore.get(), m_clipWatcher.get());
-#else
-    m_clipboard = std::make_unique<Clipboard>(m_clipStore.get(), nullptr);
+#ifdef __linux__
+    pluginPicturesChanged();
+    connect(m_clipboard.get(), &Clipboard::readImageRequested, this,
+        [this](qint64 id, const QString& file){ pictureAction(u"ocr"_s, id, file, false); });
+    connect(m_clipboard.get(), &Clipboard::keysReleased, this, [this] { hideClipboard(); });
+    connect(m_clipboard.get(), &Clipboard::fieldRequested, this, [this](QQuickItem* item) {
+        hideClipboard(false);
+        if (item && item->window()) {
+            item->window()->requestActivate();
+            item->forceActiveFocus();
+        }
+    });
 #endif
 #ifdef _WIN32
     // The screenshot plugin's 贴图 reads the clipboard: told when a copy of ours
@@ -1354,6 +1380,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     // it, or its own capture, as a pin pressed meanwhile used to.
     // The watcher passes over Win顺's own writes: a copy made here sounds too.
     connect(m_clipboard.get(), &Clipboard::copied, this, &App::soundCopy);
+#endif
     connect(m_clipboard.get(), &Clipboard::clipboardWriteStarted, this, [this] {
         if (m_pluginHost)
             m_pluginHost->notify(u"winshun.capture"_s, u"clipboard-write"_s, {{u"state"_s, u"started"_s}});
@@ -1380,12 +1407,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_clipboard->refreshRecognition();
         }
     });
-#endif
     connect(m_clipboard.get(), &Clipboard::quickPasteFailed, this,
         [this](const QString& message) { m_messages->showNotification(tr("快捷粘贴"), message); });
     connect(m_clipboard.get(), &Clipboard::saveProblem, this,
         [this](const QString& message) { m_messages->showNotification(tr("保存为文件"), message); });
-#ifdef _WIN32
     connect(m_clipboard.get(), &Clipboard::activeChanged, this, &App::applyQuickPasteHotkeys);
     connect(m_clipboard.get(), &Clipboard::entryHotkeysChanged, this, &App::applyEntryHotkeys);
     connect(m_clipboard.get(), &Clipboard::hotkeyRequested, this, [this](qint64 id) {
@@ -1393,6 +1418,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         showEntryHotkeySettings(id);
     });
     connect(qApp, &QGuiApplication::focusWindowChanged, this, &App::applyQuickPasteHotkeys);
+#ifdef _WIN32
     connect(qApp, &QGuiApplication::focusWindowChanged, this, &App::updateNumberKeyHook);
     // Pinned, it stays up through a paste or a file opened (hideClipboard);
     // Esc hands the focus back too.
@@ -1413,12 +1439,12 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (m_settingsEditor) // its copy must not bring the old value back with its next change
             m_settingsEditor->setSettings(m_settings);
     });
-#ifdef _WIN32
     connect(m_clipboard.get(), &Clipboard::pinRequested, this,
         [this](qint64 id, const QString& file, int slot) { pictureAction(u"pin"_s, id, file, false, slot); });
     connect(m_clipboard.get(), &Clipboard::pinTextRequested, this, &App::pinText);
     connect(m_clipboard.get(), &Clipboard::editRequested, this,
         [this](qint64 id, const QString& file) { pictureAction(u"edit"_s, id, file, false); });
+#ifdef _WIN32
     connect(m_clipboard.get(), &Clipboard::lanSendSetupRequested, this, [this](bool update) {
         hideClipboard(false);
         if (update) {
@@ -2139,17 +2165,29 @@ bool App::createWindow()
     return true;
 }
 
-#ifdef _WIN32
 // The clipboard's own window (ClipboardWindow.qml): not the launcher's, so
 // that it can drop down under any search box of ours, and be as wide as it
 // needs.
 bool App::createClipWindow()
 {
+#ifdef _WIN32
     m_clipPlacement = std::make_unique<Placement>(Settings::dataDir() + u"\\state.ini"_s, u"Clipboard"_s);
+#else
+    m_clipQml = std::make_unique<QQmlApplicationEngine>();
+    m_clipQml->addImageProvider(u"fileicon"_s, new FileIconProvider);
+    m_clipQml->addImageProvider(u"clipthumb"_s, new ClipThumbnailProvider);
+    m_clipPlacement = std::make_unique<Placement>(statePath(), u"Clipboard"_s);
+#endif
     m_clipPlacement->setAnimated(m_settings.openAnimation); // 弹出动画, as the launcher's (applySettings came before it)
+#ifdef _WIN32
     m_textCaret = std::make_unique<win::TextCaret>();
+#endif
     m_clipFrame = std::make_unique<WindowFrame>(false);
+#ifdef _WIN32
     QQmlComponent component(m_qml.get(), u"WinShun"_s, u"ClipboardWindow"_s);
+#else
+    QQmlComponent component(m_clipQml.get(), u"WinShun"_s, u"ClipboardWindow"_s);
+#endif
     QObject* object = component.createWithInitialProperties({
         {u"clipboard"_s, QVariant::fromValue(m_clipboard.get())},
         {u"placement"_s, QVariant::fromValue(m_clipPlacement.get())},
@@ -2162,6 +2200,7 @@ bool App::createClipWindow()
         return false;
     }
     m_clipWindow = window;
+#ifdef _WIN32
     win::attachIdleGraphics(window, 3s);
     connect(window, &QQuickWindow::sceneGraphInitialized, this, [] {
         qos::keepCurrentThreadResponsive(); // QSGRenderThread: stay off EcoQoS after long idle
@@ -2171,10 +2210,28 @@ bool App::createClipWindow()
     window->installEventFilter(this); // the Menu key, pasting into its search box
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
+#else
+    window->QObject::setParent(m_clipQml.get());
+    applyLayer(window, true);
+    connect(window, &QWindow::visibleChanged, window, [this](bool visible) {
+        if (!m_clipboard) return;
+        if (visible) {
+            layerfocus::acquire(m_clipWindow,[this]{m_clipRevealedAt=steadyMs();});
+            return;
+        }
+        m_clipRevealedAt.reset();
+        m_clipboard->setActive(false);
+        m_clipboard->handleHidden();
+    });
+    connect(m_clipPlacement.get(), &Placement::userMoved, this, &App::offerClipboardSpot);
+#endif
     m_clipboard->setWindow(window);
     m_clipPlacement->setWindow(window);
+#ifdef _WIN32
     m_clipPlacement->enableWindowSizing();
+#endif
     m_clipFrame->setWindow(window);
+#ifdef _WIN32
     m_clipFrame->setResizable(true);
     m_clipDisplay = std::make_unique<ClipboardDisplay>(m_clipboard.get(), window, m_clipPlacement.get(), m_clipDisplayProbe);
     window->setProperty("displayController", QVariant::fromValue<QObject*>(m_clipDisplay.get()));
@@ -2227,9 +2284,11 @@ bool App::createClipWindow()
             QMetaObject::invokeMethod(this, &App::finishClipPrewarm, Qt::QueuedConnection);
     }, Qt::DirectConnection); // on the render thread
     updateCompanions();
+#endif
     return true;
 }
 
+#ifdef _WIN32
 // The preview's window (FilePreview, PreviewWindow.qml): made the first time
 // Alt+P is pressed, styled as the launcher, never activated. Sized at its
 // edges (GitHub #186): the size dragged out is kept (state.ini [Preview]) and

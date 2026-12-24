@@ -91,6 +91,7 @@ QSize fitted(QSize original, QSize requested)
 }
 
 // COM for Windows Imaging Component, once on each pool thread.
+#ifdef _WIN32
 struct ComApartment {
     ComApartment()
         : hr(::CoInitializeEx(nullptr, COINIT_MULTITHREADED))
@@ -104,6 +105,7 @@ struct ComApartment {
     HRESULT hr;
 };
 
+#endif
 // On a pool thread. Qt's decoders first; what they cannot read (Win顺 ships
 // only Qt's GIF and JPEG ones: WebP, TIFF, HEIC, AVIF, an icon ...) by
 // Windows' own, as the preview beside the list shows it (GitHub #373).
@@ -116,8 +118,10 @@ QImage decode(const QString& path, QSize requested, QString* error)
     QImage image;
     if (reader.read(&image))
         return image;
+#ifdef _WIN32
     thread_local const ComApartment com;
     image = decodePictureFile(path, requested);
+#endif
     if (image.isNull())
         *error = u"Error decoding: %1: %2"_s.arg(QUrl::fromLocalFile(path).toString(), reader.errorString());
     return image;

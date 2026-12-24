@@ -172,11 +172,18 @@ private slots:
         QCOMPARE(kindOfText(u"\\\\nas\\share\\a.txt\r\nD:/b.txt"_s), ClipKind::Path);
         QCOMPARE(kindOfText(u"C:\\a\nnot a path"_s), ClipKind::Text);
         QCOMPARE(kindOfText(u"C:"_s), ClipKind::Text);
+#ifdef __linux__
+        QCOMPARE(kindOfText(u"/home/demo/a b.txt"_s), ClipKind::Path);
+#endif
 
         Clip path;
         path.kind = ClipKind::Path;
         path.text = u"\"C:/a b/c.txt\"\r\nD:\\d.txt"_s;
+#ifdef _WIN32
         QCOMPARE(path.files(), (QStringList {u"C:\\a b\\c.txt"_s, u"D:\\d.txt"_s}));
+#else
+        QCOMPARE(path.files(), (QStringList {u"C:/a b/c.txt"_s, u"D:\\d.txt"_s}));
+#endif
     }
 
     void pasteKeepsPlaceWhenAsked() // GitHub #122
@@ -240,6 +247,9 @@ private slots:
         const qint64 fresh = store.add(text(u"新"_s), kStart + 39 * kDay);
         store.setLimits({100, 30}, kStart + 40 * kDay);
         QVERIFY(store.clip(old));
+#ifdef __linux__
+        store.flush();
+#endif
         QVERIFY(!store.clip(stale));
         QVERIFY(store.clip(fresh));
         QCOMPARE(store.clip(old)->used, kStart); // still where it was, as old as ever
@@ -252,6 +262,9 @@ private slots:
         const qint64 other = store.add(text(u"又一条"_s), kStart + 66 * kDay);
         store.touch(fresh, kStart + 67 * kDay); // pasted last, but listed second
         store.setLimits({1, 0}, kStart + 67 * kDay);
+#ifdef __linux__
+        store.flush();
+#endif
         QVERIFY(store.clip(other));
         QVERIFY(!store.clip(fresh));
     }
@@ -567,6 +580,9 @@ private slots:
         store.setGroup(std::span(&one, 1), ClipStore::kPinned);
         for (int i = 2; i <= 6; ++i)
             store.add(text(QString::number(i)), kStart + i);
+#ifdef __linux__
+        store.flush();
+#endif
         // Three in no group, and the pinned one however old.
         QCOMPARE(texts(store), (QStringList {u"6"_s, u"5"_s, u"4"_s, u"1"_s}));
         store.setLimits({100, 30}, kStart + 40 * kDay);
@@ -579,7 +595,16 @@ private slots:
         store.setLimits({0, 30}, kStart + 4000 * kDay);
         for (int i = 0; i < 400; ++i)
             store.add(text(u"n%1"_s.arg(i)), kStart + 4000 * kDay + i);
+#ifdef __linux__
+        store.flush();
+#endif
+#ifdef __linux__
+        store.flush();
+#endif
         QCOMPARE(store.clips().size(), std::size_t(401));
+#ifdef __linux__
+        store.flush();
+#endif
         store.setLimits({0, 30}, kStart + 4100 * kDay);
         QCOMPARE(texts(store), (QStringList {u"1"_s}));
     }
@@ -641,11 +666,19 @@ private slots:
             c.hash = clipHash(c.kind, c.text);
             return store.add(c, at);
         };
+#ifdef _WIN32
         const qint64 one = files(u"C:\\图片\\截图 1.PNG"_s, kStart);
         const qint64 two = files(u"C:\\a.jpg\nD:\\相册\\b.webp"_s, kStart + 1);
         const qint64 mixed = files(u"C:\\a.jpg\nC:\\notes.txt"_s, kStart + 2);
         const qint64 folder = files(u"C:\\相册.png\\照片"_s, kStart + 3); // the dot is the folder's
         const qint64 hidden = files(u"C:\\x\\.png"_s, kStart + 4); // a name, not an extension
+#else
+        const qint64 one = files(u"/图片/截图 1.PNG"_s, kStart);
+        const qint64 two = files(u"/a.jpg\n/相册/b.webp"_s, kStart + 1);
+        const qint64 mixed = files(u"/a.jpg\n/notes.txt"_s, kStart + 2);
+        const qint64 folder = files(u"/相册.png/照片"_s, kStart + 3);
+        const qint64 hidden = files(u"/x/.png"_s, kStart + 4);
+#endif
         QVERIFY(one > 0 && two > 0 && mixed > 0 && folder > 0 && hidden > 0);
         const auto ids = [&store](ClipFilter::Category category) {
             QList<qint64> out;
@@ -1506,6 +1539,9 @@ private slots:
             QCOMPARE(payload.html, capture.html);
             // Over the limit: the picture goes, maybe before it was even written.
             const qint64 removed = store.add(text(u"甲"_s), kStart + 2);
+#ifdef __linux__
+            store.flush();
+#endif
             QVERIFY(!store.clip(picture) && !store.imagePending(picture));
             QCOMPARE(store.remove(std::span(&removed, 1)).size(), std::size_t(1));
             last = store.add(text(u"乙"_s), kStart + 3);
@@ -1594,7 +1630,11 @@ private slots:
             QVERIFY(store.clip(a)->project);
             QCOMPARE(store.project(a), bytes);
             QVERIFY(QFile::exists(store.projectPath(a)));
+#ifdef _WIN32
             QVERIFY(store.projectPath(a).endsWith(u"projects\\%1.wsedit"_s.arg(a)));
+#else
+            QVERIFY(store.projectPath(a).endsWith(u"projects/%1.wsedit"_s.arg(a)));
+#endif
             QVERIFY(QFile::exists(store.imagePath(a)));
             // Without: no flag, no file, nothing to read.
             plain = store.add(picture("plain", {}), kStart + 1);
@@ -2160,7 +2200,11 @@ private slots:
 
         const Clip* onlyFiles[] {&files, &moreFiles};
         b = bundle(onlyFiles, whole, u"\n");
+#ifdef _WIN32
         QCOMPARE(b.files, (QStringList {u"C:\\a.txt"_s, u"C:\\b.txt"_s, u"C:\\c.txt"_s}));
+#else
+        QCOMPARE(b.files, (QStringList {u"C:\\a.txt"_s, u"C:\\b.txt"_s, u"c:\\A.txt"_s, u"C:\\c.txt"_s}));
+#endif
         QVERIFY(b.text.isEmpty());
 
         const Clip* onlyImage[] {&image};

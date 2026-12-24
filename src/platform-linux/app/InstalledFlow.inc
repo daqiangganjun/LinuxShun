@@ -104,7 +104,7 @@ if (mode == "installed") {
     VERIFY(until([&]{return rows->count() && rows->at(0)->isPlace() && rows->at(0)->name == u"蓝牙";}));
     VERIFY(image(u"09-kcm"_s));
     VERIFY(input(u"enter"_s) && until([&]{return hidden() && opened(u"systemsettings"_s,u"kcm_bluetooth"_s);}));
-    VERIFY(state().status == plugin::Host::State::Status::Running && d.shortcuts.contains(200));
+    VERIFY(state().status == plugin::Host::State::Status::Running && d.shortcuts.contains(400));
     app.showTrayMenu();
     VERIFY(std::ranges::any_of(d.menu->actions(), [](auto* a){return a->menu() && !a->menu()->actions().empty();}));
     VERIFY(input(u"move"_s) && until(visible));
@@ -164,7 +164,7 @@ if (mode == "installed") {
     timer.start();
     VERIFY(pid && put(work + u"/restart"_s, QByteArray::number(pid)));
     VERIFY(until([&]{return state().status == plugin::Host::State::Status::Backoff;}));
-    VERIFY(until([&]{return state().pid && state().pid != pid && d.shortcuts.contains(200);}, 8000));
+    VERIFY(until([&]{return state().pid && state().pid != pid && d.shortcuts.contains(400);}, 8000));
     VERIFY(timer.elapsed() >= 900);
     qInfo() << "Capture restarted (ms)" << timer.elapsed();
     app.showTrayMenu();

@@ -3,6 +3,12 @@
 #include "PasteKeys.h"
 
 #include <windows.h>
+#ifdef __linux__
+#include <QString>
+#include <functional>
+class QObject;
+struct wl_display;
+#endif
 
 #include <atomic>
 #include <cstddef>
@@ -79,6 +85,17 @@ using InputSender = decltype(&::SendInput);
 Result sendPasteKeys(HWND target, Guard* guard = nullptr, InputSender send = &::SendInput,
     std::optional<DWORD> expectedClipboard = std::nullopt,
     std::span<const std::wstring> shiftInsertApps = {});
+#else
+void watchWindows(QObject* parent, wl_display* display);
+HWND foreground();
+bool fullscreen();
+quint64 focusEpoch();
+bool sending();
+bool screenLocked();
+QString source();
+QObject* settings();
+bool authorized();
+bool sendPasteKeys(HWND target, std::span<const std::wstring> shiftInsertApps);
 #endif
 
 // Hard cap on simulated keyboard typing so accidentally triggering it on a huge

@@ -5,6 +5,10 @@
 #include <QImageReader>
 
 #include <windows.h>
+#ifdef __linux__
+#include "Unsupported.h"
+#include "clipboard/Dib.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -222,6 +226,7 @@ QImage imageFromDib(const QByteArray& dib)
 
 QImage imageFromEmf(const QByteArray& bits, double times, bool whole)
 {
+#ifdef _WIN32
     const double kScale = times * 96 / 2540.0; // from hundredths of a millimetre (rclFrame)
     constexpr double kMaxSide = 4096; // pixels (64 MB drawn at most): a bigger frame is drawn smaller
     const int kMargin = static_cast<int>(4 * times + 0.5); // pixels of white kept around what it draws
@@ -291,6 +296,10 @@ QImage imageFromEmf(const QByteArray& bits, double times, bool whole)
         return {}; // nothing drawn
     return image.copy(
         QRect(QPoint(left, top), QPoint(right, bottom)).adjusted(-kMargin, -kMargin, kMargin, kMargin) & image.rect());
+#else
+    unsupported("imageFromEmf");
+    return {};
+#endif
 }
 
 } // namespace ws

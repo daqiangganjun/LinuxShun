@@ -115,6 +115,8 @@
 
 #else
 #include "Desktop.h"
+#include "clipboard/Restore.h"
+#include <QQmlContext>
 #include "AiSettings.h"
 #include "McpTools.h"
 #endif
@@ -126,6 +128,7 @@ namespace ws {
 
 using namespace appparts;
 
+#endif
 void App::setClipboardPaused(bool paused)
 {
     m_clipboardPaused = paused;
@@ -133,6 +136,7 @@ void App::setClipboardPaused(bool paused)
     m_clipboard->setState(m_settings.clipboard, m_clipboardPaused, m_clipboardShortcut);
 }
 
+#ifdef _WIN32
 void App::setContentIndexPaused(bool paused)
 {
     if (m_settings.contentIndexPaused == paused)
@@ -346,10 +350,12 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             m_settingsQml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
 #endif
         }
-        auto* editor = new SettingsEditor(m_settings, m_renderer);
-#ifdef _WIN32
-        editor->useOcrPackage(m_ocrPackage.get());
+#ifdef __linux__
+        m_settingsQml->rootContext()->setContextProperty(u"linuxPaste"_s, paste::settings());
+        m_settingsQml->rootContext()->setContextProperty(u"linuxClips"_s, m_clipboard.get());
 #endif
+        auto* editor = new SettingsEditor(m_settings, m_renderer);
+        editor->useOcrPackage(m_ocrPackage.get());
         auto* frame = new WindowFrame(true, editor); // its own title bar; goes with the editor
         QQmlComponent component(m_settingsQml.get(), u"WinShun"_s, u"SettingsWindow"_s);
         QObject* object = component.createWithInitialProperties({
@@ -381,9 +387,11 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
 #ifdef _WIN32
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
+#endif
         // Queued: the recorder that sent the keys stops first, then its list is made again.
         connect(editor, &SettingsEditor::clipboardEntryHotkeyRequested, this, &App::setEntryHotkey, Qt::QueuedConnection);
         editor->setClipboardEntryHotkeys(entryHotkeyRows());
+#ifdef _WIN32
         editor->setHotkeyProbe([](unsigned modifiers, unsigned vk) {
             constexpr int kProbeId = 0xBF02;
             if (!::RegisterHotKey(nullptr, kProbeId, modifiers | MOD_NOREPEAT, vk))
@@ -399,6 +407,13 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::featureRequested, this, &App::tryFeature, Qt::QueuedConnection);
 #ifdef _WIN32
         connect(editor, &SettingsEditor::giveBackRequested, this, &App::giveBackWinKey);
+#else
+        connect(editor,&SettingsEditor::giveBackRequested,this,[this](const QString& letter) {
+            if (letter!=u"V") return;
+            m_desktop->retry.setProperty("winVAttempts",0);
+            applyHotkey();
+            if (m_winVState==u"failed") showDesktopError(tr("未能归还 Win+V，请检查 Plasma 剪贴板动作和快捷键冲突。"));
+        });
 #endif
         connect(editor, &SettingsEditor::autostartRequested, this, &App::setAutostart);
         // 打开时显示's list: the tabs as the window has them, groups renamed, added or removed too.
@@ -483,11 +498,11 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 });
             });
         });
-#ifdef _WIN32
         // Checked and unpacked beside the history; the next start puts it in
         // its place (main.cpp), so Win顺 starts again once it is ready.
         connect(editor, &SettingsEditor::clipboardRestoreRequested, this, [this, editor](const QString& path) {
             QThreadPool::globalInstance()->start([self = QPointer<App>(this), guard = QPointer<SettingsEditor>(editor), path,
+#ifdef _WIN32
                                                      staged = clipbackup::stagedFolder(Settings::dataDir())] {
                 const QString part = staged + u".part"_s;
                 clipbackup::Summary done = clipbackup::unpack(path, part);
@@ -500,6 +515,10 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 }
                 diagnostics::record(u"clipboard-restore"_s,
                     {{u"ok"_s, done.problem.isEmpty()}, {u"entries"_s, done.entries}, {u"pictures"_s, done.pictures}});
+#else
+                                                     root = Settings::dataDir()] {
+                const auto done = cliprestore::prepare(path, root);
+#endif
                 QMetaObject::invokeMethod(qApp, [self, guard, problem = done.problem] {
                     if (!problem.isEmpty()) {
                         if (guard)
@@ -511,13 +530,16 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             });
         });
         // What this start did with a backup waiting: told once.
+#ifdef _WIN32
         if (const clipbackup::Started started = clipbackup::started();
+#else
+        if (const auto started = cliprestore::started();
+#endif
             started.what != clipbackup::Start::Nothing && !std::exchange(m_clipRestoreTold, true))
             editor->setClipboardBackupDone(started.what == clipbackup::Start::Restored
                     ? tr("剪贴板历史已还原")
                     : tr("没有还原：%1").arg(started.problem),
                 true);
-#endif
         connect(editor, &SettingsEditor::restartRequested, this, [this] { restart({u"--settings"_s}); });
         connect(editor, &SettingsEditor::historyClearRequested, this, [this, editor] {
             m_launcher->clearHistory();
@@ -667,6 +689,9 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
     }
     // Cheap, and on the first page or the next: before the first frame.
     m_settingsEditor->setHistoryCount(static_cast<int>(m_history->items().size()) + m_launcher->queryHistoryCount());
+#ifdef __linux__
+    m_settingsEditor->setWinVState(m_winVState, false);
+#endif
     m_settingsEditor->setClipboardCount(m_clipStore->isOpen() ? static_cast<int>(m_clipStore->clips().size()) : -1);
 #ifdef __linux__
     m_settingsEditor->setSettings(m_settings);

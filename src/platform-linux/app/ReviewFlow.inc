@@ -134,7 +134,7 @@ if (mode == "review") {
     VERIFY(KGlobalAccel::self()->setShortcut(&occupied,{QKeySequence(chord)},KGlobalAccel::NoAutoloading));
     auto conflicts=keys.setSuspended(false);
     KGlobalAccel::self()->removeAllShortcuts(&occupied);
-    check("14", !conflicts[plugin].isEmpty() && until([&]{return d.shortcuts.contains(200) && keys.errors().isEmpty();}));
+    check("14", !conflicts[plugin].isEmpty() && until([&]{return d.shortcuts.contains(400) && keys.errors().isEmpty();}));
     keys.remove(plugin);
     app.m_settingsWindow->hide();
     app.showLauncher();

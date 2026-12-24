@@ -51,42 +51,6 @@ auto cli::removeFromUserPath(const QString &, const Locations &) -> DWORD
     return ERROR_NOT_SUPPORTED;
 }
 
-auto clipfiles::images(const ClipStore &, const std::vector<const Clip *> &, const QString &, const QString &) -> Export
-{
-    unsupported("clipfiles::images");
-    return {.error = Error::WriteFailed};
-}
-
-auto clipfiles::plan(const ClipStore &, const std::vector<const Clip *> &, bool, bool, const QString &) -> Plan
-{
-    unsupported("clipfiles::plan");
-    return {};
-}
-
-auto clipfiles::save(const Plan &, const QString &) -> Saved
-{
-    unsupported("clipfiles::save");
-    return {.failed = 1};
-}
-
-auto clipfiles::planSend(const ClipStore &, const std::vector<const Clip *> &, bool, const QString &) -> SendPlan
-{
-    unsupported("clipfiles::planSend");
-    return {};
-}
-
-auto clipfiles::prepareSend(const Plan &, const QString &) -> Export
-{
-    unsupported("clipfiles::prepareSend");
-    return {.error = Error::WriteFailed};
-}
-
-auto ClipThumbnailProvider::url(const QString &, qint64) -> QString
-{
-    unsupported("ClipThumbnailProvider::url");
-    return {};
-}
-
 void FilePreview::setDark(bool)
 {
     unsupported("FilePreview::setDark");

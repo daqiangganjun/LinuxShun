@@ -122,6 +122,9 @@ private slots:
         ClipModel model(&store);
         model.setRows(store.find({}), {});
         const QModelIndex index = model.index(0);
+#ifdef __linux__
+        if (thumbnail) QTRY_VERIFY(!model.data(index, ClipModel::ImageRole).toString().isEmpty());
+#endif
         const QString image = model.data(index, ClipModel::ImageRole).toString();
         QCOMPARE(image, thumbnail ? ClipThumbnailProvider::url(path, QFileInfo(path).lastModified(QTimeZone::UTC).toMSecsSinceEpoch()) : QString());
         QCOMPARE(model.data(index, ClipModel::KindRole).toInt(), static_cast<int>(kind));
@@ -170,7 +173,11 @@ private slots:
         QCOMPARE(model.rowCount(), 3); // the newest first
         const QString thumbnail
             = ClipThumbnailProvider::url(first, QFileInfo(first).lastModified(QTimeZone::UTC).toMSecsSinceEpoch());
+#ifdef __linux__
+        QTRY_COMPARE(model.data(model.index(0), ClipModel::ImageRole).toString(), thumbnail);
+#else
         QCOMPARE(model.data(model.index(0), ClipModel::ImageRole).toString(), thumbnail);
+#endif
         QCOMPARE(model.data(model.index(0), ClipModel::FileCountRole).toInt(), 2);
         QCOMPARE(model.data(model.index(0), ClipModel::KindRole).toInt(), static_cast<int>(ClipKind::Files));
         QVERIFY(model.data(model.index(1), ClipModel::ImageRole).toString().isEmpty()); // a text file among them

@@ -219,7 +219,11 @@ void checkCopyQ(const ClipStore& store)
     QCOMPARE(place("EndHTML:"), html.size());
     const Clip* files = clipIn(store, u"工作/代码"_s, 2);
     QCOMPARE(files->kind, ClipKind::Files);
+#ifdef _WIN32
     QCOMPARE(files->text, u"C:\\Windows\\win.ini\nC:\\Windows\\中文 name.txt"_s);
+#else
+    QCOMPARE(files->text, u"/C:/Windows/win.ini\n/C:/Windows/中文 name.txt"_s);
+#endif
 
     // The long text and the larger picture are in files of their own.
     const Clip* longText = clipIn(store, u"图片"_s, 0);
@@ -745,8 +749,13 @@ private slots:
         QVERIFY(files);
         QStringList names = files->text.split(u'\n');
         QCOMPARE(names.size(), 2);
+#ifdef _WIN32
         QCOMPARE(QFileInfo(names[0]).fileName(), u"ditto-drop-a.txt"_s);
         QCOMPARE(QFileInfo(names[1]).fileName(), u"ditto-drop-b.txt"_s);
+#else
+        QCOMPARE(names[0].section(u'\\', -1), u"ditto-drop-a.txt"_s);
+        QCOMPARE(names[1].section(u'\\', -1), u"ditto-drop-b.txt"_s);
+#endif
         QVERIFY(names[0].contains(u"\\scratchpad\\dropfiles\\"_s));
     }
 
@@ -791,6 +800,7 @@ private slots:
     // The picture the history shows of an equation, which Word gives as a
     // metafile only (GitHub #58; ClipImage.cpp, used by the watcher): twice
     // its size at 96 dpi, on white, opaque, the blank around it cut off.
+#ifdef _WIN32
     void metafilePicture()
     {
         const RECT frame {0, 0, 5000, 2000}; // 50 x 20 mm
@@ -866,6 +876,7 @@ private slots:
         QVERIFY(shrunk.height() <= 4096 + 16);
     }
 
+#endif
     void splitting()
     {
         const QString text = u"一\r\n二\r\n\r\n\r\n  三\n四\n\n五  \n"_s;

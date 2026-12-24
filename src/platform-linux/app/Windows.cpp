@@ -1,4 +1,10 @@
 #include "Desktop.h"
+#include "LayerFocus.h"
+#include <qpa/qplatformwindow_p.h>
+#include <qpa/qwindowsysteminterface.h>
+#include <unistd.h>
+#include <QtGui/qguiapplication_platform.h>
+#include <wayland-client.h>
 #include <QQuickItem>
 #include <QStyleHints>
 #include <private/qhighdpiscaling_p.h>
@@ -114,6 +120,10 @@ Placement::Placement(QString state, QString group, QObject* parent)
     : QObject(parent), m_stateFile(std::move(state)), m_group(std::move(group)), m_anchor(0.5, 0.2)
 {
     m_room = QGuiApplication::primaryScreen()->availableGeometry().height();
+    if (m_group == u"Clipboard") {
+        m_anchor = ini::Store::of(m_stateFile).value(QStringLiteral("Clipboard/Anchor"),m_anchor).toPointF();
+        m_draggedAnchor = m_anchor;
+    }
 }
 Placement::~Placement() = default;
 void Placement::setWindow(QWindow* window)
@@ -171,7 +181,8 @@ bool Placement::eventFilter(QObject* watched, QEvent* event)
         auto* layer = LayerShellQt::Window::get(m_window);
         const auto pos = QHighDpi::fromNativeLocalPosition(QPoint(layer->margins().left(), layer->margins().top()), m_window.data());
         auto& anchor = panel ? m_panelAnchor : m_anchor;
-        anchor.setX(qBound(0., (pos.x() + m_window->width()/2. + delta.x()) / area.width(), 1.));
+        const int width = m_group == u"Clipboard" && m_anchorWidth ? m_anchorWidth : m_window->width();
+        anchor.setX(qBound(0., (pos.x() + width/2. + delta.x()) / area.width(), 1.));
         anchor.setY(qBound(0., (pos.y() + delta.y()) / area.height(), 1.));
         if (qAbs(anchor.x() - 0.5) * area.width() <= 12) anchor.setX(0.5);
     }
@@ -186,7 +197,14 @@ double Placement::nextFrameTime()
 }
 int Placement::roomRight() const
 {
-    return m_window ? m_window->screen()->availableGeometry().right() - m_window->geometry().right() : 0;
+    if (!m_window) return 0;
+    if (m_group == u"Clipboard" && m_window->property("layerWindow").toBool()) {
+        const auto margins = LayerShellQt::Window::get(m_window)->margins();
+        const auto x = QHighDpi::fromNativeLocalPosition(QPoint(margins.left(),0),m_window.data()).x();
+        const auto screen = m_window->screen();
+        return screen->availableGeometry().right()+1-screen->geometry().left()-x-m_anchorWidth;
+    }
+    return m_window->screen()->availableGeometry().right() - m_window->geometry().right();
 }
 void Placement::centerOnScreen()
 {
@@ -235,7 +253,44 @@ void PopupReveal::show()
 {
     if (!m_window) return;
     auto* parent = m_window->transientParent();
-    if (parent && parent->property("layerWindow").toBool() && m_window->objectName() == u"seasonalThemePrompt") {
+    if (m_window->property("entries").isValid() && QGuiApplication::platformName()==u"wayland") {
+        if (auto* host=m_window->property("layerOwner").value<QWindow*>()) parent=host;
+        if (!parent) parent=qApp->focusWindow();
+        if (parent && parent->property("layerWindow").toBool()) {
+            m_window->setTransientParent(nullptr);
+            using Layer = LayerShellQt::Window;
+            auto* layer=Layer::get(m_window);
+            auto* owner=Layer::get(parent);
+            const auto origin=owner->margins();
+            if (owner->layer()==Layer::LayerOverlay) {
+                owner->setLayer(Layer::LayerTop);
+                parent->requestUpdate();
+                layer->setProperty("restoreOwner",true);
+                if (!layer->property("tracksOwner").toBool()) {
+                    layer->setProperty("tracksOwner",true);
+                    connect(m_window,&QWindow::visibleChanged,owner,[owner,parent,layer](bool visible){
+                        if (!visible && layer->property("restoreOwner").toBool()) {
+                            layer->setProperty("restoreOwner",false);
+                            owner->setLayer(Layer::LayerOverlay);
+                            parent->requestUpdate();
+                        }
+                    });
+                }
+            }
+            const auto area=QHighDpi::toNativePixels(parent->screen()->size(),parent);
+            const auto size=QHighDpi::toNativePixels(m_window->size(),parent);
+            const auto offset=QHighDpi::toNativeLocalPosition(m_window->position()-parent->position(),parent);
+            layer->setScreen(parent->screen());
+            layer->setLayer(Layer::LayerOverlay);
+            layer->setAnchors(Layer::Anchors(Layer::AnchorTop)|Layer::AnchorLeft);
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+            layer->setActivateOnShow(false);
+            layer->setExclusiveZone(-1);
+            layer->setDesiredSize(size);
+            layer->setMargins(QMargins(qBound(0,origin.left()+offset.x(),qMax(0,area.width()-size.width())),
+                qBound(0,origin.top()+offset.y(),qMax(0,area.height()-size.height())),0,0));
+        }
+    } else if (parent && parent->property("layerWindow").toBool() && m_window->objectName() == u"seasonalThemePrompt") {
         using Layer = LayerShellQt::Window;
         auto* layer = Layer::get(m_window);
         layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
@@ -342,6 +397,8 @@ void Placement::setContentSize(QSize value)
         return;
     m_contentSize = value;
     emit contentSizeChanged();
+    if (m_group == u"Clipboard" && m_window && m_window->isVisible())
+        QTimer::singleShot(0,this,[this]{ if (m_window && m_window->isVisible()) placeOn(m_window->screen()); });
 }
 
 void Placement::setAnchorWidth(int value)
@@ -418,26 +475,221 @@ QScreen* activeOutput()
     return QGuiApplication::primaryScreen();
 }
 
+namespace layerfocus {
+using Layer = LayerShellQt::Window;
+static Ticket current(QQuickWindow* window) { return window->property("revealTicket").toULongLong(); }
+
+// 交换缓冲区到 KWin 激活新表面之间，按键可能仍被投递给自己的旧窗口。
+class Handoff final : public QObject {
+    QQuickWindow* target;
+    std::vector<std::unique_ptr<QKeyEvent>> pending;
+    wl_keyboard* keyboard = nullptr;
+    wl_surface* entered = nullptr;
+    // 只核对 KWin 给本客户端的焦点，不解析键盘映射或按键。
+    void observeFocus()
+    {
+        auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        if (!wayland || !wayland->seat() || !wayland->keyboard()) return;
+        static const wl_keyboard_listener listener {
+            [](void*,wl_keyboard*,uint32_t,int fd,uint32_t){::close(fd);},
+            [](void* data,wl_keyboard*,uint32_t,wl_surface* surface,wl_array*) {
+                auto* self=static_cast<Handoff*>(data);
+                self->entered=surface;
+                QMetaObject::invokeMethod(self,[self]{
+                    if (active==self) activated(self->target);
+                },Qt::QueuedConnection);
+            },
+            [](void* data,wl_keyboard*,uint32_t,wl_surface*){static_cast<Handoff*>(data)->entered=nullptr;},
+            [](void*,wl_keyboard*,uint32_t,uint32_t,uint32_t,uint32_t){},
+            [](void*,wl_keyboard*,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t){},
+            [](void*,wl_keyboard*,int32_t,int32_t){}
+        };
+        keyboard=wl_seat_get_keyboard(wayland->seat());
+        wl_keyboard_add_listener(keyboard,&listener,this);
+    }
+    bool eventFilter(QObject* receiver, QEvent* event) override
+    {
+        if ((event->type()!=QEvent::KeyPress && event->type()!=QEvent::KeyRelease)
+            || !target->isVisible() || !qobject_cast<QWindow*>(receiver)) return false;
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key()>=Qt::Key_Shift && key->key()<=Qt::Key_Alt) return false;
+        if (pending.size()>=64) return false;
+        pending.emplace_back(key->clone());
+        return true;
+    }
+    static inline Handoff* active = nullptr;
+public:
+    explicit Handoff(QQuickWindow* window) : QObject(window), target(window)
+    {
+        if (active) active->stop(false);
+        active = this;
+        observeFocus();
+        qApp->installEventFilter(this);
+        connect(window,&QWindow::visibleChanged,this,[this](bool visible){
+            if (!visible) stop(false);
+        });
+        connect(window,&QQuickWindow::activeFocusItemChanged,this,[window]{
+            if (window->property("receivedFocus").toBool()) deliver(window);
+        });
+        connect(window,&QWindow::activeChanged,this,[window]{activated(window);},Qt::QueuedConnection);
+        QTimer::singleShot(1500,this,[this]{
+            if (active!=this) return;
+            qWarning("No keyboard focus on the mapped layer");
+            stop(false);
+        });
+    }
+    ~Handoff() override
+    {
+        if (active==this) active=nullptr;
+        if (!keyboard) return;
+        if (wl_keyboard_get_version(keyboard)>=WL_KEYBOARD_RELEASE_SINCE_VERSION) wl_keyboard_release(keyboard);
+        else wl_keyboard_destroy(keyboard);
+    }
+    static bool reconcile(QQuickWindow* window)
+    {
+        if (!active || active->target!=window || !active->keyboard) return true;
+        auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+        if (!native || !active->entered || native->surface()!=active->entered) return false;
+        // 同一 wl_surface 快速重映射时，Qt 可能把成对的 leave/enter 合并掉。
+        if (qApp->focusWindow()!=window)
+            QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(window,Qt::ActiveWindowFocusReason);
+        return true;
+    }
+    static void deliver(QQuickWindow* window)
+    {
+        auto* owner = active;
+        if (!owner || owner->target!=window) return;
+        QMetaObject::invokeMethod(owner,[owner,window] {
+            if (window->isActive() && qApp->focusWindow()==window && window->activeFocusItem()) owner->stop(true);
+        }, Qt::QueuedConnection);
+    }
+    void stop(bool accept)
+    {
+        if (active!=this) return;
+        active=nullptr;
+        qApp->removeEventFilter(this);
+        deleteLater();
+        for (const auto& key : pending)
+            if (accept && target->isVisible() && qApp->focusWindow()==target)
+                QCoreApplication::sendEvent(target,key.get());
+    }
+};
+
+void hidden(QQuickWindow* window)
+{
+    window->setProperty("revealTicket", current(window)+1);
+    window->setProperty("presented",false);
+    window->setProperty("composited",false);
+    window->setProperty("receivedFocus",false);
+}
+
+void activated(QQuickWindow* window)
+{
+    if (!window || !window->isVisible() || !window->isExposed() || !window->property("presented").toBool()
+        || !window->property("composited").toBool()) return;
+    if (!Handoff::reconcile(window) || !window->isActive() || qApp->focusWindow()!=window) return;
+    Handoff::deliver(window);
+    window->setProperty("receivedFocus",true);
+    Layer::get(window)->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+}
+
+// Qt 的 frameSwapped 只代表已提交，复用同一窗口时 active 还可能来自旧表面。
+class FrameAck final : public QObject {
+    QQuickWindow* window;
+    Ticket ticket;
+    wl_callback* callback=nullptr;
+    int phase=0;
+
+    bool valid() const
+    {
+        return ticket==current(window) && window->isVisible() && !window->property("receivedFocus").toBool();
+    }
+    void observe(wl_callback* next)
+    {
+        if (callback) wl_callback_destroy(callback);
+        callback=next;
+        static const wl_callback_listener listener{[](void* ptr,wl_callback*,uint32_t) {
+            auto* self=static_cast<FrameAck*>(ptr);
+            wl_callback_destroy(std::exchange(self->callback,nullptr));
+            QMetaObject::invokeMethod(self,[self]{self->complete();},Qt::QueuedConnection);
+        }};
+        wl_callback_add_listener(callback,&listener,this);
+    }
+    void complete()
+    {
+        if (!valid()) return deleteLater();
+        // Qt Wayland 在 enter/leave 后异步同步焦点，先让这些事件到达，再核对本次激活。
+        if (phase++) {
+            window->setProperty("composited",true);
+            activated(window);
+            if (!valid() || phase>6) return deleteLater();
+            auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+            if (!native || !native->surface()) return deleteLater();
+            auto* layer=Layer::get(window);
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+            wl_surface_commit(native->surface());
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
+            wl_surface_commit(native->surface());
+            window->requestActivate();
+            window->update();
+        }
+        observe(wl_display_sync(qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display()));
+    }
+public:
+    explicit FrameAck(QQuickWindow* target) : QObject(target), window(target), ticket(current(target))
+    {
+        auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+        if (!native || !native->surface()) { deleteLater(); return; }
+        observe(wl_surface_frame(native->surface()));
+        connect(window,&QWindow::visibleChanged,this,[this](bool on){ if (!on) deleteLater(); });
+        window->update();
+        QTimer::singleShot(160,this,[this] {
+            if (phase==0 && callback && valid()) complete();
+        });
+    }
+    ~FrameAck() override { if (callback) wl_callback_destroy(callback); }
+};
+
+Ticket losing(QQuickWindow* window)
+{
+    return window && window->isVisible() && !window->isActive() && window->property("receivedFocus").toBool()
+        ? current(window) : 0;
+}
+
+void acquire(QQuickWindow* window, std::function<void()> presented)
+{
+    if (!window || !window->property("layerWindow").toBool()) return;
+    if (!presented && window->property("presented").toBool() && window->isActive()) return;
+    if (presented || window->property("receivedFocus").toBool()) {
+        hidden(window);
+        new Handoff(window);
+        const auto ticket = current(window);
+        QObject::connect(window, &QQuickWindow::frameSwapped, window, [window,ticket,presented] {
+            if (current(window)!=ticket || !window->isVisible() || !window->isExposed()) return;
+            window->setProperty("presented",true);
+            new FrameAck(window);
+            if (presented) presented();
+            activated(window);
+            if (!window->isActive()) window->requestActivate();
+        }, Qt::ConnectionType(Qt::SingleShotConnection | Qt::QueuedConnection));
+    }
+    Layer::get(window)->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
+    if (window->isVisible()) {
+        window->requestActivate();
+        window->update();
+    }
+}
+}
+
 void App::watchFirstFrame()
 {
-    m_window->setProperty("receivedFocus", false);
-    if (m_window->property("layerWindow").toBool())
-        LayerShellQt::Window::get(m_window)->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-    const auto serial = ++m_desktop->revealSerial;
     const auto action = std::exchange(m_desktop->lastAction, 0);
-    connect(m_window, &QQuickWindow::frameSwapped, this, [this, serial, action] {
-        if (serial != m_desktop->revealSerial || !m_window || !m_window->isVisible() || !m_window->isExposed()) return;
+    layerfocus::acquire(m_window, [this, action] {
         m_launcherRevealedAt = steadyMs();
-        if (m_window->isActive() && qApp->focusWindow() == m_window) {
-            m_window->setProperty("receivedFocus", true);
-            LayerShellQt::Window::get(m_window)->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-        } else if (!m_window->property("receivedFocus").toBool()) {
-            wake();
-        }
         if (action && isolatedTest()) m_desktop->latency.append(*m_launcherRevealedAt - action);
         if (m_window->property("seasonalPending").toBool())
             m_launcher->setSeasonalPromptPending(true);
-    }, Qt::ConnectionType(Qt::SingleShotConnection | Qt::QueuedConnection));
+    });
 }
 
 void App::monitorOutputs()
@@ -489,12 +741,8 @@ void applyLayer(QQuickWindow* window, bool pinned)
         };
         QObject::connect(window, &QWindow::widthChanged, layer, resize);
         QObject::connect(window, &QWindow::heightChanged, layer, resize);
-        QObject::connect(window, &QWindow::activeChanged, layer, [window, layer] {
-            if (window->isVisible() && window->isActive() && !window->property("receivedFocus").isValid())
-                layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
-        });
-        QObject::connect(window, &QWindow::visibleChanged, layer, [layer](bool on) {
-            if (!on) layer->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
+        QObject::connect(window, &QWindow::visibleChanged, layer, [window](bool on) {
+            if (!on) layerfocus::hidden(window);
         });
         resize();
     }
@@ -504,7 +752,7 @@ void applyLayer(QQuickWindow* window, bool pinned)
     if (!window->property("outputName").isValid()) layer->setWantsToBeOnActiveScreen(true);
     layer->setExclusiveZone(-1);
     layer->setCloseOnDismissed(false);
-    layer->setKeyboardInteractivity(window->isVisible() ? Layer::KeyboardInteractivityOnDemand : Layer::KeyboardInteractivityExclusive);
+    if (!window->isVisible()) layer->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
     layer->setActivateOnShow(true);
 }
 
@@ -538,7 +786,8 @@ void Placement::placeOn(QScreen* screen)
         if (m_boxWidth != width) { m_boxWidth = width; emit boxWidthChanged(); }
     }
     const auto anchor = m_window->property("panel").toBool() ? m_panelAnchor : m_anchor;
-    const int x = qBound(0, qRound(anchor.x() * area.width()) - m_window->width()/2, qMax(0, area.width()-m_window->width()));
+    const int width = m_group == u"Clipboard" && m_anchorWidth ? m_anchorWidth : m_window->width();
+    const int x = qBound(0, qRound(anchor.x() * area.width()) - width/2, qMax(0, area.width()-m_window->width()));
     const int y = qBound(0, qRound(anchor.y() * area.height()), qMax(0, area.height()-qMax(m_roomNeeded, m_window->height())));
     if (m_room != area.height() - y) { m_room = area.height() - y; emit roomChanged(); }
     if (window && QGuiApplication::platformName() == u"wayland") {
@@ -549,22 +798,7 @@ void Placement::placeOn(QScreen* screen)
     } else m_window->setPosition(area.topLeft() + QPoint(x,y));
 }
 
-void App::wake()
-{
-    if (!m_window) return;
-    if (m_window->property("layerWindow").toBool() && !m_window->isActive()) {
-        auto* layer = LayerShellQt::Window::get(m_window);
-        layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-    }
-    m_window->requestActivate();
-    QTimer::singleShot(0, m_window, [this] {
-        if (!m_window->isVisible()) return;
-        if (!m_window->isActive() && !m_window->property("receivedFocus").toBool()) {
-            m_window->requestActivate();
-            m_window->update();
-        }
-    });
-}
+void App::wake() { layerfocus::acquire(m_window); }
 void Placement::resized() { if (m_window) placeOn(m_window->screen()); }
 void Placement::keepHere() { ini::Store::of(m_stateFile).setValue(m_group+u"/Anchor"_s, m_anchor); }
 void Placement::enterPanel(QScreen* screen)
@@ -587,33 +821,40 @@ void Placement::leavePanel()
     m_panel = m_panelFilled = false;
     emit panelFilledChanged();
 }
-void App::hideClipboard(bool) { if (m_clipWindow) m_clipWindow->hide(); }
-void App::activateClipboard() { if (m_clipWindow) m_clipWindow->requestActivate(); }
-void App::engageClipboard() { activateClipboard(); }
-void App::clipboardPinnedChanged() { if (m_clipWindow) applyLayer(m_clipWindow, m_clipboard->pinned()); }
-
-void App::showClipboard()
+void Placement::attach(const QRect& box, QScreen* screen)
 {
-    if (!m_clipQml) {
-        m_clipQml = std::make_unique<QQmlApplicationEngine>();
-        m_clipQml->addImageProvider(u"fileicon"_s, new FileIconProvider);
-        m_clipFrame = std::make_unique<WindowFrame>(false);
-        m_clipPlacement = std::make_unique<Placement>(statePath(), u"Clipboard"_s);
-        m_clipQml->setInitialProperties({{u"clipboard"_s, QVariant::fromValue(m_clipboard.get())},
-            {u"frame"_s, QVariant::fromValue(m_clipFrame.get())}, {u"placement"_s, QVariant::fromValue(m_clipPlacement.get())}});
-        m_clipQml->loadFromModule(u"WinShun"_s, u"ClipboardWindow"_s);
-        m_clipWindow = qobject_cast<QQuickWindow*>(m_clipQml->rootObjects().value(0));
-        if (!m_clipWindow) { m_clipQml.reset(); return; }
-        m_clipFrame->setWindow(m_clipWindow);
-        m_clipPlacement->setWindow(m_clipWindow);
-        m_clipboard->setWindow(m_clipWindow);
-        applyLayer(m_clipWindow, true);
-        connect(m_clipWindow, &QWindow::visibleChanged, m_clipboard.get(), &Clipboard::setActive);
-    }
-    if (m_clipWindow->isVisible()) { m_clipWindow->hide(); return; }
-    m_clipPlacement->placeOn(activeOutput());
-    m_clipWindow->show();
-    m_clipWindow->requestActivate();
+    if (!m_window) return;
+    if (!screen) screen = QGuiApplication::screenAt(box.topLeft());
+    if (!screen) screen = activeOutput();
+    if (!screen) return;
+    const auto area = screen->availableGeometry();
+    const int below = area.bottom() - box.bottom();
+    const int above = box.top() - area.top();
+    const bool up = below < qMax(m_roomNeeded, m_window->height()) && above > below;
+    if (m_above != up) { m_above = up; emit aboveChanged(); }
+    const int y = up ? above - m_window->height() : box.bottom()+1-area.top();
+    m_anchor = {double(box.x()-area.x()+m_window->width()/2)/area.width(), double(y)/area.height()};
+    placeOn(screen);
+}
+void Placement::attachNative(const QRect& box) { attach(box); }
+void App::hideClipboard(bool)
+{
+    if (!m_clipWindow || m_clipboard->dragging()) return;
+    if (m_clipboard->pinned() && m_clipWindow->isVisible()) {
+        using Layer = LayerShellQt::Window;
+        Layer::get(m_clipWindow)->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        paste::activate(m_clipboard->target());
+    } else m_clipWindow->hide();
+}
+void App::activateClipboard()
+{
+    if (!m_clipWindow || !m_clipWindow->isVisible()) return;
+    layerfocus::acquire(m_clipWindow);
+}
+void App::engageClipboard() { activateClipboard(); }
+void App::clipboardPinnedChanged()
+{
+    if (m_clipWindow && m_clipWindow->isVisible()) applyLayer(m_clipWindow, true);
 }
 
 void FilePreview::setTextExtensions(QStringList value) { m_textExtensions = std::move(value); }

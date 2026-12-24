@@ -20,32 +20,8 @@ split_qt_test(tst_core_content tst_core_content 4)
 split_qt_test(tst_core_index tst_core_index 2)
 split_qt_test(tst_index_service tst_index_service 3)
 split_qt_test(index_test native_index 3)
-# 每组使用独立虚拟输出和总线，原来的 flow 仍单独跑完整交互。
-set(path "${port}/capture/CaptureFlow.cpp")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
-file(READ "${path}" body)
-port_patch([=[    return QTest::qExec(&flow, 1, argv);]=] [=[    const auto selection=qgetenv("LINUXSHUN_CAPTURE_TESTS");
-    if (selection.isEmpty()) return QTest::qExec(&flow,1,argv);
-    QStringList tests {app.applicationFilePath()};
-    const auto* meta = flow.metaObject();
-    for (int i=meta->methodOffset(); i<meta->methodCount(); ++i) {
-        const auto method=meta->method(i);
-        const auto name=method.name();
-        if (method.methodType()!=QMetaMethod::Slot || method.access()!=QMetaMethod::Private
-            || method.parameterCount() || name.endsWith("_data") || name=="initTestCase" || name=="cleanupTestCase"
-            || name=="init" || name=="cleanup") continue;
-        const bool interactive = name=="flow" || name=="layout" || name=="topology";
-        if ((selection=="interactive") == interactive) tests << QString::fromUtf8(name);
-    }
-    return tests.size()>1 ? QTest::qExec(&flow,tests) : 1;]=])
-file(CONFIGURE OUTPUT "${generated}/CaptureFlow.cpp" CONTENT "${body}" @ONLY)
-get_target_property(files capture_flow SOURCES)
-list(FILTER files EXCLUDE REGEX "(^|/)CaptureFlow[.]cpp$")
-list(APPEND files "${generated}/CaptureFlow.cpp")
-set_property(TARGET capture_flow PROPERTY SOURCES "${files}")
-set_tests_properties(capture_wayland DIRECTORY "${port}/capture" PROPERTIES ENVIRONMENT "LINUXSHUN_CAPTURE_TESTS=interactive")
-add_test(NAME capture_services COMMAND bash "${port}/capture/test.sh" "${generated}")
-set_tests_properties(capture_services PROPERTIES ENVIRONMENT "LINUXSHUN_CAPTURE_TESTS=services" COST 43 TIMEOUT 60)
+# 截图第二阶段已按用例分组。联网安装夹具不进入离线 CTest。
+set_tests_properties(capture_memory_load DIRECTORY "${port}/capture" PROPERTIES COST 100)
 set_tests_properties(capture_wayland DIRECTORY "${port}/capture" PROPERTIES COST 65)
 set_tests_properties(desktop_session DIRECTORY "${port}/app" PROPERTIES COST 50)
 set_tests_properties(installed_session PROPERTIES COST 55)

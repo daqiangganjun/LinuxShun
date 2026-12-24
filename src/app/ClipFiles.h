@@ -26,6 +26,9 @@ struct Planned {
     QByteArray bytes; // words: the file as written
     QString source; // a picture's original, or a copied file or folder
     bool original = false; // a file or folder of a Files entry: dragged out as it is, no copy
+#ifdef __linux__
+    std::function<ClipPayload()> pending;
+#endif
 };
 struct Plan {
     std::vector<Planned> files;

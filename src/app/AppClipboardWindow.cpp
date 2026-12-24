@@ -75,6 +75,11 @@ using namespace std::chrono_literals;
 
 #else
 #include "Desktop.h"
+#include "TextField.h"
+#include "HotkeySteps.h"
+#include <QKeyEvent>
+#include <QQuickItem>
+using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 #endif
 namespace ws {
@@ -109,15 +114,19 @@ void App::restorePrintScreen()
         m_settingsEditor->setSettings(m_settings);
 }
 
+#endif
 ClipboardWatcher::Options App::clipboardOptions() const
 {
+#ifdef _WIN32
     return {.record = m_settings.clipboard && !m_clipboardPaused,
+#else
+    return {.record = m_settings.clipboard && m_clipStore->isOpen() && !m_clipboardPaused,
+#endif
         .images = m_settings.clipboardImages,
         .excludedApps = m_settings.clipboardExcludedApps,
         .privateWindows = m_settings.clipboardPrivateWindows};
 }
 
-#endif
 void App::applyClipboard(bool initial)
 {
 #ifdef _WIN32
@@ -141,8 +150,14 @@ void App::applyClipboard(bool initial)
 #else
     m_clipboard->setState(m_settings.clipboard && m_clipStore->isOpen(), m_clipboardPaused, m_clipboardShortcut);
 #endif
-#ifdef _WIN32
     m_clipWatcher->setOptions(clipboardOptions());
+#ifdef __linux__
+    if (m_settings.clipboard && !m_clipWatcher->running()) {
+        qWarning("Clipboard data-control unavailable");
+        m_messages->showNotification(tr("剪贴板历史"), tr("无法监听剪贴板，请检查 Wayland 会话是否支持 data-control。"));
+    }
+#endif
+#ifdef _WIN32
     m_missingFiles->setMode(m_settings.clipboard
             ? MissingFiles::modeOf(m_settings.clipboardMissingFiles) : MissingFiles::Mode::Keep);
 #endif
@@ -170,6 +185,7 @@ void App::applyClipboard(bool initial)
             delete m_clipWindow.data();
             updateCompanions();
 #else
+            delete m_clipWindow.data();
             m_clipQml.reset();
 #endif
             m_clipFrame.reset();
@@ -198,38 +214,132 @@ void App::applyClipboard(bool initial)
         m_settingsEditor->setClipboardCount(m_clipStore->isOpen() ? static_cast<int>(m_clipStore->clips().size()) : -1);
 #ifdef _WIN32
     applyClipboardHotkeys();
+#else
+    applyQuickPasteHotkeys();
+    applyEntryHotkeys();
 #endif
 }
-#ifdef _WIN32
 
+#ifdef __linux__
+Qt::KeyboardModifiers heldClipboardKeys();
+quint64 clipboardGesture();
+namespace {
+class ClipboardHold final : public QObject {
+    using Hold = hotkeysteps::Hold;
+public:
+    ClipboardHold(Clipboard* clip, const QString& keys, Qt::KeyboardModifiers modifiers)
+        : QObject(clip), clipboard(clip), hold(steadyMs()), required(modifiers)
+    {
+        clipboard->setProperty("heldGesture",clipboardGesture());
+        clipboard->beginSteps(keys);
+        qApp->installEventFilter(this);
+        connect(clipboard, &Clipboard::holdPicked, this, [this] { hold.pick(); });
+        connect(clipboard, &Clipboard::stepped, this, [this] { hold.note(hotkeysteps::Note::Step, steadyMs()); hold.press(); });
+        connect(clipboard, &Clipboard::activeChanged, this, [this] { if (!clipboard->active()) end(false); });
+        connect(&timer, &QTimer::timeout, this, [this] {
+            if (!clipboard->holding() || !clipboard->holdToStep()) { end(false); return; }
+            const auto mods = heldClipboardKeys();
+            const auto now = steadyMs();
+            if (!mods) {
+                // 冷启动时 D-Bus 的第二次按下可能排在 Wayland 的松开之后。
+                timer.stop();
+                QTimer::singleShot(25,this,[this,now] {
+                    if (!ending) end(hold.note(hotkeysteps::Note::AllUp,now)==Hold::Outcome::Paste);
+                });
+            } else if ((mods & required) != required) {
+                hold.note(hotkeysteps::Note::Lifted, now);
+            } else if (hold.poll(Hold::Held::Whole, now) == Hold::Poll::Hint) {
+                clipboard->holdFirst();
+            }
+        });
+        timer.start(std::chrono::milliseconds(hotkeysteps::kPollMs));
+    }
+private:
+    void end(bool paste)
+    {
+        if (std::exchange(ending,true)) return;
+        timer.stop();
+        qApp->removeEventFilter(this);
+        if (paste && clipboard->active()) clipboard->finishSteps();
+        else clipboard->endSteps();
+        deleteLater();
+    }
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        if (event->type() != QEvent::KeyPress) return false;
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if ((key >= Qt::Key_1 && key <= Qt::Key_9) || (key >= Qt::Key_Shift && key <= Qt::Key_Alt)) return false;
+        const bool cancel = key == Qt::Key_Escape && hold.hint(steadyMs());
+        end(false);
+        return cancel;
+    }
+    Clipboard* clipboard;
+    Hold hold;
+    bool ending=false;
+    Qt::KeyboardModifiers required;
+    QTimer timer;
+};
+}
+#endif
+#ifdef _WIN32
 void App::toggleClipboard(std::optional<std::uint64_t> pressedAt)
+#else
+void App::toggleClipboard(std::optional<std::uint64_t> pressedAt,QString trigger)
+#endif
 {
     // Again in front: back to the field it was opened from, or hidden. Pinned
     // and up, it closes too, its keys here or not: after a paste they are the
     // program's again, so Esc goes there, and the key that opened it is the
     // one left to close it (GitHub #550). Not by a press made before it was
     // there to be seen (seenBy, GitHub #111): it comes, and stays.
+#ifdef _WIN32
     const bool pinnedUp = m_clipboard->pinned() && m_clipWindow && m_clipWindow->isVisible() && !m_clipPrewarming.load();
     if ((clipboardInCharge() || pinnedUp) && seenBy(m_clipRevealedAt, pressedAt.value_or(::GetTickCount64()))) {
+#else
+    if (m_settings.clipboardPauseInFullScreen && !m_clipboard->active() && paste::fullscreen()) return;
+    if (trigger.isEmpty()) trigger=m_clipboardShortcut;
+    if (m_clipboard->holdToStep() && pressedAt) {
+        const auto chord = QKeySequence(QString(trigger).replace(u"Win+"_s, u"Meta+"_s));
+        const auto modifiers = chord.isEmpty() ? Qt::KeyboardModifiers() : chord[0].keyboardModifiers();
+        if (m_clipboard->holding() && m_clipboard->holdKeys()==trigger.section(u'+',0,-2)
+            && m_clipboard->property("heldGesture").toULongLong()==clipboardGesture()) {
+            m_clipboard->step();
+            return;
+        }
+        if (!m_clipboard->active() && modifiers && (heldClipboardKeys() & modifiers) == modifiers)
+            new ClipboardHold(m_clipboard.get(), trigger.section(u'+', 0, -2), modifiers);
+    }
+    const bool pinnedUp = m_clipboard->pinned() && m_clipWindow && m_clipWindow->isVisible();
+    if (m_clipWindow && m_clipWindow->isVisible() && seenBy(m_clipRevealedAt, pressedAt.value_or(steadyMs()))) {
+#endif
         // Told apart from the panel going by itself ("clipboard-hidden" says "asked" for both, GitHub #452).
+#ifdef _WIN32
         diagnostics::record(u"clipboard-shortcut-again"_s,
             {{u"shown_ms"_s, static_cast<qint64>(::GetTickCount64() - m_clipOver.at)}, {u"focus_taken"_s, m_clipOver.focusTaken},
                 {u"pinned"_s, pinnedUp}, {u"routed"_s, static_cast<bool>(m_keyRouter)}});
+#endif
         if (pinnedUp)
             m_clipboard->close(); // as Esc
         else
             m_clipboard->dismiss();
+#ifdef _WIN32
         if (m_triggers)
             m_triggers->decided("clipboard-back");
+#endif
         return;
     }
+#ifdef _WIN32
     if (m_triggers) // in front and still coming: it comes, as it is
         m_triggers->decided(clipboardInCharge() ? "raise" : "show", TriggerWindow::Clipboard);
+#endif
     showClipboard();
+#ifdef _WIN32
     if (m_clipWindow && !m_clipReveal.pending()) // up already
         openingSeen(TriggerWindow::Clipboard);
+#endif
 }
 
+#ifdef _WIN32
 void App::watchCopies()
 {
     if (m_messages)
@@ -263,12 +373,21 @@ QString App::copiedJustNow()
     return fresh ? searchFillOf(QGuiApplication::clipboard()->text()) : QString();
 }
 
+#else
+QQuickItem* App::focusedField() const
+{
+    auto* window = qobject_cast<QQuickWindow*>(QGuiApplication::focusWindow());
+    auto* item = window && window != m_clipWindow ? window->activeFocusItem() : nullptr;
+    return item && textfield::takesTyping(item) ? item : nullptr;
+}
+#endif
 void App::showClipboard()
 {
     m_pendingSettings.reset();
     if (!m_clipWindow && !createClipWindow())
         return;
     SystemTheme::refreshSeasonalDate();
+#ifdef _WIN32
     reconcileScreenScale("clipboard");
     m_idleTrim->used(); // it never takes the focus, which would tell IdleTrim
     // Digits that are Win顺's own shortcuts stay so (KeyRouter passes them
@@ -276,16 +395,27 @@ void App::showClipboard()
     m_clipboard->setNumberKeysLeft(ownNumberDigits(m_settings.clipboardNumberKeys));
     if (m_keyRouter) // up already, over the program that keeps the focus
         return;
+#else
+    if (m_clipWindow->isVisible()) {
+        engageClipboard();
+        return;
+    }
+    const bool prewarming = false;
+#endif
+#ifdef _WIN32
     if (m_clipboard->pinned() && m_clipWindow->isVisible() && !m_clipPrewarming.load()) {
         engageClipboard(); // where it is, over whatever is in front now
         return;
     }
     const bool prewarming = m_clipPrewarming.exchange(false); // up already, cloaked
+#endif
     bool keepFocus = false; // where it is, with the program it pastes into
     if (!m_clipWindow->isVisible() || prewarming) {
         m_clipWindow->setProperty("controllerEventsEnabled", true);
         m_clipWindow->setProperty("shellWidth", 0);
+#ifdef _WIN32
         m_clipDisplayWanted = false;
+#endif
         m_clipRevealedAt.reset(); // there to be seen from its first frame on, however it went last (seenBy)
         // It pastes into what had the keyboard before it: a text field of
         // Win顺's own (read before the window takes the focus from it), or
@@ -295,12 +425,16 @@ void App::showClipboard()
         // Task View (Win+Tab) in front: nothing of ours shows over it, and
         // there is nothing in it to paste into. Closed first, as Esc would;
         // the window it leaves in front is the one pasted into.
+#ifdef _WIN32
         const HWND foreground = win::closeShellView(::GetForegroundWindow());
         // What it opens over, for "clipboard-hidden": a game in exclusive full
         // screen leaves it for any window shown, and what its leaving does to
         // the front is told from the package (GitHub #452).
         const ForegroundFacts over = foreground::facts();
         m_clipOver = {.at = ::GetTickCount64(), .fullScreen = over.coversMonitor, .exclusive = over.exclusiveFullScreen};
+#else
+        const HWND foreground = paste::foreground();
+#endif
         m_clipboard->setTarget(foreground);
         // As it opens, whatever closed it last (a close of Qt's own): pinned only when set so (打开时钉住).
         m_clipboard->setPinned(m_settings.clipboardKeepPinned);
@@ -319,11 +453,20 @@ void App::showClipboard()
             // corner at the pointer's tip, as a menu. Or where its user last
             // put it (GitHub #376), on the monitor with the mouse as the
             // launcher: always the same place, the same size.
+#ifdef _WIN32
             const HWND target = paste::usableTarget(foreground);
             // A game in exclusive full screen has no caret to wait for.
             const bool overGame = panelTakesFocus(over);
             const std::optional<QRect> caret
                 = target && byCaret && !overGame ? m_textCaret->find(target, kCaretWait) : std::nullopt;
+#else
+            const std::optional<QRect> caret;
+            QScreen* output = activeOutput();
+            if (!QGuiApplication::focusWindow() || m_settings.clipboardOpenAt == u"last") {
+                m_clipPlacement->placeOn(output);
+                placedBy = "screen";
+            } else
+#endif
             if (m_settings.clipboardOpenAt == u"last") {
                 QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
                 m_clipPlacement->placeOn(screen ? screen : QGuiApplication::primaryScreen());
@@ -335,6 +478,7 @@ void App::showClipboard()
                 m_clipPlacement->attach(QRect(QCursor::pos(), QSize(1, 0)));
                 placedBy = "pointer";
             }
+#ifdef _WIN32
             // As Windows' own: that program stays in front, whatever closes
             // without the focus stays open there (VS Code's command palette,
             // a browser's suggestions), the caret stays where the paste goes.
@@ -365,16 +509,22 @@ void App::showClipboard()
                 m_clipboard->setTargetLeft(true);
             if (shellFlyout && !m_clipDisplayWanted)
                 avoidClipboardShellFlyout(front);
+#endif
         }
         m_clipboard->handlePlaced(); // the preview, if left open: as wide as there is room for here
         // For "it opens in the wrong place": by the pointer where the caret
         // was asked for means that program told of none.
+#ifdef _WIN32
         diagnostics::record(u"clipboard-placed"_s,
             {{u"asked"_s, m_settings.clipboardOpenAt}, {u"by"_s, QLatin1StringView(placedBy)}, {u"over"_s, over.program}});
+#else
+        m_clipWindow->setProperty("placedBy", QString::fromLatin1(placedBy));
+#endif
         // Draw as active from the first frame (ClipboardWindow.arriving) so Mica
         // does not fade in over 250 ms after activation.
         if (!keepFocus)
             m_clipWindow->setProperty("arriving", true);
+#ifdef _WIN32
         win::expectActivation(m_clipWindow);
         // Cloaked until its first frame: Windows would first put up the
         // window as it looked when it was hidden, then our repaint.
@@ -401,9 +551,16 @@ void App::showClipboard()
             m_triggers->showDone();
         return;
     }
+#else
+        applyLayer(m_clipWindow, true);
+    }
+#endif
     m_clipWindow->show();
+#ifdef _WIN32
     const bool inFront = toFront(m_clipWindow) != win::Front::Refused;
+#endif
     m_clipWindow->requestActivate();
+#ifdef _WIN32
     if (m_triggers)
         m_triggers->showDone();
     if (!m_clipOver.focusTaken)
@@ -421,8 +578,12 @@ void App::showClipboard()
     // panel would stay up where nobody sees it.
     if (!inFront)
         hideClipboard(true, "front-refused");
+#else
+    m_clipboard->setSeen(true);
+#endif
 }
 
+#ifdef _WIN32
 bool App::takeClipboardFrontBack()
 {
     // Gone already: Esc or a paste brought the game back (Clipboard::dismiss).

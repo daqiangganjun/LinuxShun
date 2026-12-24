@@ -1,5 +1,6 @@
 #include "fake-input.h"
 #include "../capture/Desktop.h"
+#include "../capture/SamplePage.h"
 #include <QGuiApplication>
 #include <QCoreApplication>
 #include <QDir>
@@ -51,6 +52,14 @@ int main(int argc, char** argv)
         || !qgetenv("WAYLAND_SOCKET").isEmpty()) return 2;
     auto* display = wl_display_connect("wayland-nested");
     if (!display || !nested(display)) { qCritical("Refusing non-private input session"); return 3; }
+    if (QByteArrayView(argv[1]) == "page") {
+        wl_display_disconnect(display);
+        QGuiApplication app(argc, argv);
+        auto path = qEnvironmentVariable("WORK") + u"/page.png"_s;
+        if (!ws::captureplugin::SamplePage::make().save(path)) return 9;
+        ws::captureplugin::SamplePage page(path);
+        return app.exec();
+    }
     if (QByteArrayView(argv[1]) == "snapshot") {
         wl_display_disconnect(display);
         QGuiApplication app(argc, argv);
@@ -75,27 +84,101 @@ int main(int argc, char** argv)
     };
     const auto mode = QByteArrayView(argv[1]);
     qint64 released=0;
-    if (mode == "esc") key(KEY_ESC);
+    if (mode == "focus") {
+        char action;
+        while (::read(STDIN_FILENO,&action,1)==1) {
+            if (action == 'z') key(KEY_Z,2);
+            else {
+                org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
+                org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTSHIFT, 1);
+                key(action=='s' ? KEY_F9 : KEY_F8,2);
+                org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTSHIFT, 0);
+                org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
+            }
+            if (wl_display_roundtrip(display)<0) return 8;
+        }
+    } else if (mode == "esc") key(KEY_ESC);
     else if (mode == "enter") key(KEY_ENTER);
     else if (mode == "pin") key(KEY_F3);
-    else if (mode == "capture") {
+    else if (mode == "copy") {
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
-        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 1);
-        pause(25);
-        key(KEY_A);
-        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 0);
+        key(KEY_C);
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
-    } else if (mode == "region") {
+    } else if (mode == "wheel") {
+        org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(391), wl_fixed_from_int(320));
+        pause(40);
+        for (int i=0;i<4;++i) {
+            org_kde_kwin_fake_input_axis(device, 0, wl_fixed_from_int(15));
+            pause(300);
+        }
+    } else if (mode == "capture" || mode == "first-capture" || mode == "read-text" || mode == "clipboard") {
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
+        org_kde_kwin_fake_input_keyboard_key(device, mode=="clipboard" ? KEY_LEFTSHIFT : KEY_LEFTALT, 1);
+        pause(25);
+        if (mode=="first-capture") released=std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        key(mode=="read-text" ? KEY_J : mode=="clipboard" ? KEY_F8 : KEY_A);
+        org_kde_kwin_fake_input_keyboard_key(device, mode=="clipboard" ? KEY_LEFTSHIFT : KEY_LEFTALT, 0);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
+    } else if (mode == "region" || mode == "page-region") {
         auto move = [&](int x,int y) {
             org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(x), wl_fixed_from_int(y));
             pause(28);
         };
-        move(260,180);
+        const bool page = mode=="page-region";
+        move(page ? 135 : 260,page ? 130 : 180);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
         pause(38);
-        for (int i = 1; i <= 8; ++i) move(260+i*80,180+i*50);
+        if (page) { move(560,418); move(784,609); }
+        else for (int i = 1; i <= 8; ++i) move(260+i*80,180+i*50);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
     }
+    else if (mode == "custom-hold") {
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 1);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTSHIFT, 1);
+        pause(80);
+        key(KEY_F8);
+        pause(320);
+        key(KEY_F8);
+        pause(120);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTSHIFT, 0);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
+    } else if (mode == "clip-modifier") key(KEY_LEFTCTRL,620);
+    else if (mode == "clip-preview") {
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 1);
+        pause(30);
+        key(KEY_P);
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTALT, 0);
+    } else if (mode == "clip-drag") {
+        auto move = [&](int x, int y) {
+            org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(x), wl_fixed_from_int(y));
+            pause(80);
+        };
+        move(630,345);
+        org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
+        pause(60);
+        move(570,350);
+        move(515,370);
+        move(445,390);
+        move(410,400);
+        org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
+    } else if (mode == "meta-v" || mode == "rapid-v" || mode == "hold-v") {
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTMETA, 1);
+        pause(15);
+        key(KEY_V, 12);
+        if (mode == "hold-v") {
+            pause(250);
+            key(KEY_V);
+            pause(120);
+        }
+        if (mode == "rapid-v") {
+            org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(300), wl_fixed_from_int(240));
+            pause(15);
+            key(KEY_V, 12);
+        }
+        org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTMETA, 0);
+    }
+    else if (mode == "zebra") { key(KEY_Z); key(KEY_E); key(KEY_B); key(KEY_R); key(KEY_A); }
     else if (mode == "letter") key(KEY_Z);
     else if (mode == "away") {
         org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(30), wl_fixed_from_int(24));

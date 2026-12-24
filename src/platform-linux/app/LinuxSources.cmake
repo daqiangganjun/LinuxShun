@@ -55,18 +55,7 @@ adapt([=[    if (askSystem && m_hotkeyProbe) {
         if (!KGlobalAccel::isGlobalShortcutAvailable(QKeySequence(key)))]=])
 adapt([=[list.insert(list.size() - 1, QVariantMap]=] [=[list.append(QVariantMap]=])
 adapt("%1（没找到，现在开命令提示符）" "%1（未安装，请重新选择）")
-adapt([=[QString SettingsEditor::pickClipboardBackup()
-{]=] [=[QString SettingsEditor::pickClipboardBackup()
-{
-    unsupported("SettingsEditor::pickClipboardBackup");
-    setClipboardBackupDone(tr("Linux 版暂不支持还原剪贴板历史。"));
-    return {};]=])
-adapt([=[void SettingsEditor::restoreClipboard(const QString& path)
-{]=] [=[void SettingsEditor::restoreClipboard(const QString& path)
-{
-    unsupported("SettingsEditor::restoreClipboard");
-    setClipboardBackupDone(tr("Linux 版暂不支持还原剪贴板历史。"));
-    return;]=])
+adapt("const QString app = Settings::programFileName(name);" "const QString app = QFileInfo(name.trimmed()).fileName();")
 adapt("m_settings.usageReport = on;" "m_settings.usageReport = false;")
 adapt("if (m_settings.usageReport == on)" "if (!m_settings.usageReport)")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" CONTENT "${body}" @ONLY)
@@ -85,6 +74,9 @@ adapt("enabled: !indexFolderRow.moving" "enabled: !indexFolderRow.moving && wind
 
 adapt("value: window.visible && !window.searching && window.currentPage === window.pluginsPage && window.currentTab === 1" "value: false")
 adapt("onTriggered: window.editor.plugins.gallery.readList()" "onTriggered: stop()")
+foreach(section AiAccessSection AiCommandLineSection AiClientsSection AiPrivacySection)
+    adapt("${section} {\n" "${section} {\n                linuxUnavailable: true\n                enabled: false\n")
+endforeach()
 adapt("id: pluginGallerySection\n" "id: pluginGallerySection\n                enabled: false\n                note: qsTr(\"Linux 插件沙箱尚未移植，仅支持随包截图插件。\")\n")
 adapt("id: pluginDevSection\n" "id: pluginDevSection\n                enabled: false\n                note: qsTr(\"Linux 插件沙箱尚未移植，仅支持随包截图插件。\")\n")
 adapt([=[title: qsTr("备份插件的密码和密钥")]=] [=[title: window.backup.walletProblem.length ? qsTr("本次会话只备份普通设置") : qsTr("备份插件的密码和密钥")]=])
@@ -92,12 +84,7 @@ adapt("description: window.backup.sealing" "description: window.backup.walletPro
 adapt("checked: window.backup.sealing || sealRow.editing" "checked: window.backup.walletProblem.length ? window.backup.ordinaryOnly : window.backup.sealing || sealRow.editing")
 adapt("if (on) {\n                                sealRow.editing = true" "if (window.backup.walletProblem.length) {\n                                window.backup.ordinaryOnly = on\n                            } else if (on) {\n                                sealRow.editing = true")
 adapt("    id: window\n" "    id: window\n    property string linuxWriteError: \"\"\n")
-adapt([=[objectName: "clipboardRestoreButton"
-                        dpr: window.dpr
-                        enabled: !clipBackupRow.busy]=] [=[objectName: "clipboardRestoreButton"
-                        dpr: window.dpr
-                        enabled: false]=])
-adapt("把全部历史、分组、备注和图片存成一个 ZIP 文件；换电脑或重装系统后从它还原" "可备份历史、分组、备注和图片，Linux 版暂不支持还原剪贴板历史。")
+include(clipboard/Settings.cmake)
 adapt("d3d11" "opengl")
 adapt("登录 Windows 后在后台运行" "登录桌面后在后台运行")
 adapt("检查更新和匿名统计都不发送文件、剪贴板或任何个人信息。" "仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")
@@ -120,10 +107,11 @@ adapt("管理员或部分输入法窗口中需要 Win顺 服务支持" "由 KDE 
 foreach(title IN ITEMS "任务栏入口" "系统搜索接管" "文件管理器整合" "文件夹快捷菜单" "对话框联动" "索引引擎与服务"
         "用哪个 %1" "玩游戏时不响应双击 %1" "任何程序全屏时都不响应双击 %1" "在这些程序里不响应双击 %1"
         "列出已打开的窗口" "默认使用系统右键菜单" "在资源管理器里按空格预览" "记住以管理员身份运行"
-        "用 Win+V 打开，代替 Windows 自带的剪贴板" "粘贴到以管理员身份运行的程序" "导入剪贴板历史" "双击按键打开"
-        "诊断日志" "已不存在的文件记录" "网络与 WSL 文件夹" "复制提示音" "记录图片" "记录截图" "记录浏览器无痕窗口里的复制" "不记录这些程序复制的内容"
-        "默认粘贴为纯文本" "用模拟键盘逐字输入粘贴文字" "粘贴为纯文本的快捷键" "按住连按快捷键，松开粘贴" "用 Shift+Insert 粘贴的程序"
-        "不打开面板直接粘贴" "单条内容的快捷键" "其他功能的快捷键" "任务栏图标" "任务栏搜索框里的常用应用" "透明效果")
+        "导入剪贴板历史" "双击按键打开" "打开时切换为英文输入" "打开时填入刚复制的文字"
+        "文件快速预览" "显示图片缩略图" "记住辅助窗口大小" "预览链接时读取网页标题" "全局自动扫描时段"
+        "诊断日志" "已不存在的文件记录" "网络与 WSL 文件夹" "复制提示音" "记录浏览器无痕窗口里的复制"
+        "用模拟键盘逐字输入粘贴文字"
+        "任务栏图标" "任务栏搜索框里的常用应用" "透明效果")
     adapt("title: qsTr(\"${title}\")" "linuxUnavailable: true\n                    enabled: false\n                    title: qsTr(\"${title}\")")
 endforeach()
 adapt([=[SettingsLinkRow { // GitHub #637
@@ -131,6 +119,9 @@ adapt([=[SettingsLinkRow { // GitHub #637
 adapt([=[destination: window.editor.spacePreview ? qsTr("已开启") : qsTr("去开启")]=] [=[destination: qsTr("Linux 版暂不支持此功能。")]=])
 save_qml()
 copy_source(qml/FavoritesSection.qml)
+foreach(row IN ITEMS dropPieRow dropPieHotkeyRow)
+    adapt("id: ${row}\n" "id: ${row}\n        linuxUnavailable: true\n        enabled: false\n")
+endforeach()
 adapt("section.favorites.remove(removed)" "section.favorites.removeStable(favRow.modelData.path)")
 save_qml()
 copy_source(qml/PluginsSection.qml)
@@ -150,6 +141,11 @@ copy_source(qml/SettingsSection.qml)
 adapt("    id: section\n" "    id: section\n    property bool linuxUnavailable: false\n")
 adapt("visible: section.note.length > 0" "visible: section.linuxUnavailable || section.note.length > 0")
 adapt("text: section.note" [=[text: section.linuxUnavailable ? qsTr("Linux 版暂不支持此功能。") : section.note]=])
+save_qml()
+copy_source(qml/GuidePage.qml)
+adapt([=[            destination: guide.tryIt
+            onActivated: guide.tryCapture("record")]=] [=[            enabled: false
+            destination: qsTr("Linux 版暂不支持此功能。")]=])
 save_qml()
 copy_source(qml/HealthPage.qml)
 adapt("onClicked: healthPage.editor.giveMemoryBack()" "enabled: false")
@@ -174,6 +170,9 @@ function(translation context zh en ru)
         set(messages_${lang} "${messages_${lang}}<context><name>${context}</name><message><source>${zh}</source><translation>${${lang}}</translation></message></context>\n" PARENT_SCOPE)
     endforeach()
 endfunction()
+translation(GuidePage "Linux 版暂不支持此功能。" "Unavailable on Linux." "Недоступно в Linux.")
+translation(ws::Clipboard "识别文字" "Recognize text" "Распознать текст")
+translation(ws::Launcher "（Linux 暂不支持）" " (Unavailable on Linux)" " (Недоступно в Linux)")
 translation(ws::Launcher "此文件名无法原样复制为文字，请使用复制文件。" "This name cannot be copied as plain text. Copy the file instead." "Имя невозможно передать текстом. Скопируйте сам файл.")
 translation(ws::App "（Linux 暂不支持）" " (Unavailable on Linux)" " (Недоступно в Linux)")
 translation(ws::ResultModel "KDE 系统设置" "KDE System Settings" "Параметры системы KDE")

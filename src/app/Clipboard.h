@@ -222,6 +222,9 @@ public:
         SetHotkey, // 设置快捷键: the entry's own shortcut, recorded in the settings (hotkeyRequested)
         RemoveHotkey, // 去掉快捷键
         OnlySource, // 只看从这个程序复制的: the search names the entry's program ("@微信"; GitHub #598)
+#ifdef __linux__
+        ReadImage,
+#endif
         ShowTab = 500, // on a tab, + the hidden tab's place (hiddenTabKeys): back into the row
         MoveToGroup = 1000, // + the group's id
     };
@@ -234,6 +237,17 @@ public:
     void setActive(bool active);
     bool keysRouted() const { return m_keysRouted; }
     void setKeysRouted(bool routed);
+#ifdef __linux__
+    Q_PROPERTY(bool restoreAfterPaste READ restoresAfterPaste WRITE setRestoresAfterPaste NOTIFY stateChanged FINAL)
+    bool restoresAfterPaste() const { return m_restoreAfterPaste; }
+    Q_INVOKABLE void setRestoresAfterPaste(bool on)
+    {
+        m_restoreAfterPaste = on;
+        if (m_store->isOpen()) m_store->setValue(QStringLiteral("restoreAfterPaste"), on ? QStringLiteral("yes") : QStringLiteral("no"));
+        emit stateChanged();
+    }
+    Q_INVOKABLE void ignoreNext() { if (m_watcher) m_watcher->ignoreNext(); }
+#endif
     bool recording() const { return m_recording; }
     bool paused() const { return m_paused; }
     void setState(bool recording, bool paused, const QString& shortcut);
@@ -453,6 +467,9 @@ public:
     // in front before the launcher, as the window pastes; only copied when
     // that is not a window to paste into. False if there is no such entry.
     bool pasteEntry(qint64 id, HWND target);
+#ifdef __linux__
+    void confirmedCopy(std::function<void()> begin, std::function<void(bool)> reply);
+#endif
     // A global digit: keep the current program in front throughout. Never
     // activates it again if the user changes windows while letting go.
     void pasteDirect(qint64 id, HWND target);
@@ -622,6 +639,9 @@ signals:
     void pinRequested(qint64 id, const QString& file, int slot);
     void pinTextRequested(const QString& text); // 贴到屏幕 on words (GitHub #388)
     void editRequested(qint64 id, const QString& file);
+#ifdef __linux__
+    void readImageRequested(qint64 id, const QString& file);
+#endif
 
 private:
     struct { bool pin = false; bool edit = false; } m_pictureVerbs;
@@ -825,6 +845,18 @@ private:
     // A paste in progress (see the class comment).
     HWND m_target = nullptr;
     bool m_targetLeft = false; // minimized itself as the clipboard showed (setTargetLeft)
+#ifdef __linux__
+    bool m_restoreAfterPaste = false;
+    void confirmCopy(bool ok);
+    std::function<void(bool)> m_copyReply;
+    bool m_encodingCopy = false;
+    quint64 m_operation = 0;
+    quint64 m_focusEpoch = 0;
+    DWORD m_chosenSequence = 0;
+    Field m_chosenField;
+    bool stillTarget() const;
+    void dragFiles(QStringList,bool,bool,std::shared_ptr<exports::Batch>);
+#endif
     Field m_field; // the window's, while it shows
     bool m_pasting = false;
     ClipWrite m_write;

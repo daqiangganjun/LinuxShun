@@ -158,6 +158,9 @@ int list(const QString& file, bool clips)
                 return 21;
         }
         clipboard.recordImage(image, {});
+        QDeadlineTimer pending(3000);
+        while (clipboard.items()->count() == 7 && !pending.hasExpired())
+            QCoreApplication::processEvents(QEventLoop::AllEvents, QDeadlineTimer(20));
         if (clipboard.items()->count() != 8 || starts != 2 || failures != 2)
             return 22;
         qInfo("Two failed image writes paired, text rejected, record-only preserved");

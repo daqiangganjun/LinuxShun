@@ -90,6 +90,13 @@
 
 #else
 #include "Desktop.h"
+#include "TranslationService.h"
+#include "Jobs.h"
+#include <QUuid>
+#include "platform/OcrPackage.h"
+#include "platform/FormulaModel.h"
+#include <QBuffer>
+#include <QImageReader>
 #include "NativePath.h"
 #include "AiSettings.h"
 #include "ProfileSafety.h"
@@ -173,16 +180,25 @@ void App::applyScreenshots()
                 m_launcher->flash(tr("图片还在保存，请稍后再试"));
                 return;
             }
-#ifdef _WIN32
             const HWND target = m_launcherTarget;
-#else
-            const HWND target = nullptr;
-#endif
             if (!m_launcher->pinned()) // pinned: it stays where it is, for the next one (nothing was opened)
                 hideLauncher();
+#ifdef _WIN32
             m_clipboard->pasteEntry(id, target);
+#else
+            if (!m_clipboard->pasteEntry(id, target))
+                showDesktopError(tr("图片已不可用，请重新选择。"));
+#endif
         };
+#ifdef _WIN32
         hooks.copy = [this](qint64 id) { m_clipboard->pasteEntry(id, nullptr); };
+#else
+        hooks.copy = [this](qint64 id) {
+            m_clipboard->confirmedCopy([&]{ m_clipboard->pasteEntry(id, nullptr); }, [this](bool ok) {
+                m_launcher->flash(ok ? tr("已复制截图") : tr("复制失败，请稍后再试"));
+            });
+        };
+#endif
         hooks.edit = [this](qint64 id) { pictureAction(u"edit"_s, id, {}, true); };
         hooks.remove = [this](qint64 id) { m_clipboard->removeEntries({id}); };
         hooks.undo = [this] {
@@ -305,10 +321,8 @@ void App::pluginPicturesChanged()
     const bool edit = !picturePlugin(u"edit"_s).isEmpty();
     if (m_launcher)
         m_launcher->setPictureVerbs(pin, edit);
-#ifdef _WIN32
     if (m_clipboard)
         m_clipboard->setPictureVerbs(pin, edit);
-#endif
 #ifdef _WIN32
     shellmenu::applyPinPicture(pin && m_settings.explorerPinPicture); // Explorer's 贴到屏幕 on a picture, while enabled and something pins
     shellmenu::applyHangPicture(pin && m_settings.explorerHangPicture); // 挂到晾衣绳 under it: the same plugin's
@@ -352,9 +366,14 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         return;
     }
 #endif
+#ifdef _WIN32
     const QString plugin = picturePlugin(verb);
     if (plugin.isEmpty())
         return;
+#else
+    const QString plugin = picturePlugin(verb == u"ocr" ? u"edit"_s : verb);
+    if (plugin.isEmpty()) return showDesktopError(tr("请先在设置里启用截图插件。"));
+#endif
     QJsonObject params {{u"action"_s, verb}, {u"screenshot"_s, screenshot}};
     if (slot > 0)
         params.insert(u"slot"_s, slot);
@@ -379,7 +398,13 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
     } else {
         params.insert(u"file"_s, QDir::toNativeSeparators(path));
     }
+#ifdef _WIN32
     if (!m_pluginHost->request(plugin, u"picture"_s, params, {}, true))
+#else
+    if (!m_pluginHost->request(plugin, u"picture"_s, params, [](bool ok, const QJsonValue&){
+        if (!ok) showDesktopError(tr("截图插件无法打开此图片，请检查文件和权限。"));
+    }, true))
+#endif
         m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
 }
 
@@ -391,6 +416,7 @@ void App::pictureEdited(const QString& session, const pictureedit::Session& edit
         m_pluginHost->notify(edit.owner, u"pictureEdited"_s, result);
 }
 
+#endif
 // Copied words as a card on the screen (GitHub #388), by the plugin that
 // pins pictures. One from before 0.38.0 does not know words: it answers
 // without "pinned", and is to be updated.
@@ -408,6 +434,7 @@ void App::pinText(const QString& text)
         m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
 }
 
+#ifdef _WIN32
 // Explorer's 挂到晾衣绳（Win顺）on a picture file: onto the 晾衣绳 of the
 // plugin that pins pictures. One from before 1.1.65 does not know it: it
 // answers without "hung", and is to be updated (no new word in its
@@ -590,14 +617,18 @@ void App::setUpAppTools()
                         self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
                     done({{{u"kept"_s, remember}}});
 #else
-                    const bool remember = self->m_settings.shouldRecordClipboardImage(copy, screenshot, self->m_clipboardPaused);
-                    if (copy) QGuiApplication::clipboard()->setImage(image);
-                    if (remember && (!self->m_clipStore || !self->m_clipStore->isOpen())) {
-                        done(toolError(u"Clipboard history is unavailable"_s));
-                        return;
+                    const bool remember = self->m_settings.shouldRecordClipboardImage(copy, screenshot, self->m_clipboardPaused)
+                        && self->m_clipStore && self->m_clipStore->isOpen();
+                    if (copy) {
+                        self->m_clipboard->confirmedCopy([&] {
+                            self->m_clipboard->copyImage(image, remember, screenshot, std::move(bytes), imageOrigin, std::move(words), quiet);
+                        }, [done, remember](bool ok) {
+                            done(ok ? mcp::ToolResult{{{u"kept"_s, remember}}} : toolError(u"Clipboard image transfer failed"_s));
+                        });
+                    } else {
+                        if (remember) self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
+                        done({{{u"kept"_s, remember}}});
                     }
-                    if (remember) self->m_clipboard->recordImage(image, std::move(bytes), screenshot, std::move(words));
-                    done({{{u"kept"_s, remember}}});
 #endif
                 }, Qt::QueuedConnection);
             }).detach();
@@ -701,6 +732,7 @@ void App::setUpAppTools()
                 }, Qt::QueuedConnection);
             }).detach();
         }});
+#endif
     // Text onto the clipboard (a colour, the words read in a picture), into
     // the history as the clipboard's own copies.
     tools.push_back({u"clipboard_copy"_s, plugin::Permission::ClipboardWrite,
@@ -719,8 +751,13 @@ void App::setUpAppTools()
             static const QHash<QString, ClipFormula> forms {{u"latex"_s, ClipFormula::Latex},
                 {u"markdown"_s, ClipFormula::Markdown}, {u"word"_s, ClipFormula::MathMl}, {u"typst"_s, ClipFormula::Typst}};
             if (form.isEmpty()) {
+#ifdef _WIN32
                 m_clipboard->copyText(text, m_settings.clipboard && !m_clipboardPaused);
                 done({});
+#else
+                m_clipboard->confirmedCopy([&]{ m_clipboard->copyText(text, m_settings.clipboard && !m_clipboardPaused); },
+                    [done](bool ok){ done(ok ? mcp::ToolResult{} : toolError(u"Clipboard text transfer failed"_s)); });
+#endif
                 return;
             }
             if (!forms.contains(form)) {
@@ -738,17 +775,31 @@ void App::setUpAppTools()
             }
             if (lookSize.isEmpty())
                 look.clear();
+#ifdef __linux__
+            m_clipboard->confirmedCopy([&] {
+#endif
             m_clipboard->copyFormula(text, forms.value(form), look, lookSize, m_settings.clipboard && !m_clipboardPaused);
+#ifdef _WIN32
             done({{{u"formula"_s, true}}});
+#else
+            }, [done](bool ok) {
+                done(ok ? mcp::ToolResult{{{u"formula"_s, true}}} : toolError(u"Clipboard formula transfer failed"_s));
+            });
+#endif
         }});
     // An entry of the history onto the clipboard again (编辑's copy of a
     // picture left as it was), which moves it to the top.
     tools.push_back({u"clipboard_copy_entry"_s, plugin::Permission::ClipboardWrite,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+#ifdef __linux__
+            m_clipboard->confirmedCopy([&]{ m_clipboard->pasteEntry(arguments.value(u"id"_s).toInteger(), nullptr); },
+                [done](bool ok){ done(ok ? mcp::ToolResult{} : toolError(u"Clipboard entry transfer failed"_s)); });
+#else
             if (!m_clipboard->pasteEntry(arguments.value(u"id"_s).toInteger(), nullptr))
                 done(toolError(u"No such entry"_s));
             else
                 done({});
+#endif
         }});
     // 识别文字并搜索: the launcher with the words. `toggle` (0.74.0, the
     // gestures' 搜索框, GitHub #605): shown or hidden as the tray icon does
@@ -758,13 +809,16 @@ void App::setUpAppTools()
     tools.push_back({u"show_launcher"_s, plugin::Permission::Ui,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
             if (arguments.value(u"toggle"_s).toBool()) {
+#ifdef _WIN32
                 beginTrigger(TriggerSource::Command, ::GetTickCount64());
+#endif
                 toggleLauncher();
             } else {
                 showLauncher(arguments.value(u"text"_s).toString().left(1000));
             }
             done({});
         }});
+#ifdef _WIN32
     // 识别文字并翻译 (GitHub #191): a translate plugin's answer to the
     // text, handed back to the plugin that asked, which shows it itself (the
     // capture's OCR window). The text keeps its line breaks: paragraphs.
@@ -810,6 +864,10 @@ void App::setUpAppTools()
             plugin::translateText(
                 *m_pluginHost, text, [done](const QJsonObject& answer) { done({answer}); }, arguments.value(u"dictionary"_s).toBool());
         }});
+#else
+#include "TranslationTool.inc"
+#endif
+#ifdef _WIN32
     // 识别文字并网页搜索: Win顺's default web search.
     tools.push_back({u"web_search"_s, plugin::Permission::WinshunOpen,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
@@ -888,6 +946,7 @@ void App::setUpAppTools()
                 done({QJsonObject {{u"state"_s, u"ok"_s}}});
             }
         }});
+#endif
     // GitHub #225: open_item opens files and folders only, so a link the
     // screenshot plugin read (a QR code) did nothing. Web and mail links,
     // as a plugin row's open allows them, with the user's normal rights.
@@ -901,6 +960,12 @@ void App::setUpAppTools()
                 done(toolError(u"url must be an http, https or mailto link"_s));
                 return;
             }
+#ifdef __linux__
+            const auto host = url.host().toLower().remove(QRegularExpression(u"[.]+$"_s));
+            if ((scheme != u"http" && scheme != u"https") || !url.userInfo().isEmpty()
+                || host == u"lcstp.com" || host.endsWith(u".lcstp.com"))
+                return done(toolError(u"Link not allowed"_s));
+#endif
             shell::openUrl(text);
             done({});
         }});
@@ -938,6 +1003,7 @@ void App::setUpAppTools()
             });
             done({});
         }});
+#ifdef _WIN32
     // The cloud backup plugin (GitHub #276; winshun:backup): a backup of the
     // settings as 导出备份 makes it, into the plugin's data folder ({hash,
     // when, written}; nothing written when it is what the plugin has, `unless`);
@@ -1054,6 +1120,12 @@ void App::setUpAppTools()
             const QJsonObject result = m_pluginUi->closeWindow(pluginId, arguments, &error);
             done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
         }});
+#endif
+#ifdef __linux__
+    if (isolatedTest() && qgetenv("WINSHUN_APP_TEST")=="tools") {
+        extern void observeAppTools(const std::vector<plugin::Host::AppTool>&);
+        observeAppTools(tools);
+    }
 #endif
     m_pluginHost->setAppTools(std::move(tools));
 }
@@ -1282,6 +1354,9 @@ void App::createPluginHost()
     connect(m_pluginHost.get(), &plugin::Host::stateChanged, this, [this](const QString& id) {
         if (!m_pluginHost->catalog().enabled(id)) {
             m_pluginKeyRelay->remove(id);
+#ifdef __linux__
+            if (id == kScreenshotPlugin) m_desktop->cancelTranslations();
+#endif
 #ifdef _WIN32
             setPluginHotkeyErrors(id, {});
             if (m_pluginUi)
@@ -1333,6 +1408,9 @@ void App::createPluginHost()
     });
     connect(m_pluginHost.get(), &plugin::Host::processExited, this, [this](const QString& id) {
         m_pluginKeyRelay->remove(id);
+#ifdef __linux__
+        if (id == kScreenshotPlugin) m_desktop->cancelTranslations();
+#endif
 #ifdef _WIN32
         setPluginHotkeyErrors(id, {});
         m_pluginTapActions.erase(id);

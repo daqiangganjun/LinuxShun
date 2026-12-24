@@ -15,6 +15,10 @@ bash src/platform-linux/nested-session.sh "$work" bash -euc '
     export LANG="$3" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic
     if [[ "$2" == software ]]; then export QT_QUICK_BACKEND=software; fi
     export CAPTURE_TEST="$4"
+    if [[ $4 != hostAndLatency ]]; then
+        export MESA_SHADER_CACHE_DIR="$1/test-cache/mesa" QML_DISK_CACHE_PATH="$1/test-cache/capture-qml"
+        mkdir -p "$MESA_SHADER_CACHE_DIR" "$QML_DISK_CACHE_PATH"
+    fi
     if [[ "$4" == dictionaries ]]; then
         mkdir -p "$WORK/dictionaries/components"
         cp -a "$1/capture/components/ppocr-v6-ort1.30.0-linux-x64" "$WORK/dictionaries/components/"

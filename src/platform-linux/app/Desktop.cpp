@@ -1,4 +1,7 @@
 #include "Desktop.h"
+#include "LayerFocus.h"
+#include "clipboard/WinV.h"
+#include "clipboard/Restore.h"
 #include "AiSettings.h"
 #include "McpTools.h"
 #include "FavoritesSettings.h"
@@ -87,6 +90,7 @@ Desktop::~Desktop()
 
 void Desktop::unbind(int id)
 {
+    if (id==6) { winv::detach(*this); return; }
     if (auto* action = shortcuts.take(id)) {
         KGlobalAccel::self()->removeAllShortcuts(action);
         delete action;
@@ -104,6 +108,11 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
         : value == u"Shift" ? QKeySequence(Qt::Key_Shift)
         : QKeySequence::fromString(QString(value).replace(u"Win+"_s, u"Meta+"_s), QKeySequence::PortableText);
     if (key.count() != 1 || key[0].key() == Qt::Key_unknown) return false;
+    if (key==QKeySequence(Qt::CTRL|Qt::Key_V) || key==QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_V)
+        || key==QKeySequence(Qt::SHIFT|Qt::Key_Insert) || (id!=6 && key==QKeySequence(Qt::META|Qt::Key_V))) {
+        qWarning("Reserved paste or clipboard shortcut");
+        return false;
+    }
     auto* service = KGlobalAccel::self();
     auto* previous = shortcuts.value(id);
     const auto name = u"open%1"_s.arg(id);
@@ -126,7 +135,7 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
         action->setObjectName(name);
         action->setProperty("componentName", instanceId());
         action->setProperty("componentDisplayName", u"Win顺"_s);
-        action->setText(id == 5 ? u"剪贴板历史"_s : id >= 200 ? u"截图与贴图 %1"_s.arg(id-199) : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
+        action->setText(id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"截图 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
             : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 Win顺"_s);
         QObject::connect(action, &QAction::triggered, action, std::move(callback));
     }
@@ -273,7 +282,12 @@ QJsonObject Desktop::bindFavorites(const QStringList& keys, std::function<void(i
 
 bool App::openHistory()
 {
-    if (profile::safeHistory(Settings::dataDir() + u"/clipboard"_s) && m_clipStore->open(QDateTime::currentMSecsSinceEpoch())) return true;
+    const auto open=[this] {
+        return profile::safeHistory(m_clipStore->folder()) && m_clipStore->open(QDateTime::currentMSecsSinceEpoch());
+    };
+    if (open()) { cliprestore::opened(); return true; }
+    m_clipStore->close();
+    if (cliprestore::rollback(Settings::dataDir()) && open()) return true;
     QTimer::singleShot(0, this, [this] {
         m_messages->showNotification(tr("剪贴板历史不可用"), tr("请检查数据库、目录权限和附件归属。搜索仍可使用。"));
     });
@@ -284,6 +298,7 @@ bool App::openHistory()
 void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem>& rows, std::function<void(int)> selected)
 {
     auto* menu = desktop->menu;
+    qDeleteAll(menu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly));
     menu->clear();
     const auto fill = [&](QMenu* menu, const std::vector<shell::MenuItem>& entries, auto& self) -> void {
     for (const auto& row : entries) {
@@ -295,8 +310,8 @@ void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem
             continue;
         }
         auto* action = menu->addAction(menuIcon(row.glyph), row.text);
-        action->setEnabled(row.enabled && row.glyph != u"\uE769");
-        if (row.glyph == u"\uE7E8" || row.checked) {
+        action->setEnabled(row.enabled);
+        if (row.glyph == u"\uE7E8" || row.glyph == u"\uE769" || row.checked) {
             action->setCheckable(true);
             action->setChecked(row.checked);
         }
@@ -359,12 +374,21 @@ void App::attachDesktop()
     };
     if (KGlobalAccel::isComponentActive(instanceId()) || !KGlobalAccel::self()->globalShortcut(instanceId(),u"open4"_s).isEmpty()) {
         for (int id = 1; id <= 5; ++id) unregister(id);
-        for (int id = 200; id < 232; ++id) unregister(id);
+        for (int id = 200; id < 432; ++id) unregister(id);
         for (int id = 100; id < 132; ++id) unregister(id);
     }
     auto* watcher = new QDBusServiceWatcher(u"org.kde.kglobalaccel"_s, QDBusConnection::sessionBus(),
         QDBusServiceWatcher::WatchForOwnerChange, this);
-    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString&, const QString&, const QString& owner) {
+    watcher->addWatchedService(u"org.kde.plasmashell"_s);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString& name, const QString&, const QString& owner) {
+        if (m_desktop->stopping) return;
+        m_desktop->retry.setProperty("winVAttempts",0);
+        if (name==u"org.kde.plasmashell") {
+            if (!owner.isEmpty()) QTimer::singleShot(200,this,[this] {
+                if (!m_desktop->stopping && !recordingHotkey()) applyHotkey();
+            });
+            return;
+        }
         if (m_desktop->stopping) return;
         m_desktop->taps.reset();
         if (owner.isEmpty()) return;
@@ -378,6 +402,12 @@ void App::attachDesktop()
     connect(&d.retry, &QTimer::timeout, this, [this] {
         if (recordingHotkey() || m_desktop->stopping) return;
         if (m_pluginKeyRelay && !m_pluginKeyRelay->errors().isEmpty() && m_pluginKeyRelay->retry()) syncCaptureKeys(true);
+        const int tries=m_desktop->retry.property("winVAttempts").toInt();
+        if (m_winVState==u"failed" && tries<6) {
+            m_desktop->retry.setProperty("winVAttempts",tries+1);
+            applyHotkey();
+            return;
+        }
         if (std::ranges::any_of(m_desktop->errors, [](const auto& error) { return !error.isEmpty(); })) applyHotkey();
     });
     connect(KGlobalAccel::self(), &KGlobalAccel::globalShortcutChanged, this, [this](QAction* action, const QKeySequence&) {
@@ -414,37 +444,55 @@ void App::setupTray()
     const auto click = [this](const QString& action) { runTrayAction(action, steadyMs()); };
     connect(d.tray.get(), &KStatusNotifierItem::activateRequested, this, [this, click] { click(m_settings.trayLeftAction); });
     connect(d.tray.get(), &KStatusNotifierItem::secondaryActivateRequested, this, [this, click] { click(m_settings.trayMiddleAction); });
-    connect(d.tray.get(), &KStatusNotifierItem::quitRequested, qApp, &QCoreApplication::quit);
+    connect(d.tray.get(), &KStatusNotifierItem::quitRequested, this, [this]{ if (prepareToQuit()) QCoreApplication::quit(); });
     refreshTrayBadge();
     d.focus = connect(qApp, &QGuiApplication::focusWindowChanged, this, [this] {
-        const auto serial = m_desktop->revealSerial;
-        if (m_window && m_launcherRevealedAt && m_window->isExposed() && qApp->focusWindow()==m_window) {
-            m_window->setProperty("receivedFocus",true);
-            LayerShellQt::Window::get(m_window)->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-        }
-        QTimer::singleShot(90, this, [this, serial] {
+        if (m_desktop->stopping) return;
+        layerfocus::activated(m_window);
+        layerfocus::activated(m_clipWindow);
+        const auto launcher = layerfocus::losing(m_window);
+        const auto clipboard = layerfocus::losing(m_clipWindow);
+        if (!launcher && !clipboard) return;
+        QTimer::singleShot(90, this, [this, launcher, clipboard] {
             if (m_desktop->stopping) return;
             auto* focus = qApp->focusWindow();
-            if (focus && (focus->type() == Qt::Popup || (focus->transientParent() && focus->transientParent() == m_window))) return;
-            if (serial == m_desktop->revealSerial && m_launcherRevealedAt && m_window && m_window->property("receivedFocus").toBool()
-                && m_window->isVisible() && !m_launcher->pinned() && !m_window->isActive() && (!m_clipWindow || focus != m_clipWindow))
-                hideLauncher();
-            if (m_clipWindow && m_clipWindow->isVisible() && !m_clipWindow->isActive() && !m_clipboard->pinned())
-                m_clipWindow->hide();
+            if (focus && (focus->type()==Qt::Popup || (focus->transientParent()
+                && (focus->transientParent()==m_window || focus->transientParent()==m_clipWindow)))) return;
+            if (launcher && launcher==layerfocus::losing(m_window) && !m_launcher->pinned()
+                && (!m_clipWindow || !m_clipWindow->isVisible())) hideLauncher();
+            if (clipboard && clipboard==layerfocus::losing(m_clipWindow) && !m_clipboard->pinned()
+                && !m_clipboard->dragging()) m_clipWindow->hide();
         });
     });
+}
+
+void Desktop::cancelTranslations()
+{
+    for (const auto& job : std::as_const(translations)) job->store(true);
+    translations.clear();
+}
+
+bool App::prepareToQuit()
+{
+    m_desktop->stopping = true;
+    if (winv::giveBack(m_desktop.get())) return true;
+    m_desktop->stopping = false;
+    showDesktopError(tr("无法归还 Meta+V，请检查 KDE 快捷键服务和当前绑定后重试。"));
+    return false;
 }
 
 void App::resetDesktop()
 {
     m_desktop->stopping = true;
     if (m_index) disconnect(m_index.get(), nullptr, this, nullptr);
+    m_desktop->cancelTranslations();
     if (m_pluginHost) m_pluginHost->shutdown(true);
     disconnect(m_desktop->focus);
     for (int id : m_desktop->shortcuts.keys()) m_desktop->unbind(id);
     if (m_settingsQml) m_settingsQml->setIncubationController(nullptr);
     delete m_settingsWindow;
     m_settingsQml.reset();
+    delete m_clipWindow.data();
     m_clipQml.reset();
     m_qml.reset();
     m_updater.reset();

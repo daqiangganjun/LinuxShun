@@ -365,6 +365,9 @@ public:
     // What became of what was written in the background, told on the store's
     // thread.
     struct Listener {
+#ifdef __linux__
+        std::function<void()> pruned;
+#endif
         std::function<void()> lost; // entries that could not be saved went from clips() again
         std::function<void(qint64 id)> pictureSaved; // its file is there now (imagePending())
     };
@@ -488,6 +491,9 @@ public:
     void restoreGroup(ClipGroupRecord record);
     int clearHistory(); // the entries in no group; returns how many
 
+#ifdef __linux__
+    std::function<ClipPayload()> payloadReader(qint64 id) const;
+#endif
     ClipPayload payload(qint64 id) const; // with the picture's file there
     QString imagePath(qint64 id) const;
     // A picture's project: where its file goes, and its bytes (waits for what
@@ -559,6 +565,10 @@ private:
     std::vector<Clip> m_clips;
     std::vector<ClipGroup> m_groups;
     qint64 m_nextId = 1; // ids are never used twice (a removed entry's picture stays for undo)
+#ifdef __linux__
+    QSet<qint64> m_inserting;
+    qint64 m_pruneAfterInsert = 0;
+#endif
     QSet<qint64> m_picturesPending;
     QHash<qint64, qint64> m_hidden; // id -> when it was last used, as judged (setHidden)
     bool m_judged = false;

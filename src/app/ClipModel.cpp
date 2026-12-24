@@ -1,6 +1,10 @@
 #include "ClipModel.h"
 #ifdef Q_OS_LINUX
 #include "LinuxFiles.h"
+#include <QFileInfo>
+#include <QThreadPool>
+#include <QPointer>
+#include <QCoreApplication>
 #endif
 
 #include "SecretText.h"
@@ -224,10 +228,32 @@ const ClipModel::FileProbe& ClipModel::probeLocalFile(const QString& path) const
         probe.modifiedMs = static_cast<qint64>(ticks / 10000ULL) - kWinEpochDiffMs;
     }
 #else
-    const auto info = linuxFiles::probe(path);
-    probe.exists = !info.gone;
-    probe.isDir = info.isDir;
-    probe.modifiedMs = info.writtenTicks ? qint64(info.writtenTicks / 10000) - kWinEpochDiffMs : 0;
+    probe.pending=++m_probeNumber;
+    probe.exists=true;
+    auto* model=const_cast<ClipModel*>(this);
+    static auto* workers=[] {
+        auto* pool=new QThreadPool;
+        pool->setMaxThreadCount(2);
+        return pool;
+    }();
+    workers->start([self=QPointer<ClipModel>(model),path,number=probe.pending] {
+        if (!self) return;
+        const QFileInfo info(path);
+        FileProbe ready;
+        ready.exists=info.exists();
+        ready.isDir=info.isDir();
+        ready.regular=info.isFile();
+        ready.size=info.size();
+        ready.modifiedMs=info.lastModified().toMSecsSinceEpoch();
+        QMetaObject::invokeMethod(qApp,[self,path,number,ready] {
+            if (!self || self->m_fileProbes.value(path).pending!=number) return;
+            self->m_fileProbes[path]=ready;
+            self->m_missing.remove(path);
+            self->m_rowCache.clear();
+            if (self->count()) emit self->dataChanged(self->index(0),self->index(self->count()-1),
+                {ImageRole,IconRole,MissingRole,DetailRole});
+        },Qt::QueuedConnection);
+    });
 #endif
     return m_fileProbes.insert(path, probe).value();
 }
@@ -417,7 +443,11 @@ QVariant ClipModel::data(const QModelIndex& index, int role) const
                 };
                 if (std::all_of(files.cbegin(), files.cbegin() + std::min(files.size(), kLooked), picture)) {
                     const FileProbe& probe = probeLocalFile(path);
+#ifdef _WIN32
                     if (probe.exists && !probe.isDir)
+#else
+                    if (probe.regular)
+#endif
                         entry.image = ClipThumbnailProvider::url(path, probe.modifiedMs);
                 }
             }

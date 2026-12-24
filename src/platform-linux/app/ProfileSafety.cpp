@@ -1,6 +1,7 @@
 #include "ProfileSafety.h"
 #include "BackupIO.h"
 #include "ClipStore.h"
+#include "clipboard/PrivateFiles.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
@@ -49,7 +50,8 @@ bool checkDatabase(const QString& dbPath, QSet<QString> files)
             }
             if (q.value(3).toBool()) files.remove(u"projects/%1.wsedit"_s.arg(id));
         }
-        return !q.lastError().isValid() && files.isEmpty();
+        static const QRegularExpression orphan(u"^(images/[1-9][0-9]*\\.(png|gif|jpg)|projects/[1-9][0-9]*\\.wsedit)\\z"_s);
+        return !q.lastError().isValid() && std::ranges::all_of(files,[](const QString& file){return orphan.match(file).hasMatch();});
     };
     const bool ok = verify();
     QSqlDatabase::removeDatabase(connection);
@@ -112,7 +114,7 @@ bool safeHistory(const QString& folder)
 {
     if (!QFileInfo::exists(folder) && !QFileInfo(folder).isSymLink())
         return ownedDirectory(QFileInfo(folder).absolutePath());
-    if (!ownedDirectory(folder)) return false;
+    if (!ownedDirectory(folder) || !clipprivate::history(folder,false)) return false;
     for (auto suffix : {u""_s, u"-journal"_s, u"-shm"_s, u"-wal"_s})
         if (!safeFile(folder + u"/clipboard.db"_s + suffix)) return false;
     QSet<QString> attachments;

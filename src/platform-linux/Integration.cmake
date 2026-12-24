@@ -26,7 +26,17 @@ port_patch([=[    else if (method == u"appearance")
         applyHotkeys();
     else if (method == u"appearance")
         applyAppearance(params);]=])
-file(CONFIGURE OUTPUT "${generated}/CaptureApp.cpp" CONTENT "${body}" @ONLY)
+port_patch([=[        if (action != u"hang" && action != u"pin"]=] [=[        if (action == u"ocr") {
+            capture::dispatch(this, [file] { return readPicture(file); }, [this, id](const QImage& image) {
+                if (image.isNull()) return m_protocol.respondError(id, -32602, u"Cannot read picture"_s);
+                ocrPressed(image, 1.0, {});
+                m_protocol.respond(id, QJsonObject{});
+            });
+            return;
+        }
+        if (action != u"hang" && action != u"pin"]=])
+port_patch("        m_capture->prewarm(3s);" "        m_capture->prewarm(standalone ? 3s : 250ms);")
+file(CONFIGURE OUTPUT "${generated}/CaptureApp.cpp" CONTENT "#include \"Jobs.h\"\n${body}" @ONLY)
 list(FILTER files EXCLUDE REGEX "(^|/)CaptureApp[.]cpp$")
 list(APPEND files "${generated}/CaptureApp.cpp" "${src}/capture-plugin/CaptureApp.h")
 set_property(TARGET capture_ui PROPERTY SOURCES "${files}")
@@ -42,6 +52,8 @@ foreach(lang IN ITEMS en ru)
 endforeach()
 qt_add_resources(WinShunCapture translations PREFIX /i18n BASE "${generated}" FILES ${capture_translations})
 set_target_properties(WinShunExtract PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/linuxshun")
+set(executable "${generated}/bin/WinShun")
+configure_file("${port}/org.linuxshun.WinShun.desktop.in" "${generated}/share/applications/org.linuxshun.WinShun.desktop" @ONLY)
 install(TARGETS WinShun WinShunExtract RUNTIME DESTINATION bin)
 set(pdfium "${repo}/build/deps/pdfium-8086")
 install(FILES "${pdfium}/lib/libpdfium.so" DESTINATION lib/linuxshun)
@@ -99,3 +111,8 @@ install(CODE "
     endforeach()")
 add_test(NAME installed_session COMMAND bash "${port}/app/installed-test.sh" "${generated}" "${port}")
 set_tests_properties(installed_session PROPERTIES TIMEOUT 70)
+foreach(part clip readers scroll)
+    add_test(NAME installed_${part} COMMAND bash "${port}/app/installed-test.sh" "${generated}" "${port}" installed-${part})
+    set_tests_properties(installed_${part} PROPERTIES TIMEOUT 30)
+endforeach()
+set_tests_properties(installed_clip PROPERTIES RESOURCE_LOCK input_latency)

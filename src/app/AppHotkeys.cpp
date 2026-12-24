@@ -101,6 +101,8 @@
 
 #else
 #include "Desktop.h"
+#include "clipboard/WinV.h"
+#include "Diagnostics.h"
 #include "TrayAction.h"
 #endif
 using namespace Qt::StringLiterals;
@@ -297,6 +299,7 @@ void App::onPlainHotkey(std::uint32_t vk, bool sent)
 
 #else
 constexpr int kPanelHotkeyId = 2, kSettingsHotkeyId = 3;
+constexpr int kEntryHotkeyId = 200, kEntryHotkeys = 200, kQuickPasteHotkeyId = 20;
 constexpr int kFavoriteHotkeys = 32;
 }
 #endif
@@ -312,6 +315,8 @@ void App::applyHotkey()
 #else
     if (recordingHotkey()) {
         m_desktop->taps.reset();
+        m_quickPasteRegistered = 0;
+        m_entryHotkeys.clear();
         for (int key : m_desktop->shortcuts.keys()) m_desktop->unbind(key);
         return;
     }
@@ -333,7 +338,7 @@ void App::applyHotkey()
 #else
         const auto activate = [this, id] {
             if (id == kSettingsHotkeyId) settingsHotkey();
-            else if (id == 5) showClipboard();
+            else if (id == 5) toggleClipboard(steadyMs(),m_settings.clipboardHotkey);
             else if (id == kPanelHotkeyId) panelHotkey({});
             else toggleLauncher(true);
         };
@@ -374,7 +379,33 @@ void App::applyHotkey()
 #else
     const auto clipError = registerChord(5, m_settings.clipboardHotkey, u"Clipboard/Hotkey"_s);
     m_clipboardShortcut = clipError.isEmpty() ? m_settings.clipboardHotkey : QString();
-    if (m_settingsEditor) m_settingsEditor->setClipboardHotkeyError(clipError);
+    if (m_winVState!=u"failed") m_desktop->retry.setProperty("winVAttempts",0);
+    const bool bound = winv::reconcile(*m_desktop, m_settings.clipboardWinV, [this]{ toggleClipboard(steadyMs(),u"Win+V"_s); });
+    if (!bound && m_winVState != u"failed") {
+        qWarning("KGlobalAccel Meta+V ownership check failed");
+        m_messages->showNotification(tr("剪贴板历史"), tr("无法接管或恢复 Win+V，请检查 KDE 系统设置中的快捷键冲突。"));
+    }
+    m_winVState = !bound ? u"failed"_s : m_settings.clipboardWinV ? u"on"_s : u"off"_s;
+    if (m_winVState == u"on") m_clipboardShortcut = u"Win+V"_s;
+    const bool plain = m_desktop->bind(7, m_settings.pastePlainHotkey, [this] {
+        if (!paste::sending()) m_clipboard->pastePlainNow(paste::foreground());
+    });
+    if (m_clipboard) m_clipboard->setState(m_settings.clipboard && m_clipStore->isOpen(), m_clipboardPaused, m_clipboardShortcut);
+    if (m_settingsEditor) {
+        m_settingsEditor->setClipboardHotkeyError(clipError);
+        m_settingsEditor->setWinVState(m_winVState, false);
+        m_settingsEditor->setPastePlainHotkeyError(plain ? QString() : hotkeyTakenMessage(m_settings.pastePlainHotkey));
+    }
+    if (m_clipboard) {
+        // 配好呼出键后先准备原版组件，首按只定位并显示，不提前映射 Wayland 窗口。
+        if (m_settings.clipboard && !m_clipWindow && !m_clipboardShortcut.isEmpty())
+            QTimer::singleShot(0,this,[this] {
+                if (!m_desktop->stopping && m_settings.clipboard && !m_clipWindow && !m_clipboardShortcut.isEmpty())
+                    createClipWindow();
+            });
+        applyQuickPasteHotkeys();
+        applyEntryHotkeys();
+    }
     initHotkeys();
 #endif
     if (m_settingsEditor) {
@@ -528,6 +559,7 @@ void App::applyClipboardHotkeys()
     }
 }
 
+#endif
 void App::applyQuickPasteHotkeys()
 {
     if (!m_messages)
@@ -543,12 +575,20 @@ void App::applyQuickPasteHotkeys()
     const QString modifier = keys == u"ctrl" ? u"Ctrl"_s : u"Alt"_s;
     const bool suspended = quickPasteSuspended();
     m_quickPasteSuspended = suspended;
+#ifdef _WIN32
     const unsigned own = wanted ? ownNumberDigits(keys) : 0;
+#else
+    const unsigned own = 0;
+    for (int n = 1; n <= 9; ++n)
+        if (!m_desktop->shortcuts.contains(kQuickPasteHotkeyId+n)) m_quickPasteRegistered &= ~(1u << n);
+#endif
     const bool sameChord = m_quickPasteChord == keys;
+#ifdef _WIN32
     const auto down = [](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; };
     const int heldModifier = m_quickPasteChord == u"alt" ? VK_MENU : VK_CONTROL;
     const bool waitedEnough = m_quickPasteHeldSince.isValid()
         && m_quickPasteHeldSince.elapsed() >= static_cast<qint64>(hotkeysteps::kDrainCapMs);
+#endif
     // Those registered: kept, held on to, or let go of.
     unsigned held = 0;
     m_quickPasteKeys = 0;
@@ -558,10 +598,16 @@ void App::applyQuickPasteHotkeys()
             continue;
         if (wanted && !(own & bit) && sameChord && !suspended) { // as it is
             m_quickPasteKeys |= bit;
+#ifdef _WIN32
         } else if (!waitedEnough && down(heldModifier) && down('0' + n)) {
             held |= bit; // pastes nothing, until let go
+#endif
         } else {
+#ifdef _WIN32
             m_messages->unregisterHotkey(kQuickPasteHotkeyId + n);
+#else
+            m_desktop->unbind(kQuickPasteHotkeyId+n);
+#endif
             m_quickPasteRegistered &= ~bit;
         }
     }
@@ -573,10 +619,23 @@ void App::applyQuickPasteHotkeys()
         if (m_quickPasteRegistered & bit)
             continue;
         const QString chord = modifier + u'+' + QString::number(n);
+#ifdef _WIN32
         if ((own & bit) || !m_messages->registerHotkey(kQuickPasteHotkeyId + n, chord)) {
+#else
+        if (suspended) {
+            if (!KGlobalAccel::isGlobalShortcutAvailable(QKeySequence(chord))) unavailable.append(chord);
+            continue;
+        }
+        if (!m_desktop->bind(kQuickPasteHotkeyId+n, chord, [this,n] {
+                if (!quickPasteSuspended())
+                    m_clipboard->pasteDirect(m_clipStore->quickPasteEntry(n, m_clipboard->pinnedFirst()), paste::foreground());
+            })) {
+#endif
             unavailable.append(chord);
+#ifdef _WIN32
         } else if (suspended) {
             m_messages->unregisterHotkey(kQuickPasteHotkeyId + n); // free: the window in front has them
+#endif
         } else {
             m_quickPasteRegistered |= bit;
             m_quickPasteKeys |= bit;
@@ -586,6 +645,7 @@ void App::applyQuickPasteHotkeys()
         m_quickPasteChord.clear();
     else if (sameChord || !held)
         m_quickPasteChord = keys;
+#ifdef _WIN32
     if (!held) {
         m_quickPasteHeldSince.invalidate();
     } else if (!std::exchange(m_quickPasteRetrying, true)) {
@@ -615,10 +675,13 @@ void App::applyQuickPasteHotkeys()
              {u"clipboardActive"_s, m_clipboard->active()}, {u"clipboardShown"_s, !staleActive},
              {u"foregroundOurs"_s, foregroundOurs}});
     }
+#endif
     const QString error = unavailable.isEmpty() ? QString()
         : tr("%1 已被其他快捷键占用，这几条无法直接粘贴；其余数字仍可用。可更换组合键，或调整冲突的快捷键。")
               .arg(unavailable.join(tr("、")));
+#ifdef _WIN32
     noteApplyProblem(u"Clipboard/QuickPaste"_s, error);
+#endif
     if (m_settingsEditor) {
         m_settingsEditor->setClipboardQuickPasteError(error);
         if (QGuiApplication::focusWindow())
@@ -687,17 +750,24 @@ void App::applyEntryHotkeys()
     // Let go of those gone or changed; the rest stay registered as they are.
     std::erase_if(m_entryHotkeys, [&](const EntryHotkey& h) {
         const auto w = wants(h.clip);
+#ifdef _WIN32
         if (w != wanted.end() && w->second == h.keys)
             return false;
         m_messages->unregisterHotkey(h.id);
+#else
+        if (w != wanted.end() && w->second == h.keys && m_desktop->shortcuts.contains(h.id)) return false;
+        m_desktop->unbind(h.id);
+#endif
         return true;
     });
     if (recording) // the keys being pressed must reach the settings window; told again once done
         return;
     // Win顺's own shortcuts, a plugin command's among them: an entry's keys are never one of them.
     QStringList own = m_settings.globalHotkeys();
+#ifdef _WIN32
     for (const Settings::CommandHotkey& h : std::as_const(m_commandHotkeys))
         own.append(h.keys);
+#endif
     if (m_settings.clipboardQuickPaste == u"ctrl" || m_settings.clipboardQuickPaste == u"alt") {
         const QString modifier = m_settings.clipboardQuickPaste == u"ctrl" ? u"Ctrl"_s : u"Alt"_s;
         for (int n = 1; n <= 9; ++n)
@@ -718,12 +788,17 @@ void App::applyEntryHotkeys()
             errors.insert(clip, tr("最多 %1 条内容可以设快捷键，这一条没有生效。").arg(kEntryHotkeys));
             continue;
         }
+#ifdef _WIN32
         if (!m_messages->registerHotkey(id, keys)) {
             UINT modifiers = 0;
             UINT vk = 0;
             errors.insert(clip, MessageWindow::parseHotkey(keys, &modifiers, &vk)
                     ? hotkeyTakenMessage(keys)
                     : tr("无法识别“%1”，请重新设置。").arg(keys));
+#else
+        if (!m_desktop->bind(id, keys, [this,clip]{ m_clipboard->pasteByHotkey(clip,paste::foreground()); })) {
+            errors.insert(clip,hotkeyTakenMessage(keys));
+#endif
             continue;
         }
         m_entryHotkeys.push_back({id, clip, keys});
@@ -739,13 +814,20 @@ void App::applyEntryHotkeys()
     for (const QString& error : std::as_const(m_entryHotkeyErrors))
         all.append(error);
     all.sort();
+#ifdef _WIN32
     noteApplyProblem(u"Clipboard/EntryHotkeys"_s, all.join(u' '));
+#endif
     if (m_settingsEditor)
         m_settingsEditor->setClipboardEntryHotkeys(entryHotkeyRows());
+#ifdef _WIN32
     if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
+#else
+    if (!settingsShown() && !fresh.isEmpty())
+#endif
         m_messages->showNotification(tr("剪贴板条目的快捷键不可用"), fresh.join(u'\n'));
 }
 
+#ifdef _WIN32
 void App::applyPluginHotkeysSuspended()
 {
     if (!m_pluginKeyRelay)
@@ -1238,6 +1320,7 @@ void App::selectWords(const QString& typed, const QString& words)
     emit m_launcher->selectionRequested(static_cast<int>(typed.size() + words.size()), static_cast<int>(typed.size()));
 }
 
+#endif
 QVariantList App::entryHotkeyRows() const
 {
     QVariantList rows;
@@ -1287,9 +1370,11 @@ void App::setEntryHotkey(qint64 id, const QString& hotkey)
                                         .arg(keys, entryLabel(*m_clipStore->clip(other)).first)};
     } else if (!keys.isEmpty()
         && (m_settings.globalHotkeys().contains(keys, Qt::CaseInsensitive)
+#ifdef _WIN32
             || std::ranges::any_of(m_commandHotkeys, [&](const Settings::CommandHotkey& h) {
                    return hotkeys::normalized(h.keys) == hotkeys::normalized(keys);
                })
+#endif
             || std::ranges::any_of(m_favoriteHotkeys, [&](const FavoriteHotkey& f) {
                    return hotkeys::normalized(f.keys) == hotkeys::normalized(keys);
                }))) {
@@ -1312,11 +1397,16 @@ bool App::quickPasteSuspended() const
         return true; // over the program in front too: its rows have the digits (KeyRouter)
     if (!QGuiApplication::focusWindow())
         return false;
+#ifdef _WIN32
     DWORD pid = 0;
     ::GetWindowThreadProcessId(::GetForegroundWindow(), &pid);
     return pid == ::GetCurrentProcessId();
+#else
+    return true;
+#endif
 }
 
+#ifdef _WIN32
 void App::applyTaskbarHotkeys()
 {
     m_messages->unregisterHotkey(kWinSHotkeyId);
@@ -1379,6 +1469,7 @@ void App::startScreenClip()
         shell::openUrl(u"ms-screenclip:///?source=HotKey"_s);
 }
 
+#endif
 void App::clipCaptured(const ClipCapture& capture)
 {
     if (!m_settings.clipboard || m_clipboardPaused)
@@ -1401,10 +1492,13 @@ void App::clipCaptured(const ClipCapture& capture)
     m_clipboard->historyChanged();
     if (m_settingsEditor)
         m_settingsEditor->setClipboardCount(static_cast<int>(m_clipStore->clips().size()));
+#ifdef _WIN32
     if (!capture.initial) // what was there already as the watching began is no copy
         soundCopy();
+#endif
 }
 
+#ifdef _WIN32
 void App::soundCopy()
 {
     if (m_settings.clipboardCopySound && m_settings.clipboard && !m_clipboardPaused && m_copySound.due(CopySound::userIdle()))

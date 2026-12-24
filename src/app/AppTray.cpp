@@ -98,6 +98,9 @@ enum TrayCommand {
     PluginUpdatesCommand, // N plugins have a newer version
     PauseContentIndexCommand, // 暂停建立内容索引: while it is built, or paused
     GuideCommand, // 功能一览…
+#ifdef __linux__
+    IgnoreClipboardCommand,
+#endif
     PluginMenuCommand = 1000 // and up: the entries of the plugins' submenus (trayMenu)
 };
 
@@ -128,6 +131,9 @@ void App::showTrayMenu()
         {ShowCommand, m_settings.doubleCtrl && m_settings.doubleTapAction == u"launcher" ? show + u'\t' + doubleCtrlName() : show, false, true, true},
         {ClipboardCommand, m_clipboardShortcut.isEmpty() ? tr("剪贴板历史") : tr("剪贴板历史") + u'\t' + m_clipboardShortcut},
         {PauseClipboardCommand, tr("暂停记录剪贴板"), m_clipboardPaused, m_settings.clipboard},
+#ifdef __linux__
+        {IgnoreClipboardCommand, tr("忽略下一次复制"), false, m_settings.clipboard && !m_clipboardPaused},
+#endif
         shell::MenuItem::separator(),
         {IndexInfo, info, false, false},
         {RebuildCommand, tr("重建索引")},
@@ -278,7 +284,6 @@ void App::showTrayMenu()
     prefetchTrayMenus(); // what changed meanwhile, for a menu opened by the keyboard
 #else
     for (auto& row : items) {
-        if (row.id == PauseClipboardCommand) row.enabled = false;
         if (row.id == RebuildCommand && available.isValid() && !available.toBool()) row.enabled = false;
     }
     presentMenu(this, m_desktop.get(), items, [this, pluginChoices](int chosen) {
@@ -300,10 +305,15 @@ void App::trayCommand(int chosen)
     case ClipboardCommand:
         showClipboard();
         break;
-#ifdef _WIN32
+#ifdef __linux__
+    case IgnoreClipboardCommand:
+        m_clipWatcher->ignoreNext();
+        break;
+#endif
     case PauseClipboardCommand:
         setClipboardPaused(!m_clipboardPaused);
         break;
+#ifdef _WIN32
     case PauseContentIndexCommand:
         setContentIndexPaused(!m_settings.contentIndexPaused);
         break;
@@ -357,6 +367,9 @@ void App::trayCommand(int chosen)
         restart({u"--background"_s});
         break;
     case QuitCommand:
+#ifdef __linux__
+        if (!prepareToQuit()) break;
+#endif
         QCoreApplication::exit(0);
         break;
     default:
@@ -382,6 +395,7 @@ void App::restart(const QStringList& arguments)
             *m_restartArguments << u"--settings-at"_s << place.toString();
     }
 #ifdef __linux__
+    if (!prepareToQuit()) { m_restartArguments.reset(); return; }
     if (!Settings::profile().isEmpty()) *m_restartArguments << u"--profile"_s << Settings::profile();
     qApp->setProperty("restart", *m_restartArguments);
 #endif

@@ -57,6 +57,8 @@ namespace ws {
 QList<std::pair<QString, QString>> favoriteKeywords(const Favorites& favorites);
 struct Desktop {
     IndexDesktop index;
+    QHash<QString, std::shared_ptr<std::atomic<bool>>> translations;
+    void cancelTranslations();
     std::unique_ptr<KStatusNotifierItem> tray;
     QMenu* menu = nullptr;
     QHash<int, QAction*> shortcuts;

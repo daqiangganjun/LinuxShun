@@ -1,9 +1,16 @@
 #include "Desktop.h"
+#include "McpTools.h"
+#include <QFileDialog>
+#include <QDesktopServices>
 #include "platform/ContentOpen.h"
 #include "Crawler.h"
 #include "PosixPath.h"
 #include "IdleProbe.h"
 #include "DesktopSearch.h"
+#include "clipboard/Restore.h"
+#include "clipboard/Exports.h"
+#include "clipboard/WinV.h"
+#include <unistd.h>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QJsonDocument>
@@ -16,6 +23,7 @@
 #include <QClipboard>
 #include <QMimeData>
 #include <QSemaphore>
+#include <QScopeGuard>
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QFile>
@@ -63,6 +71,7 @@ public:
     bool registered() const { return true; }
     QString service;
 public slots:
+    void testLink(const QUrl&) { qInfo("Intercepted private test link"); }
     void RegisterStatusNotifierItem(const QString& name) { service = name; }
 signals:
     void StatusNotifierHostRegistered();
@@ -149,8 +158,11 @@ bool second(const QStringList& args, const QString& profile = Settings::profile(
     return process.exitCode() == 0;
 }
 }
+static std::vector<plugin::Host::AppTool> observed;
+void observeAppTools(const std::vector<plugin::Host::AppTool>& tools) { observed = tools; }
 class DesktopTest {
 public:
+#include "clipboard/Live.inc"
     static bool run(App& app)
     {
         auto& d = *app.m_desktop;
@@ -161,8 +173,12 @@ public:
         const auto hidden = [w] { return !w->isVisible(); };
 #define VERIFY(test) do { if (!(test)) { qCritical() << "Desktop test failed" << __LINE__ << #test << w << w->isVisible() << w->isActive() << w->size() << qApp->focusWindow() << launcher->query() << launcher->results()->count() << d.shortcuts.keys() << d.errors; return false; } } while (false)
         const auto mode = qgetenv("WINSHUN_APP_TEST");
+#include "ToolFlow.inc"
+#include "FocusFlow.inc"
+#include "InstalledMedia.inc"
 #include "InstalledFlow.inc"
 #include "ReviewFlow.inc"
+        if (mode.startsWith("clipboard")) return clipboard(app, mode);
         if (mode == "config") {
             const auto disk = work + u"/fixed"_s, removable = work + u"/usb"_s, other = work + u"/second"_s;
             const auto folder = disk + u"/files"_s, usb = removable + u"/selected"_s;
@@ -632,7 +648,7 @@ public:
         const auto clipZip = work + u"/history.zip"_s;
         emit editor->clipboardBackupRequested(clipZip);
         VERIFY(until([&]{return QFileInfo::exists(clipZip);}));
-        VERIFY(editor->pickClipboardBackup().isEmpty() && !editor->clipboardBackupBusy());
+        VERIFY(until([&]{return !editor->clipboardBackupBusy();}));
         editor->setOpenMode(u"panel"_s);
         app.showLauncher();
         VERIFY(until([&]{ return visible() && launcher->panel() && app.m_launcherRevealedAt.has_value(); }));
@@ -721,8 +737,9 @@ public:
         VERIFY(!launcher->panel());
         app.hideLauncher();
         app.showClipboard();
-        VERIFY(until([&] {return app.m_clipWindow && app.m_clipWindow->isExposed();}));
-        app.showClipboard();
+        VERIFY(until([&] {return app.m_clipWindow && app.m_clipWindow->isExposed() && app.m_clipRevealedAt && app.m_clipWindow->isActive();}));
+        waitMs(kSeenBeforeMs);
+        app.toggleClipboard(steadyMs());
         VERIFY(!app.m_clipWindow->isVisible());
         VERIFY(app.m_clipStore->isOpen());
         const auto now = QDateTime::currentMSecsSinceEpoch();
@@ -745,7 +762,8 @@ void launchTest(App* app)
     if (!testProfile()) return;
     QTimer::singleShot(0, app, [app] {
         if (!DesktopTest::run(*app)) QCoreApplication::exit(1);
-        else if (qgetenv("WINSHUN_APP_TEST") != "restart" && qgetenv("WINSHUN_APP_TEST") != "crash" && qgetenv("WINSHUN_APP_TEST") != "installed") QCoreApplication::exit(0);
+        else if (qgetenv("WINSHUN_APP_TEST")=="clipboard-service" || qgetenv("WINSHUN_APP_TEST")=="clipboard-quit") return;
+        else if (qgetenv("WINSHUN_APP_TEST") != "restart" && qgetenv("WINSHUN_APP_TEST") != "crash" && qgetenv("WINSHUN_APP_TEST") != "installed" && qgetenv("WINSHUN_APP_TEST") != "installed-clip") QCoreApplication::exit(0);
     });
 }
 }

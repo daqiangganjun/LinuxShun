@@ -40,10 +40,18 @@ QByteArray encoded(const pf::TextFile& file)
     case pf::Encoding::Utf8Bom:
         return "\xEF\xBB\xBF" + QByteArray::fromStdString(pf::utf8(file.text));
     case pf::Encoding::Utf16Bom:
+#ifdef _WIN32
         return QByteArray("\xFF\xFE", 2)
             + QByteArray(reinterpret_cast<const char*>(file.text.data()),
                 static_cast<qsizetype>(file.text.size() * sizeof(wchar_t)));
+#else
+        {
+            const QString text = QString::fromStdWString(file.text);
+            return QByteArray("\xFF\xFE", 2) + QByteArray(reinterpret_cast<const char*>(text.utf16()), text.size() * 2);
+        }
+#endif
     case pf::Encoding::OemOrUtf8:
+#ifdef _WIN32
         if (file.text.size() < 0x7FFFFFFF) {
             const int length = static_cast<int>(file.text.size());
             BOOL lost = FALSE;
@@ -56,6 +64,7 @@ QByteArray encoded(const pf::TextFile& file)
                 return bytes;
             }
         }
+#endif
         break;
     }
     return QByteArray::fromStdString(pf::utf8(file.text));
@@ -143,13 +152,21 @@ Plan plan(const ClipStore& store, const std::vector<const Clip*>& clips, bool en
             result.files.push_back(link(store.payload(clip->id).text, names, clip->created));
             break;
         case ClipKind::Image: {
+#ifdef _WIN32
             const QString original = store.payload(clip->id).imagePath; // waits for a just-captured image
             if (original.isEmpty() || !QFile::exists(original)) {
+#else
+            const QString original=store.imagePath(clip->id);
+            if (original.isEmpty()) {
+#endif
                 ++result.missing;
                 break;
             }
             result.files.push_back({QString::fromStdWString(names.picture + L' ' + stampOf(clip->created)),
                 u'.' + clipImageExtension(clip->imageFormat), {}, original});
+#ifdef __linux__
+            if (store.imagePending(clip->id)) result.files.back().pending=store.payloadReader(clip->id);
+#endif
             break;
         }
         case ClipKind::Files:
@@ -182,6 +199,9 @@ Saved save(const Plan& plan, const QString& folder)
         return saved;
     }
     for (const Planned& file : plan.files) {
+#ifdef __linux__
+        if (file.pending) file.pending();
+#endif
         const QFileInfo source(file.source);
         if (file.original && !source.exists()) {
             ++saved.missing;
@@ -207,7 +227,11 @@ Saved save(const Plan& plan, const QString& folder)
             bool ok = false;
             if (file.source.isEmpty()) {
                 QFile out(path);
+#ifdef _WIN32
                 const bool opened = out.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+#else
+                const bool opened = out.open(QIODevice::WriteOnly | QIODevice::NewOnly,QFile::ReadOwner|QFile::WriteOwner);
+#endif
                 ok = opened && out.write(file.bytes) == file.bytes.size();
                 if (opened) {
                     ok = out.flush() && ok;
@@ -221,6 +245,9 @@ Saved save(const Plan& plan, const QString& folder)
                     QDir(path).removeRecursively(); // the half made just now, never the user's
             } else {
                 ok = QFile::copy(file.source, path);
+#ifdef __linux__
+                if (ok && !QFile::setPermissions(path,QFile::ReadOwner|QFile::WriteOwner)) { QFile::remove(path); ok=false; }
+#endif
             }
             if (ok)
                 made = QDir::toNativeSeparators(path);

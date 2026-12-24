@@ -3,6 +3,10 @@
 #include <QString>
 
 #include <windows.h>
+#ifdef __linux__
+#include <QStringEncoder>
+constexpr UINT CP_ACP = CP_UTF8;
+#endif
 
 #include <vector>
 
@@ -26,8 +30,14 @@ inline bool isAnsiMisread(const QString& candidate, const QString& previous, UIN
         --length;
     if (length == 0)
         return false;
+#ifdef _WIN32
     const int bytes = ::WideCharToMultiByte(codePage, 0, reinterpret_cast<LPCWCH>(previous.utf16()),
         static_cast<int>(previous.size()), nullptr, 0, nullptr, nullptr);
+#else
+    QStringEncoder codec(codePage == 936 ? "GB18030" : "UTF-8");
+    const QByteArray ansi = codec(previous);
+    const auto bytes = ansi.size();
+#endif
     if (bytes <= 0)
         return false;
     // Cheap size check first: half the bytes, or one more for an odd count.
@@ -35,10 +45,12 @@ inline bool isAnsiMisread(const QString& candidate, const QString& previous, UIN
     const bool odd = (bytes & 1) != 0;
     if (length != whole && !(odd && length == whole + 1))
         return false;
+#ifdef _WIN32
     std::vector<char> ansi(static_cast<std::size_t>(bytes));
     if (::WideCharToMultiByte(codePage, 0, reinterpret_cast<LPCWCH>(previous.utf16()),
             static_cast<int>(previous.size()), ansi.data(), bytes, nullptr, nullptr) != bytes)
         return false;
+#endif
     for (qsizetype i = 0; i < whole; ++i) {
         const char16_t unit = static_cast<char16_t>(static_cast<unsigned char>(ansi[static_cast<std::size_t>(2 * i)])
             | (static_cast<unsigned char>(ansi[static_cast<std::size_t>(2 * i + 1)]) << 8));

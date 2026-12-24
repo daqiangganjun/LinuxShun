@@ -97,6 +97,7 @@ QString iconName(const QString& path)
 FileIconProvider::FileIconProvider() = default;
 QString FileIconProvider::iconUrl(const QString& path, bool dir)
 {
+    if (path.startsWith(u"desktop-icon:")) return u"image://fileicon/"_s + path.mid(13);
     return u"image://fileicon/"_s + (dir ? u"folder"_s : iconName(path));
 }
 QImage FileIconProvider::image(const QString& name, const QSize& size)

@@ -8,7 +8,11 @@ function(fixture before after)
     set(method_code "${method_code}" PARENT_SCOPE)
 endfunction()
 
-if(method STREQUAL "syncWithDisk")
+if(method STREQUAL "everyLiveEntryReachable")
+    # FileIndex::compact 的前置条件是已停止名称驻留。
+    fixture([[index->compact(pick(2) == 0);]] [[index->setInterning(false);
+                    index->compact(pick(2) == 0);]])
+elseif(method STREQUAL "syncWithDisk")
     fixture([[rootPath + L"\\skip"]] [[rootPath + L"/skip"]])
 elseif(method STREQUAL "syncDefersRemovals")
     fixture([[dir.path.ends_with(L"\\locked")]] [[dir.path.ends_with(L"/locked")]])

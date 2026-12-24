@@ -161,6 +161,18 @@ std::vector<QRect> WaylandOverlay::snapshot()
     return windows.snapshot(outputs, &active);
 }
 
+static void finishWarm(QQuickWindow* window)
+{
+    if (!window->property("warmingLayer").toBool()) return;
+    window->setProperty("warmingLayer",false);
+    window->hide();
+    auto* layer = Layer::get(window);
+    layer->setMargins({});
+    layer->setAnchors(Layer::Anchors(Layer::AnchorLeft) | Layer::AnchorRight | Layer::AnchorTop | Layer::AnchorBottom);
+    layer->setLayer(Layer::LayerOverlay);
+    layer->setActivateOnShow(true);
+}
+
 void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* model, bool warm)
 {
     w->resize(screen->size());
@@ -174,14 +186,30 @@ void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* mo
     w->installEventFilter(this);
     if (auto* box = w->findChild<QQuickItem*>(u"captureSizeBox"_s))
         connect(box, SIGNAL(measuredChanged()), this, SLOT(refreshSize()));
-    // 不映射窗口，不让预热拿走键盘或加入下一次截图。
-    if (warm) {
-        model->setGeometry(QRect({}, screen->size() * screen->devicePixelRatio()), screen->devicePixelRatio(), screen->size());
+    if (!warm) return;
+    if (qApp->property("standaloneCapture").toBool()) {
+        model->setGeometry(QRect({},screen->size()*screen->devicePixelRatio()),screen->devicePixelRatio(),screen->size());
         w->contentItem()->polish();
-        const QImage frame = w->grabWindow();
-        if (frame.isNull())
-            qInfo("Hidden overlay initialized without a rendered frame");
+        if (w->grabWindow().isNull()) qInfo("Hidden overlay initialized without a rendered frame");
+        return;
     }
+    // 常驻插件预先走一次真实的交换链。只用合成纹理，背景层移出输出，不请求输入。
+    model->setGeometry(QRect({}, screen->size()*screen->devicePixelRatio()),screen->devicePixelRatio(),screen->size());
+    QImage stub(32,32,QImage::Format_ARGB32_Premultiplied);
+    stub.fill(Qt::transparent);
+    model->setImage(stub);
+    w->setProperty("warmingLayer",true);
+    layer->setActivateOnShow(false);
+    layer->setLayer(Layer::LayerBackground);
+    layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
+    layer->setMargins(QMargins(0,-w->height()-4096,0,0));
+    connect(w, &QQuickWindow::frameSwapped, w, [w,model] {
+        if (!w->property("warmingLayer").toBool()) return;
+        finishWarm(w);
+        model->setImage({});
+        if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) qInfo("Capture overlay prepared");
+    },Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    w->show();
 }
 
 void WaylandOverlay::refreshSize()
@@ -226,6 +254,8 @@ void WaylandOverlay::dispatchWhole()
 
 void WaylandOverlay::begin()
 {
+    for (const auto& overlay : c.m_overlays)
+        if (overlay.window) finishWarm(overlay.window);
     displayed = true;
     current = -1;
     lost.invalidate();
@@ -356,6 +386,9 @@ void WaylandOverlay::report()
         outputs.append(ms);
     const QJsonObject sample{{u"grab"_s, grabbed}, {u"build"_s, built - grabbed}, {u"first"_s, total - built},
         {u"total"_s, total}, {u"outputs"_s, outputs}};
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED"))
+        qInfo() << "Capture presented" << std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
     qInfo().noquote() << "Capture latency" << QJsonDocument(sample).toJson(QJsonDocument::Compact);
 }
 

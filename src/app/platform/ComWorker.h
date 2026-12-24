@@ -30,11 +30,7 @@ public:
     ComWorker(const ComWorker&) = delete;
     ComWorker& operator=(const ComWorker&) = delete;
 
-#ifdef _WIN32
     void post(std::function<void()> task);
-#else
-    void post(std::function<void()>) = delete;
-#endif
     // Requested once the destructor has begun: a task that waits (on WinRT,
     // on another program) looks at it now and then and gives up, as the
     // destructor waits for that task.

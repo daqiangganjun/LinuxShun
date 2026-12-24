@@ -1,5 +1,6 @@
 #include "Runner.h"
 #include <QCoreApplication>
+#include <QVariant>
 #include <QFileInfo>
 #include <QProcess>
 #include <QTimer>
@@ -83,6 +84,13 @@ std::uint64_t Runner::launch(const Spec& spec)
             if (end < 0) break;
             auto text = QString::fromUtf8(child->errors.first(qMin(end,qsizetype(4096))));
             child->errors.remove(0,end+1);
+            if (qEnvironmentVariableIsSet("WINSHUN_NESTED") && qEnvironmentVariableIsSet("WINSHUN_APP_TEST")) {
+                if (text.startsWith(u"Editor: settled")) qApp->setProperty("editorShown", true);
+                if (text.startsWith(u"Editor: closed")) qApp->setProperty("editorShown", false);
+                if (text == u"Capture overlay prepared") qApp->setProperty("overlayReady", true);
+                if (text.startsWith(u"Capture presented ")) qApp->setProperty("overlayFrame",text.section(u' ',-1).toLongLong());
+                if (text.startsWith(u"Capture latency ")) qInfo().noquote() << text;
+            }
             child->tail.append(text);
             if (child->tail.size()>16) child->tail.removeFirst();
             emit stderrLine(id, text);

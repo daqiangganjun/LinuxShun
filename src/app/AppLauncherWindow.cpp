@@ -145,6 +145,7 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
     // the launcher the first had just opened (GitHub #111).
 #else
     if (!m_window) return;
+    if (m_clipWindow && m_clipWindow->isVisible()) hideClipboard(false);
     if (m_prewarming.load()) finishPrewarm();
     const auto at = pressedAt.value_or(steadyMs());
     if (byShortcut && !m_window->isVisible() && !m_desktop->lastAction) m_desktop->lastAction = steadyMs();
@@ -566,6 +567,8 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
 #endif
     const bool openAsPanel = asPanel || (!avoid && !inBox && !spot && m_settings.openMode != u"box");
 #ifdef __linux__
+    if (m_clipWindow && m_clipWindow->isVisible()) hideClipboard(false);
+    if (!launcherShown()) m_launcherTarget = paste::foreground();
     const QString query = asked;
 #endif
 #ifdef _WIN32

@@ -42,7 +42,7 @@ QJsonObject PluginHotkeys::replace(const QString& owner, const QStringList& keys
         if (!allowed(name)) { m_errors.insert(name,87); continue; }
         if (seen.contains(norm)) { m_errors.insert(name,1409); continue; }
         seen.insert(norm);
-        int id=200;
+        int id=400;
         if (const auto found=std::ranges::find_if(m_keys,[&](const auto& row){return row.second.text==name;}); found!=m_keys.end())
             id=found->first;
         else while (m_keys.contains(id)) ++id;

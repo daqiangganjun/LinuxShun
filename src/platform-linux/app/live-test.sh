@@ -12,6 +12,10 @@ printf '[Index]\nScope=folders\nFolders=%s/owned\n[Plugin.winshun.capture]\nEnab
 for x in 1 2; do
     printf '[Desktop Entry]\nType=Application\nName=LinuxShunFixture%s\nName[zh_CN]=紫色飞船%s\nExec=/usr/bin/touch "%s/started%s"\nIcon=system-search\n' "$x" "$x" "$work" "$x" >"$apps/fixture$x.desktop"
 done
+if [[ ${4:-desktop} =~ ^(focus|stress)$ ]]; then
+    sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Shift+F9' "$work/profile/WinShun/WinShun.ini"
+    sed -i '/^\[Clipboard\]/a Hotkey=Ctrl+Shift+F8' "$work/profile/WinShun/WinShun.ini"
+fi
 if [[ ${4:-desktop} == config ]]; then
     mkdir -p "$work/dotfiles/WinShun"
     ln -s "$work/dotfiles" "$work/home/.config"
@@ -38,7 +42,7 @@ SH
 chmod +x "$work/tools/open-fixture"
 printf '[Desktop Entry]\nType=Application\nName=Fixture opener\nNoDisplay=true\nExec="%s/tools/open-fixture" %%f\nMimeType=text/plain;\n' "$work" >"$apps/opener.desktop"
 printf '[Default Applications]\ntext/plain=opener.desktop;\n' >"$work/home/.config/mimeapps.list"
-printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
+printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
 input=$(realpath "$(dirname "$bin")/../app/nested_input")
 printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$input" >"$apps/nested_input.desktop"
 if [[ ${4:-desktop} == indexing ]]; then
@@ -100,9 +104,17 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
         kscreen-doctor output.1.position.0,0 output.2.scale.1.5 output.2.position.1600,0
     fi
     if [[ $3 == quota ]]; then export LINUXSHUN_WATCH_LIMIT=1; fi
-    if [[ $3 =~ ^(latency|mixed|indexing|instant|measure|quota)$ ]]; then args+=(--background); fi
+    if [[ $3 =~ ^(focus|stress|latency|mixed|indexing|instant|measure|quota)$ ]]; then args+=(--background); fi
     if [[ $3 == service || $3 == crash || $3 == conflict ]]; then
         exec bash "$4/lifecycle-test.sh" "$1" "$3"
+    fi
+    if [[ $3 == stress ]]; then
+        load=()
+        for ((i=0;i<$(nproc);i++)); do nice -n 19 yes >/dev/null & load+=("$!"); done
+        cleanup_load() { kill "${load[@]}" 2>/dev/null || true; wait || true; }
+        trap cleanup_load EXIT
+        WINSHUN_APP_TEST=stress timeout 360 "$1" --profile "$WORK/profile" --background
+        exit
     fi
     WINSHUN_APP_TEST="$3" timeout 55 "$1" --profile "$WORK/profile" "${args[@]}"
     if [[ $3 == review ]]; then
