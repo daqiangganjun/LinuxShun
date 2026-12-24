@@ -1,6 +1,10 @@
 #include "Rules.h"
 
 #include <windows.h>
+#ifdef __linux__
+#include "PluginIo.h"
+#include <QUrl>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -11,9 +15,13 @@ namespace {
 
 bool equalNoCase(std::wstring_view a, std::wstring_view b)
 {
+#ifdef __linux__
+    return QString::fromWCharArray(a.data(),a.size()).compare(QString::fromWCharArray(b.data(),b.size()),Qt::CaseInsensitive)==0;
+#else
     return a.size() == b.size()
         && (a.empty()
             || ::CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL);
+#endif
 }
 
 bool containsNoCase(std::wstring_view text, std::wstring_view part)
@@ -50,10 +58,14 @@ std::wstring fromFileUrl(std::wstring_view url)
     const auto flush = [&] {
         if (bytes.empty())
             return;
+#ifdef __linux__
+        out+=QString::fromStdString(bytes).toStdWString();
+#else
         const int n = ::MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
         std::wstring w(static_cast<std::size_t>(n), L'\0');
         ::MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), w.data(), n);
         out += w;
+#endif
         bytes.clear();
     };
     for (std::size_t i = 0; i < rest.size(); ++i) {
@@ -77,6 +89,9 @@ std::wstring normalized(std::wstring_view place)
         place.remove_prefix(1);
     while (!place.empty() && (place.back() == L' ' || place.back() == L'"' || place.back() == L'\''))
         place.remove_suffix(1);
+#ifdef __linux__
+    if (place.starts_with(L"/")) return std::wstring(place);
+#endif
     std::wstring s = place.size() >= 5 && equalNoCase(place.substr(0, 5), L"file:") ? fromFileUrl(place) : std::wstring(place);
     if (s.size() >= 8 && equalNoCase(std::wstring_view(s).substr(0, 8), L"shell:::"))
         s.erase(0, 6); // shell:::{GUID} is ::{GUID}
@@ -92,6 +107,9 @@ std::wstring normalized(std::wstring_view place)
 bool samePlace(std::wstring_view a, std::wstring_view b)
 {
     const std::wstring x = normalized(a);
+#ifdef __linux__
+    if (x.starts_with(L"/")) return x==normalized(b);
+#endif
     return !x.empty() && equalNoCase(x, normalized(b));
 }
 

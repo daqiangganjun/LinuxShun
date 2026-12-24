@@ -19,7 +19,9 @@ namespace ws::pipe {
 
 // The security descriptor described above; null if it cannot be made. Free
 // with ::LocalFree.
+#ifdef _WIN32
 PSECURITY_DESCRIPTOR createSecurityDescriptor();
+#endif
 
 // LineClient with QByteArray lines.
 class Client : public LineClient {

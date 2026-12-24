@@ -1,4 +1,25 @@
 // App for AI programs: the MCP server and settings changed through it.
+#ifdef __linux__
+#include "AiSettings.h"
+#include "Backup.h"
+#include "Desktop.h"
+#include "PluginCommands.h"
+#include "AiBridge.h"
+#include "McpServer.h"
+#include "McpTools.h"
+#include "Pipe.h"
+#include "ClipStore.h"
+#include "SearchEngine.h"
+#include "PluginSettings.h"
+#include "Version.h"
+#include "AiScreen.h"
+#include "Confirmation.h"
+#include "ScreenFiles.h"
+#include <QStandardPaths>
+#include <QSaveFile>
+#include <QKeySequence>
+#include <unistd.h>
+#else
 #include "App.h"
 #include "AppParts.h"
 #include "UiLanguage.h"
@@ -68,6 +89,7 @@
 #include "platform/WindowGraphics.h"
 #include "PrintScreen.h" // restorePrintScreen
 #include "Version.h"
+#endif
 
 #include <QClipboard>
 #include <QCursor>
@@ -88,7 +110,9 @@
 #include <QScreen>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <dwmapi.h>
+#endif
 
 #include <cmath>
 #include <thread>
@@ -98,7 +122,11 @@ using namespace std::chrono_literals;
 
 namespace ws {
 
+#ifdef _WIN32
 using namespace appparts;
+#else
+#include "aiPluginSwitch.inc"
+#endif
 
 // ---- AI 助手: the MCP server --------------------------------------------------
 
@@ -108,14 +136,27 @@ namespace {
 // 1 MB it becomes mcp.old.log and a new one starts).
 void logMcpCall(const QString& line)
 {
+#ifdef __linux__
+    const QString path = Settings::dataDir() + u"/mcp.log"_s;
+    if (QFileInfo(path).isSymLink()) return;
+#else
     const QString path = Settings::dataDir() + u"\\mcp.log"_s;
+#endif
     if (QFile::exists(path) && QFile(path).size() > (1 << 20)) {
+#ifdef __linux__
+        const QString old = Settings::dataDir() + u"/mcp.old.log"_s;
+#else
         const QString old = Settings::dataDir() + u"\\mcp.old.log"_s;
+#endif
         QFile::remove(old);
         QFile::rename(path, old);
     }
     QFile file(path);
+#ifdef __linux__
+    if (file.open(QIODevice::Append | QIODevice::Text,QFileDevice::ReadOwner|QFileDevice::WriteOwner))
+#else
     if (file.open(QIODevice::Append | QIODevice::Text))
+#endif
         file.write(line.toUtf8() + '\n');
 }
 
@@ -242,20 +283,32 @@ void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function
         screen = screens[request.monitor - 1];
     if (!screen && request.monitor == 0)
         screen = QGuiApplication::primaryScreen();
+#ifdef __linux__
+    if (!screen) {
+#else
     const auto* native = screen ? screen->nativeInterface<QNativeInterface::QWindowsScreen>() : nullptr;
     if (!screen || !native) {
+#endif
         done({u"There is no monitor %1: this PC has %2."_s.arg(request.monitor).arg(screens.size())});
         return;
     }
     const int number = static_cast<int>(screens.indexOf(screen)) + 1;
     // Its pixels as Windows has them: logical size × scale rounds (1707 × 1.5 = 2561).
+#ifdef __linux__
+    const QSize pixels = screen->size()*screen->devicePixelRatio();
+#else
     MONITORINFO info {.cbSize = sizeof(MONITORINFO)};
     ::GetMonitorInfoW(static_cast<HMONITOR>(native->handle()), &info);
     const QSize pixels(info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+#endif
     const bool primary = screen == QGuiApplication::primaryScreen();
     auto ask = std::make_unique<ScreenshotAsk>();
     ask->done = std::move(done);
+#ifdef __linux__
+    ask->monitor = screen;
+#else
     ask->monitor = native->handle();
+#endif
     ask->label = u"monitor %1 (%2x%3%4)"_s.arg(number).arg(pixels.width()).arg(pixels.height()).arg(primary ? u", primary"_s : QString());
     const QString words = tr("显示器 %1（%2 × %3%4）").arg(number).arg(pixels.width()).arg(pixels.height())
         .arg(primary ? tr("，主显示器") : QString());
@@ -274,10 +327,14 @@ void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function
         ask->done({u"Win顺 could not ask the user, so no screenshot was taken."_s});
         return;
     }
+#ifdef _WIN32
     win::keepAlpha(window);
+#endif
     window->create();
+#ifdef _WIN32
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
+#endif
     ask->frame->setWindow(window);
     const int signal = object->metaObject()->indexOfSignal("answered(int)");
     const int slot = metaObject()->indexOfMethod("screenshotAnswered(int)");
@@ -296,22 +353,36 @@ void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function
     connect(window, &QWindow::heightChanged, window, centre);
     ask->window = window;
     m_screenshotAsk = std::move(ask);
+#ifdef __linux__
+    mcp::watchConfirmation(this,window,30,[this,card=QPointer<QQuickWindow>(window)](int how) {
+        if (m_screenshotAsk && m_screenshotAsk->window==card) screenshotAnswered(how);
+    });
+#endif
     window->show();
     window->raise();
+#ifdef _WIN32
     win::bringToFront(window);
+#endif
     window->requestActivate();
     qInfo().noquote() << "take_screenshot: asking the user for" << m_screenshotAsk->label << "for" << request.client;
 }
 
 void App::screenshotAnswered(int how)
 {
+#ifdef __linux__
+    if (!m_screenshotAsk) return;
+    if (auto* from=qobject_cast<QQuickWindow*>(sender()); from && from!=m_screenshotAsk->window) return;
+    if (mcp::confirmationExpired(m_screenshotAsk->window)) how=-1;
+#endif
     std::unique_ptr<ScreenshotAsk> ask = std::move(m_screenshotAsk);
     if (!ask)
         return;
     // Gone after the signal that told it returned; its frame after it.
     if (ask->window) {
         // No fade-out: the grab below must not catch the dialog on its way out.
+#ifdef _WIN32
         win::disableTransitions(ask->window);
+#endif
         ask->window->hide();
         ask->window->deleteLater();
     }
@@ -322,6 +393,21 @@ void App::screenshotAnswered(int how)
                             : u"The user did not answer within 30 seconds, so no screenshot was taken."_s});
         return;
     }
+#ifdef __linux__
+    if (!m_settings.mcp || !m_settings.mcpScreenshot || !ask->monitor) {
+        ask->done({u"Screenshot permission withdrawn or output removed"_s});
+        return;
+    }
+    auto request = std::shared_ptr<ScreenshotAsk>(std::move(ask));
+    auto files=m_mcpHost->screenFiles();
+    const auto generation=files.lock()->generation;
+    QTimer::singleShot(150,m_mcpHost.get(),[this,request,files,generation,geometry=request->monitor->geometry()] {
+        if (auto current=files.lock(); !current || current->generation!=generation) return;
+        if (!m_settings.mcp || !m_settings.mcpScreenshot || !request->monitor || request->monitor->geometry()!=geometry)
+            return request->done({u"Permission withdrawn or output removed"_s});
+        takeConfirmedScreen(request->monitor,request->label,files,generation,request->done);
+    });
+#else
     const QString folder = QDir::tempPath() + u"/WinShun/mcp"_s;
     std::thread([monitor = ask->monitor, label = ask->label, done = std::move(ask->done), folder] {
         // The hidden dialog is off the screen once the desktop has composed twice.
@@ -344,28 +430,70 @@ void App::screenshotAnswered(int how)
         }
         done({{}, path, shot->image.width(), shot->image.height(), label});
     }).detach();
+#endif
 }
 
 void App::applyMcp()
 {
     if (!m_settings.mcp) {
+#ifdef __linux__
+        if (m_screenshotAsk) screenshotAnswered(0);
+        m_pluginCommands.reset();
+#endif
         closeSettingsConfirm(); // a card for a call that goes with the host
         m_aiBridge.reset();
         m_mcpServer.reset();
         m_mcpHost.reset();
+#ifdef __linux__
+        // 搜索引擎借用宿主的索引。停用接口时取消搜索，保留空闲引擎供下次启用。
+        // 不能在界面线程同步析构仍在访问挂载点的引擎。
+        if (m_mcpEngine) m_mcpEngine->cancel();
+        if (m_mcpContentEngine) m_mcpContentEngine->cancel();
+#else
         m_mcpEngine.reset();
         m_mcpContentEngine.reset();
+#endif
         refreshMcpStatus();
         return;
     }
     if (!m_mcpServer) {
+#ifdef __linux__
+        if (m_pluginHost) {
+            PluginCommands::Environment env;
+            env.host = m_pluginHost.get();
+            env.locale = [this] { return m_language; };
+            env.configs = [this] { return m_settings.plugins; };
+            env.setSwitch = [this](const QString& id,bool on) { setPluginSwitch(id,on); };
+            env.askEnable = [this](const QString& id) {
+                auto* editor = pluginPage(id);
+                if (editor) editor->setEnabled(id,true);
+                return editor != nullptr;
+            };
+            env.askRemove = [this](const QString& id) {
+                auto* editor = pluginPage(id);
+                if (editor) editor->uninstall(id);
+                return editor != nullptr;
+            };
+            env.keptList = Settings::dataDir()+u"/plugin-index.json";
+            m_pluginCommands = std::make_unique<PluginCommands>(std::move(env));
+        }
+        m_cliTallyTimer.setSingleShot(true);
+        m_cliTallyTimer.setInterval(300);
+        connect(&m_cliTallyTimer,&QTimer::timeout,this,&App::refreshCliTally,Qt::UniqueConnection);
+#endif
         // Its own engine: an engine runs only its newest request, so one
         // shared with the launcher would drop the launcher's searches. And
         // one more for content searches (seconds), which a name search
         // (milliseconds) would otherwise wait behind: an AI agent runs
         // several ws commands at once. Made now: an idle engine is a dozen or
         // so sleeping threads (its worker and pool), no work for the CPU.
+#ifdef __linux__
+        if (!m_mcpEngine)
+#endif
         m_mcpEngine = std::make_unique<SearchEngine>(m_index.get(), m_apps.get(), m_places.get());
+#ifdef __linux__
+        if (!m_mcpContentEngine)
+#endif
         m_mcpContentEngine = std::make_unique<SearchEngine>(m_index.get());
         mcp::Services services = toolServices();
         services.engine = m_mcpEngine.get();
@@ -374,6 +502,9 @@ void App::applyMcp()
         services.takeScreenshot = [this](const mcp::ScreenshotRequest& request, std::function<void(mcp::ScreenshotTaken)> done) {
             confirmScreenshot(request, std::move(done));
         };
+#ifdef __linux__
+        services.cancelScreenshot=[this] { screenshotAnswered(0); };
+#endif
         // Likewise the AI's alone: the settings tools.
         services.getSettings = [this](const mcp::SettingsQuery& query) { return describeAiSettings(query); };
         services.planSettings = [this](const QJsonArray& changes) { return planAiSettings(changes); };
@@ -405,7 +536,11 @@ void App::applyMcp()
         connect(m_mcpHost.get(), &mcp::ToolHost::toolsChanged, this, &App::writeMcpToolsCache);
         DWORD error = 0;
         if (!m_mcpServer->listen(m_mcpPipe.isEmpty() ? pipe::defaultName() : m_mcpPipe.toStdWString(), &error))
+#ifdef __linux__
+            qWarning("MCP: cannot listen on private socket (error %u)",error);
+#else
             qWarning("MCP: cannot serve on the pipe (error %lu)", error);
+#endif
         writeMcpToolsCache();
     } else {
         m_mcpHost->setPolicy(mcpPolicy());
@@ -478,9 +613,17 @@ void App::writeMcpToolsCache()
 {
     if (!m_mcpHost)
         return;
+#ifdef __linux__
+    QSaveFile file(Settings::dataDir() + u"/mcp-tools.json"_s);
+    if (file.open(QIODevice::WriteOnly) && file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)) {
+        auto data = QJsonDocument(m_mcpHost->tools()).toJson(QJsonDocument::Compact);
+        if (file.write(data)==data.size()) file.commit();
+    }
+#else
     QFile file(Settings::dataDir() + u"\\mcp-tools.json"_s);
     if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         file.write(QJsonDocument(m_mcpHost->tools()).toJson(QJsonDocument::Compact));
+#endif
 }
 
 // ---- AI 助手: the settings tools (AiSettings) -----------------------------------------
@@ -494,6 +637,14 @@ aisettings::State App::aiState() const
 aisettings::Env App::aiEnv() const
 {
     aisettings::Env env;
+#ifdef __linux__
+    env.hotkeyValid = [](QString key) {
+        return !QKeySequence::fromString(key.replace(u"Win+"_s,u"Meta+"_s,Qt::CaseInsensitive)).isEmpty();
+    };
+    env.isAdministrator = [] { return false; };
+    env.isElevated = [] { return false; };
+    env.fileManagerAvailable = [](const QString& id) { return id == u"dolphin" && !QStandardPaths::findExecutable(id).isEmpty(); };
+#else
     env.hotkeyValid = [](const QString& hotkey) {
         UINT modifiers = 0;
         UINT vk = 0;
@@ -508,6 +659,7 @@ aisettings::Env App::aiEnv() const
         }
         return false;
     };
+#endif
     env.keywordOwner = [this](const QString& keyword) -> QString {
         if (!m_favorites)
             return {};
@@ -521,6 +673,13 @@ aisettings::Env App::aiEnv() const
 // Only what is known already (no probing): cheap enough for the GUI thread.
 QJsonObject App::aiFacts() const
 {
+#ifdef __linux__
+    QJsonObject facts {{u"platform"_s,u"Linux"_s},{u"ui_language"_s,m_language},
+        {u"running_as_administrator"_s,false},{u"low_memory"_s,Settings::lowMemory()},
+        {u"monitors"_s,static_cast<int>(QGuiApplication::screens().size())},
+        {u"taskbar_search_box_supported"_s,false}};
+    facts.insert(u"memory_gb"_s, qRound(double(sysconf(_SC_PHYS_PAGES))*sysconf(_SC_PAGESIZE)/(1ULL<<30)));
+#else
     QJsonObject facts {{u"windows"_s, QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11 ? u"11"_s : u"10"_s},
         {u"ui_language"_s, m_language}, {u"windows_clipboard_history_on"_s, Settings::windowsClipboardHistory()},
         {u"running_as_administrator"_s, integrity::processElevated()}, {u"account_is_administrator"_s, userIsAdministrator()},
@@ -529,8 +688,14 @@ QJsonObject App::aiFacts() const
     MEMORYSTATUSEX memory {sizeof memory};
     if (::GlobalMemoryStatusEx(&memory))
         facts.insert(u"memory_gb"_s, static_cast<int>(std::llround(static_cast<double>(memory.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0))));
+#endif
     if (const QScreen* screen = QGuiApplication::primaryScreen())
         facts.insert(u"primary_monitor_scale_percent"_s, static_cast<int>(std::lround(screen->devicePixelRatio() * 100)));
+#ifdef __linux__
+    QJsonArray managers;
+    if (!QStandardPaths::findExecutable(u"dolphin"_s).isEmpty()) managers.append(u"dolphin"_s);
+    facts.insert(u"file_managers"_s,managers);
+#else
     QJsonArray managers;
     for (const auto& [kind, name] : filemanager::kSettingNames) {
         if (kind == filemanager::Kind::Custom ? !m_settings.fileManagerOpenCommand.isEmpty() : filemanager::installed(kind))
@@ -539,6 +704,7 @@ QJsonObject App::aiFacts() const
     facts.insert(u"file_managers"_s, managers);
     if (const auto previewer = extpreview::running())
         facts.insert(u"previewer_running"_s, *previewer == extpreview::Engine::QuickLook ? u"QuickLook"_s : u"Seer"_s);
+#endif
     return facts;
 }
 
@@ -592,8 +758,12 @@ App::AiApplyReport App::applyAiState(const aisettings::State& wanted,
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings);
     if (wanted.autostart != autostartBefore) {
+#ifdef __linux__
+        setAutostart(wanted.autostart);
+#else
         autostart::setEnabled(wanted.autostart); // no UAC for an assistant's change: told below if it did not take
         showAutostart();
+#endif
     }
 
     // What did not take is put back: a shortcut another program holds, a
@@ -607,6 +777,7 @@ App::AiApplyReport App::applyAiState(const aisettings::State& wanted,
             failure.why = u"Another program or Windows already uses that shortcut, so the setting stays %1."_s.arg(
                 before.toString().isEmpty() ? u"empty"_s : u'"' + before.toString() + u'"');
             failure.shown = tr("被其他程序占用，未修改");
+#ifdef _WIN32
         } else if (key == u"Clipboard/WinV" && m_winVRegistryFailed) { // either way: taking it, or giving it back
             failure.why = m_settings.clipboardWinV
                 ? u"Windows would not let Win顺 have Win+V (its registry setting could not be written)."_s
@@ -617,10 +788,16 @@ App::AiApplyReport App::applyAiState(const aisettings::State& wanted,
                 ? u"Windows would not let Win顺 have Win+S (its registry setting could not be written)."_s
                 : u"WinShun could not give Win+S back to Windows (its registry setting could not be written), so the setting stays on."_s;
             failure.shown = m_settings.taskbarWinS ? tr("Windows 不让 Win顺 用 Win+S，未修改") : tr("没能把 Win+S 还给 Windows，未修改");
+#endif
         } else if (key == u"Launcher/Autostart" && autostart::isEnabled() != wanted.autostart) {
+#ifdef __linux__
+            failure.why = u"Could not update XDG autostart."_s;
+            failure.shown = tr("无法更新自动启动项，未修改");
+#else
             failure.why = u"Windows did not take the change (the task in the Task Scheduler could not be %1), so autostart stays as it was."_s.arg(
                 wanted.autostart ? u"made"_s : u"removed"_s);
             failure.shown = tr("Windows 没有接受，未修改");
+#endif
             fixed.autostart = autostart::isEnabled(); // what it really is
         }
         if (!failure.why.isEmpty()) {
@@ -632,6 +809,9 @@ App::AiApplyReport App::applyAiState(const aisettings::State& wanted,
             continue;
         }
         if (entry->effect == aisettings::Effect::ExplorerRestart) {
+#ifdef __linux__
+            report.notes.insert(key,u"Check the desktop shortcut assignment in KDE System Settings."_s);
+#else
             const QString& state = key == u"Clipboard/WinV" ? m_winVState : m_winSState;
             if (state == u"waiting" || state == u"releasing") {
                 report.explorerRestart = true;
@@ -639,6 +819,7 @@ App::AiApplyReport App::applyAiState(const aisettings::State& wanted,
             } else if (state == u"blocked") {
                 report.notes.insert(key, u"The switch is off, but a registry setting Win顺 did not make (DisabledHotkeys) keeps Windows from using that shortcut. Win顺 leaves it alone; the settings page has a button that gives it back to Windows."_s);
             }
+#endif
         } else if (entry->effect == aisettings::Effect::AppRestart) {
             report.notes.insert(key, u"Takes effect after Win顺 restarts."_s);
         } else if (entry->type == aisettings::Type::Hotkey && recordingHotkey()) {
@@ -802,6 +983,7 @@ QVariantMap App::undoSettingsBatch(quint64 batchId)
 
 // open_settings, and the notice's 打开设置: the window at the setting's page and
 // tab, its row found by its title (SettingsWindow.qml's showSetting).
+#ifdef _WIN32
 mcp::ToolResult App::openAiSettings(const QString& key, const QString& section)
 {
     QString page; // its id; none: the window as it is
@@ -862,6 +1044,7 @@ void App::showSettingsFor(const QString& key)
 }
 
 // ---- the screens: the confirmation card and the notice ---------------------------------
+#endif
 
 // The screen with the mouse, or the main one.
 static QScreen* screenWithMouse()
@@ -897,10 +1080,14 @@ void App::confirmSettingsChange(const mcp::SettingsAsk& ask, std::function<void(
         slot->done(mcp::SettingsAnswer::Unavailable, false);
         return;
     }
+#ifdef _WIN32
     win::keepAlpha(window);
+#endif
     window->create();
+#ifdef _WIN32
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
+#endif
     slot->frame->setWindow(window);
     const int signal = object->metaObject()->indexOfSignal("answered(int,bool)");
     const int answered = metaObject()->indexOfMethod("settingsAnswered(int,bool)");
@@ -919,9 +1106,16 @@ void App::confirmSettingsChange(const mcp::SettingsAsk& ask, std::function<void(
     connect(window, &QWindow::heightChanged, window, centre);
     slot->window = window;
     m_settingsAsk = std::move(slot);
+#ifdef __linux__
+    mcp::watchConfirmation(this,window,60,[this,card=QPointer<QQuickWindow>(window)](int how) {
+        if (m_settingsAsk && m_settingsAsk->window==card) settingsAnswered(how,false);
+    });
+#endif
     window->show();
     window->raise();
+#ifdef _WIN32
     win::bringToFront(window);
+#endif
     window->requestActivate();
     qInfo().noquote() << "change_settings: asking the user for" << ask.items.size() << "change(s) for" << ask.client;
 }
@@ -941,6 +1135,11 @@ void App::closeSettingsConfirm()
 
 void App::settingsAnswered(int answer, bool always)
 {
+#ifdef __linux__
+    if (!m_settingsAsk) return;
+    if (auto* from=qobject_cast<QQuickWindow*>(sender()); from && from!=m_settingsAsk->window) return;
+    if (mcp::confirmationExpired(m_settingsAsk->window)) answer=-1;
+#endif
     std::unique_ptr<SettingsAskSlot> ask = std::move(m_settingsAsk);
     if (!ask)
         return;
@@ -973,11 +1172,15 @@ void App::showPointerNote(const QString& words)
             return;
         }
         window->create();
+#ifdef _WIN32
         styleWindow(window);
+#endif
         m_pointerNote = window;
     }
     QQuickWindow* window = m_pointerNote;
+#ifdef _WIN32
     win::setDarkFrame(window, isDarkMode());
+#endif
     QMetaObject::invokeMethod(window, "present", Q_ARG(QString, words));
     // Below and right of the pointer, on the other side of it at a screen's edge.
     QScreen* screen = screenWithMouse();
@@ -991,7 +1194,9 @@ void App::showPointerNote(const QString& words)
     window->setProperty("_q_showWithoutActivating", true);
     window->show();
     window->setProperty("_q_showWithoutActivating", QVariant());
+#ifdef _WIN32
     ::SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#endif
 }
 
 // SettingsNotice.qml: the batch said in the corner of the work area (of the
@@ -1018,19 +1223,29 @@ void App::showSettingsChangedNotice(const SettingsBatch& batch)
             m_messages->showNotification(tr("设置已被 AI 修改"), tr("可以在设置里改回来。"));
             return;
         }
+#ifdef _WIN32
         win::keepAlpha(window);
+#endif
         window->create();
+#ifdef _WIN32
         styleWindow(window, SystemTheme::backdropAvailable());
         win::setDarkFrame(window, isDarkMode());
+#endif
         m_noticeFrame->setWindow(window);
+#ifdef __linux__
+        window->setFlag(Qt::WindowDoesNotAcceptFocus);
+#else
         m_noticeFrame->setNoActivate(true);
+#endif
         m_noticeWindow = window;
+#ifdef _WIN32
         win::attachIdleGraphics(window, 3s, 60s, [this] {
             if (m_qml)
                 m_qml->collectGarbage();
             if (m_idleTrim)
                 m_idleTrim->poke();
         });
+#endif
         // Its corner, kept as it grows (the list, the answer after 撤销).
         const auto place = [window] {
             if (!window->screen())
@@ -1051,7 +1266,9 @@ void App::showSettingsChangedNotice(const SettingsBatch& batch)
     window->setProperty("_q_showWithoutActivating", true);
     window->show();
     window->setProperty("_q_showWithoutActivating", QVariant());
+#ifdef _WIN32
     ::SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#endif
 }
 
 } // namespace ws

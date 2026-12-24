@@ -32,10 +32,15 @@
 #include <QJsonObject>
 #include <QString>
 
+#ifdef __linux__
+#include "CliPlatform.h"
+#include <QThread>
+#else
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #include <shellapi.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -75,6 +80,9 @@ void logLine(const char* format, ...)
 // "data" folder beside the program (Settings::portableFolder).
 QString cachePath()
 {
+#ifdef __linux__
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+u"/WinShun/mcp-tools.json"_s;
+#else
     wchar_t exe[MAX_PATH * 2] = {};
     const DWORD length = ::GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     if (length > 0 && length < std::size(exe)) {
@@ -87,6 +95,7 @@ QString cachePath()
     if (local.isEmpty())
         return {};
     return QDir::toNativeSeparators(local + u"\\WinShun\\mcp-tools.json"_s);
+#endif
 }
 
 using launch::startWinShun;
@@ -135,8 +144,12 @@ public:
         : m_pipeName(std::move(pipeName))
         , m_mayStart(mayStart)
     {
+#ifdef __linux__
+        signal(SIGPIPE,SIG_IGN);
+#else
         _setmode(_fileno(stdin), _O_BINARY);
         _setmode(_fileno(stdout), _O_BINARY);
+#endif
         m_cache = loadCache();
     }
 
@@ -172,6 +185,9 @@ private:
                 return true;
             }
             char chunk[64 * 1024];
+#ifdef __linux__
+            if (m_in.size() > qsizetype(pipe::kMaxLineBytes)) return false;
+#endif
             DWORD got = 0;
             if (!::ReadFile(::GetStdHandle(STD_INPUT_HANDLE), chunk, sizeof chunk, &got, nullptr) || got == 0)
                 return false;
@@ -398,6 +414,12 @@ private:
         }
         if (message->isNotification()) {
             logLine("<- %s", qUtf8Printable(message->method));
+#ifdef __linux__
+            if (message->method==u"notifications/cancelled") {
+                const std::lock_guard lock(m_mutex);
+                m_pending.erase(jsonrpc::idKey(message->params.value(u"requestId"_s)));
+            }
+#endif
             if (connected() && !forward(line, QJsonValue::Undefined, message->method))
                 logLine("could not forward %s", qUtf8Printable(message->method));
             return;
@@ -442,7 +464,11 @@ private:
                     logLine("started Win顺 (autostart task or program); waiting for it");
                     const ULONGLONG until = ::GetTickCount64() + kStartWaitMs;
                     while (!ensureConnected() && ::GetTickCount64() < until)
+#ifdef __linux__
+                        QThread::msleep(300);
+#else
                         ::Sleep(300);
+#endif
                 } else if (launch::runsElevated()) {
                     logLine("Win顺 is not running; not started from here, as this relay runs as administrator and Win顺 would too");
                 } else {
@@ -499,13 +525,25 @@ private:
 
 } // namespace
 
+#ifdef __linux__
+int main(int count,char** argv)
+{
+    QCoreApplication app(count,argv);
+#else
 int main()
 {
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+#endif
     std::wstring pipeName = pipe::defaultName();
     bool mayStart = false;
+#ifdef __linux__
+    {
+        std::vector<std::wstring> args;
+        for (int i=0;i<count;++i) args.push_back(QString::fromUtf8(argv[i]).toStdWString());
+#else
     int count = 0;
     if (LPWSTR* args = ::CommandLineToArgvW(::GetCommandLineW(), &count)) {
+#endif
         for (int i = 1; i < count; ++i) {
             const std::wstring_view arg = args[i];
             if (arg == L"--pipe" && i + 1 < count) {
@@ -514,17 +552,27 @@ int main()
                 mayStart = true;
             } else if (arg == L"--version") {
                 std::printf("WinShunMcp %s\n", WINSHUN_VERSION);
+#ifdef _WIN32
                 ::LocalFree(args);
+#endif
                 return 0;
             } else if (arg == L"--help" || arg == L"-h" || arg == L"/?") {
+#ifdef __linux__
+                std::printf("WinShunMcp [--pipe <name>] [--start-winshun]\n"
+#else
                 std::printf("WinShunMcp.exe [--pipe <name>] [--start-winshun]\n"
+#endif
                             "The MCP server (stdio) of Win顺 · WinShun; add it to your AI client.\n"
                             "  --start-winshun   a tool call may start Win顺 (through its autostart task) when it is not running\n");
+#ifdef _WIN32
                 ::LocalFree(args);
+#endif
                 return 0;
             }
         }
+#ifdef _WIN32
         ::LocalFree(args);
+#endif
     }
     Relay relay(std::move(pipeName), mayStart);
     return relay.run();

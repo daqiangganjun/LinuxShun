@@ -3,12 +3,16 @@
 // the named pipe, and the relay WinShunMcp.exe driven over stdio, with
 // Win顺 there and away; and the plugins' commands as tools (plugin::AiBridge).
 
+#ifdef _WIN32
 #include "TestJunction.h"
 #include "AiBridge.h"
+#endif
 #include "Aside.h"
 #include "ContentScanner.h"
 #include "FileIndex.h"
+#ifdef _WIN32
 #include "Host.h"
+#endif
 #include "IndexService.h"
 #include "IsoTime.h"
 #include "JsonRpc.h"
@@ -16,7 +20,9 @@
 #include "McpServer.h"
 #include "McpTools.h"
 #include "Pipe.h"
+#ifdef _WIN32
 #include "Sandbox.h"
+#endif
 #include "SearchEngine.h"
 #include "Visibility.h"
 #include "ShareIndexer.h"
@@ -36,8 +42,13 @@
 #include <QTimeZone>
 
 #include <windows.h>
+#ifdef __linux__
+#include <sys/stat.h>
+#include <unistd.h>
+#else
 #include <aclapi.h>
 #include <sddl.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -370,8 +381,14 @@ struct Fixture {
     {
         const auto index = service->index();
         const auto lock = index->writeLock();
+#ifdef __linux__
+        QStringList parts = path.split(u'/',Qt::SkipEmptyParts);
+        if (!parts.isEmpty()) parts.first().prepend(u'/');
+        EntryId at = kNoEntry;
+#else
         const QStringList parts = path.split(u'\\', Qt::SkipEmptyParts);
         EntryId at = kNoEntry;
+#endif
         for (const QString& part : parts) {
             const std::string name = part.toStdString();
             if (at == kNoEntry) {
@@ -398,14 +415,22 @@ struct Fixture {
     // 1970 (the index's; the disk keeps now).
     QString write(const QString& relative, const QByteArray& content, FileTime modified, std::uint8_t flags = 0)
     {
+#ifdef __linux__
+        const auto path = root+u'/'+relative;
+#else
         const QString path = root + u"\\"_s + QDir::toNativeSeparators(relative);
+#endif
         QDir().mkpath(QFileInfo(path).absolutePath());
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
             return {};
         file.write(content);
         file.close();
+#ifdef __linux__
+        const auto parent = addFolder(QFileInfo(path).absolutePath());
+#else
         const EntryId parent = addFolder(QFileInfo(path).absolutePath().replace(u'/', u'\\'));
+#endif
         const auto index = service->index();
         const auto lock = index->writeLock();
         const EntryId id = index->add(parent, QFileInfo(path).fileName().toStdString(), flags);
@@ -415,7 +440,11 @@ struct Fixture {
 
     EntryId subfolder(const QString& relative, FileTime modified)
     {
+#ifdef __linux__
+        const auto path = root+u'/'+relative;
+#else
         const QString path = root + u"\\"_s + QDir::toNativeSeparators(relative);
+#endif
         QDir().mkpath(path);
         const EntryId id = addFolder(path);
         const auto index = service->index();
@@ -431,8 +460,13 @@ struct Fixture {
     QString restricted;
     bool restrict(const QString& relative)
     {
+#ifdef __linux__
+        const auto path = root+u'/'+relative;
+        if (::chmod(QFile::encodeName(path).data(),0))
+#else
         const QString path = root + u"\\"_s + QDir::toNativeSeparators(relative);
         if (!setDacl(path, L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", PROTECTED_DACL_SECURITY_INFORMATION))
+#endif
             return false;
         restricted = path;
         return true;
@@ -440,7 +474,11 @@ struct Fixture {
     void unrestrict()
     {
         if (!restricted.isEmpty())
+#ifdef __linux__
+            ::chmod(QFile::encodeName(restricted).data(),0700);
+#else
             setDacl(restricted, L"D:(A;OICI;FA;;;WD)", UNPROTECTED_DACL_SECURITY_INFORMATION);
+#endif
         restricted.clear();
     }
     ~Fixture()
@@ -474,6 +512,7 @@ struct Fixture {
         return top;
     }
 
+#ifdef _WIN32
     static bool setDacl(const QString& path, const wchar_t* sddl, SECURITY_INFORMATION protection)
     {
         PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -488,6 +527,7 @@ struct Fixture {
         ::LocalFree(descriptor);
         return error == ERROR_SUCCESS;
     }
+#endif
 };
 
 // An in-process session: what the server sends is collected.
@@ -533,6 +573,24 @@ struct Session {
 // pipes for its stdin and stdout (Win32, as the clients do; its stderr is
 // the test's), lines written, lines read on a thread of their own.
 struct Relay {
+#ifdef __linux__
+    QProcess process;
+    int exitCode=-1;
+    bool start(const std::wstring& name)
+    {
+        process.start(QStringLiteral(WINSHUN_MCP_RELAY),{u"--pipe"_s,QString::fromStdWString(name)});
+        return process.waitForStarted(2000);
+    }
+    void send(const QByteArray& line) { process.write(line); }
+    std::optional<QByteArray> readLine(int timeoutMs=5000)
+    {
+        QElapsedTimer time;
+        time.start();
+        while (!process.canReadLine() && time.elapsed()<timeoutMs) QTest::qWait(5);
+        if (!process.canReadLine()) return {};
+        return process.readLine().trimmed();
+    }
+#else
     HANDLE process = nullptr;
     HANDLE toRelay = nullptr; // its stdin
     HANDLE fromRelay = nullptr; // its stdout
@@ -622,6 +680,7 @@ struct Relay {
             QTest::qWait(5);
         }
     }
+#endif
 
     std::optional<QByteArray> exchange(const QByteArray& line, int timeoutMs = 10000)
     {
@@ -632,19 +691,29 @@ struct Relay {
     // Closes its stdin, as a client shutting down does, and waits for it to exit.
     void finish()
     {
+#ifdef __linux__
+        process.closeWriteChannel();
+        if (process.waitForFinished(3000)) exitCode=process.exitCode();
+#else
         ::CloseHandle(toRelay);
         toRelay = nullptr;
         if (::WaitForSingleObject(process, 5000) == WAIT_OBJECT_0)
             ::GetExitCodeProcess(process, &exitCode);
+#endif
     }
 };
 
 std::wstring testPipeName(const char* tag)
 {
+#ifdef __linux__
+    return QString::fromLatin1(tag).toStdWString()+std::to_wstring(getpid());
+#else
     return L"WinShun.Mcp.test-" + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::wstring(tag, tag + std::strlen(tag));
+#endif
 }
 
 // This test runs as administrator (ctest started from an elevated shell).
+#ifdef _WIN32
 bool elevated()
 {
     HANDLE token = nullptr;
@@ -654,6 +723,7 @@ bool elevated()
     ::CloseHandle(token);
     return result;
 }
+#endif
 
 } // namespace
 
@@ -661,6 +731,7 @@ class TestMcp : public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef _WIN32
     void channelStopDoesNotWaitForClientRead()
     {
         const std::wstring name = L"\\\\.\\pipe\\WinShun.ChannelStop." + std::to_wstring(::GetCurrentProcessId());
@@ -687,6 +758,7 @@ private slots:
         QCOMPARE(stopped, DWORD(WAIT_OBJECT_0));
     }
 
+#endif
     void jsonRpcParse()
     {
         QString problem;
@@ -1896,6 +1968,7 @@ private slots:
 
     // Only what the caller could list or read itself: a folder for
     // administrators alone is, to the viewer, not there, nor is anything in it.
+#ifdef _WIN32
     void visibility()
     {
         Fixture f;
@@ -2097,6 +2170,7 @@ private slots:
     // seeAhead), and each item is decided as one checked alone: what a
     // folder that cannot be listed holds is left out, the rest come in the
     // engine's order.
+#endif
     void manyFolders()
     {
         Fixture f;
@@ -2711,7 +2785,11 @@ private slots:
         QVERIFY(out.isError);
         QVERIFY2(out.text.contains(u"is a file"), qPrintable(out.text));
         int id = 10;
+#ifdef __linux__
+        for (const QString& relative : {u"乙"_s, u"./乙"_s, u"../乙"_s, u"C:乙"_s}) {
+#else
         for (const QString& relative : {u"乙"_s, u".\\乙"_s, u"\\乙"_s, u"C:乙"_s}) {
+#endif
             out = search(id++, {relative});
             QVERIFY2(out.isError && out.text.contains(u"full paths"), qPrintable(relative + u": "_s + out.text));
         }
@@ -2839,8 +2917,13 @@ private slots:
         timer.start();
         f.host.reset();
         const qint64 took = timer.elapsed();
+#ifdef __linux__
+        QVERIFY2(took < 400, qPrintable(QString::number(took)));
+        QTRY_COMPARE_WITH_TIMEOUT(f.hold->held(),0,1500);
+#else
         QVERIFY2(took >= 550 && took < 1400, qPrintable(QString::number(took)));
         QTest::qWait(50);
+#endif
         QCOMPARE(answered, 0);
         QCOMPARE(f.hold->held(), 0);
     }
@@ -3048,6 +3131,7 @@ private slots:
     // at (an access check, a size, a path opened there would wait for the
     // network), its entries are left out, and a folder or a path on it is
     // not there.
+#ifdef _WIN32
     void offlineShares()
     {
         const QString share = u"\\\\ws-test-gone\\share"_s;
@@ -3207,6 +3291,7 @@ private slots:
     // The answer's JSON is made where the work was done (CallOptions::encode,
     // as McpServer asks): the same bytes on the wire as made on this thread,
     // and the result keeps only what its log line reads.
+#endif
     void encodedAside()
     {
         Fixture f;
@@ -3242,6 +3327,7 @@ private slots:
     // The work aside goes at a hard disk's pace while the user is there, as
     // the indexer's quiet mode does: background mode for a path on one, the
     // network and the user away at full speed; ended with it.
+#ifdef _WIN32
     void quietIo()
     {
         const QString drive = QDir::toNativeSeparators(QDir::rootPath()).left(2).toUpper();
@@ -3272,6 +3358,7 @@ private slots:
         }
     }
 
+#endif
     void pipeEndToEnd()
     {
         Fixture f;
@@ -3283,7 +3370,11 @@ private slots:
         {
             McpServer other(f.host.get(), u"x"_s);
             QVERIFY(!other.listen(name, &error));
+#ifdef __linux__
+            QCOMPARE(error,DWORD(EADDRINUSE));
+#else
             QCOMPARE(error, DWORD {ERROR_ACCESS_DENIED});
+#endif
         }
 
         pipe::Client client;
@@ -3397,6 +3488,7 @@ private slots:
     // administrator's, which sees the restricted folder, so the check
     // means nothing there and is skipped (the real relay is never elevated:
     // AI clients run as the user).
+#ifdef _WIN32
     void relayRestricted()
     {
         if (elevated())
@@ -3426,6 +3518,7 @@ private slots:
         f.server->stop();
     }
 
+#endif
     void relayOffline()
     {
         Relay relay;
@@ -3458,6 +3551,7 @@ private slots:
         QCOMPARE(relay.exitCode, DWORD {0});
     }
 
+#ifdef _WIN32
     // The plugins' commands as tools (plugin::AiBridge): none while the
     // switch is off; queries once it is on, from a zero-code plugin and from
     // a resident process through the runner; actions only with their own
@@ -3604,6 +3698,7 @@ private slots:
     // CLI streaming JSON encoder matches the QJsonDocument AI encoder across
     // CJK names, UTF-16 surrogate pairs (emoji), null/ISO modified times,
     // files with/without sizes, folders, and excluded paths.
+#endif
     void cliStreamingJsonParity()
     {
         Fixture f;

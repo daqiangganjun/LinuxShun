@@ -20,6 +20,10 @@
 #include "Matcher.h"
 #include "PopupWindow.h"
 
+#ifdef __linux__
+#include "WindowAccess.h"
+#include "Unsupported.h"
+#endif
 #include <atomic>
 #include <memory>
 #include <string>
@@ -62,6 +66,7 @@ protected:
     {
         wsplugin::trimWhenIdle();
         winfind::PopupController::Callbacks cb;
+#ifdef _WIN32
         cb.popupStateChanged = [this](bool open) {
             if (m_watch)
                 m_watch->setPopupOpen(open);
@@ -70,10 +75,15 @@ protected:
             if (m_watch)
                 m_watch->giveBack(root, control, keys);
         };
+#endif
         cb.log = [this](std::string level, std::string msg) {
             log(level, msg);
         };
         m_popup = std::make_unique<winfind::PopupController>(std::move(cb));
+#ifdef __linux__
+        m_watch = std::make_unique<winfind::FocusWatch>(nullptr);
+        unsupported("Wayland list type-to-locate without focus");
+#else
         m_watch = std::make_unique<winfind::FocusWatch>(
             [this](winfind::TypedTrigger trig) {
                 if (m_popup)
@@ -83,6 +93,7 @@ protected:
                 if (m_popup)
                     m_popup->appendBufferedKey(reqId, std::move(text), key);
             });
+#endif
         applyLook();
         applyConfig();
         applyHotkey();
@@ -95,6 +106,9 @@ protected:
         applyHotkey();
     }
 
+#ifdef __linux__
+    void hotkeysInvalidated() override { applyHotkey(); }
+#endif
     void appearanceChanged() override { applyLook(); }
 
     void shuttingDown() override
@@ -114,7 +128,12 @@ protected:
         const winfind::LastWindow target = m_watch->currentTarget();
         if (!target.root) {
             log("info", "hotkey: no active external window to search");
+#ifdef __linux__
+            m_popup->openForWindow(nullptr,nullptr);
             return;
+#else
+            return;
+#endif
         }
         m_popup->openForWindow(target.root, target.focus);
     }
@@ -124,16 +143,24 @@ protected:
         wsplugin::Working busy;
         const winfind::Lang lang = winfind::langFromLocale(locale());
         const std::string text = winshun::trim(q.text);
+#ifdef __linux__
+        const bool listOn = false;
+#else
         const bool listOn = settingBool("listTyping", true);
+#endif
         const bool paused = m_paused.load();
         const std::string hk = settingString("hotkey", "Win+Alt+F");
         const winfind::LastWindow target = m_watch ? m_watch->lastExternal() : winfind::LastWindow {};
 
         Items items;
         if (target.root) {
+#ifdef __linux__
+            std::string title = winfind::title(target.root);
+#else
             wchar_t titleBuf[160] {};
             ::InternalGetWindowText(target.root, titleBuf, static_cast<int>(std::size(titleBuf)));
             std::string title = winshun::utf8(titleBuf);
+#endif
             if (title.empty())
                 title = tr(lang, "上一个窗口", "Previous window", "Предыдущее окно");
 
@@ -164,6 +191,9 @@ protected:
             search.data = Json::Object {
                 {"root", std::to_string(reinterpret_cast<std::uintptr_t>(target.root))},
                 {"focus", std::to_string(reinterpret_cast<std::uintptr_t>(target.focus))},
+#ifdef __linux__
+                {"query", text},
+#endif
                 {"pid", static_cast<unsigned long long>(target.pid)},
             };
             items.push_back(std::move(search));
@@ -182,6 +212,10 @@ protected:
         }
 
         if (text.empty()) {
+#ifdef __linux__
+            std::string infoTitle = chinese() ? "Wayland 下通过快捷键或搜索框定位，不监听全局输入" :
+                "Use the shortcut or launcher. Global typing is not monitored on Wayland";
+#else
             const bool elevated = winfind::FocusWatch::ownProcessElevated();
             std::string infoTitle = elevated
                 ? tr(lang, "已启用管理员权限（支持服务、注册表、设备管理器）",
@@ -190,6 +224,7 @@ protected:
                 : tr(lang, "当前为普通权限（管理员窗口需以管理员运行 Win顺）",
                       "Standard rights (run WinShun as administrator for elevated windows)",
                       "Обычные права (для окон администратора запустите WinShun от имени администратора)");
+#endif
             std::string infoSub;
             if (hk.empty()) {
                 infoSub = tr(lang, "可在插件设置里配置全局快捷键",
@@ -215,6 +250,14 @@ protected:
             items.push_back(std::move(info));
         }
 
+#ifdef __linux__
+        if (!target.root) {
+            Item why("unavailable", chinese() ? "找不到可定位的窗口，请检查 Plasma 窗口权限" :
+                "No eligible window. Check Plasma window management permissions");
+            why.valid = false;
+            items.insert(items.begin(),why);
+        }
+#endif
         return items;
     }
 
@@ -228,11 +271,18 @@ protected:
             const Json& data = a.item["data"];
             const HWND root = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(std::strtoull(data["root"].toString().c_str(), nullptr, 10)));
             const HWND focus = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(std::strtoull(data["focus"].toString().c_str(), nullptr, 10)));
+#ifdef __linux__
+            if (!winfind::matchesWindow(root, data["pid"].toInt()))
+                return {winshun::effect::notify(chinese() ? "目标窗口已关闭" : "The window has closed")};
+            winfind::setInitialQuery(data["query"].toString());
+            m_popup->openForWindow(root,focus);
+#else
             DWORD pid = 0;
             if (root && ::IsWindow(root))
                 ::GetWindowThreadProcessId(root, &pid);
             if (root && pid == static_cast<DWORD>(data["pid"].toInt()))
                 m_popup->openForWindow(root, focus && ::IsWindow(focus) ? focus : nullptr);
+#endif
             return {winshun::effect::hide()};
         }
         if (id == "toggle-pause") {
@@ -263,6 +313,9 @@ private:
 
     void applyConfig()
     {
+#ifdef __linux__
+        if (m_popup) applyLook();
+#else
         if (!m_watch)
             return;
         winfind::WatchConfig cfg;
@@ -270,6 +323,7 @@ private:
         cfg.paused = m_paused.load();
         cfg.excluded = winfind::parseExcludedPrograms(winshun::wide(settingString("exclude", defaultExcluded())));
         m_watch->configure(std::move(cfg));
+#endif
     }
 
     void applyHotkey()
@@ -333,8 +387,21 @@ private:
 
 } // namespace
 
+#ifdef __linux__
+int main(int argc,char** argv)
+{
+    QGuiApplication app(argc,argv);
+    app.setDesktopFileName(QStringLiteral("org.linuxshun.window-find"));
+    app.setQuitOnLastWindowClosed(false);
+    ws::plugins::desktop();
+#else
 int main()
 {
+#endif
     WindowFind plugin;
+#ifdef __linux__
+    return plugin.serveGui();
+#else
     return plugin.serve();
+#endif
 }

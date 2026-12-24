@@ -907,14 +907,26 @@ std::vector<Entry> buildCatalog()
         add(std::move(e));
     }
     add(choice({"Results/Terminal", QT_TRANSLATE_NOOP("AiSettings", "在终端中打开"), "results", 2,
+#ifdef __linux__
+                   "Which terminal opens in the result's folder."},
+#else
                    "Which terminal a result's 在终端中打开 starts in its folder. One not installed opens the command prompt."},
+#endif
         &Settings::terminal,
+#ifdef __linux__
+        {{u"auto"_s, u"System default"_s, QT_TRANSLATE_NOOP("AiSettings", "系统默认")},
+            {u"konsole"_s, u"Konsole"_s, "Konsole"},
+            {u"kitty"_s, u"kitty"_s, "kitty"},
+            {u"alacritty"_s, u"Alacritty"_s, "Alacritty"},
+            {u"x-terminal-emulator"_s, u"Debian terminal alternative"_s, "x-terminal-emulator"},
+#else
         {{u"cmd"_s, u"Command Prompt"_s, QT_TRANSLATE_NOOP("AiSettings", "命令提示符")},
             {u"powershell"_s, u"Windows PowerShell"_s, QT_TRANSLATE_NOOP("AiSettings", "Windows PowerShell")},
             {u"pwsh"_s, u"PowerShell 7"_s, QT_TRANSLATE_NOOP("AiSettings", "PowerShell 7")},
             {u"wt"_s, u"Windows Terminal with its default profile"_s, QT_TRANSLATE_NOOP("AiSettings", "Windows 终端（默认配置）")},
             {u"gitbash"_s, u"Git Bash"_s, QT_TRANSLATE_NOOP("AiSettings", "Git Bash")},
             {u"wsl"_s, u"WSL, the default Linux distribution"_s, QT_TRANSLATE_NOOP("AiSettings", "WSL")},
+#endif
             {u"custom"_s, u"Results/TerminalCommand, run in the folder; {query} is the folder"_s, QT_TRANSLATE_NOOP("AiSettings", "自定义命令")}}));
     {
         Entry e = base({"Results/TerminalCommand", QT_TRANSLATE_NOOP("AiSettings", "自定义终端命令"), "results", 2,
@@ -1300,10 +1312,18 @@ std::vector<Entry> buildCatalog()
 #endif
     {
         add(choice({"Launcher/Renderer", QT_TRANSLATE_NOOP("AiSettings", "界面绘制方式"), "general", -1,
+#ifdef __linux__
+                                  "How the windows are drawn. The graphics card (opengl) is smoother and costs about 50 MB more memory; software is for machines with little memory. Needs Win顺 to restart."},
+#else
                                   "How the windows are drawn. The graphics card (d3d11) is smoother and costs about 50 MB more memory; software is for machines with little memory. Needs Win顺 to restart."},
+#endif
             &Settings::renderer,
             {{u"software"_s, u"drawn by the processor, less memory"_s, QT_TRANSLATE_NOOP("AiSettings", "处理器绘制")},
+#ifdef __linux__
+                {u"opengl"_s, u"drawn by the graphics card, smoother"_s, QT_TRANSLATE_NOOP("AiSettings", "显卡加速")}},
+#else
                 {u"d3d11"_s, u"drawn by the graphics card, smoother"_s, QT_TRANSLATE_NOOP("AiSettings", "显卡加速")}},
+#endif
             Effect::AppRestart));
     }
 
@@ -1396,12 +1416,16 @@ QStringList stringsOf(const QJsonValue& v)
 
 QString folderKey(QString path)
 {
+#ifdef __linux__
+    return QDir::cleanPath(path.trimmed());
+#else
     path = QDir::toNativeSeparators(path.trimmed());
     while (path.size() > 3 && path.endsWith(u'\\'))
         path.chop(1);
     if (path.size() == 2 && path[1] == u':')
         path += u'\\'; // "D:" is "D:\", the whole drive
     return path.toCaseFolded();
+#endif
 }
 
 bool isFolderList(ListKind kind)
@@ -1485,18 +1509,29 @@ QStringList normalizedItems(ListKind kind, const QString& raw, QString& error)
     case ListKind::Folders:
     case ListKind::LocalFolders: {
         QString path = QDir::toNativeSeparators(raw.trimmed());
+#ifdef __linux__
+        if (!path.startsWith(u'/') || path.startsWith(u"//") || path.split(u'/').contains(u".."_s)) {
+            error = u"'%1' is not a full folder path. Use a path like /home/user/Projects."_s.arg(raw);
+            return {};
+        }
+#else
         const bool full = path.startsWith(u'%') || path.startsWith(u"\\\\"_s)
             || (path.size() >= 3 && path[0].isLetter() && path[1] == u':' && path[2] == u'\\');
         if (!full || path.contains(u"\\..\\"_s) || path.endsWith(u"\\.."_s)) {
             error = u"'%1' is not a full folder path; write one like D:\\Games."_s.arg(raw);
             return {};
         }
+#endif
         if (kind == ListKind::LocalFolders && Settings::isNetworkPath(path)) {
             error = u"'%1' is a network place: shares are indexed by 网络共享 (设置 → 搜索范围 → 网络共享), which the user adds in the settings window."_s.arg(raw);
             return {};
         }
+#ifdef __linux__
+        path = QDir::cleanPath(path);
+#else
         while (path.size() > 3 && path.endsWith(u'\\'))
             path.chop(1);
+#endif
         return {path};
     }
     }
@@ -1937,9 +1972,17 @@ QString listItemsName(ListKind k)
     case ListKind::FileNames:
         return u"file names or patterns with * and ? such as ~$*"_s;
     case ListKind::Folders:
+#ifdef __linux__
+        return u"full folder paths such as /home/user/Games"_s;
+#else
         return u"full folder paths such as D:\\Games"_s;
+#endif
     case ListKind::LocalFolders:
+#ifdef __linux__
+        return u"full local folder paths such as /home/user/Work"_s;
+#else
         return u"full paths of folders on this PC's own disks such as D:\\Work (no network paths)"_s;
+#endif
     case ListKind::RowActions:
         return u"row button names (admin, reveal, terminal, copy, copyPath, delete, preview, copyName, favorite), in the order they show"_s;
     }

@@ -1,13 +1,22 @@
 #include "Launch.h"
 
+#ifdef __linux__
+#include "Socket.h"
+#include <QProcess>
+#include <QStandardPaths>
+#else
 #include <windows.h>
 #include <shellapi.h>
+#endif
 
 #include <iterator>
 #include <string_view>
 
 namespace ws::launch {
 
+#ifdef __linux__
+#include "Launch.inc"
+#else
 namespace {
 
 bool fileExists(const std::wstring& path)
@@ -103,6 +112,7 @@ bool startProgram(const std::wstring& exe)
     const std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
     return reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr, nullptr, exe.c_str(), L"--background", folder.c_str(), SW_SHOWNORMAL)) > 32;
 }
+#endif
 
 bool startWinShun(const StartSteps& steps)
 {

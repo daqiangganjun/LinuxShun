@@ -1,7 +1,11 @@
 #include "CommandLine.h"
 
+#ifdef __linux__
+#include <QStandardPaths>
+#else
 #include "ScoopInstall.h"
 #include "Win32Util.h"
+#endif
 
 #include <QCoreApplication>
 #include <QDir>
@@ -14,6 +18,30 @@ using namespace Qt::StringLiterals;
 
 namespace ws::cli {
 
+#ifdef __linux__
+QString binFolder() { return QCoreApplication::applicationDirPath(); }
+QString wsExe(const QString& bin)
+{
+    const auto exe = QDir(bin).filePath(u"ws"_s);
+    return QFileInfo(exe).isExecutable() ? exe : QString();
+}
+Status probe(const Locations&)
+{
+    Status status;
+    status.bin = binFolder();
+    status.exe = wsExe(status.bin);
+    for (const auto& dir : qEnvironmentVariable("PATH").split(u':',Qt::SkipEmptyParts)) {
+        const auto path = wsExe(dir);
+        if (path.isEmpty()) continue;
+        if (QFileInfo(path).canonicalFilePath() == QFileInfo(status.exe).canonicalFilePath()) {
+            status.where = Status::Where::System;
+            break;
+        }
+        if (status.shadow.isEmpty()) status.shadow = path;
+    }
+    return status;
+}
+#else
 namespace {
 
 constexpr const wchar_t* kRecordName = L"CliPathEntry";
@@ -310,6 +338,7 @@ Status probe(const Locations& where)
     return analyse(binFolder(), readSources(where), [](const QString& file) { return QFileInfo::exists(file); });
 }
 
+#endif
 QVariantMap toVariant(const Status& status)
 {
     const char* where = status.where == Status::Where::System ? "system" : status.where == Status::Where::User ? "user" : "";
@@ -318,6 +347,10 @@ QVariantMap toVariant(const Status& status)
         {u"shadow"_s, status.shadow}, {u"pathError"_s, static_cast<uint>(status.pathError)}};
 }
 
+#ifdef __linux__
+DWORD addToUserPath(const QString&, const Locations&) { return ERROR_NOT_SUPPORTED; }
+DWORD removeFromUserPath(const QString&, const Locations&) { return ERROR_NOT_SUPPORTED; }
+#else
 DWORD addToUserPath(const QString& bin, const Locations& where)
 {
     // On the system's list already (an all-users install put it there): a second
@@ -399,5 +432,6 @@ DWORD removeFromUserPath(const QString& bin, const Locations& where)
     }
     return ERROR_BUSY;
 }
+#endif
 
 } // namespace ws::cli

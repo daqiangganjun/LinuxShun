@@ -7,8 +7,12 @@
 #include "Skill.h"
 #include "Win.h"
 
+#ifdef __linux__
+#include <QTemporaryFile>
+#else
 #include <objbase.h>
 #include <shlobj.h>
+#endif
 
 #include <atomic>
 
@@ -22,6 +26,9 @@ constexpr std::wstring_view kClients[] = {L"claude"};
 // drive, a share's server) are there or not: the last one says.
 bool makeFolders(const std::wstring& folder)
 {
+#ifdef __linux__
+    return QDir().mkpath(QString::fromStdWString(folder));
+#else
     for (std::size_t at = folder.find(L'\\', 1); at != std::wstring::npos; at = folder.find(L'\\', at + 1))
         ::CreateDirectoryW(folder.substr(0, at).c_str(), nullptr);
     if (::CreateDirectoryW(folder.c_str(), nullptr) || ::GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -29,6 +36,7 @@ bool makeFolders(const std::wstring& folder)
         return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
     }
     return false;
+#endif
 }
 
 // The installed copy also says where this ws.exe is: a terminal opened
@@ -57,6 +65,14 @@ std::string installedText(std::string_view text)
 // (an earlier copy, read-only even, is ours to replace).
 bool replaceFile(const std::wstring& file, std::string_view bytes)
 {
+#ifdef __linux__
+    auto path=QString::fromStdWString(file);
+    QTemporaryFile out(path+QStringLiteral(".XXXXXX"));
+    if (!out.open() || out.write(bytes.data(),bytes.size()) != qint64(bytes.size()) || !out.flush()) return false;
+    if (::rename(QFile::encodeName(out.fileName()).constData(),QFile::encodeName(path).constData())) return false;
+    out.setAutoRemove(false);
+    return true;
+#else
     // A name of its own, in the same folder (a rename within a volume is atomic): two ws
     // installing at once (a double click) must not meet over one fixed name.
     static std::atomic<unsigned> counter {0};
@@ -88,12 +104,20 @@ bool replaceFile(const std::wstring& file, std::string_view bytes)
         return false;
     }
     return true;
+#endif
 }
 
 } // namespace
 
 std::string_view skillText()
 {
+#ifdef __linux__
+    static const auto text = [] {
+        QFile file(QStringLiteral(":/ws/SKILL.md"));
+        return file.open(QIODevice::ReadOnly) ? file.readAll().toStdString() : std::string();
+    }();
+    return text;
+#else
     const HRSRC resource = ::FindResourceW(nullptr, L"SKILL", MAKEINTRESOURCEW(10)); // RT_RCDATA
     if (!resource)
         return {};
@@ -101,28 +125,37 @@ std::string_view skillText()
     const DWORD size = ::SizeofResource(nullptr, resource);
     const void* data = loaded ? ::LockResource(loaded) : nullptr;
     return data ? std::string_view(static_cast<const char*>(data), size) : std::string_view();
+#endif
 }
 
 namespace {
 
 bool isAbsolute(std::wstring_view path)
 {
+#ifdef __linux__
+    return path.starts_with(L'/');
+#else
     const bool drive = path.size() >= 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')
         && ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'));
     const bool share = path.size() > 2 && (path[0] == L'\\' || path[0] == L'/') && (path[1] == L'\\' || path[1] == L'/');
     return drive || share;
+#endif
 }
 
 // The user's profile folder as the shell knows it (not USERPROFILE, which a
 // parent process may have emptied or changed).
 std::wstring profileFolder()
 {
+#ifdef __linux__
+    return QDir::homePath().toStdWString();
+#else
     PWSTR path = nullptr;
     std::wstring folder;
     if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &path)) && path)
         folder = path;
     ::CoTaskMemFree(path);
     return folder;
+#endif
 }
 
 } // namespace
@@ -138,11 +171,19 @@ Result<std::wstring> claudeSkillFile()
         const std::wstring profile = profileFolder();
         if (profile.empty())
             return Failure {Exit::Failed, std::wstring(tr(msg::kNoProfile))};
+#ifdef __linux__
+        folder = profile + L"/.claude";
+#else
         folder = profile + L"\\.claude";
+#endif
     }
     while (folder.size() > 3 && (folder.back() == L'\\' || folder.back() == L'/'))
         folder.pop_back();
+#ifdef __linux__
+    return folder + L"/skills/winshun/SKILL.md";
+#else
     return folder + L"\\skills\\winshun\\SKILL.md";
+#endif
 }
 
 Result<Exit> runSkill(Context& context)
@@ -161,7 +202,11 @@ Result<Exit> runSkill(Context& context)
     if (!where)
         return std::move(where).failure();
     const std::wstring file = absolutePath(*where);
+#ifdef __linux__
+    const std::wstring folder = file.substr(0,file.find_last_of(L'/'));
+#else
     const std::wstring folder = file.substr(0, file.find_last_of(L'\\'));
+#endif
     if (!makeFolders(folder) || !replaceFile(file, installedText(text)))
         return Failure {Exit::Failed, fmt(msg::kSkillWriteFailed, file, systemMessage(::GetLastError()))};
     // The path alone on stdout: the settings page's 装 Skill reads it.

@@ -29,7 +29,15 @@ CliSetup::CliSetup(SettingsEditor* editor, QObject* parent)
 
 QString CliSetup::example() const
 {
+#ifdef __linux__
+    const auto exe = m_state.value(u"exe"_s).toString();
+    const auto status=cli::probe();
+    if (exe.isEmpty() || (status.onPath() && status.shadow.isEmpty()))
+        return tr("ws 报告");
+    return u"'"_s + QString(exe).replace(u"'"_s,u"'\\''"_s) + u"'" + tr("ws 报告").mid(2);
+#else
     return tr("ws 报告");
+#endif
 }
 
 void CliSetup::refresh()
@@ -70,10 +78,14 @@ void CliSetup::apply(int look, const cli::Status& status)
 // Code would never see the folder (and the Skill goes to the user's, ws running as them).
 bool CliSetup::refusesOtherAccount()
 {
+#ifdef __linux__
+    return false;
+#else
     if (m_probe || !integrity::processElevated() || shell::runsAsShellUser())
         return false;
     setMessage(tr("Win顺 现在是用另一个账户（管理员）运行的，PATH 是那个账户的，不是你登录的这个。请先退出 Win顺，再正常打开它，然后在这里启用。"));
     return true;
+#endif
 }
 
 void CliSetup::enable()
@@ -86,8 +98,12 @@ void CliSetup::enable()
         m_editor->setMcp(true);
     const QString bin = cli::binFolder();
     if (cli::wsExe(bin).isEmpty()) {
+#ifdef __linux__
+        setMessage(tr("未找到 ws，请检查安装目录 %1。").arg(bin));
+#else
         setMessage((switchWasOff ? tr("连接已打开，但没找到 ws.exe（应在 %1）。重新安装 Win顺 就有了。")
                                  : tr("没找到 ws.exe（应在 %1）。重新安装 Win顺 就有了。")).arg(bin));
+#endif
         refresh();
         return;
     }
@@ -96,7 +112,11 @@ void CliSetup::enable()
         refresh();
         return;
     }
+#ifdef __linux__
+    setMessage(tr("连接已打开。当前终端的 PATH 不含安装目录，请使用下方完整路径。"));
+#else
     changePath(true);
+#endif
 }
 
 void CliSetup::removeFromPath()
@@ -119,8 +139,10 @@ void CliSetup::changePath(bool add)
         // New terminals read the PATH from the registry when they start; the
         // ones that are open learn of it from this (Explorer passes it on to
         // the programs it starts).
+#ifdef _WIN32
         if (error == 0)
             settingbroadcast::send(settingbroadcast::Area::Environment);
+#endif
         QMetaObject::invokeMethod(qApp, [guard, add, error] {
             if (guard)
                 guard->finishChange(add, error);

@@ -59,13 +59,19 @@ private:
     struct Connection;
     void acceptLoop();
     void serve(std::shared_ptr<Connection> connection);
+#ifdef _WIN32
     HANDLE createInstance(bool first, DWORD* error);
+#endif
 
     std::wstring m_name;
     Callbacks m_callbacks;
+#ifdef __linux__
+    int m_listening = -1, m_lock = -1;
+#else
     PSECURITY_DESCRIPTOR m_descriptor = nullptr;
     HANDLE m_stopEvent = nullptr; // manual-reset: stop() sets it
     HANDLE m_listening = INVALID_HANDLE_VALUE; // the instance waiting for a client
+#endif
     std::thread m_acceptor;
     std::atomic<bool> m_running {false};
     mutable std::mutex m_mutex; // guards the connections

@@ -74,6 +74,38 @@ elif plugin == 'winshun.go':
             item['title'] = '应用数据'
             item['match'] = '应用数据 appdata XDG_DATA_HOME'
 
+def disabled(key, zh, en, ru=None):
+    setting = settings[key]
+    setting['disabled'] = True
+    setting['hint'] = label(zh,en)
+    if ru:
+        setting['hint']['ru'] = ru
+
+if plugin == 'winshun.window-find':
+    manifest['description'] = dict(zh='按 Win+Alt+F 或输入“窗内”，用拼音或名称定位当前窗口向 AT-SPI 提供的控件',
+        en='Press Win+Alt+F or type wf to find accessible controls by name or pinyin',
+        ru='Нажмите Win+Alt+F или введите wf для поиска доступных элементов окна')
+    command = commands['window-find']
+    command['description'] = dict(zh='在上一个窗口中用拼音或名称查找控件', en='Find controls in the previous window',ru='Поиск элементов в предыдущем окне')
+    command['hint'] = dict(zh='Enter 定位，Tab 筛选，Esc 关闭',en='Enter to locate, Tab to filter, Esc to close',ru='Enter — перейти, Tab — фильтр, Esc — закрыть')
+    settings['listTyping']['default'] = False
+    settings['exclude']['default'] = ''
+    disabled('listTyping','Wayland 不提供其他窗口的输入，按快捷键后再输入拼音','Wayland does not expose typing in other windows. Use the shortcut first','Wayland не передаёт ввод из других окон')
+    disabled('exclude','仅用于列表直接打字。Wayland 下不监听其他窗口的输入','Applies only to global list typing, unavailable on Wayland','Только для прямого ввода, недоступного на Wayland')
+elif plugin == 'winshun.explorer-tabs':
+    manifest['name'] = commands['tabs']['title'] = label('Dolphin 标签页','Dolphin tabs')
+    manifest['description'] = commands['tabs']['description'] = label('让外部打开的文件夹进入现有 Dolphin 窗口，停用时还原接管的选项',
+        'Open external folders in existing Dolphin windows. Restore managed settings on shutdown')
+    settings['merge']['hint'] = label('外部请求按 Dolphin 设置合并，Ctrl+N 和 --new-window 仍新开窗口','Dolphin handles external folders. Ctrl+N and --new-window still open a window')
+    settings['reopen']['title'] = label('重新打开 Dolphin 时恢复会话','Restore the previous Dolphin session')
+    settings['reopen']['hint'] = label('使用 Dolphin 自带的记住标签页，请重开 Dolphin 使保存生效。关闭时保留原有偏好','Use Dolphin session saving. Reopen Dolphin to apply. Off leaves existing preferences intact')
+    settings['restore']['hint'] = label('登录后插件首次启动时，若已有上次的 Dolphin 会话则恢复','Restore a saved Dolphin session on the first plugin start after login')
+    disabled('target','Dolphin 自行选择已有窗口，未提供选择最早窗口的设置','Dolphin selects the destination and offers no oldest-window preference')
+    disabled('reuse','Dolphin 会自动切换到已有的同目录标签页，无法单独关闭','Dolphin always reuses an existing tab for the same location')
+    disabled('windowsFor','Dolphin 不提供按调用程序区分的设置。可用 dolphin --new-window','No per-caller preference in Dolphin. Use dolphin --new-window')
+    disabled('reopenKey','由 Dolphin 管理 Ctrl+Shift+T，可在 Dolphin 快捷键中修改。无法在此恢复已关闭的单独窗口',
+        'Dolphin manages Ctrl+Shift+T. Edit Dolphin shortcuts there. Its closed-window history is not exposed')
+
 output.parent.mkdir(exist_ok=True, parents=True)
 content = json.dumps(manifest, ensure_ascii=False, indent=2)+'\n'
 if not output.exists() or output.read_text(encoding='utf-8') != content:

@@ -5,7 +5,9 @@
 #include "Messages.h"
 #include "Win.h"
 
+#ifdef _WIN32
 #include <tlhelp32.h>
+#endif
 
 #include <algorithm>
 #include <cwchar>
@@ -40,14 +42,23 @@ bool someoneIsStarting(const std::wstring& mutex)
 {
     if (mutex.empty())
         return false;
+#ifdef __linux__
+    return StartLock(mutex).busy;
+#else
     const Handle handle(::OpenMutexW(SYNCHRONIZE, FALSE, mutex.c_str()));
     return static_cast<bool>(handle);
+#endif
 }
 
 // How long Win顺 runs already: its oldest process of this session (a second
 // one, started to hand something over, ends within moments).
 std::optional<unsigned long long> winShunAgeMs()
 {
+#ifdef __linux__
+    QFile lock(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+QStringLiteral("/WinShun/instance.lock"));
+    if (!lock.open(QIODevice::ReadOnly)) return {};
+    return std::max<qint64>(0,QFileInfo(lock).lastModified().msecsTo(QDateTime::currentDateTime()));
+#else
     const Handle snapshot(::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     if (!snapshot)
         return std::nullopt;
@@ -74,6 +85,7 @@ std::optional<unsigned long long> winShunAgeMs()
         oldest = oldest ? std::max(*oldest, age) : age;
     }
     return oldest;
+#endif
 }
 
 // How long to wait for the pipe of a Win顺 that is running without one yet:
@@ -110,8 +122,13 @@ Launcher systemLauncher(std::wstring instanceMutex)
     launcher.runningFor = [] { return winShunAgeMs(); };
     if (std::wstring marker = environment(L"WS_TEST_START"); !marker.empty()) {
         launcher.start = [marker] {
+#ifdef __linux__
+            QFile file(QString::fromStdWString(marker));
+            return file.open(QIODevice::WriteOnly);
+#else
             const Handle file(::CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
             return static_cast<bool>(file);
+#endif
         };
         // A test's Win顺 is no process of ours to look up.
         launcher.runningFor = nullptr;
@@ -173,8 +190,13 @@ Result<void> connectToWinShun(pipe::LineClient& client, const ConnectOptions& op
         return Failure {Exit::NotRunning, std::wstring(tr(msg::kNotRunningNoStart))};
 
     // One ws starts Win顺; others started meanwhile wait for its pipe.
+#ifdef __linux__
+    StartLock starting(options.startingMutex);
+    const bool someoneElse = starting.busy;
+#else
     Handle starting(::CreateMutexW(nullptr, FALSE, options.startingMutex.empty() ? nullptr : options.startingMutex.c_str()));
     const bool someoneElse = starting && ::GetLastError() == ERROR_ALREADY_EXISTS;
+#endif
     if (options.note)
         options.note(tr(msg::kStarting));
     if (!someoneElse && !launcher.start())

@@ -12,13 +12,19 @@
 //     WinShunWindowFind.exe across zh / en / ru locales.
 
 #include "Gallery.h"
+#ifdef _WIN32
 #include "HighlightMark.h"
+#endif
 #include "Manifest.h"
 #include "Matcher.h"
 #include "PopupWindow.h"
+#ifdef __linux__
+#include <QGuiApplication>
+#else
 #include "UiaScanner.h"
 
 #include <commctrl.h>
+#endif
 
 #include <QDir>
 #include <QFile>
@@ -46,6 +52,7 @@ using namespace winfind;
 
 namespace {
 
+#ifdef _WIN32
 // --- Off-screen cross-process Win32 control fixture ("--window-fixture") ---
 
 struct FixtureState {
@@ -418,6 +425,7 @@ HWND hwndFromJson(const QJsonObject& obj, const QString& key)
     return reinterpret_cast<HWND>(static_cast<std::uintptr_t>(obj.value(key).toInteger()));
 }
 
+#endif
 } // namespace
 
 class WindowFindTest : public QObject {
@@ -917,6 +925,7 @@ private slots:
         }
     }
 
+#ifdef _WIN32
     void crossProcessWin32AndUiaControls()
     {
         wchar_t selfPath[MAX_PATH * 4] {};
@@ -1194,16 +1203,21 @@ private slots:
             QCOMPARE(plugin.waitExit(4000), DWORD {0});
         }
     }
+#endif
 };
 
 int main(int argc, char* argv[])
 {
+#ifdef __linux__
+    QGuiApplication app(argc,argv);
+#else
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--window-fixture") == 0)
             return runWindowFixture();
     }
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     QCoreApplication app(argc, argv);
+#endif
     WindowFindTest tc;
     return QTest::qExec(&tc, argc, argv);
 }

@@ -40,6 +40,9 @@ class SearchEngine;
 
 namespace mcp {
 
+#ifdef __linux__
+class ScreenFiles;
+#endif
 class AsideWorkers;
 struct AsideContext;
 class Visibility;
@@ -268,6 +271,9 @@ struct Services {
     // no answer in time, another request waiting). Only the AI host's:
     // plugins never take screenshots.
     std::function<void(const ScreenshotRequest&, std::function<void(ScreenshotTaken)> done)> takeScreenshot;
+#ifdef __linux__
+    std::function<void()> cancelScreenshot;
+#endif
     // The settings tools, the AI's alone (plugins never change settings).
     // getSettings, planSettings and openSettings answer at once, on the GUI
     // thread. confirmSettings shows the card; `done` once, with an answer
@@ -341,6 +347,9 @@ public:
     enum class Known { No, Off, Yes }; // no such tool; one its switch keeps off; one to call
 
     explicit ToolHost(Services services, QObject* parent = nullptr);
+#ifdef __linux__
+    std::weak_ptr<ScreenFiles> screenFiles() const { return m_screenFiles; }
+#endif
     ~ToolHost() override;
 
     void setPolicy(Policy policy); // toolsChanged() when the tools on offer differ
@@ -436,11 +445,22 @@ private:
 
     const Tool* find(const QString& name) const; // among the host's own and the external ones
 
+#ifdef __linux__
+    struct Background;
+    std::shared_ptr<Background> m_background;
+    std::shared_ptr<ScreenFiles> m_screenFiles;
+    std::stop_source m_resolveStop{std::nostopstate};
+    quint64 m_pathVersion=0;
+    bool m_resolving=false;
+    void resolveExclusions();
+    void resumeFileCalls();
+#endif
     Services m_services;
     Policy m_policy;
     std::vector<QString> m_excluded; // case-folded, native, with a trailing separator
     std::vector<Tool> m_tools;
     std::vector<std::shared_ptr<Tool>> m_external; // shared: a call keeps its tool while the list is replaced
+#ifdef _WIN32
     WorkerPool m_pool {WorkerPool::defaultThreadCount()}; // recent_files scans the index
     // The access checks of many folders at once (AsideContext::seeAhead).
     // Not m_pool: a scan waits for that one holding the index's lock.
@@ -448,12 +468,17 @@ private:
     // One scan of the index at a time (recent_files), taken before the
     // index's lock: none waits for the pool (one loop at a time) holding it.
     std::mutex m_scanMutex;
+#endif
     std::unique_ptr<Lane> m_names; // name searches, and content searches too without an engine of their own
     std::unique_ptr<Lane> m_contents; // content searches on Services::contentEngine; null without one
     // Calls under way off the engines: opening, reading, and every call's
     // work aside, a search's once its engine answered.
     std::vector<std::shared_ptr<Call>> m_others;
+#ifdef __linux__
+    std::shared_ptr<DocExtractor> m_extractor;
+#else
     std::unique_ptr<DocExtractor> m_extractor; // read_file_text: documents the content index has no text of
+#endif
     // The work aside (aside()). Last: stopped and joined before the rest goes.
     std::unique_ptr<AsideWorkers> m_workers;
 };

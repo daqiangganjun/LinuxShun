@@ -7,6 +7,10 @@
 #include <cwctype>
 #include <optional>
 #include <utility>
+#ifdef __linux__
+#include <QString>
+constexpr unsigned VK_NUMPAD0 = 96, VK_NUMPAD9 = 105, VK_OEM_8 = 223, VK_OEM_102 = 226;
+#endif
 
 namespace winfind {
 
@@ -255,7 +259,11 @@ std::optional<TermHit> matchField(std::wstring_view orig, const FoldedText& fiel
     }
 
     // 2. WinShun Pinyin match (Chinese initials, full pinyin, polyphones, single-letter initial).
+#ifdef __linux__
+    const auto u16 = QString::fromWCharArray(orig.data(),orig.size()).toStdU16String();
+#else
     const std::u16string_view u16(reinterpret_cast<const char16_t*>(orig.data()), orig.size());
+#endif
     if (pinyinMatcher && pinyinMatcher->valid()) {
         if (const auto span = pinyinMatcher->findUtf16(u16)) {
             int score = 680;
@@ -337,6 +345,10 @@ FoldedText foldUnicode(std::wstring_view raw)
 
     // Lowercase via Windows invariant locale: handles Cyrillic, Greek, Latin Extended
     // cleanly regardless of the C runtime locale.
+#ifdef __linux__
+    std::wstring lowered(raw);
+    for (auto& c : lowered) c = wchar_t(QChar::toLower(char32_t(c)));
+#else
     std::wstring lowered(raw.size(), L'\0');
     const int n = ::LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE,
         raw.data(), static_cast<int>(raw.size()), lowered.data(), static_cast<int>(lowered.size()),
@@ -351,6 +363,7 @@ FoldedText foldUnicode(std::wstring_view raw)
             lowered.push_back(got > 0 ? tmp[0] : lowerAscii(c));
         }
     }
+#endif
 
     out.text.reserve(raw.size());
     out.origStart.reserve(raw.size());
@@ -407,8 +420,13 @@ FoldedText foldUnicode(std::wstring_view raw)
         }
         // Accented Latin (É, Ü, Ö, Ä, Ñ, Ç, Š, Ž, etc.): decompose and drop combining marks.
         if ((c >= 0x00C0 && c <= 0x024F) || (c >= 0x1E00 && c <= 0x1EFF)) {
+#ifdef __linux__
+            const auto comp = QString::fromWCharArray(&c,1).normalized(QString::NormalizationForm_D).toStdWString();
+            const auto cn = comp.size();
+#else
             wchar_t comp[8] {};
             const int cn = ::FoldStringW(MAP_COMPOSITE, &c, 1, comp, static_cast<int>(std::size(comp)));
+#endif
             if (cn > 0) {
                 bool emittedAny = false;
                 for (int k = 0; k < cn; ++k) {
@@ -710,6 +728,9 @@ bool isTypingText(std::wstring_view translated)
 {
     if (translated.empty())
         return false;
+#ifdef __linux__
+    return std::ranges::any_of(translated, [](wchar_t c) { return QChar::isLetterOrNumber(char32_t(c)); });
+#else
     std::vector<WORD> types(translated.size(), 0);
     if (!::GetStringTypeW(CT_CTYPE1, translated.data(), static_cast<int>(translated.size()), types.data()))
         return false;
@@ -718,6 +739,7 @@ bool isTypingText(std::wstring_view translated)
             return true;
     }
     return false;
+#endif
 }
 
 RECT computePopupRect(Mode mode, const RECT& anchor, const RECT& windowBounds, const RECT& work,
@@ -762,9 +784,14 @@ RECT clipTargetRect(const RECT& item, const RECT& container) noexcept
         return {};
     if (container.right <= container.left || container.bottom <= container.top)
         return item;
+#ifdef __linux__
+    RECT clipped{std::max(item.left,container.left),std::max(item.top,container.top),
+                 std::min(item.right,container.right),std::min(item.bottom,container.bottom)};
+#else
     RECT clipped {};
     if (!::IntersectRect(&clipped, &item, &container))
         return {};
+#endif
     if (clipped.right - clipped.left < 2 || clipped.bottom - clipped.top < 2)
         return {};
     return clipped;

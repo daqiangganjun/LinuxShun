@@ -59,8 +59,17 @@ std::map<Pid, Sample> ownedProcesses()
 }
 bool essential(const Sample& s)
 {
-    return s.pid == Pid(getppid()) || s.name == L"systemd" || s.name == L"kwin_wayland"
-        || s.name == L"ksmserver" || s.name == L"dbus-broker" || s.name == L"dbus-daemon";
+    // comm 只保留前 15 字节。再按 exe 复核，避免程序改过线程名时漏掉会话进程。
+    static const QStringList protectedNames {
+        u"systemd"_s,u"(sd-pam)"_s,u"dbus-daemon"_s,u"dbus-broker"_s,u"dbus-broker-lau"_s,
+        u"kwin_wayland"_s,u"kwin_wayland_wr"_s,u"kwin_x11"_s,u"startplasma-way"_s,u"startplasma-x11"_s,
+        u"Xwayland"_s,u"Xorg"_s,u"ksmserver"_s,u"plasmashell"_s,u"kded6"_s,u"kscreenlocker_g"_s,
+        u"polkit-kde-auth"_s,u"org_kde_powerde"_s,u"WinShun"_s,u"LinuxShun"_s
+    };
+    if (s.pid == Pid(getppid()) || protectedNames.contains(QString::fromStdWString(s.name),Qt::CaseInsensitive))
+        return true;
+    const auto exe = QFileInfo(proc(s.pid)+u"exe").symLinkTarget();
+    return protectedNames.contains(QFileInfo(exe).fileName().left(15),Qt::CaseInsensitive);
 }
 }
 std::string cpuUsage(Pid id) { return QString::number(usage[id],'f',1).toStdString(); }
@@ -115,6 +124,8 @@ Ending end(Pid pid, std::uint64_t started, bool children)
                 if (all.at(it->second).started >= all.at(tree[i]).started) tree.push_back(it->second);
         }
     }
+    for (Pid id : tree)
+        if (essential(all.at(id))) return {Outcome::Critical};
     std::vector<pollfd> fds;
     auto cleanup = qScopeGuard([&] { for (auto& fd : fds) close(fd.fd); });
     int left = 0;
@@ -126,7 +137,12 @@ Ending end(Pid pid, std::uint64_t started, bool children)
             continue;
         }
         auto now = sample(id);
-        if (!now || now->started != all.at(id).started || essential(*now)) {
+        // 预检整棵树，避免先关掉受保护进程的父进程或它的子树。
+        if (now && essential(*now)) {
+            close(fd);
+            return {Outcome::Critical};
+        }
+        if (!now || now->started != all.at(id).started) {
             close(fd);
             if (id == pid) return {Outcome::Denied};
             if (now) ++left;

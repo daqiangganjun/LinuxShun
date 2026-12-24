@@ -2,6 +2,9 @@
 
 #include "Rules.h"
 
+#ifdef __linux__
+#include <QString>
+#endif
 #include <windows.h>
 
 #include <algorithm>
@@ -17,22 +20,30 @@ constexpr std::string_view kHeader = "WinShun.ExplorerTabs.Session 1";
 
 std::string utf8(std::wstring_view w)
 {
+#ifdef __linux__
+    return QString::fromWCharArray(w.data(),w.size()).toStdString();
+#else
     if (w.empty())
         return {};
     const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
     std::string s(static_cast<std::size_t>(n), '\0');
     ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
     return s;
+#endif
 }
 
 std::wstring wide(std::string_view s)
 {
+#ifdef __linux__
+    return QByteArrayView(s.data(),s.size()).isValidUtf8() ? QString::fromUtf8(s.data(),s.size()).toStdWString() : std::wstring();
+#else
     if (s.empty())
         return {};
     const int n = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
     std::wstring w(static_cast<std::size_t>(std::max(n, 0)), L'\0');
     ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
+#endif
 }
 
 void write(std::string& out, std::string_view keyword, const std::vector<SavedWindow>& windows)

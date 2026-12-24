@@ -80,12 +80,21 @@ Result<Exit> runText(Context& context)
         kind = part["kind"].toString();
         total = part["chars"].toInt();
         cut = part["cut"].toBool();
+#ifdef __linux__
+        // 协议偏移以 UTF-16 单元计数，Linux 的 wchar_t 为 32 位。
+        auto piece = QString::fromStdString(part["text"].toString()).toStdU16String();
+#else
         std::wstring piece = wide(part["text"].toString());
+#endif
         // An older Win顺 gives at least 1 000 characters: cut here, never
         // through a character made of two.
         if (static_cast<long long>(piece.size()) > wanted - collected) {
             std::size_t keep = static_cast<std::size_t>(wanted - collected);
+#ifdef __linux__
+            if (keep > 0 && QChar::isHighSurrogate(piece[keep-1]))
+#else
             if (keep > 0 && IS_HIGH_SURROGATE(piece[keep - 1]))
+#endif
                 --keep;
             piece.resize(keep);
         }
@@ -95,10 +104,19 @@ Result<Exit> runText(Context& context)
         if (next >= total)
             next = -1;
         if (json) {
+#ifdef __linux__
+            text += QString::fromStdU16String(piece).toStdWString();
+#else
             text += piece;
+#endif
         } else if (!piece.empty()) {
+#ifdef __linux__
+            out.write(QString::fromStdU16String(piece).toStdWString());
+            endsWithNewline = piece.back() == u'\n';
+#else
             out.write(piece);
             endsWithNewline = piece.back() == L'\n';
+#endif
             if (out.broken() || interrupt::requested())
                 break;
         }

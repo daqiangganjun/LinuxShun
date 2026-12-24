@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#ifdef __linux__
+#include <memory>
+#endif
 #include <string>
 #include <thread>
 #include <vector>
@@ -72,6 +75,11 @@ public:
     // Whether the current process has Administrator (High IL) token.
     static bool ownProcessElevated();
 
+#ifdef __linux__
+private:
+    struct State;
+    std::unique_ptr<State> m_state;
+#else
 private:
     static void CALLBACK eventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD thread, DWORD time);
     static LRESULT CALLBACK keyboardProc(int code, WPARAM wParam, LPARAM lParam);
@@ -107,6 +115,7 @@ private:
     ULONGLONG m_bufferUntil = 0;
 
     std::thread m_thread;
+#endif
 };
 
 } // namespace winfind
