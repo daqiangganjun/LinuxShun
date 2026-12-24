@@ -48,7 +48,8 @@ public:
         std::vector<Repeat> repeats; // ...after these counts, whose windows are over
     };
 
-    explicit RepeatFilter(Limits limits = {})
+    RepeatFilter() : RepeatFilter(Limits {}) {}
+    explicit RepeatFilter(Limits limits)
         : m_limits(limits)
     {
     }

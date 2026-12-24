@@ -2,7 +2,12 @@
 
 #include <emmintrin.h> // SSE2: always available on x64
 #include <immintrin.h> // AVX2: dispatched at runtime after CPUID + XGETBV
+#ifdef _MSC_VER
 #include <intrin.h>
+#define WS_AVX2 __declspec(noinline)
+#else
+#define WS_AVX2 __attribute__((noinline, target("avx2")))
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -14,6 +19,7 @@ namespace {
 
 bool detectAvx2() noexcept
 {
+#ifdef _MSC_VER
     int info[4] {};
     __cpuid(info, 0);
     if (info[0] < 7)
@@ -27,6 +33,9 @@ bool detectAvx2() noexcept
         return false;
     __cpuidex(info, 7, 0);
     return (info[1] & (1 << 5)) != 0;
+#else
+    return __builtin_cpu_supports("avx2");
+#endif
 }
 
 inline unsigned char foldMaskOf(unsigned char foldedByte) noexcept
@@ -43,7 +52,7 @@ inline bool verifyInner(const char* p, std::size_t pos, std::string_view needle)
     return j + 1 >= m;
 }
 
-__declspec(noinline) std::size_t findFoldedPaddedAvx2(std::string_view hay, std::string_view needle) noexcept
+WS_AVX2 std::size_t findFoldedPaddedAvx2(std::string_view hay, std::string_view needle) noexcept
 {
     const std::size_t n = hay.size();
     const std::size_t m = needle.size();
@@ -133,7 +142,7 @@ std::size_t findFoldedPaddedSse2(std::string_view hay, std::string_view needle) 
     return npos;
 }
 
-__declspec(noinline) std::size_t findFoldedSimdAvx2(std::string_view hay, std::string_view needle) noexcept
+WS_AVX2 std::size_t findFoldedSimdAvx2(std::string_view hay, std::string_view needle) noexcept
 {
     const std::size_t n = hay.size();
     const std::size_t m = needle.size();
@@ -215,7 +224,7 @@ std::size_t findFoldedSimdSse2(std::string_view hay, std::string_view needle) no
     return findFolded(hay, needle, i);
 }
 
-__declspec(noinline) void scanFoldedPaddedChunkAvx2(
+WS_AVX2 void scanFoldedPaddedChunkAvx2(
     const char* p, std::size_t size, std::string_view needle, bool (*onHit)(std::uint32_t, void*), void* ctx) noexcept
 {
     const std::size_t m = needle.size();
@@ -307,7 +316,7 @@ void scanFoldedPaddedChunkSse2(
     }
 }
 
-__declspec(noinline) std::size_t findFirstNonAsciiAvx2(const char* p, std::size_t size) noexcept
+WS_AVX2 std::size_t findFirstNonAsciiAvx2(const char* p, std::size_t size) noexcept
 {
     std::size_t i = 0;
     for (; i + 32 <= size; i += 32) {

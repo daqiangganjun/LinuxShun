@@ -11,6 +11,7 @@
 
 namespace ws::win32 {
 
+#ifdef _WIN32
 // Move-only owner of a kernel HANDLE.
 class UniqueHandle {
 public:
@@ -100,6 +101,16 @@ inline bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept
     return ::CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE)
         == CSTR_EQUAL;
 }
+
+#else
+class UniqueHandle {
+public:
+    bool valid() const noexcept { return m_handle != nullptr; }
+private:
+    HANDLE m_handle = nullptr;
+};
+bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept;
+#endif
 
 // "C:\dir" -> "\\?\C:\dir" so paths longer than MAX_PATH keep working.
 std::wstring longPath(std::wstring_view path);

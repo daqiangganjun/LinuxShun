@@ -262,7 +262,8 @@ public:
         Clock::duration readAgain = ShareContent::kReadAgain;
     };
 
-    Indexer(Source source, Callbacks callbacks, Times times = {});
+    static Times defaultTimes() { return {}; }
+    Indexer(Source source, Callbacks callbacks, Times times = defaultTimes());
     ~Indexer(); // stop()
     Indexer(const Indexer&) = delete;
     Indexer& operator=(const Indexer&) = delete;

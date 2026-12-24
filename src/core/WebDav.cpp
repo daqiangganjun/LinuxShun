@@ -3,12 +3,14 @@
 #include "Unc.h"
 #include "Win32Util.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 #include <windows.h>
 
 #include <evntprov.h>
+#endif
 
 #include <QString>
 #include <QUrl>
@@ -216,6 +218,7 @@ std::wstring urlOf(std::wstring_view path)
     return out;
 }
 
+#ifdef _WIN32
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -877,5 +880,6 @@ bool startClient(std::chrono::milliseconds wait, std::stop_token stop, Starter s
         c.state = clientNow(false).state;
     }
 }
+#endif
 
 } // namespace ws::webdav

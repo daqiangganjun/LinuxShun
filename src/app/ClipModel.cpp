@@ -10,6 +10,7 @@
 #include "Query.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QSet>
@@ -80,6 +81,7 @@ QString fastFileName(const QString& path)
     return path.mid(slash + 1);
 }
 
+#ifdef Q_OS_WIN
 bool localSystemTime(qint64 epochMs, SYSTEMTIME* out)
 {
     const std::int64_t shifted = epochMs + kWinEpochDiffMs;
@@ -92,6 +94,16 @@ bool localSystemTime(qint64 epochMs, SYSTEMTIME* out)
     SYSTEMTIME utc {};
     return ::FileTimeToSystemTime(&ft, &utc) && ::SystemTimeToTzSpecificLocalTime(nullptr, &utc, out);
 }
+#else
+using WORD = int;
+struct SYSTEMTIME { int wYear, wMonth, wDay, wHour, wMinute; };
+bool localSystemTime(qint64 epochMs, SYSTEMTIME* out)
+{
+    const auto time = QDateTime::fromMSecsSinceEpoch(epochMs);
+    *out = {time.date().year(), time.date().month(), time.date().day(), time.time().hour(), time.time().minute()};
+    return time.isValid();
+}
+#endif
 
 QString formatHm(WORD hour, WORD minute)
 {
@@ -202,6 +214,7 @@ const ClipModel::FileProbe& ClipModel::probeLocalFile(const QString& path) const
     if (m_fileProbes.size() >= kMaxRowCache)
         m_fileProbes.clear();
     FileProbe probe;
+#ifdef Q_OS_WIN
     WIN32_FILE_ATTRIBUTE_DATA data {};
     const std::wstring wide = path.toStdWString();
     if (::GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &data)) {
@@ -211,6 +224,12 @@ const ClipModel::FileProbe& ClipModel::probeLocalFile(const QString& path) const
             | static_cast<std::uint64_t>(data.ftLastWriteTime.dwLowDateTime);
         probe.modifiedMs = static_cast<qint64>(ticks / 10000ULL) - kWinEpochDiffMs;
     }
+#else
+    QFileInfo file(path);
+    probe.exists = file.exists();
+    probe.isDir = file.isDir();
+    probe.modifiedMs = file.lastModified().toMSecsSinceEpoch();
+#endif
     return m_fileProbes.insert(path, probe).value();
 }
 

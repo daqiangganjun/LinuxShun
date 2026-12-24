@@ -221,6 +221,7 @@ QString formatYmdHm(std::uint32_t secs)
 {
     if (knownTime(secs) == 0)
         return {};
+#ifdef Q_OS_WIN
     const std::uint64_t ticks = (static_cast<std::uint64_t>(secs) + 11'644'473'600ull) * 10'000'000ull;
     FILETIME ft {static_cast<DWORD>(ticks & 0xFFFF'FFFFu), static_cast<DWORD>(ticks >> 32)};
     SYSTEMTIME utc {};
@@ -246,6 +247,9 @@ QString formatYmdHm(std::uint32_t secs)
     buf[13] = u':';
     put2(buf + 14, local.wMinute);
     return QString(reinterpret_cast<const QChar*>(buf), 16);
+#else
+    return QDateTime::fromSecsSinceEpoch(secs).toString(u"yyyy-MM-dd HH:mm"_s);
+#endif
 }
 
 // A web search's row reads 在 GitHub 中搜索“WinShun”; `words`: where they are in it.
@@ -598,7 +602,7 @@ QString ResultModel::iconFor(const SearchResult& r)
 
 const QDateTime& ResultModel::cachedNow() const
 {
-    const std::uint64_t tick = ::GetTickCount64();
+    const std::uint64_t tick = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (!m_cachedNow.isValid() || tick - m_cachedNowTick >= 1000) {
         m_cachedNow = QDateTime::currentDateTime();
         m_cachedNowTick = tick;
@@ -1022,7 +1026,7 @@ void ResultModel::assign(SearchResults items, QStringList highlights, QStringLis
 {
     if (m_folderSizes && !m_sizesKept) m_folderSizes->reset();
     m_cachedNow = QDateTime::currentDateTime();
-    m_cachedNowTick = ::GetTickCount64();
+    m_cachedNowTick = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const int oldCount = count();
     const int newCount = static_cast<int>(items.size());
     const int common = std::min(oldCount, newCount);

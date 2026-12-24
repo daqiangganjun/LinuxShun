@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "Unsupported.h"
+#endif
 #include "Clipboard.h"
 
 #include "SecretText.h"
@@ -100,7 +103,9 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
     , m_filePreview(std::make_unique<FilePreview>(u"clippreview"_s, true))
     , m_dragFolder(store->folder() + u"/dragged"_s)
 {
+#ifdef Q_OS_WIN
     QDir(m_dragFolder).removeRecursively();
+#endif
     loadHistoryState();
     m_store->setListener({
         .lost = [this] { historyChanged(); },
@@ -181,6 +186,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         m_flash.clear();
         emit statusChanged();
     });
+#ifdef Q_OS_WIN
     m_keysTimer.setInterval(10ms);
     connect(&m_keysTimer, &QTimer::timeout, this, [this] {
         if (m_into == Into::CurrentProgram) {
@@ -356,6 +362,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
             failPaste(tr("已复制。那个窗口没有回到前面，请自己按 Ctrl+V 粘贴"));
         }
     });
+#endif
     m_returnTimer.setInterval(10ms);
     connect(&m_returnTimer, &QTimer::timeout, this, [this] {
         if (m_returning.item && !m_returning.item->hasActiveFocus() && m_returnClock.elapsed() < kFieldWaitMs)
@@ -1279,6 +1286,7 @@ QString Clipboard::elevatedHint()
     return tr("已复制。那个程序以管理员身份运行，Win顺 没法替它粘贴：回到它那里按 Ctrl+V");
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::pasteThroughService(HWND target)
 {
     if (!m_elevatedPasteWorker)
@@ -1318,6 +1326,7 @@ void Clipboard::pasteThroughService(HWND target)
             Qt::QueuedConnection);
     });
 }
+#endif
 
 void Clipboard::cancelOverwrittenPaste(DWORD current)
 {
@@ -1645,6 +1654,7 @@ ClipWrite Clipboard::writeFor(
 
 void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touched, QString done)
 {
+#ifdef Q_OS_WIN
     // A paste of its own while the hotkey is held (a double click, a row's
     // button, Ctrl+C): letting go has nothing left to paste (finishSteps
     // ends the hold before it pastes).
@@ -1664,8 +1674,12 @@ void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touch
     m_doneMessage = std::move(done);
     m_pasteClock.start();
     m_keysTimer.start();
+#else
+    unsupported("Clipboard::startPaste");
+#endif
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::onWritten(std::optional<DWORD> sequence)
 {
     if (std::exchange(m_writeAnnounced, false))
@@ -1783,6 +1797,7 @@ void Clipboard::onWritten(std::optional<DWORD> sequence)
     m_frontClock.invalidate();
     m_focusTimer.start();
 }
+#endif
 
 void Clipboard::reactivateTarget()
 {
@@ -1847,6 +1862,7 @@ void Clipboard::fillField()
 
 void Clipboard::aimAtFrontProgram()
 {
+#ifdef Q_OS_WIN
     // Pinned, clicked without the keys: into the program in front now, which
     // kept the focus. (Its own window in front: where it was before.)
     if (!m_pinned || m_keysRouted)
@@ -1856,6 +1872,9 @@ void Clipboard::aimAtFrontProgram()
     ::GetWindowThreadProcessId(foreground, &process);
     if (foreground && process != ::GetCurrentProcessId())
         m_target = foreground;
+#else
+    unsupported("Clipboard::aimAtFrontProgram");
+#endif
 }
 
 bool Clipboard::pastesPlain(const std::vector<const Clip*>& clips, bool usuallyPlain, bool other)
@@ -1958,6 +1977,7 @@ void Clipboard::typeEntry(int row)
 
 void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
 {
+#ifdef Q_OS_WIN
     m_pasteWindow = paste::usableTarget(m_target);
     if (!m_pasteWindow) {
         flash(tr("没有找到要输入文字的窗口"));
@@ -1992,6 +2012,9 @@ void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
     paste::activate(m_pasteWindow);
     m_frontClock.invalidate();
     m_focusTimer.start();
+#else
+    unsupported("Clipboard::startTypeText");
+#endif
 }
 
 void Clipboard::pasteText(const QString& text)
@@ -2706,8 +2729,10 @@ void Clipboard::dismiss()
     }
     const HWND back = m_targetLeft && !m_pasting ? paste::usableTarget(m_target) : nullptr;
     emit dismissRequested();
+#ifdef Q_OS_WIN
     if (back && (::IsIconic(back) || !paste::isForeground(back)))
         paste::activate(back); // the game that left full screen for it: in front again
+#endif
 }
 
 void Clipboard::turnOn()

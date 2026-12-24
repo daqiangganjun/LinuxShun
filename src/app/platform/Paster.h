@@ -74,8 +74,14 @@ struct Result {
     DWORD error = ERROR_SUCCESS;
     explicit operator bool() const noexcept { return method != Method::None; }
 };
+#ifdef _WIN32
 using InputSender = decltype(&::SendInput);
-Result sendPasteKeys(HWND target, Guard* guard = nullptr, InputSender send = &::SendInput,
+constexpr InputSender defaultSender = &::SendInput;
+#else
+using InputSender = UINT (*)(UINT, INPUT*, int);
+constexpr InputSender defaultSender = nullptr;
+#endif
+Result sendPasteKeys(HWND target, Guard* guard = nullptr, InputSender send = defaultSender,
     std::optional<DWORD> expectedClipboard = std::nullopt,
     std::span<const std::wstring> shiftInsertApps = {});
 
@@ -100,6 +106,6 @@ struct TypeResult {
 // VMs, and paste-disabled fields accept the characters reliably. Stops at once
 // if `cancelled` becomes true, Escape is pressed, or focus leaves `target`.
 TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
-    InputSender send = &::SendInput, int batchChars = 12, int batchDelayMs = 10);
+    InputSender send = defaultSender, int batchChars = 12, int batchDelayMs = 10);
 
 } // namespace ws::paste

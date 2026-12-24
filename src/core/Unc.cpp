@@ -5,7 +5,9 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <winnetwk.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -189,6 +191,7 @@ bool equal(std::wstring_view a, std::wstring_view b) noexcept
     return contains(a, b) && contains(b, a);
 }
 
+#ifdef _WIN32
 namespace {
 
 std::wstring readString(HKEY key, const wchar_t* subKey, const wchar_t* value)
@@ -338,6 +341,7 @@ std::wstring fromMappedDrive(std::wstring_view path)
         return {};
     return canonical(remote + std::wstring(path.substr(2)));
 }
+#endif
 
 std::wstring preferredOpenPath(std::wstring_view path, std::span<const Known> connected)
 {
@@ -362,6 +366,7 @@ std::wstring preferredOpenPath(std::wstring_view path, std::span<const Known> co
     return best.empty() ? std::wstring(path) : best;
 }
 
+#ifdef _WIN32
 std::wstring preferredOpenPath(std::wstring_view path)
 {
     if (!isUnc(path))
@@ -513,5 +518,6 @@ PathProbeResult probePath(std::wstring_view path, const DiskProbe& probe)
     out.gone = true;
     return out;
 }
+#endif
 
 } // namespace ws::unc

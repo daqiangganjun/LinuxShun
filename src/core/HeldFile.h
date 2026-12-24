@@ -1,6 +1,10 @@
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <QFile>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -23,6 +27,7 @@ inline bool fileHeld(const std::wstring& path, std::chrono::milliseconds patienc
     const auto until = std::chrono::steady_clock::now() + patience;
     for (std::chrono::milliseconds pause = 10ms;; pause = std::min<std::chrono::milliseconds>(pause * 2, 100ms)) {
         // Shared as the C runtime and QFile open it, which are who reads it next.
+#ifdef _WIN32
         const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
@@ -32,6 +37,11 @@ inline bool fileHeld(const std::wstring& path, std::chrono::milliseconds patienc
         const DWORD error = ::GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_INVALID_NAME || error == ERROR_BAD_NETPATH)
             return false; // none there
+#else
+        QFile file(QString::fromStdWString(path));
+        if (file.open(QIODevice::ReadOnly) || !file.exists())
+            return false;
+#endif
         if (std::chrono::steady_clock::now() >= until)
             return true;
         std::this_thread::sleep_for(pause);

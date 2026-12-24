@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "Unsupported.h"
+#endif
 // Launcher's rows changed: history, names, folders left out, shortcuts, the context menus.
 #include "Launcher.h"
 #include "LauncherParts.h"
@@ -1162,6 +1165,7 @@ void Launcher::showSystemMenu(int row, const QVariant& globalPos)
 
 void Launcher::runSystemMenu(const QStringList& paths, std::optional<QPointF> globalPos)
 {
+#ifdef Q_OS_WIN
     if (!m_window || !m_window->isVisible() || m_systemMenuOpen)
         return;
     POINT pos {};
@@ -1247,6 +1251,9 @@ void Launcher::runSystemMenu(const QStringList& paths, std::optional<QPointF> gl
         flash(paths.size() == 1 ? tr("已复制路径") : tr("已复制 %Ln 个路径", nullptr, static_cast<int>(paths.size())));
     }
     forgetGone(choice.singleFallback && !paths.isEmpty() ? QStringList {paths.first()} : paths, 0);
+#else
+    unsupported("Launcher::runSystemMenu");
+#endif
 }
 
 void Launcher::forgetGone(const QStringList& paths, int attempt)

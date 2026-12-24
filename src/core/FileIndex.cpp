@@ -20,7 +20,13 @@
 #include <tuple>
 #include <type_traits>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <QTemporaryFile>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace ws {
 
@@ -138,8 +144,12 @@ struct FileIndex::Storage {
         std::size_t failures = 0;
     };
     struct Segment {
+#ifdef Q_OS_WIN
         win32::UniqueHandle file;
         win32::UniqueHandle mapping;
+#else
+        QTemporaryFile file;
+#endif
         void* data = nullptr;
         std::size_t used = 0;
         std::size_t size = 0;
@@ -149,7 +159,9 @@ struct FileIndex::Storage {
         ~Segment()
         {
             if (data) {
+#ifdef Q_OS_WIN
                 ::UnmapViewOfFile(data);
+#endif
                 usage->mappedBytes -= size;
                 if (hot)
                     usage->hotMappedBytes -= size;
@@ -167,6 +179,7 @@ struct FileIndex::Storage {
     std::shared_ptr<Segment> segment(bool hot)
     {
         auto block = std::make_shared<Segment>();
+#ifdef Q_OS_WIN
         const QString path = QDir::temp().filePath(QStringLiteral("WinShun-index-%1.tmp")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
         block->file = win32::UniqueHandle(::CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()),
@@ -179,6 +192,11 @@ struct FileIndex::Storage {
         if (!block->mapping.valid())
             return {};
         block->data = ::MapViewOfFile(block->mapping.get(), FILE_MAP_WRITE, 0, 0, kSegmentBytes);
+#else
+        if (!block->file.open() || !block->file.resize(kSegmentBytes))
+            return {};
+        block->data = block->file.map(0, kSegmentBytes);
+#endif
         if (!block->data)
             return {};
         block->size = kSegmentBytes;
@@ -217,7 +235,11 @@ struct FileIndex::Storage {
             // Disk full/unavailable: preserve the index instead of losing it.
             // Count it in diagnostics; never silently call this file-backed.
             if (usage->failures++ == 0)
+#ifdef Q_OS_WIN
                 qWarning("File index could not allocate mapped storage (error %lu); using private memory", ::GetLastError());
+#else
+                qWarning("Cannot map index, using private memory (errno %d)", errno);
+#endif
         }
         T* data = new T[count]();
         usage->privateBytes += bytes;
@@ -238,11 +260,16 @@ struct FileIndex::Storage {
 
 std::size_t FileIndex::defaultPrivateBudget() noexcept
 {
+#ifdef Q_OS_WIN
     MEMORYSTATUSEX memory {sizeof memory};
     constexpr std::size_t mb = 1u << 20;
     return ::GlobalMemoryStatusEx(&memory)
         ? static_cast<std::size_t>(std::clamp<std::uint64_t>(memory.ullAvailPhys / 32, 16 * mb, 128 * mb))
         : 64 * mb;
+#else
+    const auto pages = sysconf(_SC_AVPHYS_PAGES);
+    return pages > 0 ? std::clamp<std::size_t>(pages * sysconf(_SC_PAGESIZE) / 32, 16u << 20, 128u << 20) : 64u << 20;
+#endif
 }
 
 FileIndex::FileIndex(std::size_t privateBudget) : m_storage(std::make_unique<Storage>(privateBudget)) {}
@@ -309,6 +336,7 @@ std::vector<std::pair<const void*, std::size_t>> FileIndex::searchBlocks() const
 
 std::size_t FileIndex::prefetchSearch() const noexcept
 {
+#ifdef Q_OS_WIN
     std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
     std::size_t bytes = 0;
     try {
@@ -325,6 +353,19 @@ std::size_t FileIndex::prefetchSearch() const noexcept
     if (ranges.empty() || !::GlobalMemoryStatusEx(&memory) || bytes > memory.ullAvailPhys / 4)
         return 0;
     return ::PrefetchVirtualMemory(::GetCurrentProcess(), ranges.size(), ranges.data(), 0) ? bytes : 0;
+#else
+    std::size_t bytes = 0;
+    const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    try {
+        for (auto [address, size] : searchBlocks()) {
+            auto base = reinterpret_cast<std::uintptr_t>(address);
+            const auto offset = base % page;
+            if (madvise(reinterpret_cast<void*>(base - offset), size + offset, MADV_WILLNEED) == 0)
+                bytes += size;
+        }
+    } catch (const std::bad_alloc&) {}
+    return bytes;
+#endif
 }
 
 void FileIndex::warm() const noexcept
@@ -336,6 +377,7 @@ void FileIndex::warm() const noexcept
     if (m_storage->budget == 0 || m_storage->usage->hotMappedBytes != 0
         || m_storage->usage->hotPrivateBytes > defaultPrivateBudget())
         return;
+#ifdef Q_OS_WIN
     std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
     ranges.reserve(m_scan.size() + m_names.size());
     for (const auto& [address, bytes] : searchBlocks())
@@ -350,6 +392,9 @@ void FileIndex::warm() const noexcept
             sink ^= p[at];
     }
     static_cast<void>(sink);
+#else
+    prefetchSearch();
+#endif
 }
 
 namespace {

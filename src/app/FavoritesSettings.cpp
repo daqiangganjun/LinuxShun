@@ -127,6 +127,7 @@ Where whereIs(const QString& path)
 {
     if (path.startsWith(u"\\\\"))
         return Where::Network;
+#ifdef Q_OS_WIN
     if (path.size() < 2 || path[1] != u':' || (path.size() > 2 && path[2] != u'\\'))
         return Where::Unknown;
     const wchar_t root[] {static_cast<wchar_t>(path[0].unicode()), L':', L'\\', L'\0'};
@@ -136,6 +137,9 @@ Where whereIs(const QString& path)
     if (type == DRIVE_NO_ROOT_DIR)
         return !unc::fromMappedDrive(std::wstring_view(root, 2)).empty() ? Where::Network : Where::Unknown;
     return type == DRIVE_UNKNOWN ? Where::Unknown : Where::Local;
+#else
+    return QDir::isAbsolutePath(path) ? Where::Local : Where::Unknown;
+#endif
 }
 
 // What the disk says of a path: whether it is not there (not when its

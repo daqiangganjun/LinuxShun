@@ -20,6 +20,7 @@ QString fromCodePage(QByteArrayView bytes, UINT codePage)
 {
     if (bytes.isEmpty())
         return {};
+#ifdef Q_OS_WIN
     const int size = static_cast<int>(bytes.size());
     const int length = ::MultiByteToWideChar(codePage, 0, bytes.data(), size, nullptr, 0);
     if (length <= 0)
@@ -27,6 +28,11 @@ QString fromCodePage(QByteArrayView bytes, UINT codePage)
     QString text(length, Qt::Uninitialized);
     ::MultiByteToWideChar(codePage, 0, bytes.data(), size, reinterpret_cast<wchar_t*>(text.data()), length);
     return text;
+#else
+    const QByteArray codec = codePage == 54936 ? "GB18030" : "CP" + QByteArray::number(codePage);
+    QStringDecoder decoder(codec.constData());
+    return decoder.isValid() ? QString(decoder(bytes)) : QString();
+#endif
 }
 
 // JavaScript's object literal as JSON: unquoted keys quoted ({q:"x"} ->

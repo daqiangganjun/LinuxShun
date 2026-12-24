@@ -9,7 +9,11 @@
 #include <cstring>
 #include <span>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 namespace ws {
 
@@ -100,8 +104,12 @@ inline int addInterfaceFont(const QString& path, bool freeType)
             break;
         }
         // Read-only from here: while it could be written to, all of it counts as memory of this program's.
+#ifdef Q_OS_WIN
         DWORD before = 0;
         ::VirtualProtect(mapped, bytes, PAGE_READONLY, &before);
+#else
+        mprotect(mapped, bytes, PROT_READ);
+#endif
         QFontDatabase::addApplicationFontFromData(QByteArray::fromRawData(reinterpret_cast<const char*>(mapped), file->size()));
     }
     return id;

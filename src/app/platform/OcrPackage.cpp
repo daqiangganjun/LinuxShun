@@ -123,6 +123,7 @@ QString verify(const QByteArray& bytes, const Package& spec, const std::atomic_b
 
 quint32 renameComponentFolder(const QString& source, const QString& destination, const std::atomic_bool* cancelled)
 {
+#ifdef Q_OS_WIN
     using namespace std::chrono_literals;
     const auto native = [](const QString& path) {
         return win32::longPath(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdWString());
@@ -145,6 +146,11 @@ quint32 renameComponentFolder(const QString& source, const QString& destination,
         }
         std::this_thread::sleep_for(100ms);
     }
+#else
+    if (cancelled && cancelled->load())
+        return ERROR_CANCELLED;
+    return QDir().rename(source, destination) ? ERROR_SUCCESS : ERROR_ACCESS_DENIED;
+#endif
 }
 
 QString install(const QByteArray& bytes, const QString& root, const Package& spec, const std::atomic_bool& cancelled)

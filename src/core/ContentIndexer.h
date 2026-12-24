@@ -153,7 +153,8 @@ public:
         std::chrono::milliseconds idleCheck {std::chrono::seconds(30)};
     };
 
-    ContentIndexer(std::shared_ptr<ContentIndex> content, Source source, Options options, Timing timing = {});
+    static Timing defaultTiming() { return {}; }
+    ContentIndexer(std::shared_ptr<ContentIndex> content, Source source, Options options, Timing timing = defaultTiming());
     ~ContentIndexer();
     ContentIndexer(const ContentIndexer&) = delete;
     ContentIndexer& operator=(const ContentIndexer&) = delete;
@@ -298,8 +299,9 @@ public:
         bool remote = false;
     };
     // A document (isDocumentPath) goes to `documents`; without it, it is skipped.
+    static HardDisk defaultDisk() { return {}; }
     static FileText readFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled,
-        DocExtractor* documents = nullptr, HardDisk disk = {});
+        DocExtractor* documents = nullptr, HardDisk disk = defaultDisk());
     // readFile()'s last step for a document: its text from the file open in
     // `file` (`size` bytes), through `documents`. The stamp, size and time
     // are left to the caller, which opened it (RemoteContent: on a thread

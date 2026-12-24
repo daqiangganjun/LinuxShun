@@ -28,6 +28,7 @@ namespace ws {
 namespace {
 QString versionOf(const QString& path)
 {
+#ifdef Q_OS_WIN
     const win32::UniqueHandle handle(::CreateFileW(win32::longPath(path.toStdWString()).c_str(), FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL, nullptr));
@@ -37,6 +38,10 @@ QString versionOf(const QString& path)
     return u"%1:%2:%3:%4:%5:%6:%7"_s.arg(info.dwVolumeSerialNumber).arg(info.nFileIndexHigh)
         .arg(info.nFileIndexLow).arg(info.nFileSizeHigh).arg(info.nFileSizeLow)
         .arg(info.ftLastWriteTime.dwHighDateTime).arg(info.ftLastWriteTime.dwLowDateTime);
+#else
+    QFileInfo file(path);
+    return file.exists() ? u"%1:%2"_s.arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch()) : QString();
+#endif
 }
 // A plugin's details text (GitHub #202) as the documents' text is: UTF-8,
 // every line ending with '\n'.

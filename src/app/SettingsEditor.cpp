@@ -40,7 +40,14 @@
 #include "platform/ShortcutCapture.h"
 #include "platform/SiteIcons.h"
 #include "platform/TaskbarSearch.h"
+#ifdef Q_OS_WIN
+#include "platform/SettingsTaskbar.h"
 #include "platform/TaskbarSearchBox.h"
+#include <objbase.h>
+#else
+#include "Unsupported.h"
+struct ws::SettingsEditor::TaskbarWatch {};
+#endif
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -48,7 +55,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QGuiApplication>
 #include <QFont>
 #include <QJsonDocument>
@@ -66,9 +72,6 @@
 #include <QStyleHints>
 #include <QUrl>
 #include <QVariantMap>
-#include <QWinEventNotifier>
-
-#include <objbase.h>
 
 #include <algorithm>
 #include <array>
@@ -139,22 +142,6 @@ bool serverAnswers(const std::wstring& host)
 
 } // namespace
 
-// Changed outside Win顺 (the user pins the button, hides Windows' search in
-// the Settings app): refresh the taskbar controls and status at once.
-struct SettingsEditor::TaskbarWatch {
-    QFileSystemWatcher pinned; // a shortcut there per program pinned to the taskbar
-    win32::UniqueKey searchKey; // SearchboxTaskbarMode's
-    win32::UniqueHandle searchChanged;
-    std::unique_ptr<QWinEventNotifier> notifier;
-
-    bool arm() // once per change
-    {
-        return searchKey.get() && searchChanged.valid()
-            && ::RegNotifyChangeKeyValue(searchKey.get(), FALSE, REG_NOTIFY_CHANGE_LAST_SET, searchChanged.get(), TRUE)
-            == ERROR_SUCCESS;
-    }
-};
-
 void SettingsEditor::useOcrPackage(OcrPackage* package)
 {
     if (m_ocrPackage == package)
@@ -224,6 +211,7 @@ SettingsEditor::SettingsEditor(const Settings& settings, const QString& runningR
         ++m_siteIconsArrived;
         emit siteIconArrived();
     });
+#ifdef Q_OS_WIN
     TaskbarWatch& watch = *m_taskbarWatch;
     const QString pinned = qEnvironmentVariable("APPDATA") + u"/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"_s;
     if (QFileInfo(pinned).isDir())
@@ -247,6 +235,9 @@ SettingsEditor::SettingsEditor(const Settings& settings, const QString& runningR
     }
     m_windowsTaskbarSearchInSettings = taskbar::windowsSearchInSettings();
     m_searchBoxCanChooseSide = taskbar::isWindows11() || taskbar::classicIconsCentred();
+#else
+    unsupported("SettingsEditor::TaskbarWatch");
+#endif
 }
 
 SettingsEditor::~SettingsEditor() = default; // here, where ShortcutCapture and TaskbarWatch are complete
@@ -1241,11 +1232,15 @@ QString SettingsEditor::recordClipboardDoubleTap(int key, int scanCode)
     // plugins') are seen by trying to take it.
     if (const std::uint32_t vk = tapkey::virtualKey(tapped)) {
         bool taken = m_settings.globalHotkeys().contains(name, Qt::CaseInsensitive);
+#ifdef Q_OS_WIN
         constexpr int kTry = 0x5754;
         if (!taken && ::RegisterHotKey(nullptr, kTry, MOD_NOREPEAT, vk))
             ::UnregisterHotKey(nullptr, kTry);
         else if (!taken)
             taken = ::GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED;
+#else
+        unsupported("SettingsEditor::probeHotkey");
+#endif
         if (taken)
             return tr("%1 已经是别处的快捷键，双击会没反应，换一个").arg(name);
     }
@@ -1335,10 +1330,15 @@ QString findMyMouseCtrl()
 // long as it runs, in the notification area too.
 bool pulseTakesDoubleCtrl()
 {
+#ifdef Q_OS_WIN
     if (!::FindWindowW(L"PulseHostWindow", nullptr))
         return false;
     QFile file(qEnvironmentVariable("LOCALAPPDATA") + u"/Pulse/app.json"_s);
     return file.open(QIODevice::ReadOnly) && pathtext::pulseDoubleCtrl(file.readAll());
+#else
+    unsupported("pulseTakesDoubleCtrl");
+    return false;
+#endif
 }
 
 } // namespace
@@ -3035,10 +3035,12 @@ void SettingsEditor::setTrayMiddleAction(const QString& action)
     emit trayActionsChanged();
 }
 
+#ifdef Q_OS_WIN
 bool SettingsEditor::searchBoxSupported() const
 {
     return taskbar::SearchBox::supported();
 }
+#endif
 
 void SettingsEditor::setSearchBoxShown(const QString& hidden)
 {
@@ -4722,9 +4724,11 @@ void SettingsEditor::startWslShare(int index)
     emit sharesChanged();
     // Only this explicit user action starts WSL. No shell or interpolated command.
     auto* process = new QProcess(this);
+#ifdef Q_OS_WIN
     process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
         args->flags |= CREATE_NO_WINDOW;
     });
+#endif
     auto* timeout = new QTimer(process);
     timeout->setSingleShot(true);
     connect(timeout, &QTimer::timeout, process, &QProcess::kill);
@@ -4985,6 +4989,7 @@ void SettingsEditor::setIndexScope(const QString& scope)
     commit(); // the app prunes the index to the folders, or reads the disks whole again (IndexService::setScope)
 }
 
+#ifdef Q_OS_WIN
 QVariantList SettingsEditor::drives() const
 {
     QVariantList list;
@@ -5011,6 +5016,7 @@ QVariantList SettingsEditor::drives() const
     }
     return list;
 }
+#endif
 
 void SettingsEditor::setAllDrives(bool all)
 {
@@ -5742,10 +5748,14 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
                                              needDoubleCtrl, checkOpus, opusLeft, opusMiddle] {
         ReturnSnapshot snap;
         {
+#ifdef Q_OS_WIN
             const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
             snap.taskbarPinned = taskbar::buttonPinned(button);
             if (SUCCEEDED(com))
                 ::CoUninitialize();
+#else
+            snap.taskbarPinned = taskbar::buttonPinned(button);
+#endif
         }
         snap.windowsSearchShown = taskbar::windowsSearchShown();
         snap.windowsSearchInSettings = taskbar::windowsSearchInSettings();

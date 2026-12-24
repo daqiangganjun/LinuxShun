@@ -80,6 +80,10 @@ int timePlace(int count, At at, const SearchResult& r, int floor, RankBy by, Kin
 
 bool Launcher::busy() const
 {
+#ifdef Q_OS_LINUX
+    if (!m_index)
+        return false;
+#endif
     const auto state = m_index->state();
     return state == IndexService::State::Loading || state == IndexService::State::Building
         || (m_contentRunning && !m_quiet) || m_walkRunning

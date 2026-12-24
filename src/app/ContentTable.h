@@ -37,7 +37,11 @@ namespace ws {
 
 // Virtualized row model for structured spreadsheet / CSV previews in ContentPane.
 // Holds sparse row references and formats cell HTML on demand for visible rows.
+#ifdef Q_OS_WIN
 class ContentTableModel final : public QAbstractListModel {
+#else
+class ContentTableModel : public QAbstractListModel {
+#endif
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Provided by ContentPane")

@@ -401,16 +401,24 @@ QColor SystemTheme::accentColor()
 
 bool SystemTheme::animations() const
 {
+#ifdef Q_OS_WIN
     BOOL on = TRUE;
     return !::SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on;
+#else
+    return !qEnvironmentVariableIsSet("QT_QUICK_DISABLE_ANIMATIONS");
+#endif
 }
 
 int SystemTheme::hoverTime()
 {
+#ifdef Q_OS_WIN
     UINT ms = 400; // Windows' default
     if (!::SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &ms, 0))
         ms = 400;
     return static_cast<int>(std::clamp<UINT>(ms, 100, 3000));
+#else
+    return QGuiApplication::styleHints()->mousePressAndHoldInterval() / 2;
+#endif
 }
 
 bool SystemTheme::materials() const
@@ -432,6 +440,7 @@ bool AppearanceHub::eventFilter(QObject* watched, QEvent* event)
 
 bool AppearanceHub::nativeEventFilter(const QByteArray& eventType, void* message, qintptr*)
 {
+#ifdef Q_OS_WIN
     // Sent to every top-level window when the colour settings change, or the
     // power state (energy saver on or off).
     const auto* msg = static_cast<const MSG*>(message);
@@ -444,6 +453,7 @@ bool AppearanceHub::nativeEventFilter(const QByteArray& eventType, void* message
     if (msg->wParam == SPI_SETHIGHCONTRAST
         || (msg->lParam && ::lstrcmpiW(reinterpret_cast<LPCWSTR>(msg->lParam), L"ImmersiveColorSet") == 0))
         emit changed();
+#endif
     return false;
 }
 

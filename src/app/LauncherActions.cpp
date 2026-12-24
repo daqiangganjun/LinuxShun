@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "Unsupported.h"
+#endif
 // Launcher's rows opened: by Enter, a click, a number or an action; several at once; what comes of it.
 #include "Launcher.h"
 #include "LauncherParts.h"
@@ -78,10 +81,12 @@ QString mappedNetworkPath(const QString& path)
 {
     if (path.size() < 2 || path[1] != u':' || !path[0].isLetter() || (path.size() > 2 && path[2] != u'\\'))
         return {};
+#ifdef Q_OS_WIN
     const wchar_t root[] {static_cast<wchar_t>(path[0].unicode()), L':', L'\\', L'\0'};
     const UINT type = ::GetDriveTypeW(root);
     if (type != DRIVE_REMOTE && type != DRIVE_NO_ROOT_DIR)
         return {};
+#endif
     const std::wstring mapped = unc::fromMappedDrive(path.toStdWString());
     return !mapped.empty() && unc::wslDistribution(mapped).empty() ? QString::fromStdWString(mapped) : QString();
 }
@@ -91,11 +96,15 @@ QString mappedNetworkPath(const QString& path)
 // QFileInfo::exists() so unelevated shell::open() can still reach them.
 bool hiddenDriveWhileElevated(const QString& path)
 {
+#ifdef Q_OS_WIN
     if (!integrity::processElevated() || path.size() < 2 || path[1] != u':' || !path[0].isLetter()
         || (path.size() > 2 && path[2] != u'\\'))
         return false;
     const wchar_t root[] {static_cast<wchar_t>(path[0].unicode()), L':', L'\\', L'\0'};
     return ::GetDriveTypeW(root) == DRIVE_NO_ROOT_DIR;
+#else
+    return false; // 无提权后丢失的映射盘符
+#endif
 }
 
 // For a drag, which starts now or not at all (the shell reads the files as
@@ -1554,9 +1563,14 @@ bool Launcher::autocomplete(int row)
 
 bool Launcher::clipboardHasText() const
 {
+#ifdef Q_OS_WIN
     // Clipboard change signals are blocked app-wide. Ask Windows on demand
     // without opening the clipboard or making its owner render the text.
     return ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+#else
+    unsupported("Launcher::clipboardHasText");
+    return false;
+#endif
 }
 
 } // namespace ws

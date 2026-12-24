@@ -1,0 +1,110 @@
+#include "FileFacts.h"
+#include "FontFile.h"
+#include "FileIconProvider.h"
+#include "UiFont.h"
+#include "Unsupported.h"
+
+#include <QDateTime>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QMimeDatabase>
+#include <QTimer>
+
+using namespace Qt::StringLiterals;
+namespace ws {
+
+QJsonObject uifont::initialize(bool freeType)
+{
+    const auto path = QCoreApplication::applicationDirPath() + u"/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s;
+    const auto family = QFontDatabase::applicationFontFamilies(addInterfaceFont(path, freeType)).value(0);
+    if (!family.isEmpty())
+        apply(family);
+    return {{u"family"_s, family}};
+}
+
+QStringList uifont::families() { return QFontDatabase::families(); }
+QString uifont::listedFamily(const QString& family)
+{
+    for (auto name : families())
+        if (name.compare(family, Qt::CaseInsensitive) == 0)
+            return name;
+    return {};
+}
+bool uifont::available(const QString& family) { return !listedFamily(family).isEmpty(); }
+QString uifont::resolvedFamily(const QString& family)
+{
+    if (available(family))
+        return family;
+    for (auto candidate : {u"Noto Sans CJK SC"_s, u"Microsoft YaHei UI"_s})
+        if (available(candidate))
+            return candidate;
+    return QGuiApplication::font().family();
+}
+void uifont::apply(const QString& family)
+{
+    QFont font = QGuiApplication::font();
+    font.setHintingPreference(QFont::PreferVerticalHinting);
+    font.setFamily(resolvedFamily(family));
+    QGuiApplication::setFont(font);
+}
+
+FileFacts::FileFacts(QObject* parent) : QObject(parent) {}
+FileFacts::~FileFacts() = default;
+void FileFacts::ask(const QString& path)
+{
+    const auto date = QFileInfo(path).birthTime();
+    if (date.isValid())
+        emit created(path, date.toString(u"yyyy-MM-dd HH:mm"_s));
+}
+
+namespace {
+class IconResponse final : public QQuickImageResponse {
+public:
+    explicit IconResponse(QImage icon) : m_icon(std::move(icon))
+    {
+        QTimer::singleShot(0, this, &IconResponse::finished);
+    }
+    QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_icon); }
+private:
+    QImage m_icon;
+};
+
+QString iconName(const QString& path)
+{
+    return QMimeDatabase().mimeTypeForFile(path, QMimeDatabase::MatchExtension).iconName();
+}
+}
+
+FileIconProvider::FileIconProvider() = default;
+QString FileIconProvider::iconUrl(const QString& path, bool dir)
+{
+    return u"image://fileicon/"_s + (dir ? u"folder"_s : iconName(path));
+}
+QImage FileIconProvider::image(const QString& name, const QSize& size)
+{
+    const int px = qBound(16, qMax(size.width(), size.height()), 256);
+    auto icon = QIcon::fromTheme(name, QIcon::fromTheme(u"text-x-generic"_s));
+    if (!icon.isNull())
+        return icon.pixmap(px).toImage();
+    return QImage(u":/branding/logo.svg"_s).scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+QQuickImageResponse* FileIconProvider::requestImageResponse(const QString& id, const QSize& size)
+{
+    return new IconResponse(image(id, size));
+}
+QImage FileIconProvider::fileIcon(const QString& path, int px)
+{
+    return FileIconProvider().image(iconName(path), {px, px});
+}
+QString FileIconProvider::folderIconUrl(const QString&) { return iconUrl({}, true); }
+QString FileIconProvider::commandIconUrl(const QString& cmd, const QString&, const QString&, bool) { return iconUrl(cmd, false); }
+QString FileIconProvider::thumbnailUrl(const QString& path) { return iconUrl(path, false); }
+QImage FileIconProvider::thumbnail(const QString&, int, bool) { unsupported("FileIconProvider::thumbnail"); return {}; }
+QString FileIconProvider::appIconUrl(const QString&, bool, bool) { return u"image://fileicon/application-x-executable"_s; }
+QString FileIconProvider::placeIconUrl(const QString&, bool) { return u"image://fileicon/preferences-system"_s; }
+QString FileIconProvider::pluginIconUrl(const QString&, const QString&, bool) { return u"image://fileicon/application-x-addon"_s; }
+QString FileIconProvider::webIconUrl(const QString&, bool) { return u"image://fileicon/internet-web-browser"_s; }
+
+} // namespace ws

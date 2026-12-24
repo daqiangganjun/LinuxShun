@@ -331,6 +331,16 @@ void PhosphorGlyph::resolve()
             family = icon->family;
         }
     }
+#ifdef Q_OS_LINUX
+    if (m_caption) {
+        const auto name = m_glyph == u"\uE921" ? u"minus" : m_glyph == u"\uE922" ? u"square"
+            : m_glyph == u"\uE923" ? u"copy-simple" : u"x";
+        if (const auto icon = phosphor::forName(QString(name))) {
+            text = icon->text;
+            family = icon->family;
+        }
+    }
+#endif
     const bool fontDrawn = text.isEmpty() && m_iconName.isEmpty() && !m_glyph.isEmpty();
     if (text != m_text || family != m_family) {
         m_text = text;

@@ -35,7 +35,11 @@
 #include <QUrl>
 
 #include <windows.h>
+#ifdef Q_OS_WIN
 #include <psapi.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <utility>
@@ -55,6 +59,7 @@ QString memoryText(quint32 pid)
 {
     if (!pid)
         return {};
+#ifdef Q_OS_WIN
     const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process)
         return {};
@@ -64,6 +69,12 @@ QString memoryText(quint32 pid)
         text = u"%1 MB"_s.arg(QString::number(static_cast<double>(counters.WorkingSetSize) / (1024.0 * 1024.0), 'f', 0));
     ::CloseHandle(process);
     return text;
+#else
+    QFile stat(u"/proc/%1/statm"_s.arg(pid));
+    if (!stat.open(QIODevice::ReadOnly))
+        return {};
+    return u"%1 MB"_s.arg(stat.readLine().split(' ').value(1).toLongLong() * sysconf(_SC_PAGESIZE) >> 20);
+#endif
 }
 
 // A choice's options: strings, or {value, title}.

@@ -422,6 +422,10 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
             setRowsAreApps(false); // no tile to keep in sight: not "没有找到应用" over the next scope's search
     });
     connect(&m_suggester, &WebSuggester::answered, this, &Launcher::onSuggestions);
+#ifdef Q_OS_LINUX
+    if (!m_engine)
+        return; // 离屏预览直接给结果模型填入样例
+#endif
     connect(m_engine, &SearchEngine::resultsReady, this, &Launcher::onResults);
     connect(m_engine, &SearchEngine::nameLeftOut, this, &Launcher::onNameLeftOut);
     connect(m_engine, &SearchEngine::typeCounts, this, &Launcher::onTypeCounts);
@@ -678,6 +682,12 @@ void Launcher::setQuery(const QString& query)
         return;
     disarmPower();
     m_query = query;
+#ifdef Q_OS_LINUX
+    if (!m_engine) {
+        emit queryChanged();
+        return;
+    }
+#endif
     m_queryRecorded = false;
     if (!m_recallingQuery) m_queryHistory.resetNavigation();
     // The folder typed in, edited: a path typed from now on (GitHub #110).

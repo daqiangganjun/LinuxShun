@@ -427,8 +427,12 @@ Launcher::OutsideTarget Launcher::outsideTarget() const
 
     // A fixed disk of this PC, and the folder there: a removable drive has its
     // own hint, a share its own list, and a folder that is not there holds nothing.
+#ifdef Q_OS_WIN
     const std::wstring root = (target.left(2) + u'\\').toStdWString(); // "D:\"
     if (::GetDriveTypeW(root.c_str()) == DRIVE_FIXED && QFileInfo(target).isDir())
+#else
+    if (QFileInfo(target).isDir())
+#endif
         m_outside = {kind, target};
     return m_outside;
 }

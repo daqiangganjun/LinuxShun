@@ -404,7 +404,9 @@ private:
     // be running at exit. One for all, until a file keeps it (laneForNext).
     std::vector<Lane*> m_lanes;
     Lane* m_lane = nullptr; // the one the next file goes to
+#ifdef Q_OS_WIN
     std::unique_ptr<PreviewHost> m_host;
+#endif
     std::shared_ptr<Images> m_images;
 
     struct PendingFailure {

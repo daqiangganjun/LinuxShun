@@ -656,7 +656,9 @@ private:
     // watcher's thread (onChanges), taken by the worker's (takeLinksMade):
     // guarded by m_journalMutex; m_linksWake wakes a worker following journals.
     std::vector<std::wstring> m_linksMade;
+#ifdef Q_OS_WIN
     win32::UniqueHandle m_linksWake {::CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+#endif
     mutable std::mutex m_foldersMutex;
     std::vector<FolderStatus> m_folderStatus; // folderStatuses(); guarded by m_foldersMutex
     bool m_stopped = false;
