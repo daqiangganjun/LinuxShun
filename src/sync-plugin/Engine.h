@@ -87,6 +87,9 @@ struct Events {
     std::function<void()> changed; // what the 同步 list shows changed
     std::function<void(const std::string& title, const std::string& text)> toast;
     std::function<void(const std::string& line)> log; // nothing private: no text, no file names
+#ifdef __linux__
+    std::function<void()> linksChanged;
+#endif
 };
 
 enum class PeerState { Offline, Connecting, Online };
@@ -290,6 +293,11 @@ private:
     void reap(bool all);
 
     // Group
+#ifdef __linux__
+    struct IdentityChange;
+    mutable std::string m_writeProblem;
+    bool m_deferGroupSave=false;
+#endif
     bool loadIdentity(); // false: another program holds the file (HeldFile.h)
     void saveIdentityLocked() const;
     void newGroupLocked(Bytes key, bool keepPeers);

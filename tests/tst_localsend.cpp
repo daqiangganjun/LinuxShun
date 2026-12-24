@@ -711,6 +711,21 @@ private slots:
         }
     }
 
+#ifdef __linux__
+    void longUtf8NamesKeepSuffix()
+    {
+        const auto prefix=QString(74,QChar(0x6587));
+        for (int i:{1,2}) {
+            const auto suffix=QString::number(i)+u".pdf"_s;
+            const auto name=safeRelativePath((prefix+suffix).toStdString());
+            QVERIFY(name);
+            QVERIFY(qs(*name).endsWith(suffix));
+            QVERIFY(qs(*name).toUtf8().size()<=226);
+            QVERIFY(!qs(*name).contains(QChar::ReplacementCharacter));
+        }
+    }
+
+#endif
     void placement()
     {
         QTemporaryDir dir;

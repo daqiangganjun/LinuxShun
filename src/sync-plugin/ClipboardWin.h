@@ -57,6 +57,9 @@ public:
     ClipboardWin& operator=(const ClipboardWin&) = delete;
 
     bool start();
+#ifdef __linux__
+    void refreshWatching();
+#endif
     void stop();
     void setWatching(bool on); // off: nothing copied here is told (paused)
 
@@ -86,6 +89,11 @@ private:
     std::optional<Copied> read(bool skipOurs, bool* busy);
     bool write(const std::vector<std::pair<UINT, HGLOBAL>>& formats, const std::string& originDeviceId);
 #else
+private:
+    void listen();
+    void wake();
+    std::mutex m_state;
+    int m_signal=-1;
     std::atomic_bool stopping=false;
 #endif
 
@@ -111,6 +119,8 @@ private:
     int m_retries = 0;
 #else
     std::atomic_bool watching=true;
+    std::atomic_bool enabled=false;
+    std::atomic_uint generation=0;
 #endif
 };
 

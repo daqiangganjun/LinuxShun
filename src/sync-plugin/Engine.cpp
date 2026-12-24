@@ -8,6 +8,9 @@
 #ifdef _WIN32
 #include "../core/HeldFile.h"
 #else
+#include "IncomingPaths.h"
+#include <QScopedValueRollback>
+#include <QScopeGuard>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -294,6 +297,9 @@ struct Engine::Conn {
     std::unique_ptr<FrameSealer> sealer;
     std::unique_ptr<FrameOpener> opener;
     std::int64_t createdMs = nowMs();
+#ifdef __linux__
+    std::string joinedGroup;
+#endif
     std::atomic<std::int64_t> lastRecvMs {nowMs()};
     std::atomic<std::int64_t> lastPingMs {nowMs()};
     std::atomic_bool closed {false};
@@ -391,6 +397,9 @@ bool Engine::zh() const
 
 void Engine::changed()
 {
+#ifdef __linux__
+    if (m_events.linksChanged) m_events.linksChanged();
+#endif
     if (m_events.changed)
         m_events.changed();
 }
@@ -471,6 +480,12 @@ bool Engine::start(std::string* problem)
     }
 #endif
     if (!loadIdentity()) {
+#ifdef __linux__
+        if (!m_problem.empty()) {
+            if (problem) *problem=m_problem;
+            return false;
+        }
+#endif
         if (problem)
             *problem = "identity.json is in use by another program";
         return false;
@@ -589,6 +604,57 @@ void Engine::setOptions(const Options& options)
 
 // ---- identity -------------------------------------------------------------------
 
+#ifdef __linux__
+// 所有修改都在 m_mutex 内完成。只有提交成功后，其他线程才能看到新身份。
+struct Engine::IdentityChange {
+    Engine& owner;
+    std::string device;
+    Bytes key;
+    std::string group;
+    std::vector<std::string> revoked;
+    std::map<std::string,Peer> peers;
+    bool committed=false;
+
+    explicit IdentityChange(Engine& e)
+        : owner(e),device(e.m_deviceId),key(e.m_groupKey),group(e.m_groupId),revoked(e.m_revoked),peers(e.m_peers)
+    {
+        owner.m_writeProblem.clear();
+    }
+
+    bool commit(bool explicitChange=true,decltype(Engine::m_links)* retired=nullptr)
+    {
+        if (!owner.m_writeProblem.empty()) {
+            owner.m_problem=owner.m_writeProblem;
+            qWarning("Sync identity commit failed: %s",owner.m_problem.c_str());
+            return false;
+        }
+        if (explicitChange) owner.m_problem.clear();
+        // 密钥和可用连接一起切换。只有移除操作还要用旧连接发出换组消息。
+        if (owner.m_groupId!=group) {
+            owner.m_linkCount=0;
+            if (retired) {
+                retired->swap(owner.m_links);
+            } else {
+                for (auto& [id,link]:owner.m_links) link->close();
+                owner.m_links.clear();
+            }
+        }
+        committed=true;
+        return true;
+    }
+
+    ~IdentityChange()
+    {
+        if (committed) return;
+        owner.m_deviceId.swap(device);
+        owner.m_groupKey.swap(key);
+        owner.m_groupId.swap(group);
+        owner.m_revoked.swap(revoked);
+        owner.m_peers.swap(peers);
+    }
+};
+
+#endif
 bool Engine::loadIdentity()
 {
     const std::wstring path = joinPath(m_options.dataDir, L"identity.json");
@@ -610,14 +676,19 @@ bool Engine::loadIdentity()
 #else
     QFile f(localsend::pathOf(path));
     std::string text;
-    if (QFileInfo(f).isSymLink()) return false;
+    if (QFileInfo(f).isSymLink()) { m_problem="identity_directory";return false; }
     if (f.exists()) {
-        if (!f.open(QIODevice::ReadOnly) || flock(f.handle(),LOCK_SH|LOCK_NB) || f.size()>4*1024*1024) return false;
+        if (!f.open(QIODevice::ReadOnly) || f.size()>4*1024*1024) { m_problem="identity_read";return false; }
+        if (flock(f.handle(),LOCK_SH|LOCK_NB)) { m_problem="identity_in_use";return false; }
         text=f.readAll().toStdString();
-        if (text.empty() || !Json::parse(text)) return false;
+        if (f.error()!=QFileDevice::NoError || text.empty() || !Json::parse(text)) { m_problem="identity_read";return false; }
     }
 #endif
     const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+    IdentityChange edit(*this);
+    m_problem.clear();
+#endif
     const std::optional<Json> json = text.empty() ? std::nullopt : Json::parse(text);
     if (json && json->isObject()) {
         m_deviceId = (*json)["deviceId"].toString();
@@ -629,10 +700,10 @@ bool Engine::loadIdentity()
                     m_groupKey = *key;
         }
 #else
-        if (!stored.starts_with("kwallet:")) return false;
+        if (!stored.starts_with("kwallet:")) { m_problem="identity_read";return false; }
         if (auto blob=fromBase64(stored.substr(8)))
             if (auto key=unprotectForUser(*blob)) m_groupKey=*key;
-        if (m_groupKey.size()!=kKeyBytes) return false;
+        if (m_groupKey.size()!=kKeyBytes) { m_problem="identity_read";return false; }
 #endif
         for (const Json& id : (*json)["revokedDeviceIds"].toArray())
             m_revoked.push_back(id.toString());
@@ -648,18 +719,30 @@ bool Engine::loadIdentity()
                 m_peers[peer.deviceId] = std::move(peer);
         }
     }
+#ifdef __linux__
+    if (json && (!json->isObject() || !uuidBytes(m_deviceId))) { m_problem="identity_read"; return false; }
+#endif
     if (!uuidBytes(m_deviceId))
         m_deviceId = newUuid();
     if (m_groupKey.size() != kKeyBytes) {
         newGroupLocked(randomBytes(kKeyBytes), false); // a group of one until another device joins
+#ifdef __linux__
+        if (!edit.commit()) return false;
+#endif
         return true;
     }
     m_groupId = groupIdOf(m_groupKey);
+#ifdef __linux__
+    edit.commit();
+#endif
     return true;
 }
 
 void Engine::saveIdentityLocked() const
 {
+#ifdef __linux__
+    m_writeProblem="identity_wallet";
+#endif
     const std::optional<Bytes> protectedKey = protectForUser(m_groupKey);
     if (!protectedKey)
         return;
@@ -693,9 +776,15 @@ void Engine::saveIdentityLocked() const
     ::MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
     QSaveFile file(localsend::pathOf(joinPath(m_options.dataDir,L"identity.json")));
-    if (!localsend::ensureFolder(m_options.dataDir) || !file.open(QIODevice::WriteOnly) ||
-        !file.setPermissions(QFile::ReadOwner|QFile::WriteOwner) || file.write(text.data(),text.size())!=qint64(text.size())
-        || !file.commit()) qWarning("Failed to save sync identity");
+    m_writeProblem="identity_directory";
+    if (!localsend::ensureFolder(m_options.dataDir) || QFileInfo(file.fileName()).isSymLink()) return;
+    m_writeProblem="identity_size";
+    if (text.size()>4*1024*1024) return;
+    m_writeProblem="identity_write";
+    if (!file.open(QIODevice::WriteOnly) ||
+        !file.setPermissions(QFile::ReadOwner|QFile::WriteOwner) || file.write(text.data(),text.size())!=qint64(text.size()) ||
+        !file.flush() || ::fsync(file.handle()) || !file.commit()) return;
+    m_writeProblem.clear();
 #endif
 }
 
@@ -706,6 +795,9 @@ void Engine::newGroupLocked(Bytes key, bool keepPeers)
     m_revoked.clear();
     if (!keepPeers)
         m_peers.clear();
+#ifdef __linux__
+    if (m_deferGroupSave) return;
+#endif
     saveIdentityLocked();
 }
 
@@ -747,6 +839,9 @@ void Engine::learnPeers(const Json& peers)
     bool any = false;
     {
         const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        IdentityChange edit(*this);
+#endif
         for (const Json& p : peers.toArray()) {
             const std::string id = p["deviceId"].toString();
             if (!uuidBytes(id) || id == m_deviceId)
@@ -763,6 +858,9 @@ void Engine::learnPeers(const Json& peers)
         }
         if (any)
             saveIdentityLocked();
+#ifdef __linux__
+        if (!edit.commit(false)) return;
+#endif
     }
     if (any)
         m_wake.notify_all();
@@ -876,6 +974,9 @@ void Engine::serve(std::shared_ptr<Conn> conn)
         myId = m_deviceId;
         myName = m_options.deviceName;
         groupKey = m_groupKey;
+#ifdef __linux__
+        conn->joinedGroup=m_groupId;
+#endif
         if (clientId == m_deviceId)
             refusal = "self";
         else if (mode == "pair") {
@@ -1008,6 +1109,9 @@ bool Engine::clientHandshake(Conn& conn, const std::string& mode, std::string* p
         {"listenPort", static_cast<int>(m_port.load())}};
     hello.set("groupId", mode == "pair" ? Json(nullptr) : Json(groupId));
     conn.mode = mode;
+#ifdef __linux__
+    conn.joinedGroup=groupId;
+#endif
     if (!writeFrame(conn.socket, hello.dump())) {
         *problem = "unreachable";
         return false;
@@ -1147,6 +1251,12 @@ void Engine::adopt(const std::shared_ptr<Conn>& conn)
     std::shared_ptr<Conn> replaced;
     {
         const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        if (conn->joinedGroup!=m_groupId) {
+            conn->close();
+            return;
+        }
+#endif
         if (m_stopping || std::ranges::find(m_revoked, conn->peerId) != m_revoked.end()) {
             conn->close();
             return;
@@ -1162,13 +1272,26 @@ void Engine::adopt(const std::shared_ptr<Conn>& conn)
             }
             replaced = existing->second;
         }
+#ifdef __linux__
+        IdentityChange edit(*this);
+#endif
         fresh = m_peers.count(conn->peerId) == 0;
+#ifdef __linux__
+        const auto publish=[&] {
+#endif
         m_links[conn->peerId] = conn;
         m_linkCount = static_cast<int>(m_links.size());
+#ifdef __linux__
+        };
+#endif
         notePeerLocked(conn->peerId, conn->peerName, conn->peerPlatform, conn->host, conn->peerPort);
         if (auto peer = m_peers.find(conn->peerId); peer != m_peers.end())
             peer->second.failures = 0;
         saveIdentityLocked();
+#ifdef __linux__
+        if (!edit.commit(false)) { conn->close(); return; }
+        publish();
+#endif
     }
     if (replaced)
         replaced->close();
@@ -1216,11 +1339,17 @@ void Engine::dropped(const std::shared_ptr<Conn>& conn)
             m_links.erase(it);
             m_linkCount = static_cast<int>(m_links.size());
             was = true;
+#ifdef __linux__
+            IdentityChange edit(*this);
+#endif
             if (auto peer = m_peers.find(conn->peerId); peer != m_peers.end()) {
                 peer->second.lastSeenMs = nowMs();
                 peer->second.nextTryMs = nowMs() + 2'000;
             }
             saveIdentityLocked();
+#ifdef __linux__
+            edit.commit(false);
+#endif
         }
     }
     {
@@ -1242,7 +1371,14 @@ void Engine::dropped(const std::shared_ptr<Conn>& conn)
 
 void Engine::closeAllLinks()
 {
+#ifdef __linux__
+    // 换组前的连接已在提交时移出。保留刚用新身份建立的连接。
+    const auto group=snapshot().groupId;
+#endif
     for (const auto& conn : links())
+#ifdef __linux__
+        if (conn->joinedGroup!=group)
+#endif
         conn->close();
 }
 
@@ -1915,6 +2051,11 @@ void Engine::pull(const std::string& transferId)
         }
         folder = joinPath(joinPath(m_options.dataDir, L"SharedFiles"), localsend::wide(transferId));
     }
+#ifdef __linux__
+    IncomingPaths names;
+    for (auto& entry:entries)
+        entry.relativePath=names.place(entry.relativePath,entry.directory);
+#endif
     std::vector<std::wstring> tops;
     std::set<std::wstring> topSet;
     for (const EntryIn& e : entries) {
@@ -1956,6 +2097,21 @@ void Engine::pull(const std::string& transferId)
         return;
     }
 
+#ifdef __linux__
+    // 每次接收先写私有目录，整批校验通过再一次性发布。
+    const auto target=localsend::pathOf(folder);
+    auto parent=QFileInfo(target).absolutePath();
+    if (!uuidBytes(transferId) || !localsend::ensureFolder(parent.toStdWString())) {
+        finishWith(FilesView::Stage::Failed,"disk");
+        return;
+    }
+    QTemporaryDir staging(parent+QStringLiteral("/.receive-XXXXXX"));
+    if (!staging.isValid()) {
+        finishWith(FilesView::Stage::Failed,"disk");
+        return;
+    }
+    folder=staging.path().toStdWString();
+#endif
     // A file connection first.
     std::shared_ptr<Conn> conn;
     if (direct && !host.empty() && port) {
@@ -2050,9 +2206,9 @@ void Engine::pull(const std::string& transferId)
             FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         if (!out.valid()) {
 #else
-        QSaveFile out(localsend::pathOf(full));
-        if (!localsend::ensureFolder(QFileInfo(out.fileName()).absolutePath().toStdWString()) || !out.open(QIODevice::WriteOnly)
-            || !out.setPermissions(QFile::ReadOwner|QFile::WriteOwner)) {
+        QFile out(localsend::pathOf(full));
+        if (!localsend::ensureFolder(QFileInfo(out.fileName()).absolutePath().toStdWString()) ||
+            !out.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner)) {
 #endif
             ok = false;
             problem = "disk";
@@ -2142,7 +2298,7 @@ void Engine::pull(const std::string& transferId)
             out.reset();
             if (!::MoveFileExW(longPath(part).c_str(), longPath(full).c_str(), MOVEFILE_REPLACE_EXISTING)) {
 #else
-            if (!out.commit()) {
+            if (!out.flush() || ::fsync(out.handle())) {
 #endif
                 ok = false;
                 problem = "disk";
@@ -2153,7 +2309,7 @@ void Engine::pull(const std::string& transferId)
             out.reset();
             ::DeleteFileW(longPath(part).c_str());
 #else
-            out.cancelWriting();
+            out.close();
 #endif
         }
     }
@@ -2171,14 +2327,22 @@ void Engine::pull(const std::string& transferId)
         if (const auto it = m_incoming.find(transferId); it != m_incoming.end())
             it->second.view.receivedBytes = received;
     }
+#ifdef __linux__
+    if (ok) {
+        if (::renameat2(AT_FDCWD,QFile::encodeName(staging.path()),AT_FDCWD,QFile::encodeName(target),RENAME_NOREPLACE)) {
+            ok=false;
+            problem="disk";
+        } else {
+            staging.setAutoRemove(false);
+        }
+    }
+#endif
     if (relay && !ok && problem != "canceled" && relay->link)
         log("pull over the sync link: " + problem);
     if (!ok) {
         std::error_code error;
 #ifdef _WIN32
         std::filesystem::remove_all(std::filesystem::path(longPath(folder)), error);
-#else
-        if (uuidBytes(transferId) && localsend::folderUsable(folder)) std::filesystem::remove_all(longPath(folder),error);
 #endif
         finishWith(FilesView::Stage::Failed, problem);
         return;
@@ -2269,9 +2433,16 @@ void Engine::sweepCache()
 
 void Engine::rotate(const Bytes& key, const std::vector<std::string>& revoked)
 {
+#ifdef __linux__
+    bool failed=false;
+    auto report=qScopeGuard([&]{if (failed) changed();});
+#endif
     bool removed = false;
     {
         const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        IdentityChange edit(*this);
+#endif
         removed = std::ranges::find(revoked, m_deviceId) != revoked.end();
         if (removed) {
             newGroupLocked(randomBytes(kKeyBytes), false); // this PC was taken out: on its own again
@@ -2287,6 +2458,9 @@ void Engine::rotate(const Bytes& key, const std::vector<std::string>& revoked)
                 peer.nextTryMs = nowMs() + 1'500; // the others switch too
             saveIdentityLocked();
         }
+#ifdef __linux__
+        if (!edit.commit()) { failed=true; return; }
+#endif
     }
     log(removed ? "this PC was removed from its group" : "the group has a new key");
     closeAllLinks();
@@ -2298,8 +2472,19 @@ void Engine::removeDevice(const std::string& deviceId)
     const Bytes key = randomBytes(kKeyBytes);
     Json message;
     std::vector<std::shared_ptr<Conn>> others;
+#ifdef __linux__
+    // 新身份持久化之后才把新密钥发给其他成员。
+    decltype(m_links) retired;
+    const auto distribute=[&](const auto& m_links) {
+#endif
     {
         const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        if (m_groupKey!=key) {
+            for (const auto& [id,conn]:m_links) conn->close();
+            return;
+        }
+#endif
         if (std::ranges::find(m_revoked, deviceId) == m_revoked.end())
             m_revoked.push_back(deviceId);
         Json::Array revoked;
@@ -2317,17 +2502,31 @@ void Engine::removeDevice(const std::string& deviceId)
         conn->closeWhenFlushed = true;
         conn->queueCv.notify_all();
     }
+#ifdef __linux__
+    };
+#endif
     {
         const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        IdentityChange edit(*this);
+        if (std::ranges::find(m_revoked,deviceId)==m_revoked.end()) m_revoked.push_back(deviceId);
+#endif
         m_groupKey = key;
         m_groupId = groupIdOf(key);
         m_peers.erase(deviceId);
         for (auto& [id, peer] : m_peers)
             peer.nextTryMs = nowMs() + 1'500;
         saveIdentityLocked();
+#ifdef __linux__
+        if (!edit.commit(true,&retired)) return;
+        const auto& m_links=retired;
+#endif
         if (const auto link = m_links.find(deviceId); link != m_links.end())
             link->second->close();
     }
+#ifdef __linux__
+    distribute(retired);
+#endif
     changed();
 }
 
@@ -2355,9 +2554,16 @@ bool Engine::joinWithInvite(const std::string& text)
         return false;
     {
         const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+        m_problem.clear();
+        IdentityChange edit(*this);
+#endif
         if (parsed->groupKey == m_groupKey)
             return true;
         newGroupLocked(parsed->groupKey, false);
+#ifdef __linux__
+        if (!edit.commit()) return false;
+#endif
         if (!parsed->hostPort.empty())
             m_dialing.emplace(parsed->hostPort, 0); // dialed at the next tick
     }
@@ -2429,12 +2635,18 @@ void Engine::answerPair(std::uint64_t id, bool accept)
         Pair& pair = it->second;
         conn = pair.conn;
         if (accept) {
+#ifdef __linux__
+            IdentityChange edit(*this);
+#endif
             Json peers = peersLocked(pair.peerId);
             message = Json::Object {{"type", "pair_grant"}, {"groupKey", base64(m_groupKey)}, {"peers", peers}};
             notePeerLocked(pair.peerId, pair.view.name, pair.view.platform, pair.host, pair.peerPort);
             if (auto peer = m_peers.find(pair.peerId); peer != m_peers.end())
                 peer->second.nextTryMs = nowMs() + 1'500; // it dials us first; we try it too after a moment
             saveIdentityLocked();
+#ifdef __linux__
+            if (!edit.commit()) return;
+#endif
             pair.view.stage = PairView::Stage::Done;
             m_pairingUntil = 0; // one device let in: the window closes
         } else {
@@ -2556,11 +2768,18 @@ void Engine::pairClient(std::uint64_t id, std::string host, std::uint16_t port)
                 break;
             {
                 const std::lock_guard lock(m_mutex);
+#ifdef __linux__
+                IdentityChange edit(*this);
+                const QScopedValueRollback batch(m_deferGroupSave,true);
+#endif
                 newGroupLocked(*key, false);
                 notePeerLocked(conn->peerId, conn->peerName, conn->peerPlatform, host, conn->peerPort ? conn->peerPort : port);
                 if (auto peer = m_peers.find(conn->peerId); peer != m_peers.end())
                     peer->second.nextTryMs = 0;
                 saveIdentityLocked();
+#ifdef __linux__
+                if (!edit.commit()) { problem=m_problem; break; }
+#endif
                 if (const auto it = m_pairs.find(id); it != m_pairs.end()) {
                     it->second.view.stage = PairView::Stage::Done;
                     it->second.updatedMs = nowMs();
