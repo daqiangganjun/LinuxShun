@@ -84,6 +84,9 @@ private:
     Changed m_changed;
     Report m_report;
     mutable std::mutex m_mutex; // the fields below but m_server
+#ifdef __linux__
+    std::int64_t m_sleepOffset=0;
+#endif
     EngineConfig m_config;
     EngineConfig m_loaded; // what the running server was started for
     bool m_chinese = true;

@@ -35,10 +35,17 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#else
+#include "Clipboard.h"
+#include <QUrl>
+#include <QThread>
+#include <QTimer>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -74,6 +81,7 @@ constexpr auto kLookAgain = 30s; // while it stays open, looked again this often
 constexpr auto kEvaluateEvery = 5s; // networks (a network made private in Windows' settings shows no other sign)
 constexpr auto kFirewallEvery = 60s;
 
+#ifdef _WIN32
 std::wstring expandEnv(const std::wstring& text)
 {
     if (text.find(L'%') == std::wstring::npos)
@@ -130,6 +138,22 @@ bool writeTextFile(const std::wstring& path, const std::string& text)
     return ::MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
+#else
+std::wstring expandEnv(const std::wstring& text) {
+    if (text.starts_with(L"~/")) return QDir::homePath().toStdWString()+text.substr(1);
+    return text;
+}
+std::string computerName() { return QHostInfo::localHostName().toStdString(); }
+std::wstring exePath() { return QCoreApplication::applicationFilePath().toStdWString(); }
+std::string readTextFile(const std::wstring& path) {
+    QFile file(pathOf(path));
+    return file.open(QIODevice::ReadOnly) ? file.read(1<<20).toStdString():std::string();
+}
+bool writeTextFile(const std::wstring& path,const std::string& text) {
+    QSaveFile file(pathOf(path));
+    return file.open(QIODevice::WriteOnly) && file.write(text.data(),text.size())==qint64(text.size()) && file.commit();
+}
+#endif
 // " · 12.3 MB/s"; nothing until the first second's speed is known (not "0 B/s").
 std::string speedText(double bytesPerSecond)
 {
@@ -165,6 +189,7 @@ struct Clip {
 // GetClipboardData for `format`, with a line in the log when the clipboard
 // lists it and still refuses it (a sandbox that keeps the data away: GitHub
 // #435, Windows 10's job UI limits; the next report says so by itself).
+#ifdef _WIN32
 HANDLE clipboardData(UINT format, const char* what)
 {
     const HANDLE h = ::GetClipboardData(format);
@@ -213,6 +238,23 @@ std::optional<Clip> readClipboard(DWORD sequence)
     ::CloseClipboard();
     return c;
 }
+#else
+std::optional<Clip> readClipboard(DWORD sequence)
+{
+    auto selected=ws::capture::readSelection("text/uri-list",{},true);
+    Clip clip{sequence,true};
+    if (!selected.bytes.isEmpty()) {
+        for (const auto& url:QUrl::fromStringList(QString::fromUtf8(selected.bytes).split(QStringLiteral("\r\n"))))
+            if (url.isLocalFile()) clip.files.push_back(url.toLocalFile().toStdWString());
+    } else {
+        auto value=ws::capture::readSelection("text/plain;charset=utf-8",{},true);
+        if (value.bytes.isEmpty()) value=ws::capture::readSelection("text/plain",{},true);
+        clip.text=value.bytes.toStdString();
+    }
+    if (sequence!=ws::capture::clipboardSequence()) return {};
+    return clip;
+}
+#endif
 
 struct Options {
     std::string alias;
@@ -432,7 +474,9 @@ private:
     bool m_firewallWanted = false;
     std::uint64_t m_evaluations = 0;
     std::uint64_t m_firewallReads = 0;
+#ifdef _WIN32
     HANDLE m_ipNotify = nullptr;
+#endif
 };
 
 // ---- start, stop, the house thread ---------------------------------------------
@@ -442,7 +486,11 @@ void LocalSendPlugin::start()
     m_exe = exePath();
     m_dataFolder = wide(dataDir());
     if (m_dataFolder.empty())
+#ifdef _WIN32
         m_dataFolder = m_exe.substr(0, m_exe.find_last_of(L'\\'));
+#else
+        m_dataFolder = m_exe.substr(0, m_exe.find_last_of(L'/'));
+#endif
     ensureFolder(m_dataFolder);
     {
         const std::lock_guard lock(m_mutex);
@@ -510,6 +558,7 @@ void LocalSendPlugin::stop()
 
 void LocalSendPlugin::houseLoop()
 {
+#ifdef _WIN32
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     // An address came or went (Wi-Fi joined, cable out, hotspot on): looked at now.
     ::NotifyIpInterfaceChange(AF_INET, [](PVOID context, PMIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE) {
@@ -520,6 +569,7 @@ void LocalSendPlugin::houseLoop()
         }
         self->m_houseWake.notify_all();
     }, this, FALSE, &m_ipNotify);
+#endif
     guarded("sweeping partial files", [&] {
         // Before receiving starts: what a transfer left when the process was ended.
         std::wstring folder;
@@ -561,11 +611,15 @@ void LocalSendPlugin::houseLoop()
                     m_firewall = facts;
                 }
                 if (changed) {
+#ifdef _WIN32
                     logInfo(!facts.known ? "Windows Firewall: could not be asked"
                             : !facts.on  ? "Windows Firewall: off"
                             : facts.blocked ? "Windows Firewall: on, this program blocked"
                             : facts.allowed ? "Windows Firewall: on, this program allowed"
                                             : "Windows Firewall: on, no rule for this program");
+#else
+                    logInfo("Firewall rules may limit LocalSend access");
+#endif
                     refresh(); // the firewall's hint came or went
                 }
             }
@@ -580,10 +634,12 @@ void LocalSendPlugin::houseLoop()
             m_houseWake.wait_for(lock, 1s);
     }
     lock.unlock();
+#ifdef _WIN32
     if (m_ipNotify)
         ::CancelMibChangeNotify2(m_ipNotify);
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#endif
 }
 
 void LocalSendPlugin::evaluateNow()
@@ -693,7 +749,11 @@ DeviceInfo LocalSendPlugin::self(int port) const
     DeviceInfo d;
     d.alias = m_options.alias.empty() ? computerName() : m_options.alias;
     d.version = kProtocolVersion;
+#ifdef _WIN32
     d.deviceModel = "Windows";
+#else
+    d.deviceModel = "Linux";
+#endif
     d.deviceType = "desktop";
     d.fingerprint = m_identity ? m_identity->fingerprint() : std::string();
     d.port = port ? port : kPort;
@@ -721,7 +781,11 @@ void LocalSendPlugin::settingsChanged(const Json& values)
 
 void LocalSendPlugin::loadAllowedNetworks()
 {
+#ifdef _WIN32
     const std::optional<Json> json = Json::parse(readTextFile(m_dataFolder + L"\\networks.json"));
+#else
+    const std::optional<Json> json = Json::parse(readTextFile(m_dataFolder + L"/networks.json"));
+#endif
     const std::lock_guard lock(m_mutex);
     m_allowed.clear();
     if (!json)
@@ -742,7 +806,11 @@ void LocalSendPlugin::saveAllowedNetworks()
     }
     Json j;
     j.set("allowed", Json(std::move(list)));
+#ifdef _WIN32
     if (!writeTextFile(m_dataFolder + L"\\networks.json", j.dump()))
+#else
+    if (!writeTextFile(m_dataFolder + L"/networks.json", j.dump()))
+#endif
         logWarning("networks.json could not be written");
 }
 
@@ -751,7 +819,11 @@ void LocalSendPlugin::saveAllowedNetworks()
 void LocalSendPlugin::loadToldNetworks()
 {
     std::set<std::string> told;
+#ifdef _WIN32
     if (const std::optional<Json> json = Json::parse(readTextFile(m_dataFolder + L"\\told-networks.json"))) {
+#else
+    if (const std::optional<Json> json = Json::parse(readTextFile(m_dataFolder + L"/told-networks.json"))) {
+#endif
         for (const Json& id : (*json)["told"].toArray()) {
             if (id.isString() && !id.toString().empty() && told.size() < PublicNetworkNote::kMostTold)
                 told.insert(id.toString());
@@ -767,7 +839,11 @@ void LocalSendPlugin::saveToldNetworks()
         list.push_back(Json(id));
     Json j;
     j.set("told", Json(std::move(list)));
+#ifdef _WIN32
     if (!writeTextFile(m_dataFolder + L"\\told-networks.json", j.dump()))
+#else
+    if (!writeTextFile(m_dataFolder + L"/told-networks.json", j.dump()))
+#endif
         logWarning("told-networks.json could not be written");
 }
 
@@ -776,8 +852,16 @@ void LocalSendPlugin::tellNetworkIsPublic(const Interface& network)
     const std::string name = excerpt(network.networkName.empty() ? network.name : network.networkName, 20); // an SSID is anyone's words
     logInfo("told once: \"" + name + "\" is a public network, files are received nowhere");
     // Ours first, the name after it and cut short (as titled()): it never reads as the start of a message.
+#ifdef _WIN32
     const std::string text = chinese() ? "Windows 把这个网络当成公用网络，默认不接收，手机找不到这台电脑。点这里，选“只在这个网络上接收”（" + name + "）"
+#else
+    const std::string text = chinese() ? "Linux 把这个网络当成公用网络，默认不接收，手机找不到这台电脑。点这里，选“只在这个网络上接收”（" + name + "）"
+#endif
+#ifdef _WIN32
                                        : "Windows calls this network public, so nothing is received and a phone will not find this PC. Click here and choose “Receive on this network only” (" + name + ")";
+#else
+                                       : "Linux calls this network public, so nothing is received and a phone will not find this PC. Click here and choose “Receive on this network only” (" + name + ")";
+#endif
     toast(t("这台电脑现在收不到文件", "This PC cannot receive files"), text, {effect::setQuery(keywordSpace())});
 }
 
@@ -1010,7 +1094,11 @@ std::string LocalSendPlugin::ago(Clock::time_point at) const
 
 const Clip& LocalSendPlugin::clipboard(std::chrono::milliseconds wait)
 {
+#ifdef _WIN32
     const DWORD sequence = ::GetClipboardSequenceNumber();
+#else
+    const DWORD sequence = ws::capture::clipboardSequence();
+#endif
     if (m_clip.read && m_clip.sequence == sequence)
         return m_clip;
     // A clipboard's content never changes under its number: kept for ever.
@@ -1022,7 +1110,11 @@ const Clip& LocalSendPlugin::clipboard(std::chrono::milliseconds wait)
 
 bool LocalSendPlugin::clipboardCurrent() const
 {
+#ifdef _WIN32
     return m_clip.read && m_clip.sequence == ::GetClipboardSequenceNumber();
+#else
+    return m_clip.read && m_clip.sequence == ws::capture::clipboardSequence();
+#endif
 }
 
 std::optional<Summary> LocalSendPlugin::summaryOf(const std::vector<std::wstring>& paths)
@@ -1201,13 +1293,29 @@ Items LocalSendPlugin::receiveRows(bool* problem)
                                           : t("这台电脑现在收不到别的设备发来的文件", "This PC cannot receive files here yet"));
         const std::string it = receiving ? t("它", "it") : chinese() ? "「" + shown + "」" : shown;
         if (i.networkId.empty()) {
+#ifdef _WIN32
             row.subtitle = chinese() ? "Windows 没说清" + it + "是什么网络，默认不接收 · Enter 打开设置，改成所有网络都接收"
+#else
+            row.subtitle = chinese() ? "Linux 没说清" + it + "是什么网络，默认不接收 · Enter 打开设置，改成所有网络都接收"
+#endif
+#ifdef _WIN32
                                      : "Windows does not say what " + it + " is, so receiving is off · Enter opens the settings to receive on all";
+#else
+                                     : "Linux does not say what " + it + " is, so receiving is off · Enter opens the settings to receive on all";
+#endif
             row.withActions({{"settings", t("打开设置", "Open settings"), "Enter"}});
         } else {
             const std::string enter = receiving ? t("Enter 也在这个网络上接收", "Enter receives on it too") : t("Enter 只在这个网络上接收", "Enter receives on this one only");
+#ifdef _WIN32
             row.subtitle = chinese() ? "Windows 把" + it + "当成公用网络，默认不接收 · " + enter
+#else
+            row.subtitle = chinese() ? "Linux 把" + it + "当成公用网络，默认不接收 · " + enter
+#endif
+#ifdef _WIN32
                                      : "Windows calls " + it + " a public network, so receiving is off · " + enter;
+#else
+                                     : "Linux calls " + it + " a public network, so receiving is off · " + enter;
+#endif
             row.withActions({{"allowNetwork", receiving ? t("也在这个网络上接收", "Receive on it too") : t("只在这个网络上接收", "Receive on this network only"), "Enter"}})
                 .withData(Json::Object {{"network", i.networkId}, {"name", name}});
         }
@@ -1235,6 +1343,7 @@ Items LocalSendPlugin::receiveRows(bool* problem)
                 .withIcon("glyph:U+E7BA")
                 .withActions({{"settings", t("改设置", "Settings"), "Enter"}})};
     }
+#ifdef _WIN32
     if (firewall.known && firewall.on && (firewall.blocked || !firewall.allowed)) {
         return {Item("hint-firewall", t("Windows 防火墙可能挡住别的设备发来的文件", "Windows Firewall may keep files from other devices out"),
             firewall.blocked
@@ -1242,6 +1351,13 @@ Items LocalSendPlugin::receiveRows(bool* problem)
                     "It was refused once. In Windows Security, Allow an app through firewall, tick WinShun LAN transfer · Enter looks again")
                 : t("Windows 问要不要允许「Win顺 局域网传输」时，点「允许」。发给别的设备不受影响 · Enter 再看一次",
                     "When Windows asks about WinShun LAN transfer, choose Allow. Sending works either way · Enter looks again"))
+#else
+    if (!firewall.known || (firewall.on && (firewall.blocked || !firewall.allowed))) {
+        *problem=false;
+        return {Item("hint-firewall",t("若其他设备找不到本机，请检查防火墙","Check the firewall if other devices cannot find this PC"),
+            t("仅为可信局域网放行 UDP 53317 及接收端口 TCP · Enter 再看一次",
+              "Allow UDP 53317 and the receiving TCP port on trusted networks only · Enter checks again"))
+#endif
                 .withIcon("glyph:U+E7BA")
                 .withActions({{"recheck", t("再看一次", "Look again"), "Enter"}})};
     }
@@ -1610,7 +1726,11 @@ Effects LocalSendPlugin::action(const winshun::ActionRequest& a)
         }
         job->cancel();
         for (int i = 0; i < 40 && !job->finished(); ++i)
+#ifdef _WIN32
             ::Sleep(25);
+#else
+            std::this_thread::sleep_for(25ms);
+#endif
         return refreshed(a.text, {effect::notify(t("已取消发送", "Cancelled"))});
     }
     if (id == "send" || id == "sendClipText") {
@@ -1757,20 +1877,39 @@ Effects LocalSendPlugin::action(const winshun::ActionRequest& a)
 
 } // namespace
 
+#ifdef _WIN32
 int main()
+#else
+int main(int argc,char** argv)
+#endif
 {
     // Nothing but JSON-RPC goes to stdout; the C runtime is never asked to
     // print. Sockets for the receiver, discovery and sending.
+#ifdef _WIN32
     WSADATA wsa {};
     if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         winshun::debug("localsend: WSAStartup failed");
         return 1;
     }
+#else
+    std::signal(SIGPIPE,SIG_IGN);
+    QCoreApplication app(argc,argv);
+    if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) ws::capture::observeClipboard();
+    std::thread worker([&] {
+#endif
     int code = 0;
     {
         LocalSendPlugin plugin;
         code = plugin.serve();
     }
+#ifdef _WIN32
     ::WSACleanup();
     return code;
+#else
+    QMetaObject::invokeMethod(&app,[code]{ QCoreApplication::exit(code); });
+    });
+    auto result=app.exec();
+    worker.join();
+    return result;
+#endif
 }

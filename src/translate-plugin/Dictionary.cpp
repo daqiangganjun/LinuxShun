@@ -4,8 +4,13 @@
 #include "Translate.h"
 
 #include <miniz.h>
+#ifdef _WIN32
 #include <winsqlite/winsqlite3.h>
 #include <windows.h>
+#else
+#include <sqlite3.h>
+#include "DictionaryFiles.h"
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -38,7 +43,11 @@ using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
 Database open(const std::filesystem::path& path, bool write)
 {
     sqlite3* raw = nullptr;
+#ifdef _WIN32
     const auto utf8 = winshun::utf8(path.wstring());
+#else
+    const auto utf8 = path.string();
+#endif
     const int result = sqlite3_open_v2(utf8.c_str(), &raw,
         write ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY, nullptr);
     Database db(raw, sqlite3_close);
@@ -836,8 +845,12 @@ const Source& source(Book book) { return book == Book::Japanese ? kJapanese : bo
 
 std::filesystem::path databasePath(const std::string& root, Book book)
 {
+#ifdef _WIN32
     return std::filesystem::path(winshun::wide(root))
         / (book == Book::Japanese ? L"jmdict.sqlite" : book == Book::Chinese ? L"cedict.sqlite" : L"ecdict.sqlite");
+#else
+    return std::filesystem::path(root) / (book == Book::Japanese ? "jmdict.sqlite" : book == Book::Chinese ? "cedict.sqlite" : "ecdict.sqlite");
+#endif
 }
 
 bool ready(const std::string& root, Book book)
@@ -1163,8 +1176,14 @@ bool importFile(Book book, const std::filesystem::path& input, const std::string
     const std::atomic_bool& canceled, std::string& error, const Progress& progress)
 {
     const auto destination = databasePath(root, book);
+#ifdef _WIN32
     const std::filesystem::path temporary(destination.wstring() + L".importing");
     TemporaryFiles cleanup {{temporary, temporary.wstring() + L"-journal"}};
+#else
+    WorkDir work(destination);
+    if (!work.valid()) { error = "Cannot create dictionary staging folder"; return false; }
+    const auto temporary = work.file("importing");
+#endif
     try {
         checkCanceled(canceled);
         std::filesystem::create_directories(destination.parent_path());
@@ -1193,8 +1212,12 @@ bool importFile(Book book, const std::filesystem::path& input, const std::string
             progress(0, true, importer.count);
         }
         checkCanceled(canceled);
+#ifdef _WIN32
         if (!::MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             throw std::runtime_error("Cannot publish dictionary database: " + std::to_string(::GetLastError()));
+#else
+        std::filesystem::rename(temporary, destination);
+#endif
         return true;
     } catch (const std::exception& exception) {
         error = exception.what();
@@ -1262,11 +1285,18 @@ namespace {
 std::string downloadUrl(Book book)
 {
     // tst_translate serves the Chinese dictionary itself.
+#ifdef _WIN32
     wchar_t test[256] {};
     if (book == Book::Chinese) {
         if (const DWORD length = ::GetEnvironmentVariableW(L"WINSHUN_TEST_CEDICT_URL", test, 256); length > 0 && length < 256)
             return winshun::utf8(std::wstring(test, length));
     }
+#else
+    if (book == Book::Chinese) {
+        const auto test = testDictionaryUrl();
+        if (!test.empty()) return test;
+    }
+#endif
     return source(book).url;
 }
 
@@ -1276,9 +1306,16 @@ bool download(Book book, const std::string& root, const std::atomic_bool& cancel
     std::string& error, const Progress& progress)
 {
     const auto destination = databasePath(root, book);
+#ifdef _WIN32
     const std::filesystem::path archive(destination.wstring() + L".download");
     const std::filesystem::path extracted(destination.wstring() + L".source");
     TemporaryFiles cleanup {{archive, extracted}};
+#else
+    WorkDir work(destination);
+    if (!work.valid()) { error = "Cannot create dictionary download folder"; return false; }
+    const auto archive = work.file("download");
+    const auto extracted = work.file("source");
+#endif
     try {
         std::filesystem::create_directories(destination.parent_path());
         std::ofstream output(archive, std::ios::binary | std::ios::trunc);

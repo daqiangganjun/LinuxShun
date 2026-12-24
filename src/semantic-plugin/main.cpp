@@ -20,8 +20,12 @@
 
 #include "winshun.h"
 
+#ifdef _WIN32
 #include "CrashNote.h"
 #include "IdleTrim.h"
+#else
+#include "Resident.h"
+#endif
 #include "Chunker.h"
 #include "Embedder.h"
 #include "LocalModels.h"
@@ -73,13 +77,21 @@ const char* const kDocumentExtensions[] = {"doc", "docm", "docx", "dot", "dotm",
 
 std::string fileName(const std::string& path)
 {
+#ifdef _WIN32
     const std::size_t slash = path.find_last_of('\\');
+#else
+    const auto slash=path.find_last_of('/');
+#endif
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
 std::string folderOf(const std::string& path)
 {
+#ifdef _WIN32
     const std::size_t slash = path.find_last_of('\\');
+#else
+    const auto slash=path.find_last_of('/');
+#endif
     return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
@@ -100,28 +112,41 @@ bool inFolders(const std::string& path, const std::vector<std::string>& folders)
     const std::wstring p = winshun::wide(path);
     return std::ranges::any_of(folders, [&](const std::string& folder) {
         const std::wstring f = winshun::wide(folder);
+#ifdef _WIN32
         if (f.empty() || p.size() < f.size()
             || ::CompareStringOrdinal(p.c_str(), static_cast<int>(f.size()), f.c_str(), static_cast<int>(f.size()), TRUE) != CSTR_EQUAL)
             return false;
         return p.size() == f.size() || f.back() == L'\\' || p[f.size()] == L'\\';
+#else
+        return !f.empty() && p.starts_with(f) && (p.size()==f.size() || f.back()=='/' || p[f.size()]=='/');
+#endif
     });
 }
 
 // Deleted, or its folder: not there any more. One that cannot be looked at is not gone.
 bool gone(const std::string& path)
 {
+#ifdef _WIN32
     if (::GetFileAttributesW(winshun::wide(path).c_str()) != INVALID_FILE_ATTRIBUTES)
         return false;
     const DWORD error = ::GetLastError();
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+#else
+        return ::access(path.c_str(),F_OK)!=0 && (errno==ENOENT || errno==ENOTDIR);
+#endif
 }
 
 std::string expand(const std::string& text)
 {
+#ifdef _WIN32
     const std::wstring w = winshun::wide(text);
     wchar_t out[2048];
     const DWORD n = ::ExpandEnvironmentStringsW(w.c_str(), out, 2048);
     return n > 0 && n <= 2048 ? winshun::utf8(out) : text;
+#else
+    if (text.starts_with("~/")) return QDir::homePath().toStdString()+text.substr(1);
+    return text;
+#endif
 }
 
 std::string thousands(std::size_t n)
@@ -346,12 +371,19 @@ private:
         if (method == "initialize") {
             m_locale = params["locale"].toString();
             m_dataDir = params["dataDir"].toString();
+#ifdef __linux__
+            ws::network::settingsPath(QString::fromStdString(m_dataDir));
+#endif
             m_settingsLinks = params["capabilities"]["settingsLinks"].toBool();
             m_statusCards = params["capabilities"]["statusCards"].toBool();
             applySettings(params["settings"]);
             respond(id, Json::Object {{"protocolVersion", "1"}, {"name", "winshun.semantic"}});
             m_store = std::make_unique<Store>(folder());
+#ifdef _WIN32
             m_status.paused = ::GetFileAttributesW(pausedPath().c_str()) != INVALID_FILE_ATTRIBUTES;
+#else
+            m_status.paused=std::filesystem::exists(pausedPath());
+#endif
             publish(true);
             m_indexer = std::thread([this] {
                 indexLoop();
@@ -869,7 +901,11 @@ private:
                 if (m_status.phase != Phase::WaitingForYes) // a yes to what is no longer asked (a button of a moment ago)
                     return Json::Array {winshun::effect::keep()};
                 m_status.paused = false; // 开始 is also 继续
+#ifdef _WIN32
                 ::DeleteFileW(pausedPath().c_str());
+#else
+                ::unlink(pausedPath().c_str());
+#endif
                 std::ofstream(consentPath(), std::ios::binary | std::ios::trunc) << consentFor(m_provider);
                 m_status.phase = Phase::Indexing;
                 m_status.done = 0;
@@ -893,7 +929,11 @@ private:
             if (pause)
                 std::ofstream(pausedPath(), std::ios::binary | std::ios::trunc) << "1";
             else
+#ifdef _WIN32
                 ::DeleteFileW(pausedPath().c_str());
+#else
+                ::unlink(pausedPath().c_str());
+#endif
             m_wake.notify_all();
             return Json::Array {winshun::effect::keep(), winshun::effect::replace(statusItems(true))};
         }
@@ -912,9 +952,15 @@ private:
 
     // ---- indexing ------------------------------------------------------------------
 
+#ifdef _WIN32
     std::wstring folder() const { return winshun::wide(m_dataDir) + L"\\semantic"; }
     std::wstring consentPath() const { return winshun::wide(m_dataDir) + L"\\consent.txt"; }
     std::wstring pausedPath() const { return winshun::wide(m_dataDir) + L"\\paused"; } // there: the user's 暂停 holds
+#else
+    std::wstring folder() const { return winshun::wide(m_dataDir+"/semantic"); }
+    std::string consentPath() const { return m_dataDir+"/consent.txt"; }
+    std::string pausedPath() const { return m_dataDir+"/paused"; }
+#endif
 
     // What the user said yes to: this model, and these files. Other folders
     // or types ask again (a try on one folder is no yes for the whole disk).
@@ -988,7 +1034,11 @@ private:
             if (m_indexerDone)
                 m_indexer.join();
             else
+#ifdef _WIN32
                 ::ExitProcess(0);
+#else
+                std::_Exit(0);
+#endif
         }
     }
 
@@ -1450,7 +1500,15 @@ private:
 
 } // namespace semantic
 
+#ifdef _WIN32
 int main()
+#else
+int main(int argc,char** argv)
+#endif
 {
+#ifdef __linux__
+    QCoreApplication app(argc,argv);
+    std::signal(SIGPIPE,SIG_IGN);
+#endif
     return semantic::Semantic().run();
 }

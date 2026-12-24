@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WinShun Model Preview
+Name[zh_CN]=Win顺 模型预览
+NoDisplay=true
+Exec=WinShunModels %F
+MimeType=model/fbx;model/obj;
+Terminal=false

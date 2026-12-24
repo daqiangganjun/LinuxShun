@@ -107,6 +107,7 @@ public:
     void setPaused(bool paused);
 
 private:
+#ifdef Q_OS_WIN
     static LRESULT CALLBACK keyboardProc(int code, WPARAM message, LPARAM lParam);
     static LRESULT CALLBACK mouseProc(int code, WPARAM message, LPARAM lParam);
     static void CALLBACK foregroundProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
@@ -121,11 +122,16 @@ private:
     void checkDropped();
     void refresh(long gapMs);
 
+#else
+    class Input;
+    std::unique_ptr<Input> input;
+#endif
     const Setup m_setup;
     std::jthread m_thread;
     std::atomic<DWORD> m_threadId {0};
     std::atomic<bool> m_paused {false};
     bool m_failed = false; // set before the constructor returns
+#ifdef Q_OS_WIN
     // The hook thread's own.
     HHOOK m_keyboard = nullptr;
     HHOOK m_mouse = nullptr;
@@ -134,6 +140,7 @@ private:
     DWORD m_ownLevel = 0; // Win顺's integrity level
     int m_refreshes = 0; // put in again after Windows took them out
     int m_refreshFailures = 0; // and could not be (logged the first few times)
+#endif
 };
 
 } // namespace ws::capture::recording

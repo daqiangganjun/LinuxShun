@@ -238,6 +238,29 @@ void CaptureFlow::cancelPin()
     QTRY_COMPARE_WITH_TIMEOUT(third->state(), QAbstractSocket::UnconnectedState, 900);
     newer->close();
     QTRY_COMPARE(pendingJobs.load(), 0);
+    while (server.hasPendingConnections()) server.nextPendingConnection()->abort();
+    auto& reader=app.captureOcr();
+    reader.showText(u"first"_s);
+    reader.translate(u"first"_s);
+    QTRY_VERIFY(server.hasPendingConnections());
+    auto* active=server.nextPendingConnection();
+    reader.translate(u"second"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(active->state(),QAbstractSocket::UnconnectedState,900);
+    QTRY_VERIFY(server.hasPendingConnections());
+    active=server.nextPendingConnection();
+    reader.showText(u"new picture"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(active->state(),QAbstractSocket::UnconnectedState,900);
+    reader.translate(u"third"_s);
+    QTRY_VERIFY(server.hasPendingConnections());
+    active=server.nextPendingConnection();
+    app.closeCaptureOcr();
+    QTRY_COMPARE_WITH_TIMEOUT(active->state(),QAbstractSocket::UnconnectedState,900);
+    reader.read(sample(),1,true);
+    app.closeCaptureOcr();
+    QTRY_COMPARE(pendingJobs.load(),0);
+    QTest::qWait(700);
+    QVERIFY(!reader.translating());
+    QVERIFY(!server.hasPendingConnections());
 }
 
 void CaptureFlow::runtimeIntegrity()
@@ -331,10 +354,28 @@ void CaptureFlow::lineResident()
     QCOMPARE(child.state(), QProcess::Running);
     route.move(640,0);
     QTest::qWait(850);
-    route.move(640,70);
+    QDeadlineTimer deadline(5000);
+    const auto cardVisible=[] {
+        std::vector<Output> outputs;
+        QString error;
+        if (!freeze(outputs,false,error)) return false;
+        for (const auto& output:outputs) {
+            if (!output.pixels.contains(640,52)) continue;
+            const auto& image=output.image;
+            const auto point=QPoint(640,52)-output.pixels.topLeft();
+            int paper=0;
+            for (int x=-60;x<60;++x)
+                paper+=image.pixelColor(point+QPoint(x,0)).lightness()>190;
+            return paper>64;
+        }
+        return false;
+    };
+    QVERIFY2(QTest::qWaitFor(cardVisible,2500),child.readAllStandardError().constData());
+    route.move(640,52);
     route.button(true);
     route.button(false);
-    QTRY_COMPARE(clipboardImage().size(), sample().size());
+    QVERIFY2(QTest::qWaitFor([&] { return clipboardImage().size()==sample().size(); },
+        int(deadline.remainingTime())),child.readAllStandardError().constData());
 }
 
 void CaptureFlow::clipboardFailure()

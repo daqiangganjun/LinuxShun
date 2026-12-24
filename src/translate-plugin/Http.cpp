@@ -2,7 +2,11 @@
 
 #include "winshun.h"
 
+#ifdef _WIN32
 #include <winhttp.h>
+#else
+#include "QtHttp.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -12,6 +16,7 @@
 
 namespace tr {
 
+#ifdef _WIN32
 namespace {
 
 constexpr std::size_t kMaxBody = 8u << 20; // no translation is this big
@@ -341,6 +346,9 @@ static Response request(const char* method, const std::string& url, const std::s
     }
     return r;
 }
+#else
+#include "QtRequest.inc"
+#endif
 
 Response post(const std::string& url, const std::string& body, const std::string& authorization, int budgetMs,
     const std::atomic_bool* canceled, const std::map<std::string, std::string>& extraHeaders, const OnData& onData)
@@ -391,7 +399,11 @@ Response postRetrying(const std::string& url, const std::string& body, const std
         while (Clock::now() < again) {
             if (canceled && canceled->load())
                 return r;
+#ifdef _WIN32
             ::Sleep(25);
+#else
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+#endif
         }
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
         r = post(url, body, authorization, static_cast<int>(left), canceled, extraHeaders, onData);

@@ -1,16 +1,29 @@
 #include "Recorder.h"
 #include "IdleGraphics.h"
 
+#ifdef Q_OS_WIN
 #include "CaptureExclusion.h"
+#else
+#include "RecordingInput.h"
+#include "Clipboard.h"
+#include "Panels.h"
+#include "LayerImage.h"
+#include <QStyleHints>
+#include <QDesktopServices>
+#endif
 #include "Geometry.h"
 #include "GifExport.h"
 #include "KeyStream.h"
+#ifdef Q_OS_WIN
 #include "PanelShadow.h"
+#endif
 #include "RecordingFolder.h"
 #include "RecordingPointer.h"
 #include "RecordingWorker.h"
 #include "platform/Shell.h"
+#ifdef Q_OS_WIN
 #include "platform/WindowEffects.h"
+#endif
 
 #include <QDateTime>
 #include <QDir>
@@ -32,6 +45,7 @@ using namespace Qt::StringLiterals;
 
 namespace ws::capture {
 
+#ifdef Q_OS_WIN
 class Recorder::Border {
 public:
     Border(const QRect& region, double dpr)
@@ -75,6 +89,24 @@ public:
 private:
     std::array<HWND, 4> m_windows {};
 };
+#else
+class Recorder::Border {
+    LayerImage window;
+public:
+    Border(QRect area, double scale)
+    {
+        window.image = QImage(area.size(), QImage::Format_ARGB32_Premultiplied);
+        window.image.fill(Qt::transparent);
+        QPainter p(&window.image);
+        p.setPen(QPen(QColor(220,55,55), std::max(1.0, scale*2)));
+        p.drawRect(window.image.rect());
+        p.end();
+        window.place(area.topLeft(), true);
+        window.show();
+    }
+};
+bool Recorder::visible() const { return m_panel && m_panel->isVisible(); }
+#endif
 
 Recorder::Recorder(QQmlEngine* engine, Hooks hooks, QObject* parent)
     : QObject(parent), m_engine(engine), m_hooks(std::move(hooks))
@@ -284,6 +316,7 @@ void Recorder::createPanel()
         delete object;
         return;
     }
+#ifdef Q_OS_WIN
     releaseIdleGraphics(m_panel, std::chrono::seconds(20), m_hooks.graphicsReleased);
     m_panel->create();
     win::styleFramelessWindow(m_panel, false);
@@ -292,10 +325,14 @@ void Recorder::createPanel()
         connect(m_panel, changed, this, &Recorder::updatePanelExclusion);
     connect(m_panel, &QWindow::visibleChanged, this, &Recorder::updatePanelExclusion);
     connect(this, &Recorder::changed, this, &Recorder::updatePanelExclusion);
+#else
+    recording::prepareBar(m_panel);
+#endif
     connect(m_panel, &QWindow::widthChanged, this, &Recorder::keepPanelVisible, Qt::QueuedConnection);
     connect(m_panel, &QWindow::heightChanged, this, &Recorder::keepPanelVisible, Qt::QueuedConnection);
 }
 
+#ifdef Q_OS_WIN
 void Recorder::updatePanelExclusion()
 {
     if (!m_panel) return;
@@ -305,10 +342,12 @@ void Recorder::updatePanelExclusion()
     const bool taking = m_control && !m_exporting;
     excludeFromCapture(reinterpret_cast<HWND>(m_panel->winId()), m_region, taking, m_panelShadow);
 }
+#endif
 
 void Recorder::keepPanelVisible()
 {
     if (!m_panel || !m_panel->isVisible()) return;
+#ifdef Q_OS_WIN
     const auto window = reinterpret_cast<HWND>(m_panel->winId());
     MONITORINFO monitor {sizeof monitor};
     RECT bounds {};
@@ -319,6 +358,9 @@ void Recorder::keepPanelVisible()
     const LONG y = std::clamp(bounds.top, work.top, std::max(work.top, work.bottom - (bounds.bottom - bounds.top)));
     if (x != bounds.left || y != bounds.top)
         ::SetWindowPos(window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+#else
+    recording::clampBar(m_panel);
+#endif
 }
 
 void Recorder::prepare(const QRect& region, HMONITOR monitor, double dpr)
@@ -351,6 +393,7 @@ void Recorder::prepare(const QRect& region, HMONITOR monitor, double dpr)
     m_stage = Ready;
     createPanel();
     if (!m_panel) return;
+#ifdef Q_OS_WIN
     m_panelShadow = panelShadowReach(m_panel);
     QScreen* target = nullptr;
     for (QScreen* screen : QGuiApplication::screens()) {
@@ -365,6 +408,12 @@ void Recorder::prepare(const QRect& region, HMONITOR monitor, double dpr)
         const QPoint at = placeBeside(region, extent, work, qRound(12 * dpr));
         ::SetWindowPos(reinterpret_cast<HWND>(m_panel->winId()), HWND_TOPMOST, at.x(), at.y(), extent.width(), extent.height(), SWP_NOACTIVATE);
     }
+#else
+    const auto out = nearest(currentOutputs(), region.center());
+    const auto extent = m_panel->size() * dpr;
+    const auto at = placeBeside(region, extent, out.pixels, qRound(12*dpr));
+    recording::positionBar(m_panel, out.screen, out.logical.topLeft() + (at - out.pixels.topLeft())/dpr);
+#endif
     m_border = std::make_unique<Border>(region, dpr);
     emit changed();
     m_panel->show();
@@ -374,6 +423,7 @@ void Recorder::prepare(const QRect& region, HMONITOR monitor, double dpr)
 void Recorder::setFullScreen(bool on)
 {
     if (m_stage != Ready) return;
+#ifdef Q_OS_WIN
     MONITORINFO info {sizeof info};
     if (!::GetMonitorInfoW(m_monitor, &info)) {
         m_error = tr("录制屏幕不可用，请重新选择录屏区域。");
@@ -382,6 +432,9 @@ void Recorder::setFullScreen(bool on)
     }
     const QRect screen(info.rcMonitor.left, info.rcMonitor.top,
         info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+#else
+    const auto screen = nearest(currentOutputs(), m_selectedRegion.center()).pixels;
+#endif
     if (!on && !screen.contains(m_selectedRegion)) {
         m_error = tr("屏幕布局已改变，请重新选择录屏区域。");
         emit changed();
@@ -438,6 +491,9 @@ void Recorder::begin()
     options.clickHighlights = clickHighlights();
     options.cursorTrail = cursor() && cursorTrail();
     options.pointerScale = m_dpr;
+#ifdef Q_OS_LINUX
+    recording::prepareStream(options, this, m_panel, m_fullScreen);
+#endif
     if (options.clickHighlights) {
         options.clickInput = std::make_shared<recording::ClickStream>(m_region, m_panel ? quintptr(m_panel->winId()) : 0);
         if (!m_hooks.clicks || !m_hooks.clicks(options.clickInput)) {
@@ -457,7 +513,11 @@ void Recorder::begin()
         options.keys.place = static_cast<keycaps::Place>(keysPlace());
         options.keys.words = {tr("空格"), tr("左键"), tr("右键"), tr("中键"), tr("后退键"), tr("前进键")};
         if (m_hooks.ownKeys) options.keys.own = m_hooks.ownKeys();
+#ifdef Q_OS_WIN
         options.keys.doubleTap = qint64(std::clamp<UINT>(::GetDoubleClickTime(), 400, 900)) * 10'000;
+#else
+        options.keys.doubleTap = qint64(QGuiApplication::styleHints()->mouseDoubleClickInterval()) * 10000;
+#endif
         options.keyFont = QGuiApplication::font();
         // A GIF is scaled down: its keycaps are drawn larger to stay legible.
         if (gif)
@@ -622,9 +682,22 @@ void Recorder::chooseFolder()
     if (!picked.isEmpty()) { m_preferences.folder = picked; m_error.clear(); remember(); }
 }
 
+#ifdef Q_OS_WIN
 void Recorder::play() { if (!m_path.isEmpty()) shell::open(m_path); }
 void Recorder::copy() { if (!m_path.isEmpty()) shell::copyFiles({m_path}); }
 void Recorder::reveal() { if (!m_path.isEmpty()) shell::reveal(m_path); }
+#else
+void Recorder::play() { if (!m_path.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_path)); }
+void Recorder::copy()
+{
+    if (m_path.isEmpty()) return;
+    submitCopy(this, [this, path=m_path](auto done) {
+        recording::copyClip(this, path, done);
+    });
+    afterCopy(this, [this](bool ok) { if (!ok) { m_error=tr("复制失败，录制文件已保留"); emit changed(); } });
+}
+void Recorder::reveal() { if (!m_path.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_path).absolutePath())); }
+#endif
 void Recorder::again()
 {
     if (m_stage != Done && m_stage != Failed) return;

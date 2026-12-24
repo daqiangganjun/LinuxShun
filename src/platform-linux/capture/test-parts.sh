@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# 每个 QtTest 方法只交给一个进程。语言包和随机标注用例逐数据行拆分。
+# 同一个 QtTest 数据行只交给一组，多组随机种子和不同字体按行分配。
 set -euo pipefail
 bin=$1
 index=$2
 parts=$3
-if [[ ${bin##*/} == tst_ocrpackage || ${bin##*/} == tst_annotate ]]; then
-    list=$("$bin" -datatags | awk '{sub(/^[^ ]+ /,""); sub(/ /,":"); print $0 "()"}')
-else
-    list=$("$bin" -functions)
-fi
+case ${bin##*/} in
+    tst_ocrpackage|tst_ocr|tst_annotate)
+        list=$("$bin" -datatags | awk '{sub(/^[^ ]+ /,""); sub(/ /,":"); print $0 "()"}')
+        ;;
+    *) list=$("$bin" -functions) ;;
+esac
 cases=()
 i=0
-while read -r name; do
+while IFS= read -r name; do
     [[ $name == *'()' ]] || { echo 'Unexpected QtTest method' >&2; exit 1; }
     if ((i % parts == index)); then cases+=("${name%()}"); fi
     ((++i))

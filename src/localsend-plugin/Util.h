@@ -6,7 +6,12 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <bcrypt.h>
+#else
+#include "LanFiles.h"
+#include <QCryptographicHash>
+#endif
 
 #include <cstdint>
 #include <exception>
@@ -40,11 +45,16 @@ public:
     void add(const void* data, std::size_t size);
     std::string finish(); // upper-case hex; once
 private:
+#ifdef _WIN32
     BCRYPT_HASH_HANDLE m_hash = nullptr;
+#else
+    QCryptographicHash* m_hash=nullptr;
+#endif
 };
 std::string sha256Hex(const void* data, std::size_t size);
 
 // A closed handle at the end of its scope.
+#ifdef _WIN32
 class Handle {
 public:
     Handle() = default;
@@ -72,6 +82,7 @@ public:
 private:
     HANDLE m_h = nullptr;
 };
+#endif
 
 // Lines for plugins.log: stderr until main hands them to winshun/log too.
 // Never file names or message text above "debug": the log is kept.

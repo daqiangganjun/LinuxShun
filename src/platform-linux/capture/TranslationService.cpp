@@ -1,7 +1,8 @@
 #include <QRegularExpression>
 #include "TranslationService.h"
 #include "Translate.h"
-#include "ModelDownload.h"
+#include "Wallet.h"
+#include "LocalModels.h"
 
 #include <QSettings>
 #include <QJsonDocument>
@@ -13,34 +14,6 @@
 
 namespace ws::captureplugin {
 using namespace Qt::StringLiterals;
-
-static bool readKey(const QString& ini, const QString& field, winshun::Json::Object& values)
-{
-    using Wallet = KWallet::Wallet;
-    auto* bus = QDBusConnection::sessionBus().interface();
-    if (!bus || qEnvironmentVariableIsSet("WINSHUN_NESTED") || qEnvironmentVariableIsSet("WINSHUN_PREVIEW")
-        || qEnvironmentVariable("QT_QPA_PLATFORM") == u"offscreen"
-        || !bus->isServiceRegistered(u"org.kde.kwalletd6"_s).value()
-        || !Wallet::isEnabled() || !Wallet::isOpen(Wallet::NetworkWallet()))
-        return false;
-    std::unique_ptr<Wallet> wallet(Wallet::openWallet(Wallet::NetworkWallet(), 0, Wallet::Synchronous));
-    if (!wallet || !wallet->isOpen() || !wallet->setFolder(u"LinuxShun"_s))
-        return false;
-    const auto id = QString::fromLatin1(QCryptographicHash::hash(QDir::cleanPath(ini).toUtf8(), QCryptographicHash::Sha256).toHex());
-    QMap<QString,QString> entries;
-    if (!wallet->hasEntry(id) || wallet->readMap(id, entries) != 0)
-        return false;
-    for (const auto& key : {field, u"apiKey"_s}) {
-        if (key == u"apiKey" && (field == u"zhipuKey" || field == u"siliconflowKey"))
-            continue;
-        auto secret = entries.value(u"winshun.translate/"_s + key);
-        if (!secret.isEmpty()) {
-            values[key.toStdString()] = secret.toStdString();
-            return true;
-        }
-    }
-    return false;
-}
 
 QJsonObject translateWords(const QString& ini, const QString& input, const Cancel& cancel)
 {
@@ -66,15 +39,19 @@ QJsonObject translateWords(const QString& ini, const QString& input, const Cance
             fields[key.toStdString()] = file.value(u"Setting."_s + key).toString().toStdString();
     }
     auto service = ::tr::settingsFrom(fields);
-    if (fields.empty() || !providers.contains(QString::fromStdString(service.provider)) || service.provider == "none")
+    if (!providers.contains(QString::fromStdString(service.provider)) || service.provider == "none")
         return {{u"state"_s, u"service"_s}};
     if (!file.value(u"Enabled"_s, true).toBool())
         return {{u"state"_s, u"plugin"_s}, {u"off"_s, true}};
     if (::tr::awaitingKey(service)) {
         const auto field = QString::fromStdString(::tr::keyField(service.provider));
-        if (cancel->load() || !passwordFields.contains(field) || !readKey(ini, field, fields))
-            return {{u"state"_s, u"service"_s}, {u"message"_s, QObject::tr("未能读取翻译密钥，请解锁 KDE 钱包并在主程序的翻译服务设置中保存密钥")}};
-        service = ::tr::settingsFrom(fields);
+        if (cancel->load()) return {};
+        if (passwordFields.contains(field) && readKey(ini, field, fields))
+            service = ::tr::settingsFrom(fields);
+        else if (!wsplugin::probeLocalModels(service.localModels,1500).chat.empty())
+            service = ::tr::standIn(service);
+        else
+            return {{u"state"_s, u"service"_s}, {u"message"_s, QObject::tr("请在系统设置中启用并解锁 KDE 钱包，在翻译设置中重新保存密钥，或下载本地模型")}};
     }
     const auto text = input.toStdString();
     const auto call = ::tr::buildRequest(service, text, ::tr::targetOf(text, service.target));
@@ -87,13 +64,10 @@ QJsonObject translateWords(const QString& ini, const QString& input, const Cance
         || host == u"lcstp.com" || host.endsWith(u".lcstp.com") || host == u"cnb.cool" || host.endsWith(u".cnb.cool"))
         return {{u"state"_s, u"service"_s}, {u"message"_s, QObject::tr("请检查翻译服务地址。")}};
     QNetworkAccessManager manager;
-    if (local)
-        manager.setProxy(QNetworkProxy::NoProxy);
-    else
-        models::proxy(manager);
+    manager.setProxy(ws::network::proxy(url,ini));
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setTransferTimeout(20000);
+    request.setTransferTimeout(local ? 180000 : 20000);
     request.setRawHeader("Content-Type", "application/json");
     if (call.authorization.find_first_of("\r\n") != std::string::npos)
         return {{u"state"_s, u"service"_s}};

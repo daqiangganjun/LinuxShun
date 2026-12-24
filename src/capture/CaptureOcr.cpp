@@ -394,6 +394,9 @@ void CaptureOcr::done(int round, const QString& text, const OcrTable& table, con
     else
         m_message.clear();
     emit changed();
+#ifdef __linux__
+    if (round != m_round) return;
+#endif
     // The translation the pin shows already: under the words, with no second request.
     if (const QString known = std::exchange(m_knownTranslation, {}); !known.isEmpty() && m_message.isEmpty()) {
         m_translating = false;

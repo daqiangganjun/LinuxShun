@@ -5,9 +5,4 @@ namespace ws::captureplugin { class DesktopRuntime; class CaptureApp; class Capt
 
 namespace ws::capture {
 class WaylandOverlay;
-class Recorder {
-public:
-    bool active() const { return false; }
-    void finish() { unsupported("recording"); }
-};
 }

@@ -5,10 +5,19 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#ifdef _WIN32
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <netlistmgr.h>
 #include <objbase.h>
+#else
+#include <QNetworkInterface>
+#include <QFileInfo>
+#include <QDBusInterface>
+#include <QDBusObjectPath>
+#include <QDBusReply>
+#include <QDBusMetaType>
+#endif
 
 #include <algorithm>
 #include <map>
@@ -20,6 +29,7 @@ namespace {
 
 constexpr unsigned long kWifiType = 71; // IF_TYPE_IEEE80211
 
+#ifdef _WIN32
 std::string guidText(const GUID& guid)
 {
     wchar_t text[64];
@@ -72,6 +82,7 @@ std::map<std::string, NetworkFacts> networks()
     manager->Release();
     return out;
 }
+#endif
 
 } // namespace
 
@@ -174,6 +185,7 @@ std::optional<Interface> PublicNetworkNote::look(const std::vector<std::pair<Int
 std::vector<Interface> currentInterfaces()
 {
     std::vector<Interface> out;
+#ifdef _WIN32
     ULONG size = 32 * 1024;
     std::vector<unsigned char> buffer;
     IP_ADAPTER_ADDRESSES* list = nullptr;
@@ -217,6 +229,47 @@ std::vector<Interface> currentInterfaces()
             out.push_back(std::move(i));
         }
     }
+#else
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED") || qEnvironmentVariableIsSet("LINUXSHUN_NO_LAN")) return out;
+    const auto nm=QStringLiteral("org.freedesktop.NetworkManager");
+    for (const auto& iface:QNetworkInterface::allInterfaces()) {
+        if (!iface.flags().testFlag(QNetworkInterface::IsRunning) || iface.flags().testFlag(QNetworkInterface::IsLoopBack)) continue;
+        Interface i;
+        i.index=iface.index(); i.name=iface.humanReadableName().toStdString();
+        i.hardware=QFileInfo::exists(QStringLiteral("/sys/class/net/")+iface.name()+QStringLiteral("/device"));
+        i.type=iface.type()==QNetworkInterface::Wifi ? kWifiType:6;
+        i.category=Interface::Category::Public;
+        QDBusInterface manager(nm,QStringLiteral("/org/freedesktop/NetworkManager"),nm,QDBusConnection::systemBus());
+        if (manager.isValid()) {
+            auto reply=manager.call(QStringLiteral("GetDeviceByIpIface"),iface.name());
+            if (reply.type()==QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+                QDBusInterface dev(nm,reply.arguments().first().value<QDBusObjectPath>().path(),nm+QStringLiteral(".Device"),QDBusConnection::systemBus());
+                const auto path=dev.property("ActiveConnection").value<QDBusObjectPath>().path();
+                if (path.size()>1) {
+                    QDBusInterface active(nm,path,nm+QStringLiteral(".Connection.Active"),QDBusConnection::systemBus());
+                    i.networkId=active.property("Uuid").toString().toStdString();
+                    i.networkName=active.property("Id").toString().toStdString();
+                    auto config=active.property("Connection").value<QDBusObjectPath>().path();
+                    if (config.size()>1) {
+                        using Properties=QMap<QString,QVariantMap>;
+                        qDBusRegisterMetaType<Properties>();
+                        QDBusInterface profile(nm,config,nm+QStringLiteral(".Settings.Connection"),QDBusConnection::systemBus());
+                        QDBusReply<Properties> value=profile.call(QStringLiteral("GetSettings"));
+                        auto zone=value.value().value(QStringLiteral("connection")).value(QStringLiteral("zone")).toString();
+                        if (zone==u"home" || zone==u"work" || zone==u"trusted" || zone==u"internal")
+                            i.category=Interface::Category::Private;
+                    }
+                }
+            }
+        }
+        for (auto& entry:iface.addressEntries()) if (entry.ip().protocol()==QAbstractSocket::IPv4Protocol) {
+            i.address=entry.ip().toIPv4Address();
+            i.ip=entry.ip().toString().toStdString();
+            i.prefix=entry.prefixLength();
+            if (usable(i)) out.push_back(i);
+        }
+    }
+#endif
     return out;
 }
 

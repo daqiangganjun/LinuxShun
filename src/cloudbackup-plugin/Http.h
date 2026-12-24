@@ -3,6 +3,9 @@
 // settings, the system's certificate store.
 #pragma once
 
+#ifdef __linux__
+struct SYSTEMTIME {int wYear,wMonth,wDayOfWeek,wDay,wHour,wMinute,wSecond,wMilliseconds;};
+#endif
 #include <windows.h>
 
 #include <atomic>

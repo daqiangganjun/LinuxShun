@@ -28,7 +28,13 @@
 #include "Engine.h"
 #include "Relay.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
+#else
+#include "LocalPlatform.h"
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -112,16 +118,25 @@ std::string memoryText(std::uint64_t bytes)
 // little memory for the rest. Its memory ("8 GB") when so, else empty.
 std::string tooBigFor(std::uint64_t modelBytes)
 {
+#ifdef _WIN32
     MEMORYSTATUSEX status {};
     status.dwLength = sizeof status;
     if (!::GlobalMemoryStatusEx(&status) || modelBytes + (2ull << 30) <= status.ullTotalPhys / 10 * 6)
+#else
+    struct { std::uint64_t ullTotalPhys; } status{std::uint64_t(sysconf(_SC_PHYS_PAGES))*sysconf(_SC_PAGESIZE)};
+    if (modelBytes+(2ull<<30)<=status.ullTotalPhys/10*6)
+#endif
         return {};
     return std::to_string(std::llround(static_cast<double>(status.ullTotalPhys) / (1024.0 * 1024 * 1024))) + " GB";
 }
 
 std::filesystem::path pathOf(const std::string& utf8)
 {
+#ifdef _WIN32
     return std::filesystem::path(winshun::wide(utf8));
+#else
+    return std::filesystem::path(utf8);
+#endif
 }
 
 int toneRank(const std::string& tone)
@@ -152,6 +167,9 @@ protected:
 
     void initialized() override
     {
+#ifdef __linux__
+        ws::network::settingsPath(QString::fromStdString(dataDir()));
+#endif
         std::error_code ec;
         m_embedWanted = std::filesystem::exists(wantedMark(), ec);
         applySettings();
@@ -293,9 +311,14 @@ private:
     {
         if (m_embedWanted.exchange(true))
             return;
+#ifdef _WIN32
         if (const HANDLE mark = ::CreateFileW(wantedMark().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             mark != INVALID_HANDLE_VALUE)
             ::CloseHandle(mark);
+#else
+        const int fd=open(wantedMark().c_str(),O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY,0600);
+        if (fd>=0) close(fd);
+#endif
         wake();
     }
 
@@ -448,7 +471,11 @@ private:
         std::error_code ec;
         const auto size = std::filesystem::file_size(file, ec);
         const auto time = std::filesystem::last_write_time(file, ec);
+#ifdef _WIN32
         const std::string key = winshun::utf8(file.wstring()) + "|" + std::to_string(size) + "|"
+#else
+        const std::string key=file.string()+"|"+std::to_string(size)+"|"
+#endif
             + std::to_string(time.time_since_epoch().count()) + (zh ? "|zh" : "|en");
         const std::lock_guard lock(m_infoMutex);
         auto it = m_infos.find(key);
@@ -481,7 +508,11 @@ private:
     {
         const bool embed = role == Embed;
         lm::EngineConfig config;
+#ifdef _WIN32
         config.program = pathOf(pluginDir()) / L"llama" / L"llama-server.exe";
+#else
+        config.program=lm::runtime(dataDir());
+#endif
         config.log = pathOf(dataDir()) / (embed ? L"embed.log" : L"server.log");
         config.gpu = o.gpu;
         config.idleSeconds = o.idleMinutes * 60;
@@ -526,13 +557,22 @@ private:
                     "This is a chat model, not an embedding model: Search by meaning needs one (Qwen3-Embedding, bge-m3…)");
             } else {
                 config.model = file;
+#ifdef _WIN32
                 std::string alias = winshun::utf8(file.stem().wstring());
+#else
+                std::string alias=file.stem().string();
+#endif
                 std::ranges::transform(alias, alias.begin(), [](unsigned char c) {
                     return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
                 });
                 config.alias = alias;
             }
         }
+#ifdef __linux__
+        if (!config.model.empty() && !lm::installed(dataDir())) {
+            unusable("runtime","需要下载本地模型运行库，请点击下载","Download the local model runtime to continue");
+        }
+#endif
         return config;
     }
 
@@ -567,6 +607,10 @@ private:
         const bool embed = role == Embed;
         const lm::Recommended* r = lm::findRecommended(o.model[role]);
         const std::string& name = s.name[role];
+#ifdef __linux__
+        if (unusableCode=="runtime")
+            return {d.error.empty() ? unusable : d.error,-1,"warn",{{kDownloadAction[role],zh?"下载运行库":"Download runtime"}}};
+#endif
         if (!s.usable[role]) {
             const std::string big = r ? tooBigFor(r->size) : std::string();
             const std::string tooBig = big.empty() ? std::string()
@@ -658,6 +702,13 @@ private:
                 s.size[role] = lm::sizeText(r->size);
                 s.canDownload[role] = !s.usable[role] && !d.running; // one download at a time
             }
+#ifdef __linux__
+            if (unusableCode[role]=="runtime") {
+                s.name[role]="llama.cpp b12359";
+                s.size[role]="36 MB";
+                s.canDownload[role]=!d.running;
+            }
+#endif
         }
         // A translation model (HY-MT) is offered for nothing else: no chat page.
         const lm::Recommended* chatModel = lm::findRecommended(o.model[Chat]);
@@ -866,6 +917,10 @@ private:
         {
             const std::lock_guard lock(m_mutex);
             r = lm::findRecommended(m_options.model[role]);
+#ifdef __linux__
+            static constexpr lm::Recommended runtimeOnly {"file","llama.cpp b12359","","",36153377,""};
+            if (!r && !lm::installed(dataDir())) r=&runtimeOnly;
+#endif
             if (!r || m_download.running)
                 return false;
             zh = m_chinese;
@@ -884,7 +939,11 @@ private:
         reconfigure(); // requests meanwhile are told it is downloading
         m_downloader = std::thread([this, r, target, zh, chatReply = std::move(chatReply)] {
             const auto started = std::chrono::steady_clock::now();
+#ifdef _WIN32
             const lm::DownloadResult result = lm::download(std::string(r->url), target, r->size, r->sha256, m_cancelDownload,
+#else
+            const auto track=
+#endif
                 [this](std::uint64_t done, std::uint64_t total, bool checking) {
                     {
                         const std::lock_guard lock(m_mutex);
@@ -893,8 +952,21 @@ private:
                         m_download.checking = checking;
                     }
                     wake();
+#ifdef _WIN32
                 },
                 zh);
+#else
+                };
+            std::error_code ec;
+            if (!r->url.empty()) std::filesystem::create_directories(target.parent_path(),ec);
+            auto result=ec || std::filesystem::is_symlink(modelsFolder(),ec)
+                ? lm::DownloadResult{false,false,zh ? "模型目录不可用，请检查权限":"Check model directory permissions"}
+                : lm::install(dataDir(),m_cancelDownload,track,zh);
+            if (result.ok && !r->url.empty() && !m_cancelDownload &&
+                lm::sha256Of(target,m_cancelDownload)!=r->sha256)
+                result=lm::download(std::string(r->url),target,r->size,r->sha256,m_cancelDownload,track,zh);
+            if (m_cancelDownload) result={false,true,{}};
+#endif
             const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
             log(result.ok ? "info" : "warn",
                 "download " + std::string(r->id) + (result.ok ? " done" : result.canceled ? " canceled" : " failed: " + result.error)
@@ -987,16 +1059,26 @@ private:
 
 } // namespace
 
+#ifdef _WIN32
 int main()
 {
     WSADATA wsa {};
     if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
         return 1;
+#else
+int main(int argc,char** argv)
+{
+    QCoreApplication app(argc,argv);
+    std::signal(SIGPIPE,SIG_IGN);
+    umask(0077);
+#endif
     int code = 0;
     {
         LocalModel plugin;
         code = plugin.serve();
     }
+#ifdef _WIN32
     ::WSACleanup();
+#endif
     return code;
 }

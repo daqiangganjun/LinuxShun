@@ -17,6 +17,9 @@
 #pragma once
 
 #include <windows.h>
+#ifdef __linux__
+#include "MicPlatform.h"
+#endif
 
 #include <cstdint>
 #include <string>

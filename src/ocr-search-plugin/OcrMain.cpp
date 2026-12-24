@@ -4,16 +4,26 @@
 #include "../capture/IdleGraphics.h"
 #include "../capture-plugin/Protocol.h"
 #include "Phosphor.h"
+#ifdef _WIN32
 #include "PluginWindow.h"
 #include "QmlRuntime.h"
+#else
+#include "DataWindow.h"
+#endif
 #include "SavedWindowSize.h"
 #include "SystemTheme.h"
 #include "WindowFrame.h"
+#ifdef _WIN32
 #include "platform/ClipboardTextMime.h"
+#endif
 #include "platform/IniStore.h"
+#ifdef _WIN32
 #include "platform/IdleTrim.h"
+#endif
 #include "platform/OcrFiles.h"
+#ifdef _WIN32
 #include "platform/WindowEffects.h"
+#endif
 
 #include <QDir>
 #include <QFile>
@@ -32,14 +42,26 @@
 using namespace Qt::StringLiterals;
 using namespace ws::ocrsearch;
 
+#ifdef _WIN32
 extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, int mode)
+#else
+int main()
+#endif
 {
+#ifdef _WIN32
     const bool preview = mode == 1;
     const bool worker = mode == 2;
     const QString appDir = QString::fromWCharArray(host);
     qInstallMessageHandler(ws::pluginwindow::logToStderrAsUtf8); // the window, the preview and the worker alike
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     const QStringList arguments = ws::pluginwindow::arguments();
+#else
+    const auto arguments=ws::pluginwindow::arguments();
+    // --preview-ocr-search 生成原版窗口预览，--ocr-worker 处理单独的识字任务。
+    const bool preview=arguments.contains(u"--preview-ocr-search"_s);
+    const bool worker=arguments.contains(u"--ocr-worker"_s);
+    const auto appDir=ws::pluginwindow::applicationDir(arguments);
+#endif
     const auto option = [&](const QString& name) {
         const int index = arguments.indexOf(name);
         return index >= 0 && index + 1 < arguments.size() ? arguments[index + 1] : QString();
@@ -58,18 +80,30 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
                       {u"uiStyle"_s, option(u"--style"_s)}};
     const bool software
         = appearance.value(u"renderer"_s).toString() == u"software" || arguments.contains(u"--software"_s);
+#ifdef _WIN32
     qputenv("QT_QPA_PLATFORM", software ? "windows:fontengine=gdi" : "windows:fontengine=freetype");
     ws::qmlruntime::prepare();
     QCoreApplication::setLibraryPaths({appDir});
+#else
+    if (worker) qputenv("QT_QPA_PLATFORM","offscreen");
+#endif
     QCoreApplication::setApplicationName(u"WinShunOcrSearch"_s);
     int argc = 1;
     char name[] = "WinShunOcrSearch";
     char* argv[] = {name, nullptr};
+#ifdef _WIN32
     QGuiApplication app(argc, argv);
     ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
+#else
+    QApplication app(argc,argv);
+#endif
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
     QGuiApplication::setQuitOnLastWindowClosed(false);
+#ifdef _WIN32
     QQuickWindow::setGraphicsApi(software ? QSGRendererInterface::Software : QSGRendererInterface::Direct3D11);
+#else
+    if (software) QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+#endif
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     QImageReader::setAllocationLimit(128);
     ws::SystemTheme::setBackdropAvailable(false);
@@ -78,12 +112,20 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
     if (worker) {
         QTranslator workerTranslator;
         ws::uiLanguage::apply(workerTranslator, u"ocr-search"_s, qEnvironmentVariable("WS_LOCALE"));
+#ifdef _WIN32
         ::SetPriorityClass(::GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+#else
+        ::setpriority(PRIO_PROCESS,0,5);
+#endif
         return workerMain(appDir);
     }
     // Fonts only for the window (some 8 MB): the worker draws no text.
     ws::phosphor::loadFonts();
+#ifdef _WIN32
     ws::pluginwindow::useUiFont(ws::pluginwindow::uiFontFile(appDir));
+#else
+    ws::pluginwindow::prepare<Controller>();
+#endif
     QString dataDir
         = preview ? option(u"--data-dir"_s) : params.value(u"dataDir"_s).toString(qEnvironmentVariable("WS_DATA_DIR"));
     // A standalone preview must name its own isolated profile explicitly.
@@ -95,10 +137,14 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
     // inherited; the worker started later inherits these variables.
     const QString temp = QDir(dataDir).filePath(u"tmp"_s);
     if (QDir().mkpath(temp)) {
+#ifdef _WIN32
         // Wide: SQLite reads it with GetTempPathW; the path may not fit the code page.
         const std::wstring native = QDir::toNativeSeparators(temp).toStdWString();
         ::SetEnvironmentVariableW(L"TMP", native.c_str());
         ::SetEnvironmentVariableW(L"TEMP", native.c_str());
+#else
+        qputenv("SQLITE_TMPDIR",QFile::encodeName(temp));
+#endif
     }
     QTranslator translator;
     ws::uiLanguage::apply(translator, u"ocr-search"_s, appearance.value(u"locale"_s).toString());
@@ -106,8 +152,10 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
     QQmlApplicationEngine engine;
     engine.addImportPath(appDir + u"/qml"_s);
     engine.addImageProvider(u"ocrpreview"_s, editor.imageProvider());
+#ifdef _WIN32
     engine.addImageProvider(u"ocrappicon"_s, new ws::pluginwindow::AppIcon(QDir(appDir).filePath(u"WinShun.exe"_s)));
     ws::WindowFrame::setIcon(u"image://ocrappicon/app"_s);
+#endif
     QQuickWindow* window = nullptr;
     const auto applyAppearance = [&](const QJsonObject& look) {
         qputenv("WS_LOCALE", look.value(u"locale"_s).toString(u"zh"_s).toUtf8());
@@ -115,8 +163,10 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
         ws::SavedWindowSize::setRemembering(look.value(u"rememberWindowSize"_s).toBool(true)); // 外观 › 记住窗口大小
         ws::uiLanguage::apply(translator, u"ocr-search"_s, look.value(u"locale"_s).toString());
         engine.retranslate();
+#ifdef _WIN32
         if (window)
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
     };
     applyAppearance(appearance);
     ws::WindowFrame frame(true);
@@ -159,8 +209,10 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
             }
             window->create();
             frame.setWindow(window);
+#ifdef _WIN32
             ws::win::styleFramelessWindow(window, false);
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
             savedSize = new ws::SavedWindowSize(QDir(dataDir).filePath(u"state.ini"_s), u"Window"_s, window);
             savedSize->setWindow(window);
             QObject::connect(window, &QQuickWindow::visibleChanged, &app, [&] {
@@ -180,8 +232,12 @@ extern "C" __declspec(dllexport) int winshunOcrSearchMain(const wchar_t* host, i
         // it, the last run too (as Win顺's settings, GitHub #401).
         if (!window->isVisible())
             savedSize->placeOn();
+#ifdef _WIN32
         ws::win::showInItsState(window);
         window->raise();
+#else
+        window->show();
+#endif
         window->requestActivate();
         return true;
     };

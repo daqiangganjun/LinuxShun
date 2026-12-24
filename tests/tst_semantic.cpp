@@ -5,7 +5,11 @@
 // Win顺 speaks to it, where it offers the 本地模型 plugin on its card.
 
 #include "Chunker.h"
+#ifdef _WIN32
 #include "FileHold.h"
+#else
+#include "FileLease.h"
+#endif
 #include "Embedder.h"
 #include "Store.h"
 
@@ -16,7 +20,14 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#ifdef _WIN32
 #include <psapi.h>
+#else
+#include <sys/resource.h>
+#include <QDir>
+#include <fstream>
+#include <malloc.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -73,9 +84,16 @@ NewFile file(const std::string& path, std::uint32_t stamp, std::vector<std::vect
 // What this process has committed (the memory a job's limit counts).
 std::size_t processCommit()
 {
+#ifdef _WIN32
     PROCESS_MEMORY_COUNTERS_EX counters {sizeof counters};
     ::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters);
     return static_cast<std::size_t>(counters.PagefileUsage);
+#else
+    std::ifstream input("/proc/self/statm");
+    size_t n=0;
+    for (int i=0;i<6;i++) input>>n;
+    return n*sysconf(_SC_PAGESIZE);
+#endif
 }
 
 } // namespace
@@ -138,7 +156,11 @@ private slots:
     void storeFindsReplacesRemoves()
     {
         QTemporaryDir dir;
+#ifdef _WIN32
         const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+#else
+        const auto folder=dir.path().toStdWString()+L"/semantic";
+#endif
         const auto a = unit(64, 1);
         const auto b = unit(64, 2);
         const auto c = unit(64, 3);
@@ -202,7 +224,11 @@ private slots:
     void storeCompacts()
     {
         QTemporaryDir dir;
+#ifdef _WIN32
         const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+#else
+        const auto folder=dir.path().toStdWString()+L"/semantic";
+#endif
         Store store(folder);
         QVERIFY(store.open("m"));
         // Many small segments of the same files, replaced again and again.
@@ -214,11 +240,15 @@ private slots:
         QCOMPARE(store.files(), std::size_t {50});
         QVERIFY(store.compactIfWorth());
         int segments = 0;
+#ifdef _WIN32
         WIN32_FIND_DATAW found;
         const HANDLE find = ::FindFirstFileW((folder + L"\\seg-*").c_str(), &found);
         for (BOOL more = find != INVALID_HANDLE_VALUE; more; more = ::FindNextFileW(find, &found))
             ++segments;
         ::FindClose(find);
+#else
+        segments=QDir(QString::fromStdWString(folder)).entryList({u"seg-*"_s},QDir::Files).size();
+#endif
         QCOMPARE(segments, 1);
         QCOMPARE(store.files(), std::size_t {50});
         QCOMPARE(store.passages(), std::size_t {50});
@@ -234,7 +264,11 @@ private slots:
     void storeCompactsWithoutCopyingTheIndex()
     {
         QTemporaryDir dir;
+#ifdef _WIN32
         const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+#else
+        const auto folder=dir.path().toStdWString()+L"/semantic";
+#endif
         Store store(folder);
         QVERIFY(store.open("m"));
         std::vector<std::vector<float>> some; // vectors of a real model's size, a few reused: only the bytes count here
@@ -268,6 +302,7 @@ private slots:
         QVERIFY(compacted);
 
         qint64 indexBytes = 0;
+#ifdef _WIN32
         WIN32_FIND_DATAW found;
         const HANDLE find = ::FindFirstFileW((folder + L"\\seg-*.bin").c_str(), &found);
         int segments = 0;
@@ -276,6 +311,12 @@ private slots:
             ++segments;
         }
         ::FindClose(find);
+#else
+        int segments=0;
+        for (auto& f:QDir(QString::fromStdWString(folder)).entryInfoList({u"seg-*.bin"_s},QDir::Files)) {
+            indexBytes+=f.size(); ++segments;
+        }
+#endif
         QCOMPARE(segments, 1);
         QVERIFY(indexBytes > 40 * 1024 * 1024);
         const qint64 grew = static_cast<qint64>(peak.load()) - static_cast<qint64>(before);
@@ -292,7 +333,11 @@ private slots:
     void storeStaysConsistentWhenMemoryRunsOut()
     {
         QTemporaryDir dir;
+#ifdef _WIN32
         const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+#else
+        const auto folder=dir.path().toStdWString()+L"/semantic";
+#endif
         const auto a = unit(8, 1); // vectors are mapped, not on the heap: small ones make the heap the part that matters
         {
             Store store(folder);
@@ -304,6 +349,7 @@ private slots:
             }
             QVERIFY(store.flush());
         }
+#ifdef _WIN32
         const HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
         if (!job || !::AssignProcessToJobObject(job, ::GetCurrentProcess()))
             QSKIP("this process cannot be given a memory limit here");
@@ -315,6 +361,15 @@ private slots:
             }
             return ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info) != 0;
         };
+#else
+        malloc_trim(0);
+        const auto limit=[](std::size_t bytes) {
+            rlimit lim{};
+            if (getrlimit(RLIMIT_DATA,&lim)) return false;
+            lim.rlim_cur=bytes ? bytes:lim.rlim_max;
+            return setrlimit(RLIMIT_DATA,&lim)==0;
+        };
+#endif
 
         Store store(folder);
         bool threw = false;
@@ -334,7 +389,9 @@ private slots:
         QVERIFY(store.open("m"));
         QCOMPARE(store.files(), std::size_t {80000});
         QCOMPARE(store.search(a, 1).size(), std::size_t {1});
+#ifdef _WIN32
         ::CloseHandle(job);
+#endif
     }
 
     // What the card says when the index does not fit in the plugin's memory:
@@ -356,6 +413,7 @@ private slots:
     // The limit is read from the job the process is in, as Win顺 sets it.
     void memoryLimitIsReadFromTheJob()
     {
+#ifdef _WIN32
         const HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
         if (!job || !::AssignProcessToJobObject(job, ::GetCurrentProcess()))
             QSKIP("this process cannot be given a memory limit here");
@@ -367,11 +425,21 @@ private slots:
             }
             return ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info) != 0;
         };
+#else
+        const auto limit=[](std::size_t bytes) {
+            rlimit lim{};
+            if (getrlimit(RLIMIT_DATA,&lim)) return false;
+            lim.rlim_cur=bytes ? bytes:lim.rlim_max;
+            return setrlimit(RLIMIT_DATA,&lim)==0;
+        };
+#endif
         QVERIFY(limit(std::size_t {1536} << 20));
         QCOMPARE(memoryLimitMB(), std::size_t {1536});
         QVERIFY(limit(0));
         QCOMPARE(memoryLimitMB(), std::size_t {0});
+#ifdef _WIN32
         ::CloseHandle(job);
+#endif
     }
 
     // A segment damaged part-way (power cut after the rename, a disk that
@@ -381,7 +449,11 @@ private slots:
     void storeKeepsWhatPrecedesADamagedRecord()
     {
         QTemporaryDir dir;
+#ifdef _WIN32
         const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+#else
+        const auto folder=dir.path().toStdWString()+L"/semantic";
+#endif
         const auto a = unit(64, 1);
         const auto b = unit(64, 2);
         {
@@ -644,7 +716,11 @@ private slots:
                     updates.push_back((*message)["params"]["settings"]);
             }
         });
+#ifdef _WIN32
         process.start(QCoreApplication::applicationDirPath() + u"/WinShunSemantic.exe"_s);
+#else
+        process.start(QString::fromUtf8(SEMANTIC_APP));
+#endif
         QVERIFY(process.waitForStarted());
         const auto send = [&](const char* method, Json params, int id = 0) {
             Json message(Json::Object {{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}});

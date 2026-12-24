@@ -113,7 +113,11 @@ void ModelTool::openPath(const QString& path)
     const QString absolute = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
     for (int i = 0; i < int(m_tabs.size()); ++i) {
         const Tab& tab = m_tabs[size_t(i)];
+#ifdef _WIN32
         if (QString::compare(tab.path, absolute, Qt::CaseInsensitive) != 0)
+#else
+        if (tab.path!=absolute)
+#endif
             continue;
         const bool stale
             = !tab.loading && (!tab.error.isEmpty() || tab.saved != QFileInfo(absolute).lastModified());

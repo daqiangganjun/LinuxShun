@@ -119,7 +119,18 @@ public:
     };
     void readTable(const QImage& image, double dpr, std::function<void(TableResult)> done);
     void retry(); // continue the original picture after an OCR package is installed
+#ifdef _WIN32
     void discardPending() { m_pendingImage = {}; }
+#else
+    void discardPending() {
+        m_pendingImage = {};
+        m_thenTranslate = false;
+        m_knownTranslation.clear();
+        ++m_round;
+        m_busy = false;
+        clearTranslation();
+    }
+#endif
     bool needsPackage() const { return !m_pendingImage.isNull(); }
 #ifdef Q_OS_LINUX
     Q_INVOKABLE void afterCopy(QJSValue callback);

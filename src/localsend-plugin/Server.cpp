@@ -7,7 +7,11 @@
 
 #include <ws2tcpip.h>
 
+#ifdef _WIN32
 #include <iphlpapi.h>
+#else
+#include <fstream>
+#endif
 
 #include <algorithm>
 #include <deque>
@@ -99,7 +103,9 @@ bool sameToken(const std::string& a, const std::string& b)
 void cutOff(SOCKET s)
 {
     ::shutdown(s, SD_BOTH);
+#ifdef _WIN32
     ::CancelIoEx(reinterpret_cast<HANDLE>(s), nullptr);
+#endif
 }
 
 // The sender gave up while its prepare-upload waited: it closed the
@@ -110,7 +116,11 @@ bool peerLeft(SOCKET s)
     FD_ZERO(&read);
     FD_SET(s, &read);
     timeval none {0, 0};
+#ifdef _WIN32
     return ::select(0, &read, nullptr, nullptr, &none) > 0;
+#else
+    return ::select(s+1,&read,nullptr,nullptr,&none)>0;
+#endif
 }
 
 // Is the port free on every address (nobody, LocalSend included, holds
@@ -121,8 +131,13 @@ bool portFree(int port)
     const SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET)
         return false;
+#ifdef _WIN32
     BOOL exclusive = TRUE;
     ::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#else
+    constexpr int reuse=1;
+    ::setsockopt(s,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse);
+#endif
     sockaddr_in a {};
     a.sin_family = AF_INET;
     a.sin_port = htons(static_cast<u_short>(port));
@@ -139,6 +154,7 @@ bool portFree(int port)
 // tables cannot be read.
 bool wildcardTakenByAnother(int port)
 {
+#ifdef _WIN32
     const DWORD me = ::GetCurrentProcessId();
     for (const ULONG family : {ULONG {AF_INET}, ULONG {AF_INET6}}) {
         ULONG size = 0;
@@ -166,6 +182,19 @@ bool wildcardTakenByAnother(int port)
         }
     }
     return false;
+#else
+    for (auto* table:{"/proc/net/tcp","/proc/net/tcp6"}) {
+        std::ifstream in(table);
+        std::string row;
+        while (std::getline(in,row)) {
+            char addr[34]; unsigned p=0,state=0;
+            if (std::sscanf(row.c_str()," %*d: %32[0-9A-F]:%x %*s %x",addr,&p,&state)==3 &&
+                p==unsigned(port) && state==10 && std::string_view(addr).find_first_not_of('0')==std::string_view::npos)
+                return true;
+        }
+    }
+    return false;
+#endif
 }
 
 SOCKET listenOn(const std::string& ip, int port)
@@ -173,8 +202,13 @@ SOCKET listenOn(const std::string& ip, int port)
     const SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET)
         return s;
+#ifdef _WIN32
     BOOL exclusive = TRUE;
     ::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#else
+    constexpr int reuse=1;
+    ::setsockopt(s,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse);
+#endif
     sockaddr_in a {};
     a.sin_family = AF_INET;
     a.sin_port = htons(static_cast<u_short>(port));
@@ -245,7 +279,11 @@ Receiver::~Receiver()
     // ending the process beats it running on freed memory.
     if (!m_threadsDone.wait_for(lock, 20s, [&] { return m_threads == 0; })) {
         logWarning("connections did not end; exiting");
+#ifdef _WIN32
         ::TerminateProcess(::GetCurrentProcess(), 3);
+#else
+        std::_Exit(3);
+#endif
     }
 }
 
@@ -368,7 +406,11 @@ void Receiver::stopListening()
         m_port = 0;
     }
     for (const auto& l : listeners)
+#ifdef _WIN32
         ::closesocket(l->socket); // accept() returns: the thread ends
+#else
+        { ::shutdown(l->socket,SHUT_RDWR); ::closesocket(l->socket); }
+#endif
     for (const auto& l : listeners) {
         if (l->thread.joinable())
             l->thread.join();
@@ -379,12 +421,20 @@ void Receiver::acceptLoop(Listener* listener)
 {
     for (;;) {
         sockaddr_in peer {};
+#ifdef _WIN32
         int size = sizeof peer;
+#else
+        socklen_t size=sizeof peer;
+#endif
         const SOCKET s = ::accept(listener->socket, reinterpret_cast<sockaddr*>(&peer), &size);
         if (s == INVALID_SOCKET) {
             const int error = ::WSAGetLastError();
             if (error == WSAECONNRESET || error == WSAEMFILE || error == WSAENOBUFS) {
+#ifdef _WIN32
                 ::Sleep(50);
+#else
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#endif
                 continue;
             }
             return; // closed

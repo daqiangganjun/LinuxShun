@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QSize>
+#ifdef Q_OS_LINUX
+#include "KeyCodes.h"
+#endif
 #include <QPoint>
 #include <QString>
 #include <QStringList>

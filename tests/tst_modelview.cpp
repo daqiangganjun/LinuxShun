@@ -1,7 +1,11 @@
 #include "Association.h"
 #include "Camera.h"
 #include "FbxLoader.h"
+#ifdef _WIN32
 #include "Manifest.h"
+#else
+#include <QGuiApplication>
+#endif
 #include "ModelTool.h"
 #include "Renderer.h"
 #include "Tga.h"
@@ -500,6 +504,7 @@ void ModelViewTest::objSaysWhatIsWrong()
 // In a registry key of the test's own, never the user's file types.
 void ModelViewTest::opensHereOnlyWhenAsked()
 {
+#ifdef _WIN32
     const QString parent = QStringLiteral("Software\\WinShunTests");
     const QString own = parent + QStringLiteral("\\modelview-%1").arg(QCoreApplication::applicationPid());
     const auto cleanup = qScopeGuard([&] {
@@ -599,6 +604,27 @@ void ModelViewTest::opensHereOnlyWhenAsked()
     QVERIFY(missing(classes + QStringLiteral("\\WinShun.ObjModel")));
     QVERIFY(missing(classes + QStringLiteral("\\SystemFileAssociations")));
     QVERIFY(missing(classes + QStringLiteral("\\Applications")));
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto original=qgetenv("XDG_CONFIG_HOME");
+    const auto restore=qScopeGuard([&]{qputenv("XDG_CONFIG_HOME",original);});
+    qputenv("XDG_CONFIG_HOME",dir.path().toUtf8());
+    const auto path=dir.filePath(QStringLiteral("mimeapps.list"));
+    const QByteArray other="[Default Applications]\nmodel/obj=other.desktop;\n";
+    QVERIFY(writeFile(path,other));
+    Association assoc(QStringLiteral(WS_MODELS_EXE));
+    QVERIFY(!assoc.isSet());
+    assoc.refresh({});
+    QVERIFY(!assoc.isSet());
+    QVERIFY(assoc.set({}));
+    QVERIFY(assoc.isSet());
+    assoc.clear();
+    QVERIFY(!assoc.isSet());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(),other);
+#endif
 }
 
 // The built plugin, as Win顺 would start it: a QML type or file missing from
@@ -626,13 +652,23 @@ void ModelViewTest::manifestIsTaken()
 {
     QFile file(QStringLiteral(WS_MODELS_MANIFEST));
     QVERIFY(file.open(QIODevice::ReadOnly));
+#ifdef _WIN32
     QString error;
     const std::optional<ws::plugin::Manifest> manifest = ws::plugin::Manifest::parse(file.readAll(), &error);
     QVERIFY2(manifest, qPrintable(error));
     QCOMPARE(manifest->id, QStringLiteral("winshun.models"));
     QVERIFY(manifest->resident());
+#else
+    const auto manifest=QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(manifest[QStringLiteral("id")].toString(),QStringLiteral("winshun.models"));
+    QCOMPARE(manifest[QStringLiteral("runtime")].toObject()[QStringLiteral("mode")].toString(),QStringLiteral("resident"));
+#endif
 }
 
+#ifdef _WIN32
 QTEST_GUILESS_MAIN(ModelViewTest)
+#else
+QTEST_MAIN(ModelViewTest)
+#endif
 
 #include "tst_modelview.moc"

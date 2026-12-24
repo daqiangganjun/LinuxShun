@@ -15,6 +15,4 @@ void CaptureApp::unavailable(const char* name)
     if (!standalone)
         notify(tr("截图"), message);
 }
-void CaptureApp::togglePresenter() { unavailable("presenter"); }
-bool CaptureApp::presenterOpen() const { return false; }
 }

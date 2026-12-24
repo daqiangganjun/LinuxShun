@@ -4,7 +4,11 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifdef _WIN32
 #include <psapi.h>
+#else
+#include "LocalPlatform.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -84,7 +88,11 @@ sockaddr_in loopback(int port)
 std::vector<std::wstring> arguments(const Launch& launch)
 {
     std::vector<std::wstring> args {
+#ifdef _WIN32
         L"--model", launch.model.wstring(),
+#else
+        L"--model", winshun::wide(launch.model.string()),
+#endif
         L"--alias", winshun::wide(launch.alias),
         L"--host", L"127.0.0.1",
         L"--port", std::to_wstring(launch.port),
@@ -118,7 +126,11 @@ std::vector<std::wstring> arguments(const Launch& launch)
 
 std::wstring commandLine(const Launch& launch)
 {
+#ifdef _WIN32
     std::wstring line = quoted(launch.program.wstring());
+#else
+    std::wstring line = quoted(winshun::wide(launch.program.string()));
+#endif
     for (const std::wstring& arg : arguments(launch))
         line += L' ' + quoted(arg);
     return line;
@@ -242,7 +254,11 @@ int probe(int port, const char* path, int timeoutMs)
     FD_SET(socket.s, &writable);
     fd_set failed = writable;
     timeval wait {timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+#ifdef _WIN32
     if (::select(0, nullptr, &writable, &failed, &wait) <= 0 || FD_ISSET(socket.s, &failed))
+#else
+    if (::select(socket.s+1, nullptr, &writable, &failed, &wait) <= 0 || FD_ISSET(socket.s,&failed) || socketError(socket.s))
+#endif
         return -1;
     nonBlocking = 0;
     ::ioctlsocket(socket.s, FIONBIO, &nonBlocking);
@@ -287,14 +303,26 @@ LlamaServer::~LlamaServer() { stop(); }
 
 bool LlamaServer::running() const
 {
+#ifdef _WIN32
     return m_process && ::WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT;
+#else
+    siginfo_t status{};
+    if (m_process<=0) return false;
+    int result;
+    do result=waitid(P_PID,m_process,&status,WEXITED|WNOHANG|WNOWAIT); while(result<0 && errno==EINTR);
+    return result==0 && !status.si_pid;
+#endif
 }
 
 std::string LlamaServer::reap(bool chinese)
 {
+#ifdef _WIN32
     DWORD code = 0;
     if (!m_process || !::GetExitCodeProcess(m_process, &code))
         code = 0;
+#else
+    const auto code=exitCode(m_process);
+#endif
     if (m_reader.joinable())
         m_reader.join(); // its last lines: the pipe broke with the process
     const std::string text = stoppedText(lastLines(), code, m_launch.gpu, chinese);
@@ -341,14 +369,19 @@ bool LlamaServer::gpuTrouble() const
 
 std::uint64_t LlamaServer::memory() const
 {
+#ifdef _WIN32
     PROCESS_MEMORY_COUNTERS_EX counters {};
     if (!m_process || !::GetProcessMemoryInfo(m_process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters))
         return 0;
     return counters.PrivateUsage;
+#else
+    return rss(m_process);
+#endif
 }
 
 void LlamaServer::stop()
 {
+#ifdef _WIN32
     if (m_process) {
         // Nothing of its own to save: ended at once (a request it was
         // answering sees its connection close).
@@ -357,17 +390,35 @@ void LlamaServer::stop()
         ::CloseHandle(m_process);
         m_process = nullptr;
     }
+#else
+    if (m_process>0) {
+        if (running()) ::kill(m_process,SIGKILL);
+        if (m_owner.joinable()) m_owner.join();
+        while (::waitpid(m_process,nullptr,0)<0 && errno==EINTR) {}
+        m_process=0;
+    }
+#endif
     if (m_reader.joinable())
         m_reader.join(); // the pipe broke with the process
 }
 
+#ifdef _WIN32
 void LlamaServer::readOutput(HANDLE pipe, std::filesystem::path log)
+#else
+void LlamaServer::readOutput(int pipe, std::filesystem::path log)
+#endif
 {
+#ifdef _WIN32
     HANDLE file = ::CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
         FILE_ATTRIBUTE_NORMAL, nullptr);
+#else
+    QSaveFile file(QString::fromStdString(log.string()));
+    const bool logging=file.open(QIODevice::WriteOnly);
+#endif
     std::string pending;
     char buffer[8192];
     for (;;) {
+#ifdef _WIN32
         DWORD read = 0;
         if (!::ReadFile(pipe, buffer, sizeof buffer, &read, nullptr) || read == 0)
             break;
@@ -375,6 +426,12 @@ void LlamaServer::readOutput(HANDLE pipe, std::filesystem::path log)
             DWORD written = 0;
             ::WriteFile(file, buffer, read, &written, nullptr);
         }
+#else
+        const auto read=::read(pipe,buffer,sizeof buffer);
+        if (read<0 && errno==EINTR) continue;
+        if (read<=0) break;
+        if (logging && file.write(buffer,read)!=read) file.cancelWriting();
+#endif
         pending.append(buffer, read);
         for (std::size_t end; (end = pending.find('\n')) != std::string::npos;) {
             std::string line = pending.substr(0, end);
@@ -388,9 +445,14 @@ void LlamaServer::readOutput(HANDLE pipe, std::filesystem::path log)
                 m_tail.pop_front();
         }
     }
+#ifdef _WIN32
     if (file != INVALID_HANDLE_VALUE)
         ::CloseHandle(file);
     ::CloseHandle(pipe);
+#else
+    if (logging) file.commit();
+    ::close(pipe);
+#endif
 }
 
 bool LlamaServer::start(const Launch& launch, const std::filesystem::path& log, const std::atomic_bool& cancel, int timeoutMs,
@@ -406,6 +468,7 @@ bool LlamaServer::start(const Launch& launch, const std::filesystem::path& log, 
     m_timedOut = false;
     m_report.clear();
     std::error_code ec;
+#ifdef _WIN32
     if (!std::filesystem::is_regular_file(launch.program, ec)) {
         error = chinese ? "插件不完整：找不到 llama-server.exe，请重新安装“本地模型”插件"
                         : "The plugin is incomplete (no llama-server.exe): install it again";
@@ -457,6 +520,19 @@ bool LlamaServer::start(const Launch& launch, const std::filesystem::path& log, 
     }
     ::CloseHandle(info.hThread);
     m_process = info.hProcess;
+#else
+    if (!std::filesystem::is_regular_file(launch.program,ec)) {
+        error=chinese?"未安装本地运行库，请点击下载":"Local runtime missing. Click Download.";
+        return false;
+    }
+    int readEnd=-1;
+    m_process=launchProcess(launch,readEnd,m_owner);
+    if (m_process<=0) {
+        if (m_owner.joinable()) m_owner.join();
+        error=chinese ? "本地模型运行库不可用，请在插件卡片中重试下载" : "Local runtime unavailable. Download it again on the plugin card.";
+        return false;
+    }
+#endif
     m_reader = std::thread([this, readEnd, log] { readOutput(readEnd, log); });
 
     // Up when /health answers 200 (503 while the model loads).
@@ -473,8 +549,12 @@ bool LlamaServer::start(const Launch& launch, const std::filesystem::path& log, 
             return false;
         }
         if (!running()) {
+#ifdef _WIN32
             DWORD code = 0;
             ::GetExitCodeProcess(m_process, &code);
+#else
+            unsigned long code=exitCode(m_process);
+#endif
             char ended[40];
             std::snprintf(ended, sizeof ended, "llama-server ended (0x%08lX)", code);
             giveUp(ended, seconds(had), seconds(frozen), health); // and the reader has every line now
@@ -504,6 +584,7 @@ bool LlamaServer::start(const Launch& launch, const std::filesystem::path& log, 
 
 void LlamaServer::giveUp(const std::string& why, long long seconds, long long frozenSeconds, int health)
 {
+#ifdef _WIN32
     FILETIME created {}, exited {}, kernel {}, user {};
     ::GetProcessTimes(m_process, &created, &exited, &kernel, &user);
     const auto ticks = [](const FILETIME& t) { return (std::uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
@@ -512,6 +593,14 @@ void LlamaServer::giveUp(const std::string& why, long long seconds, long long fr
     char figures[160];
     std::snprintf(figures, sizeof figures, ", CPU %.1f s, working set %llu MB",
         static_cast<double>(ticks(kernel) + ticks(user)) / 1e7, static_cast<unsigned long long>(counters.WorkingSetSize >> 20));
+#else
+    clockid_t id{};
+    timespec elapsed{};
+    if (m_process>0 && clock_getcpuclockid(m_process,&id)==0) clock_gettime(id,&elapsed);
+    char figures[160];
+    std::snprintf(figures,sizeof figures,", CPU %.1f s, working set %llu MB",
+        double(elapsed.tv_sec)+elapsed.tv_nsec/1e9,static_cast<unsigned long long>(memory()>>20));
+#endif
     m_report = why + " after " + std::to_string(seconds) + " s";
     if (frozenSeconds > 0)
         m_report += " (" + std::to_string(frozenSeconds) + " s asleep or frozen not counted)";

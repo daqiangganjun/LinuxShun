@@ -20,7 +20,13 @@
 #include <QStringDecoder>
 #include <QUuid>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include "Cast.h"
+#include <poll.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -76,6 +82,7 @@ public:
             m_bytes.remove(0, end + 1);
             return true;
         }
+#ifdef Q_OS_WIN
         DWORD available = 0;
         const HANDLE pipe = ::GetStdHandle(STD_INPUT_HANDLE);
         if (!::PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) { closed = true; return false; }
@@ -83,6 +90,13 @@ public:
             char buffer[4096];
             DWORD count = 0;
             if (!::ReadFile(pipe, buffer, std::min<DWORD>(sizeof buffer, available), &count, nullptr) || !count) {
+#else
+        pollfd pipe{STDIN_FILENO, POLLIN, 0};
+        if (poll(&pipe, 1, 0) > 0) {
+            char buffer[4096];
+            const auto count = ::read(0, buffer, sizeof buffer);
+            if (count <= 0) {
+#endif
                 closed = true;
                 return false;
             }
@@ -116,6 +130,7 @@ Result supervise(const WorkerProgram& program, QJsonObject request, const Option
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert(u"WINSHUN_RECORDING_LOCALE"_s, QLocale().name());
     process.setProcessEnvironment(environment);
+#ifdef Q_OS_WIN
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
         args->flags |= CREATE_NO_WINDOW;
     });
@@ -128,6 +143,10 @@ Result supervise(const WorkerProgram& program, QJsonObject request, const Option
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     }
+#else
+    environment.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+    process.setProcessEnvironment(environment);
+#endif
     process.start();
     const auto cleanup = qScopeGuard([&] {
         if (process.state() != QProcess::NotRunning) { process.kill(); process.waitForFinished(3000); }
@@ -136,12 +155,14 @@ Result supervise(const WorkerProgram& program, QJsonObject request, const Option
         result.error = QCoreApplication::translate("Recording", "无法启动录屏工作进程：%1").arg(process.errorString());
         return result;
     }
+#ifdef Q_OS_WIN
     const HANDLE child = ::OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(process.processId()));
     if (child) {
         if (job && !::AssignProcessToJobObject(job, child))
             qWarning("Recording: could not attach worker to lifetime job (error %lu)", ::GetLastError());
         ::CloseHandle(child);
     }
+#endif
     process.write(line(request));
     QElapsedTimer lastProgress, stopping, lastCommand;
     lastProgress.start();
@@ -197,7 +218,11 @@ Result supervise(const WorkerProgram& program, QJsonObject request, const Option
             // UTF-8 if it is; else Qt's own log in the ANSI code page (QT_FORCE_STDERR_LOGGING).
             QStringDecoder utf8(QStringConverter::Utf8);
             const QString text = utf8(errors);
+#ifdef Q_OS_WIN
             qWarning().noquote() << "Recording worker:" << (utf8.hasError() ? QString::fromLocal8Bit(errors) : text).trimmed();
+#else
+            qWarning().noquote() << "Recording worker:" << text.trimmed();
+#endif
         }
         if (received.size() > kMaxMessage) { reason = u"worker protocol"_s; break; }
         qsizetype end;
@@ -234,8 +259,12 @@ Result supervise(const WorkerProgram& program, QJsonObject request, const Option
         qWarning().noquote() << "Recording:" << reason << "encoder:" << result.encoder << "frames:" << result.frames;
         const QString temporary = request.value(u"temporary"_s).toString();
         if (!temporary.isEmpty()) {
+#ifdef Q_OS_WIN
             if (result.frames && QFileInfo::exists(temporary)) result.path = temporary;
             else QFile::remove(temporary); // this attempt's UUID-named file only
+#else
+            if (QFileInfo(temporary).size() > 0) result.path = temporary;
+#endif
         }
         result.error = QCoreApplication::translate("Recording", "录屏工作进程未响应或意外退出（%1）。请重试；已恢复操作。").arg(reason);
         if (!result.path.isEmpty())
@@ -265,6 +294,14 @@ Result recordIsolated(const WorkerProgram& program, const Options& options, Cont
         {u"doubleTap"_s, options.keys.doubleTap}, {u"hotkeys"_s, hotkeys},
         {u"words"_s, QJsonArray {w.space, w.left, w.right, w.middle, w.back, w.forward}}, {u"syntheticMs"_s, syntheticMs}};
     Result result;
+#ifdef Q_OS_LINUX
+    Cast cast;
+    if (syntheticMs < 0) {
+        if (!cast.open(options, control, result.error)) return result;
+        request.insert(u"node"_s, qint64(cast.node()));
+        request.insert(u"overlay"_s, options.overlayFile);
+    }
+#endif
     for (int attempt = 0; attempt < (options.software ? 1 : 2); ++attempt) {
         request.insert(u"software"_s, options.software || attempt > 0);
         // The second attempt is the plainest way there is: the system's
@@ -274,22 +311,37 @@ Result recordIsolated(const WorkerProgram& program, const Options& options, Cont
         request.insert(u"temporary"_s, options.path + u'.' + QUuid::createUuid().toString(QUuid::Id128) + u".partial.mp4"_s);
         result = supervise(program, request, &options, control, progress);
         const QString temporary = request.value(u"temporary"_s).toString();
+#ifdef Q_OS_LINUX
+        if (!result.path.isEmpty()) break;
+#endif
         if (result.error.isEmpty() || result.elapsedMs >= 1000 || (!result.path.isEmpty() && result.path != temporary)
             || control.stop || QFileInfo::exists(options.path)) break;
         if (!options.software && attempt == 0) {
+#ifdef Q_OS_WIN
             qWarning().noquote() << "Recording: retrying with software encoding after" << result.error;
+#else
+            qWarning().noquote() << "Recording: retrying software encoding at" << result.stage;
+#endif
             QFile::remove(temporary); // only this failed startup attempt's staging file
             Progress retry;
             retry.stage = u"software fallback"_s;
             if (progress) progress(retry);
         }
     }
+#ifdef Q_OS_LINUX
+    if (cast.interrupted() && !control.discard && result.error.isEmpty())
+        result.error=QCoreApplication::translate("Recording", "投放源已关闭，录制已停止。");
+#endif
     // Frames against the time say whether this computer kept up with the rate asked for.
     qInfo().noquote() << "Recording finished: encoder" << result.encoder << "hardware" << result.hardware << result.rate
                      << "screen" << result.screen << "size" << options.region.size() << "scale" << result.scale << "fps" << options.fps
                      << "frames" << result.frames << "elapsed ms" << result.elapsedMs << "stage" << result.stage << "-" << result.timing;
     if (!result.refused.isEmpty()) qWarning().noquote() << "Recording: refused before that:" << result.refused;
+#ifdef Q_OS_WIN
     if (!result.error.isEmpty()) qWarning().noquote() << result.error;
+#else
+    if (!result.error.isEmpty()) qWarning().noquote() << "Recording failed at" << result.stage;
+#endif
     return result;
 }
 
@@ -319,6 +371,10 @@ static int runWorker()
     }
     const auto r = request.value(u"region"_s).toArray();
     Options options;
+#ifdef Q_OS_LINUX
+    options.node = quint32(request.value(u"node"_s).toInteger());
+    options.overlayFile = request.value(u"overlay"_s).toString();
+#endif
     if (r.size() == 4) options.region = QRect(r[0].toInt(), r[1].toInt(), r[2].toInt(), r[3].toInt());
     options.path = request.value(u"path"_s).toString();
     options.temporary = request.value(u"temporary"_s).toString();
@@ -333,6 +389,9 @@ static int runWorker()
     options.cursorTrail = request.value(u"cursorTrail"_s).toBool();
     options.pointerScale = request.value(u"pointerScale"_s).toDouble(1);
     options.outputScale = request.value(u"outputScale"_s).toDouble(1);
+#ifdef Q_OS_LINUX
+    if (request.contains(u"font"_s))
+#endif
     options.keyFont.fromString(request.value(u"font"_s).toString());
     options.keys.mode = keycaps::Mode(request.value(u"keys"_s).toInt());
     options.keys.mouse = request.value(u"mouse"_s).toBool();
@@ -371,7 +430,11 @@ static int runWorker()
                         {char16_t(key[7].toInt()), char16_t(key[8].toInt())}});
                 }
             }
+#ifdef Q_OS_WIN
             if (input.closed) { control.stop = true; control.discard = true; return; }
+#else
+            if (input.closed) { control.stop = true; return; }
+#endif
             std::this_thread::sleep_for(pollInterval);
         }
     });

@@ -10,6 +10,13 @@
 #include "Platform.h"
 #include "CaptureOcr.h"
 #include "CaptureFormula.h"
+#include "RecordingWorker.h"
+#include "PresenterHost.h"
+#include "MediaCheck.h"
+#include "RecordingInput.h"
+#include <sys/resource.h>
+#include <csignal>
+#include "MotionPage.h"
 #include "FormulaPicture.h"
 #include "CaptureCollage.h"
 #include "LineHost.h"
@@ -35,6 +42,7 @@
 #include <QDir>
 #include "Clipboard.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QFileDialog>
 #include <QLineEdit>
 #include <QMenu>
@@ -124,6 +132,13 @@ private:
         return QImage::fromData(readSelection().bytes);
     }
 private slots:
+    void mediaRecording();
+    void mediaPresenter();
+    void mediaGif();
+    void mediaPerformance();
+    void mediaWindow();
+    void mediaCrash();
+    void selectedTranslation();
     void qrLink();
     void scriptCleanup();
     void downloadCancellation();
@@ -276,6 +291,55 @@ private slots:
         picture.show();
         QTRY_VERIFY(picture.isExposed());
         TestHost host;
+        QTcpServer local;
+        QVERIFY(local.listen(QHostAddress::LocalHost));
+        QProcess translator;
+        translator.start(qApp->applicationDirPath()+u"/../lib/linuxshun/plugins/winshun.translate/WinShunTranslate"_s,QStringList{});
+        QVERIFY(translator.waitForStarted());
+        const auto stop=qScopeGuard([&]{translator.closeWriteChannel(); translator.waitForFinished(2000);});
+        int ticket=0;
+        auto call=[&](const QString& method,const QJsonObject& args) {
+            const int id=++ticket;
+            const QJsonObject message{{u"id"_s,id},{u"method"_s,method},{u"params"_s,args}};
+            translator.write(QJsonDocument(message).toJson(QJsonDocument::Compact)+'\n');
+            QJsonObject result;
+            const auto answered=QTest::qWaitFor([&] {
+                while (translator.canReadLine()) {
+                    const auto response=QJsonDocument::fromJson(translator.readLine()).object();
+                    if (response.value(u"id"_s).toInt()==id) {
+                        result=response.value(u"result"_s).toObject();
+                        return true;
+                    }
+                }
+                return false;
+            },3000);
+            return answered ? result : QJsonObject{};
+        };
+        int requests=0;
+        connect(&local,&QTcpServer::newConnection,&local,[&]{
+            auto* socket=local.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket]{
+                if (!socket->peek(socket->bytesAvailable()).contains("2026")) return;
+                const auto data=socket->readAll();
+                QVERIFY(data.startsWith("POST /v1/chat/completions"));
+                ++requests;
+                const QByteArray body=R"({"choices":[{"message":{"content":"宿主翻译"}}]})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "+
+                    QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+                socket->disconnectFromHost();
+            });
+        });
+        QJsonObject settings{{u"provider"_s,u"openai"_s},{u"model"_s,u"fixture"_s},
+            {u"endpoint"_s,u"http://127.0.0.1:%1/v1"_s.arg(local.serverPort())}};
+        const auto ready=call(u"initialize"_s,{{u"settings"_s,settings},{u"locale"_s,u"zh"_s},{u"dataDir"_s,qEnvironmentVariable("WORK") + u"/translate"_s}});
+        QVERIFY(ready.contains(u"protocolVersion"_s));
+        host.translator=[&](const QString& text) {
+            const auto rows=call(u"query"_s,{{u"command"_s,u"tr"_s},{u"source"_s,u"command"_s},
+                {u"queryId"_s,ticket},{u"text"_s,text}}).value(u"items"_s).toArray();
+            if (rows.isEmpty()) return QString();
+            const auto item=rows.first().toObject();
+            return item.value(u"id"_s)==u"t"_s ? item.value(u"copy"_s).toString(item.value(u"title"_s).toString()) : QString();
+        };
         QVERIFY(host.start(qEnvironmentVariable("WORK") + u"/translation-host"_s));
         host.send({{u"method"_s, u"menu"_s}, {u"params"_s, QJsonObject{{u"id"_s, u"translate"_s}}}});
         QVERIFY(host.wait([&] { return !host.timings.isEmpty(); }));
@@ -289,6 +353,9 @@ private slots:
             host.drain();
             QTest::qWait(25);
         }
+        QVERIFY(requests>0);
+        QVERIFY(!host.requests.contains(QString()));
+        QCOMPARE(QSet<QString>(host.requests.begin(),host.requests.end()).size(),host.requests.size());
         record(u"30-host-translation"_s);
         QImage translated = QImage(screens.filePath(u"30-host-translation-Virtual-0.png"_s)).copy(140,160,610,150);
         ocr::setComponentsRoot(root);
@@ -434,9 +501,13 @@ private slots:
         route.move(460, 270);
         app.hangByUser(image, {});
         QTRY_VERIFY(app.m_line && app.m_line->revealed() && app.m_line->handle());
+        route.move(640, 52);
+        QTRY_VERIFY(!app.m_line->window().cardRects().empty());
         QTest::qWait(500);
         record(u"36-line"_s);
-        route.move(640, 70);
+        QVERIFY(app.m_line->revealed());
+        const auto card=app.m_line->window().cardRects().front().center();
+        route.move(card.x(), card.y());
         QTest::qWait(700);
         record(u"37-zoom"_s);
         route.button(true);
@@ -496,8 +567,14 @@ private slots:
         QTRY_COMPARE(pendingJobs.load(), 0);
         QVERIFY(readSelection("text/plain").bytes.contains("2026"));
         reader.translate(reader.text());
-        QTRY_COMPARE(reader.translationNeeds(), u"service"_s);
-        record(u"25-translate-setup"_s);
+        if (qEnvironmentVariableIsSet("LINUXSHUN_OFFLINE")) {
+            QTRY_VERIFY_WITH_TIMEOUT(!reader.translating(),12000);
+            QVERIFY2(reader.translation().contains(u"2026"),qPrintable(reader.translationNote()));
+            record(u"25-translate-offline"_s);
+        } else {
+            QTRY_COMPARE(reader.translationNeeds(), u"service"_s);
+            record(u"25-translate-setup"_s);
+        }
         app.closeCaptureOcr();
         QImage table(640, 220, QImage::Format_RGB32);
         table.fill(Qt::white);
@@ -546,7 +623,9 @@ private slots:
         QVERIFY(server.listen(QHostAddress::LocalHost));
         QFile file(data.filePath(u"WinShun.ini"_s));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write("[Plugin.winshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:" +
+        const bool offline=qEnvironmentVariableIsSet("LINUXSHUN_OFFLINE");
+        if (offline) file.write("[Plugin.winshun.translate]\nSetting.provider=local\n");
+        else file.write("[Plugin.winshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:" +
             QByteArray::number(server.serverPort()) + "/v1\nSetting.model=example\n");
         file.close();
         connect(&server, &QTcpServer::newConnection, &app, [&] {
@@ -566,7 +645,10 @@ private slots:
         app.translatePin(pin, false);
         QTRY_VERIFY_WITH_TIMEOUT(pin->translationShown(), 8500);
         QVERIFY(pin->translatedImage() != pin->originalImage());
-        QVERIFY(pin->translatedWords().contains(u"截图工具"));
+        if (offline) {
+            qInfo()<<"Offline capture translation"<<pin->translatedWords();
+            QVERIFY(pin->translatedWords().contains(u"2026") && pin->translatedWords().contains(u"table",Qt::CaseInsensitive) && pin->translatedWords().contains(u"test",Qt::CaseInsensitive));
+        } else QVERIFY(pin->translatedWords().contains(u"截图工具"));
         record(u"28-translation"_s);
         pin->showOtherSide();
         QVERIFY(!pin->translationShown());
@@ -902,8 +984,32 @@ private slots:
         QTRY_COMPARE(app.m_pins->count(), 2);
         QCOMPARE(app.m_pins->all().back()->image().convertToFormat(QImage::Format_RGB32), edited);
         app.m_pins->closeAll();
+        QCOMPARE(ctrl.m_overlays.front().window.data(),firstOverlay);
+        QVERIFY(QFileInfo::exists(path));
+        QVERIFY2(qmlWarnings.isEmpty(), qPrintable(qmlWarnings.join(u'\n')));
+    }
+
+    void displays()
+    {
+        Protocol channel({});
+        QStringList qmlWarnings;
+        const QDir data(qEnvironmentVariable("WORK") + u"/displays"_s);
+        QVERIFY(QDir().mkpath(data.path()));
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone=true;
+        app.start({},false);
+        auto& ctrl=*app.m_capture;
+        capture=&app;
+        connect(&app.m_qml,&QQmlEngine::warnings,&app,[&](const QList<QQmlError>& warnings) {
+            for (const auto& warning : warnings) qmlWarnings.append(warning.toString());
+        });
+        app.showSettings();
+        QTRY_VERIFY(app.m_settingsWindow && app.m_settingsWindow->isExposed());
         QImage sample(240, 120, QImage::Format_RGB32);
         sample.fill(Qt::cyan);
+        const auto path=writePictureCopy(sample,data.filePath(u"copied"_s));
+        QVERIFY(!path.isEmpty());
+        QVERIFY(copyFileToClipboard(path));
         auto* crossPin = app.pins().pin(sample, {790, 440});
         QVERIFY(crossPin);
         auto* surfacePin = reinterpret_cast<QWindow*>(crossPin->hwnd());
@@ -922,6 +1028,8 @@ private slots:
         QTest::qWait(300);
         ctrl.triggerWhole(Capture::Whole::Screen, u"none"_s);
         QTRY_COMPARE_WITH_TIMEOUT(ctrl.m_session.selectionScreen(), 1, 1500);
+        auto* firstOverlay=ctrl.m_overlays.front().window.data();
+        QVERIFY(firstOverlay);
         ctrl.cancelAll();
         start(1);
         QVERIFY(!QTest::currentTestFailed());
@@ -1185,6 +1293,8 @@ private slots:
             std::ranges::sort(ms);
             qInfo().noquote() << "Latency" << name << "cold" << cold << "p50" << ms.at(9) << "p95" << ms.at(18);
         }
+        host.supersede=true;
+        QVERIFY(copyText(u"newer clipboard"_s));
         host.trigger();
         QVERIFY(host.wait([&] { return host.timings.size() == 22; }));
         route.move(170, 150);
@@ -1206,6 +1316,8 @@ private slots:
         QFile raw(image.value(u"file"_s).toString());
         QVERIFY(raw.open(QIODevice::ReadOnly));
         QCOMPARE(raw.read(4), QByteArray("WIMG"));
+        QTest::qWait(450);
+        QCOMPARE(readSelection().bytes,QByteArray("newer clipboard"));
         host.send({{u"method"_s, u"shutdown"_s}, {u"id"_s, 77}});
         QVERIFY(host.process.waitForFinished(3500));
         host.drain();
@@ -1290,6 +1402,13 @@ private slots:
         pollfd pfd{owner, POLLIN, 0};
         QCOMPARE(::poll(&pfd, 1, 2000), 1);
         ::close(owner);
+        QVERIFY(copySync('S',"invite"));
+        QVERIFY(readSelection({},{},true).bytes.isEmpty());
+        QCOMPARE(readSelection().bytes,QByteArray("invite"));
+        QVERIFY(copySync('T',"received"));
+        const auto shared=readSelection({},{},true);
+        QCOMPARE(shared.origin,u"sync:local"_s);
+        QCOMPARE(shared.bytes,QByteArray("received"));
     }
 
     void storage()
@@ -1375,6 +1494,7 @@ private slots:
     }
 };
 #include "Review.inc"
+#include "MediaFlow.inc"
 }
 
 int main(int argc, char** argv)
@@ -1382,11 +1502,20 @@ int main(int argc, char** argv)
     if (!ws::captureplugin::NestedInput::isolated())
         return 2;
     QApplication app(argc, argv);
+    if (app.arguments().contains(u"--recording-worker"_s)) return ws::capture::recording::recordingWorkerMain();
     app.setQuitOnLastWindowClosed(false);
     app.setApplicationDisplayName(u"Win顺"_s);
     app.setDesktopFileName(u"org.linuxshun.capture.flow"_s);
     if (app.arguments().value(1) == u"--clipboard-owner")
         return ws::capture::serveClipboard(app.arguments().value(2));
+    if (app.arguments().value(1) == u"--motion") {
+        ws::captureplugin::MotionPage window;
+        if (app.arguments().contains(u"--windowed"_s)) {
+            window.resize(800,560);
+            window.show();
+        } else window.showFullScreen();
+        return app.exec();
+    }
     if (app.arguments().value(1) == u"--test-portal") {
         ws::captureplugin::TestPortal portal;
         return portal.start() ? app.exec() : 4;
@@ -1400,8 +1529,9 @@ int main(int argc, char** argv)
     ws::captureplugin::CaptureFlow flow;
     flow.screens = app.arguments().at(1);
     const auto test = qEnvironmentVariable("CAPTURE_TEST");
-    if (test.isEmpty())
+    if (test.isEmpty()) {
         return QTest::qExec(&flow, 1, argv);
+    }
     return QTest::qExec(&flow, QStringList{u"capture_flow"_s} + test.split(u','));
 
 }

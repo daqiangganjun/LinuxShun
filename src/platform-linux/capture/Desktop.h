@@ -27,6 +27,7 @@ bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hide
 class WindowList : public QObject {
 public:
     WindowList();
+    QString recordingWindow(const QRect&) const;
     std::vector<QRect> snapshot(const std::vector<Output>& outputs, QRect* active) const;
 private:
     struct Registry;

@@ -1,7 +1,12 @@
 #include "OcrController.h"
 
 #include "platform/OcrFiles.h"
+#ifdef _WIN32
 #include "platform/Shell.h"
+#else
+#include <QFileDialog>
+#include <QDBusInterface>
+#endif
 #include "Query.h"
 #include "OcrWorker.h"
 
@@ -18,7 +23,9 @@
 #include <QQuickImageProvider>
 #include <QUrl>
 
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -280,7 +287,11 @@ void Controller::addFolder(bool exclusion)
 {
     if (m_busy)
         return;
+#ifdef _WIN32
     const QString path = shell::pickFolder(nullptr, exclusion ? tr("选择不识别的文件夹") : tr("选择要搜索的文件夹"));
+#else
+    const QString path=QFileDialog::getExistingDirectory(nullptr,exclusion ? tr("选择不识别的文件夹"):tr("选择要搜索的文件夹"));
+#endif
     if (!path.isEmpty())
         addPath(path, exclusion);
 }
@@ -544,8 +555,14 @@ void Controller::openFile(const QString& path)
 }
 void Controller::showFolder(const QString& path)
 {
+#ifdef _WIN32
     const QString args = u"/select,\"%1\""_s.arg(QDir::toNativeSeparators(path));
     ::ShellExecuteW(nullptr, L"open", L"explorer.exe", reinterpret_cast<LPCWSTR>(args.utf16()), nullptr, SW_SHOWNORMAL);
+#else
+    QDBusInterface files(u"org.freedesktop.FileManager1"_s,u"/org/freedesktop/FileManager1"_s,u"org.freedesktop.FileManager1"_s);
+    if (!files.isValid() || files.call(u"ShowItems"_s,QStringList{QUrl::fromLocalFile(path).toString()},QString()).type()==QDBusMessage::ErrorMessage)
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
 }
 void Controller::copyText()
 {

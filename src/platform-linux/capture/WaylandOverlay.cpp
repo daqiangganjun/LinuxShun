@@ -79,6 +79,8 @@ void WaylandOverlay::deactivate() { abort(); }
 
 void Capture::cancelAll()
 {
+    if (m_recorder && m_recorder->active())
+        m_recorder->finish();
     if (m_long && m_long->running())
         m_long->finish();
     cancelCountdown();
@@ -377,6 +379,8 @@ bool WaylandOverlay::frame(QQuickWindow* window)
 
 void WaylandOverlay::report()
 {
+    // 首帧到齐后才开始计算键盘焦点的等待时间。
+    lost.start();
     const double total = c.m_clock.nsecsElapsed() / 1e6;
     if (timings.size() >= 128)
         timings.removeFirst();
@@ -390,23 +394,6 @@ void WaylandOverlay::report()
         qInfo() << "Capture presented" << std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
     qInfo().noquote() << "Capture latency" << QJsonDocument(sample).toJson(QJsonDocument::Compact);
-}
-
-void WaylandOverlay::unavailable(const char* name)
-{
-    unsupported(name);
-    if (c.m_session.active())
-        c.m_session.notify(tr("Linux 版暂未实现此功能"));
-    else if (c.m_callbacks.cannotShow)
-        c.m_callbacks.cannotShow(tr("Linux 版暂未实现此功能"));
-}
-
-bool WaylandOverlay::accept(Action action)
-{
-    if (action != Action::Record)
-        return true;
-    unavailable("recording / GIF");
-    return false;
 }
 
 QRect WaylandOverlay::countdownArea()

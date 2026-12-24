@@ -329,6 +329,27 @@ WindowList::WindowList()
     registry->setup();
 }
 
+QString WindowList::recordingWindow(const QRect& region) const
+{
+    if (registry && registry->management) {
+        const auto outputs = currentOutputs();
+        if (outputs.empty()) return {};
+        const auto& screen=nearest(outputs,region.center());
+        const auto order=registry->management->stackingOrderUuids();
+        int rank=-1;
+        QString id;
+        for (auto* window : registry->management->windows()) {
+            if (window->isMinimized() || !screen.logical.contains(window->geometry())
+                || screen.fromLogical(window->geometry()) != region) continue;
+            const int index=order.indexOf(window->uuid());
+            if (window->isActive()) return QString::fromUtf8(window->uuid());
+            if (index>rank) { rank=index; id=QString::fromUtf8(window->uuid()); }
+        }
+        return id;
+    }
+    return {};
+}
+
 std::vector<QRect> WindowList::snapshot(const std::vector<Output>& outputs, QRect* active) const
 {
     std::vector<QRect> result;

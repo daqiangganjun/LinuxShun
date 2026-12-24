@@ -7,7 +7,11 @@
 // a device removed.
 
 #include "Engine.h"
+#ifdef _WIN32
 #include "FileHold.h"
+#else
+#include "FileLease.h"
+#endif
 #include "Crypto.h"
 #include "Protocol.h"
 
@@ -383,8 +387,10 @@ private slots:
         QCOMPARE(b.pair(again).problem, std::string("pairing_rate_limited"));
 
         // A device of another group dialing A to sync: "wrong_group".
+#ifdef _WIN32
         WSADATA wsa;
         QCOMPARE(::WSAStartup(MAKEWORD(2, 2), &wsa), 0);
+#endif
         const SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         QVERIFY(s != INVALID_SOCKET);
         sockaddr_in to {};
@@ -413,7 +419,9 @@ private slots:
         for (int got = 0; (got = ::recv(s, buffer, sizeof buffer, 0)) > 0;)
             answer.append(buffer, got);
         ::closesocket(s);
+#ifdef _WIN32
         ::WSACleanup();
+#endif
         QVERIFY(answer.size() > 4);
         const QJsonObject ack = QJsonDocument::fromJson(answer.mid(4)).object();
         QCOMPARE(ack.value(QStringLiteral("type")).toString(), QStringLiteral("hello_ack"));
@@ -518,9 +526,15 @@ private slots:
             const std::vector<std::wstring> got = d->sink.lastFiles();
             QCOMPARE(got.size(), std::size_t(2));
             QCOMPARE(QFileInfo(QString::fromStdWString(got[0])).fileName(), QStringLiteral("项目"));
+#ifdef _WIN32
             QCOMPARE(readAll(got[0] + L"\\sub\\big.bin"), big);
             QCOMPARE(readAll(got[0] + L"\\说明.txt"), QByteArray("hello"));
             QVERIFY(QFileInfo(QString::fromStdWString(got[0] + L"\\空文件夹")).isDir());
+#else
+            QCOMPARE(readAll(got[0] + L"/sub/big.bin"), big);
+            QCOMPARE(readAll(got[0] + L"/说明.txt"), QByteArray("hello"));
+            QVERIFY(QFileInfo(QString::fromStdWString(got[0] + L"/空文件夹")).isDir());
+#endif
             QCOMPARE(readAll(got[1]), QStringLiteral("单个").toUtf8());
             QVERIFY(QString::fromStdWString(got[0]).startsWith(QDir::toNativeSeparators(d->dir.path()), Qt::CaseInsensitive));
         }
@@ -558,13 +572,17 @@ private slots:
         const std::string groupId = groupIdOf(groupKey);
         const std::string peerId = "aaaaaaaa-1111-4111-8111-111111111111";
 
+#ifdef _WIN32
         WSADATA wsa {};
         QCOMPARE(::WSAStartup(MAKEWORD(2, 2), &wsa), 0);
+#endif
         const SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         QVERIFY(s != INVALID_SOCKET);
         const auto closeSock = qScopeGuard([&] {
             ::closesocket(s);
+#ifdef _WIN32
             ::WSACleanup();
+#endif
         });
         const DWORD timeoutMs = 8000;
         ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof timeoutMs);

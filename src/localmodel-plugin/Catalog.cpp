@@ -1,6 +1,12 @@
 #include "Catalog.h"
+#ifdef __linux__
+#include <sys/file.h>
+#endif
 
 #include "winshun.h"
+#ifdef __linux__
+#include <sys/stat.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -220,6 +226,10 @@ bool translationOnlyName(std::string_view name)
 std::vector<Leftover> leftovers(const std::filesystem::path& folder, std::span<const std::string> inUse)
 {
     std::vector<Leftover> found;
+#ifdef __linux__
+    std::error_code error;
+    if (!folder.is_absolute() || std::filesystem::canonical(folder,error)!=folder.lexically_normal()) return found;
+#endif
     for (const Recommended& r : kRecommended) {
         if (std::ranges::find(inUse, r.id) != inUse.end())
             continue;
@@ -230,10 +240,16 @@ std::vector<Leftover> leftovers(const std::filesystem::path& folder, std::span<c
             std::error_code ec;
             if (!std::filesystem::is_regular_file(file, ec))
                 continue;
+#ifdef _WIN32
             DWORD high = 0;
             const DWORD low = ::GetCompressedFileSizeW(file.c_str(), &high); // a sparse file: its clusters
             if (low != INVALID_FILE_SIZE || ::GetLastError() == NO_ERROR)
                 leftover.bytes += (static_cast<std::uint64_t>(high) << 32) | low;
+#else
+            struct stat st{};
+            if (::lstat(file.c_str(), &st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1) continue;
+            leftover.bytes += static_cast<std::uint64_t>(st.st_blocks)*512;
+#endif
             leftover.files.push_back(file);
         }
         if (!leftover.files.empty())
@@ -246,9 +262,21 @@ bool removeLeftover(const Leftover& leftover)
 {
     bool all = true;
     for (const std::filesystem::path& file : leftover.files) {
+#ifdef _WIN32
         std::error_code ec;
         if (!std::filesystem::remove(file, ec) && ec)
             all = false;
+#else
+        std::error_code ec;
+        const auto dir=file.parent_path();
+        if (!dir.is_absolute() || std::filesystem::canonical(dir,ec)!=dir.lexically_normal()) { all=false; continue; }
+        const int fd=::open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+        if (fd<0) { if(errno!=ENOENT) all=false; continue; }
+        struct stat st{};
+        if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1 ||
+            ::flock(fd,LOCK_EX|LOCK_NB) || ::unlink(file.c_str())) all=false;
+        ::close(fd);
+#endif
     }
     return all;
 }
@@ -320,7 +348,11 @@ ModelInfo readModel(const std::filesystem::path& file, bool chinese)
     if (info.name.empty())
         info.name = strings["general.basename"];
     if (info.name.empty())
+#ifdef _WIN32
         info.name = winshun::utf8(file.stem().wstring()); // not string(): that is the ANSI code page
+#else
+        info.name = file.stem().string();
+#endif
     if (const auto it = numbers.find("general.file_type"); it != numbers.end())
         info.quantization = quantizationName(static_cast<std::uint32_t>(it->second));
     if (const auto it = numbers.find(info.architecture + ".context_length"); it != numbers.end())

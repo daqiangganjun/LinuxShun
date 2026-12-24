@@ -72,6 +72,7 @@ public:
     // histories, the cloud clipboard and every watcher, this one too.
     bool putSecret(const std::string& text);
 
+#ifdef _WIN32
 private:
     struct Job {
         std::function<bool()> work;
@@ -84,11 +85,15 @@ private:
     std::optional<Copied> olePicture() const;
     std::optional<Copied> read(bool skipOurs, bool* busy);
     bool write(const std::vector<std::pair<UINT, HGLOBAL>>& formats, const std::string& originDeviceId);
+#else
+    std::atomic_bool stopping=false;
+#endif
 
     CopiedHandler m_copied;
     std::function<void(const std::string&)> m_log;
     std::function<bool()> m_wanted;
     std::thread m_thread;
+#ifdef _WIN32
     HWND m_hwnd = nullptr;
     DWORD m_threadId = 0;
     UINT m_originFormat = 0;
@@ -104,6 +109,9 @@ private:
     DWORD m_ownSequence = 0; // after our last write
     DWORD m_lastSequence = 0; // the last one read
     int m_retries = 0;
+#else
+    std::atomic_bool watching=true;
+#endif
 };
 
 // The size in a PNG's header; {0, 0} when it is not one.

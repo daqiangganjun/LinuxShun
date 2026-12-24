@@ -10,6 +10,7 @@ class WaylandOverlay : public QObject {
 public:
     explicit WaylandOverlay(Capture& owner);
     bool grab();
+    QString windowId(QRect r) const { return windows.recordingWindow(r); }
     std::vector<QRect> snapshot();
     void prepare(QQuickWindow*, QScreen*, CaptureScreen*, bool);
     void geometry(CaptureScreen*, QQuickWindow*);
@@ -20,8 +21,6 @@ public:
     void movePointer(QPoint);
     bool cancelPending();
     bool deferQuick(Capture::QuickPurpose);
-    void unavailable(const char*);
-    bool accept(CaptureSession::Action);
     QRect whole(bool window);
     void dispatchWhole();
     QVector<double> firstFrames;

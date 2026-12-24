@@ -1,7 +1,12 @@
 #include "PresenterHost.h"
 
+#ifdef Q_OS_WIN
 #include "IdleGraphics.h"
 #include "WindowEffects.h"
+#else
+#include "RecordingInput.h"
+#include "Panels.h"
+#endif
 #include "platform/IniStore.h"
 
 #include <QCursor>
@@ -16,8 +21,10 @@
 
 #include <optional>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <dwmapi.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -25,6 +32,7 @@ namespace ws {
 
 namespace {
 
+#ifdef Q_OS_WIN
 PresenterHost* g_host = nullptr; // the WinEvent hook's way back
 
 void CALLBACK foregroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD)
@@ -58,14 +66,20 @@ std::optional<QRect> monitorRect(QScreen* screen)
     }
     return std::nullopt;
 }
+#else
+using namespace capture::recording;
+#endif
 
 QSize pixelsOf(QScreen* screen)
 {
+#ifdef Q_OS_WIN
     if (const std::optional<QRect> r = monitorRect(screen))
         return r->size();
+#endif
     return (QSizeF(screen->geometry().size()) * screen->devicePixelRatio()).toSize();
 }
 
+#ifdef Q_OS_WIN
 // The top window under the pointer that is not ours: the windows from the
 // top down, as the click would find them (WindowFromPoint would stop at
 // our toolbar, which is where the pointer is when its button is clicked).
@@ -96,6 +110,7 @@ HWND windowBeneathPointer()
     return nullptr;
 }
 
+#endif
 constexpr int kToolbarTop = 12; // the toolbar's first place: this far below the monitor's top, logical px
 // Raising again when another program's topmost window went above the ink:
 // a little later (its own moves come in bursts), and given up for a while
@@ -123,6 +138,7 @@ PresenterHost::PresenterHost(QQmlEngine& engine, QString stateFile, QObject* par
         const QList<QScreen*> screens = QGuiApplication::screens();
         return int(screens.indexOf(QGuiApplication::screenAt(QCursor::pos())));
     };
+#ifdef Q_OS_WIN
     hooks.foreground = [] {
         const HWND window = ::GetForegroundWindow();
         DWORD process = 0;
@@ -138,16 +154,19 @@ PresenterHost::PresenterHost(QQmlEngine& engine, QString stateFile, QObject* par
         return true;
     };
     hooks.beneathPointer = [] { return quintptr(windowBeneathPointer()); };
+#endif
     // state.ini in memory, written off the GUI thread (ini::Store).
     hooks.load = [this](const QString& key) { return ini::Store::of(m_stateFile).value(u"Presenter/"_s + key); };
     hooks.save = [this](const QString& key, const QVariant& value) {
         ini::Store::of(m_stateFile).setValue(u"Presenter/"_s + key, value);
     };
     m_presenter.setHooks(std::move(hooks));
+#ifdef Q_OS_WIN
     m_reorderTimer = new QTimer(this);
     m_reorderTimer->setSingleShot(true);
     m_reorderTimer->setInterval(kReorderDelayMs);
     connect(m_reorderTimer, &QTimer::timeout, this, &PresenterHost::raiseIfCovered);
+#endif
     connect(&m_presenter, &capture::Presenter::modeChanged, this, &PresenterHost::modeChanged);
 
     // A monitor added, gone, resized or rescaled: the windows are made again (the ink goes).
@@ -170,7 +189,9 @@ PresenterHost::PresenterHost(QQmlEngine& engine, QString stateFile, QObject* par
 
 PresenterHost::~PresenterHost()
 {
+#ifdef Q_OS_WIN
     watchForeground(false);
+#endif
     dropWindows();
 }
 
@@ -207,12 +228,16 @@ void PresenterHost::makeWindows()
         window->setFormat(format);
         window->setScreen(screen);
         window->setGeometry(screen->geometry());
+#ifdef Q_OS_WIN
         window->create();
         if (const std::optional<QRect> r = monitorRect(screen)) // exactly the monitor, not a pixel past it
             ::SetWindowPos(handleOf(window), nullptr, r->x(), r->y(), r->width(), r->height(),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         win::disableTransitions(window);
         capture::releaseIdleGraphics(window, std::chrono::seconds {20}, m_onGraphicsReleased);
+#else
+        prepareInk(window);
+#endif
         m_inks.emplace_back(window);
     }
     QQmlComponent component(&m_engine, u"WinShun"_s, u"PresenterToolbar"_s);
@@ -226,9 +251,13 @@ void PresenterHost::makeWindows()
     QSurfaceFormat format = m_toolbar->format();
     format.setAlphaBufferSize(8); // the rounded card and its shadow
     m_toolbar->setFormat(format);
+#ifdef Q_OS_WIN
     m_toolbar->create();
     win::disableTransitions(m_toolbar);
     capture::releaseIdleGraphics(m_toolbar, std::chrono::seconds {20}, m_onGraphicsReleased);
+#else
+    prepareBar(m_toolbar);
+#endif
     // Clicks only where the toolbar shows (QML inputRects): its mask follows it.
     const QMetaObject* meta = m_toolbar->metaObject();
     if (const int index = meta->indexOfProperty("inputRects"); index >= 0) {
@@ -267,14 +296,20 @@ void PresenterHost::modeChanged()
         for (const QPointer<QQuickWindow>& window : m_inks) {
             if (!window)
                 continue;
+#ifdef Q_OS_WIN
             window->setFlag(Qt::WindowTransparentForInput, false);
+#else
+            setPassThrough(window, false);
+#endif
             if (!window->isVisible()) {
+#ifdef Q_OS_WIN
                 // Out of sight until it has drawn its first (empty) frame: no flash of an old one.
                 win::setCloaked(window, true);
                 connect(window, &QQuickWindow::frameSwapped, this, [window] {
                     if (window)
                         win::setCloaked(window, false);
                 }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+#endif
                 window->show();
             }
         }
@@ -286,24 +321,35 @@ void PresenterHost::modeChanged()
         if (capture::PresenterScreen* current = m_presenter.current()) {
             if (std::size_t(current->index()) < m_inks.size()) {
                 if (QQuickWindow* window = m_inks[std::size_t(current->index())]) {
+#ifdef Q_OS_WIN
                     win::bringToFront(window, win::ShellFlyout::Preserve);
+#endif
                     window->requestActivate();
                 }
             }
         }
+#ifdef Q_OS_WIN
         raiseAll();
         watchForeground(true);
+#endif
         break;
     }
     case Mode::Through:
         for (const QPointer<QQuickWindow>& window : m_inks) {
+#ifdef Q_OS_WIN
             if (window)
                 window->setFlag(Qt::WindowTransparentForInput, true);
         }
         raiseAll();
+#else
+            if (window) setPassThrough(window, true);
+        }
+#endif
         break;
     case Mode::Closed:
+#ifdef Q_OS_WIN
         watchForeground(false);
+#endif
         rememberToolbar();
         for (const QPointer<QQuickWindow>& window : m_inks) {
             if (window)
@@ -316,6 +362,7 @@ void PresenterHost::modeChanged()
     }
 }
 
+#ifdef Q_OS_WIN
 void PresenterHost::raiseAll()
 {
     if (!m_presenter.isOpen())
@@ -408,6 +455,7 @@ void PresenterHost::watchForeground(bool on)
             g_host = nullptr;
     }
 }
+#endif
 
 void PresenterHost::placeToolbar()
 {
@@ -422,8 +470,12 @@ void PresenterHost::placeToolbar()
     QPoint at(area.x() + (area.width() - m_toolbar->width()) / 2, area.y() + kToolbarTop);
     if (!saved.isNull() && area.contains(saved) && area.contains(saved + QPoint(40, 20)))
         at = saved;
+#ifdef Q_OS_WIN
     m_toolbar->setScreen(screen);
     m_toolbar->setPosition(at);
+#else
+    positionBar(m_toolbar, screen, at);
+#endif
 }
 
 void PresenterHost::updateToolbarMask()
@@ -441,10 +493,18 @@ void PresenterHost::rememberToolbar()
     if (!m_toolbar || !m_toolbar->isVisible())
         return;
     const QList<QScreen*> screens = QGuiApplication::screens();
+#ifdef Q_OS_WIN
     const int index = int(screens.indexOf(QGuiApplication::screenAt(m_toolbar->position() + QPoint(8, 8))));
+#else
+    const int index = int(screens.indexOf(m_toolbar->screen()));
+#endif
     if (index < 0)
         return;
+#ifdef Q_OS_WIN
     ini::Store::of(m_stateFile).setValue(screenKey(index), m_toolbar->position());
+#else
+    ini::Store::of(m_stateFile).setValue(screenKey(index), barPosition(m_toolbar));
+#endif
 }
 
 } // namespace ws

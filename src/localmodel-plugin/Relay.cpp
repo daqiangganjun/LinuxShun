@@ -96,8 +96,13 @@ bool Relay::listen(int port, std::string& error, bool chinese)
         return false;
     }
     // No other program may bind the same port on top of it.
+#ifdef _WIN32
     const BOOL exclusive = TRUE;
     ::setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#else
+    constexpr int reuse=1;
+    ::setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse);
+#endif
     sockaddr_in address {};
     address.sin_family = AF_INET;
     address.sin_port = htons(static_cast<u_short>(port));
@@ -125,11 +130,19 @@ void Relay::close()
 {
     m_closing = true;
     if (m_listener != INVALID_SOCKET) {
+#ifdef __linux__
+        ::shutdown(m_listener,SHUT_RDWR);
+#endif
         ::closesocket(m_listener); // accept() returns
+#ifdef _WIN32
         m_listener = INVALID_SOCKET;
+#endif
     }
     if (m_acceptor.joinable())
         m_acceptor.join();
+#ifdef __linux__
+    m_listener = INVALID_SOCKET;
+#endif
     std::list<Connection> connections;
     {
         const std::lock_guard lock(m_mutex);

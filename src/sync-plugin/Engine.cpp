@@ -5,12 +5,24 @@
 #include "Util.h"
 #include "winshun.h"
 
+#ifdef _WIN32
 #include "../core/HeldFile.h"
+#else
+#include <QDateTime>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <sys/file.h>
+#endif
 
 #include <ws2tcpip.h>
 
+#ifdef _WIN32
 #include <objbase.h>
 #include <shellapi.h>
+#else
+using addrinfoW=addrinfo;
+#undef emit
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -136,7 +148,12 @@ SOCKET connectTo(const std::string& host, std::uint16_t port, int timeoutMs)
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
     addrinfoW* found = nullptr;
+#ifdef _WIN32
     if (::GetAddrInfoW(localsend::wide(host).c_str(), std::to_wstring(port).c_str(), &hints, &found) != 0)
+#else
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED") && host!="127.0.0.1" && host!="::1") return INVALID_SOCKET;
+    if (::getaddrinfo(host.c_str(),std::to_string(port).c_str(),&hints,&found)!=0)
+#endif
         return INVALID_SOCKET;
     SOCKET result = INVALID_SOCKET;
     for (addrinfoW* a = found; a && result == INVALID_SOCKET; a = a->ai_next) {
@@ -153,8 +170,13 @@ SOCKET connectTo(const std::string& host, std::uint16_t port, int timeoutMs)
         FD_SET(s, &failed);
         timeval wait {timeoutMs / 1000, (timeoutMs % 1000) * 1000};
         int error = 0;
+#ifdef _WIN32
         int length = sizeof error;
         if (::select(0, nullptr, &writable, &failed, &wait) == 1 && FD_ISSET(s, &writable)
+#else
+        socklen_t length=sizeof error;
+        if (::select(s+1,nullptr,&writable,&failed,&wait)==1 && FD_ISSET(s,&writable)
+#endif
             && ::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) == 0 && error == 0) {
             nonBlocking = 0;
             ::ioctlsocket(s, FIONBIO, &nonBlocking);
@@ -163,7 +185,11 @@ SOCKET connectTo(const std::string& host, std::uint16_t port, int timeoutMs)
             ::closesocket(s);
         }
     }
+#ifdef _WIN32
     ::FreeAddrInfoW(found);
+#else
+    ::freeaddrinfo(found);
+#endif
     return result;
 }
 
@@ -202,10 +228,17 @@ std::wstring joinPath(const std::wstring& a, const std::wstring& b)
 {
     if (a.empty())
         return b;
+#ifdef _WIN32
     return a.back() == L'\\' ? a + b : a + L'\\' + b;
+#else
+    auto path=a+(a.back()==L'/' ? L"":L"/")+b;
+    std::replace(path.begin(),path.end(),wchar_t(92),L'/');
+    return path;
+#endif
 }
 
 // "\\?\" in front of a full path: past MAX_PATH too.
+#ifdef _WIN32
 std::wstring longPath(const std::wstring& path)
 {
     if (path.rfind(L"\\\\", 0) == 0)
@@ -224,6 +257,9 @@ std::int64_t unixMsOf(const FILETIME& time)
     const std::uint64_t ticks = (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
     return ticks < 116444736000000000ull ? 0 : static_cast<std::int64_t>((ticks - 116444736000000000ull) / 10'000);
 }
+#else
+std::string longPath(const std::wstring& path){return localsend::narrow(path);}
+#endif
 
 std::string pathsFingerprint(const std::vector<std::wstring>& paths)
 {
@@ -313,7 +349,11 @@ struct Engine::Conn {
                 }
                 queueCv.notify_all(); // room for a file served on this link
                 if (flushThenClose) {
+#ifdef _WIN32
                     ::Sleep(200); // the last frame on its way before the end
+#else
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+#endif
                     close();
                     return;
                 }
@@ -412,12 +452,24 @@ void Engine::reap(bool all)
 
 bool Engine::start(std::string* problem)
 {
+#ifdef _WIN32
     WSADATA wsa;
     if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         if (problem)
             *problem = "WSAStartup";
         return false;
     }
+#else
+    std::signal(SIGPIPE,SIG_IGN);
+    if (!protectForUser("test")) {
+        if (problem) *problem="KWallet";
+        return false;
+    }
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) {
+        m_options.bindAddress="127.0.0.1";
+        m_options.discovery=false;
+    }
+#endif
     if (!loadIdentity()) {
         if (problem)
             *problem = "identity.json is in use by another program";
@@ -429,8 +481,10 @@ bool Engine::start(std::string* problem)
             *problem = "socket";
         return false;
     }
+#ifdef _WIN32
     BOOL exclusive = TRUE;
     ::setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#endif
     sockaddr_in address {};
     address.sin_family = AF_INET;
     ::inet_pton(AF_INET, m_options.bindAddress.c_str(), &address.sin_addr);
@@ -477,7 +531,11 @@ void Engine::stop()
         const std::lock_guard lock(m_mutex);
         m_running = false;
         if (m_listener != INVALID_SOCKET)
+#ifdef _WIN32
             ::closesocket(m_listener); // accept() returns; its thread ends
+#else
+            { ::shutdown(m_listener,SHUT_RDWR); ::closesocket(m_listener); }
+#endif
         m_listener = INVALID_SOCKET;
         conns.assign(m_conns.begin(), m_conns.end());
         for (auto& [id, incoming] : m_incoming) {
@@ -495,7 +553,9 @@ void Engine::stop()
     if (m_tickThread.joinable())
         m_tickThread.join();
     reap(true);
+#ifdef _WIN32
     ::WSACleanup();
+#endif
 }
 
 void Engine::setOptions(const Options& options)
@@ -532,6 +592,7 @@ void Engine::setOptions(const Options& options)
 bool Engine::loadIdentity()
 {
     const std::wstring path = joinPath(m_options.dataDir, L"identity.json");
+#ifdef _WIN32
     if (ws::fileHeld(path, std::chrono::seconds(3)))
         return false; // taken for none, this computer would be a new one, out of its group
     std::string text;
@@ -546,16 +607,33 @@ bool Engine::loadIdentity()
             text.resize(read);
         }
     }
+#else
+    QFile f(localsend::pathOf(path));
+    std::string text;
+    if (QFileInfo(f).isSymLink()) return false;
+    if (f.exists()) {
+        if (!f.open(QIODevice::ReadOnly) || flock(f.handle(),LOCK_SH|LOCK_NB) || f.size()>4*1024*1024) return false;
+        text=f.readAll().toStdString();
+        if (text.empty() || !Json::parse(text)) return false;
+    }
+#endif
     const std::lock_guard lock(m_mutex);
     const std::optional<Json> json = text.empty() ? std::nullopt : Json::parse(text);
     if (json && json->isObject()) {
         m_deviceId = (*json)["deviceId"].toString();
         const std::string stored = (*json)["groupKey"].toString();
+#ifdef _WIN32
         if (stored.rfind("dpapi:", 0) == 0) {
             if (const auto blob = fromBase64(stored.substr(6)))
                 if (const auto key = unprotectForUser(*blob))
                     m_groupKey = *key;
         }
+#else
+        if (!stored.starts_with("kwallet:")) return false;
+        if (auto blob=fromBase64(stored.substr(8)))
+            if (auto key=unprotectForUser(*blob)) m_groupKey=*key;
+        if (m_groupKey.size()!=kKeyBytes) return false;
+#endif
         for (const Json& id : (*json)["revokedDeviceIds"].toArray())
             m_revoked.push_back(id.toString());
         for (const Json& p : (*json)["knownPeers"].toArray()) {
@@ -593,9 +671,14 @@ void Engine::saveIdentityLocked() const
         peers.push_back(Json::Object {{"deviceId", id}, {"deviceName", peer.name}, {"platform", peer.platform},
             {"host", peer.host}, {"port", static_cast<int>(peer.port)}, {"lastSeenMs", static_cast<double>(peer.lastSeenMs)}});
     }
+#ifdef _WIN32
     const Json json = Json::Object {{"deviceId", m_deviceId}, {"groupKey", "dpapi:" + base64(*protectedKey)},
+#else
+    const Json json=Json::Object{{"deviceId",m_deviceId},{"groupKey","kwallet:"+base64(*protectedKey)},
+#endif
         {"revokedDeviceIds", Json(std::move(revoked))}, {"knownPeers", Json(std::move(peers))}};
     const std::string text = json.dump();
+#ifdef _WIN32
     ::CreateDirectoryW(m_options.dataDir.c_str(), nullptr);
     const std::wstring path = joinPath(m_options.dataDir, L"identity.json");
     const std::wstring temp = path + L".new";
@@ -608,6 +691,12 @@ void Engine::saveIdentityLocked() const
         ::FlushFileBuffers(file.get());
     }
     ::MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+    QSaveFile file(localsend::pathOf(joinPath(m_options.dataDir,L"identity.json")));
+    if (!localsend::ensureFolder(m_options.dataDir) || !file.open(QIODevice::WriteOnly) ||
+        !file.setPermissions(QFile::ReadOwner|QFile::WriteOwner) || file.write(text.data(),text.size())!=qint64(text.size())
+        || !file.commit()) qWarning("Failed to save sync identity");
+#endif
 }
 
 void Engine::newGroupLocked(Bytes key, bool keepPeers)
@@ -721,12 +810,20 @@ void Engine::acceptLoop(SOCKET listener)
 {
     for (;;) {
         sockaddr_storage from {};
+#ifdef _WIN32
         int length = sizeof from;
+#else
+        socklen_t length=sizeof from;
+#endif
         const SOCKET s = ::accept(listener, reinterpret_cast<sockaddr*>(&from), &length);
         if (s == INVALID_SOCKET) {
             if (m_stopping)
                 return;
+#ifdef _WIN32
             ::Sleep(100);
+#else
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+#endif
             continue;
         }
         auto conn = std::make_shared<Conn>();
@@ -1543,6 +1640,7 @@ void Engine::filesManifest(std::vector<std::wstring> paths, std::string target)
         tooMany = out.files.size() > kMaxEntries;
     };
     std::function<void(const std::wstring&, const std::string&)> walk = [&](const std::wstring& folder, const std::string& relative) {
+#ifdef _WIN32
         WIN32_FIND_DATAW data;
         const HANDLE find = ::FindFirstFileExW(longPath(joinPath(folder, L"*")).c_str(), FindExInfoBasic, &data,
             FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -1563,8 +1661,19 @@ void Engine::filesManifest(std::vector<std::wstring> paths, std::string target)
             }
         } while (!tooMany && !m_stopping && ::FindNextFileW(find, &data));
         ::FindClose(find);
+#else
+        for (const auto& f:QDir(localsend::pathOf(folder)).entryInfoList(QDir::AllEntries|QDir::NoSymLinks|QDir::Hidden|QDir::NoDotAndDotDot)) {
+            if (tooMany || m_stopping) break;
+            const auto full=f.filePath().toStdWString();
+            auto rel=relative+"/"+f.fileName().toStdString();
+            if (!f.isDir() && !f.isFile()) continue;
+            add(full,rel,f.isDir(),f.isDir()?0:f.size(),f.lastModified().toMSecsSinceEpoch());
+            if (f.isDir()) walk(full,rel);
+        }
+#endif
     };
     for (const std::wstring& path : paths) {
+#ifdef _WIN32
         WIN32_FILE_ATTRIBUTE_DATA data;
         if (!::GetFileAttributesExW(longPath(path).c_str(), GetFileExInfoStandard, &data))
             continue;
@@ -1582,6 +1691,13 @@ void Engine::filesManifest(std::vector<std::wstring> paths, std::string target)
             add(path, rel, false, (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow,
                 unixMsOf(data.ftLastWriteTime));
         }
+#else
+        QFileInfo info(localsend::pathOf(path));
+        if (info.isSymLink() || (!info.isFile() && !info.isDir()) || info.fileName().isEmpty()) continue;
+        auto name=info.fileName().toStdString();
+        add(path,name,info.isDir(),info.isDir()?0:info.size(),info.lastModified().toMSecsSinceEpoch());
+        if (info.isDir()) walk(path,name);
+#endif
         if (tooMany)
             break;
     }
@@ -1647,6 +1763,7 @@ bool Engine::serveFile(const std::string& transferId, long long index, long long
             {"code", code}, {"message", message}}));
     };
     const auto tid = uuidBytes(transferId);
+#ifdef _WIN32
     localsend::Handle file;
     if (!path.empty() && tid)
         file = localsend::Handle(::CreateFileW(longPath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -1660,14 +1777,24 @@ bool Engine::serveFile(const std::string& transferId, long long index, long long
     LARGE_INTEGER at {};
     at.QuadPart = offset;
     ::SetFilePointerEx(file.get(), at, nullptr, FILE_BEGIN);
+#else
+    QFile file(localsend::pathOf(path));
+    if (!tid || !file.open(QIODevice::ReadOnly)) return fail("not_found","File unavailable");
+    if (offset<0 || offset>file.size() || !file.seek(offset)) return fail("invalid_offset","Invalid offset");
+#endif
     Sha256Stream hash;
     std::uint64_t sent = 0;
     std::string buffer(kChunkBytes, '\0');
     for (;;) {
         if (m_stopping)
             return false;
+#ifdef _WIN32
         DWORD read = 0;
         if (!::ReadFile(file.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr))
+#else
+        const auto read=file.read(buffer.data(),buffer.size());
+        if (read<0)
+#endif
             return fail("read_error", "the file could not be read");
         if (read == 0)
             break;
@@ -1909,14 +2036,24 @@ void Engine::pull(const std::string& transferId)
         const std::wstring full = joinPath(folder, *rel);
         std::error_code error;
         if (e.directory) {
+#ifdef _WIN32
             std::filesystem::create_directories(std::filesystem::path(longPath(full)), error);
+#else
+            if (!localsend::ensureFolder(full)) { ok=false;problem="disk";break; }
+#endif
             continue;
         }
+#ifdef _WIN32
         std::filesystem::create_directories(std::filesystem::path(longPath(full)).parent_path(), error);
         const std::wstring part = full + L".shunsync-part";
         localsend::Handle out(::CreateFileW(longPath(part).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
             FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         if (!out.valid()) {
+#else
+        QSaveFile out(localsend::pathOf(full));
+        if (!localsend::ensureFolder(QFileInfo(out.fileName()).absolutePath().toStdWString()) || !out.open(QIODevice::WriteOnly)
+            || !out.setPermissions(QFile::ReadOwner|QFile::WriteOwner)) {
+#endif
             ok = false;
             problem = "disk";
             break;
@@ -1951,8 +2088,12 @@ void Engine::pull(const std::string& transferId)
                     break;
                 }
                 const std::string_view data = body.substr(28);
+#ifdef _WIN32
                 DWORD written = 0;
                 if (!::WriteFile(out.get(), data.data(), static_cast<DWORD>(data.size()), &written, nullptr) || written != data.size()) {
+#else
+                if (out.write(data.data(),data.size())!=qint64(data.size())) {
+#endif
                     ok = false;
                     problem = "disk";
                     break;
@@ -1990,18 +2131,30 @@ void Engine::pull(const std::string& transferId)
         }
         if (ok) {
             if (e.modifiedMs > 0) {
+#ifdef _WIN32
                 const FILETIME modified = fileTimeOf(e.modifiedMs);
                 ::SetFileTime(out.get(), nullptr, nullptr, &modified);
+#else
+                out.setFileTime(QDateTime::fromMSecsSinceEpoch(e.modifiedMs),QFileDevice::FileModificationTime);
+#endif
             }
+#ifdef _WIN32
             out.reset();
             if (!::MoveFileExW(longPath(part).c_str(), longPath(full).c_str(), MOVEFILE_REPLACE_EXISTING)) {
+#else
+            if (!out.commit()) {
+#endif
                 ok = false;
                 problem = "disk";
             }
         }
         if (!ok) {
+#ifdef _WIN32
             out.reset();
             ::DeleteFileW(longPath(part).c_str());
+#else
+            out.cancelWriting();
+#endif
         }
     }
     if (conn) {
@@ -2022,7 +2175,11 @@ void Engine::pull(const std::string& transferId)
         log("pull over the sync link: " + problem);
     if (!ok) {
         std::error_code error;
+#ifdef _WIN32
         std::filesystem::remove_all(std::filesystem::path(longPath(folder)), error);
+#else
+        if (uuidBytes(transferId) && localsend::folderUsable(folder)) std::filesystem::remove_all(longPath(folder),error);
+#endif
         finishWith(FilesView::Stage::Failed, problem);
         return;
     }
@@ -2046,7 +2203,11 @@ void Engine::sweepCache()
     }
     std::error_code error;
     namespace fs = std::filesystem;
+#ifdef _WIN32
     if (!fs::is_directory(root, error))
+#else
+    if (!localsend::folderUsable(root) || !fs::is_directory(longPath(root),error))
+#endif
         return;
     struct Folder {
         fs::path path;
@@ -2054,16 +2215,30 @@ void Engine::sweepCache()
         std::uint64_t bytes = 0;
     };
     std::vector<Folder> folders;
+#ifdef _WIN32
     for (const auto& entry : fs::directory_iterator(root, error)) {
         if (!entry.is_directory(error) || busy.count(entry.path().filename().wstring()))
+#else
+    for (const auto& entry:fs::directory_iterator(longPath(root),error)) {
+        if (entry.is_symlink(error) || !entry.is_directory(error) || !uuidBytes(entry.path().filename().string()) ||
+            busy.count(localsend::wide(entry.path().filename().string())))
+#endif
             continue;
         Folder f;
         f.path = entry.path();
+#ifdef _WIN32
         WIN32_FILE_ATTRIBUTE_DATA data;
         if (::GetFileAttributesExW(f.path.c_str(), GetFileExInfoStandard, &data))
             f.modifiedMs = unixMsOf(data.ftCreationTime);
+#else
+        f.modifiedMs=QFileInfo(QString::fromStdString(f.path.string())).lastModified().toMSecsSinceEpoch();
+#endif
         // increment(), not a range for: that one throws when a folder below is gone or does not open.
+#ifdef _WIN32
         fs::recursive_directory_iterator file(longPath(f.path.wstring()), fs::directory_options::skip_permission_denied, error);
+#else
+        fs::recursive_directory_iterator file(f.path,fs::directory_options::skip_permission_denied,error);
+#endif
         for (; !error && file != fs::recursive_directory_iterator(); file.increment(error)) {
             std::error_code unread;
             if (!file->is_regular_file(unread))
@@ -2081,7 +2256,11 @@ void Engine::sweepCache()
     for (const Folder& f : folders) {
         if (now - f.modifiedMs < kCacheMs && total <= kCacheBytes)
             break;
+#ifdef _WIN32
         fs::remove_all(fs::path(longPath(f.path.wstring())), error);
+#else
+        fs::remove_all(f.path,error);
+#endif
         total -= std::min(total, f.bytes);
     }
 }
@@ -2445,11 +2624,15 @@ void Engine::cancelPair(std::uint64_t id)
 
 void Engine::beaconLoop()
 {
+#ifdef _WIN32
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED); // the network list (NLM)
+#endif
     SOCKET udp = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (udp == INVALID_SOCKET) {
+#ifdef _WIN32
         if (SUCCEEDED(com))
             ::CoUninitialize();
+#endif
         return;
     }
     BOOL on = TRUE;
@@ -2485,11 +2668,19 @@ void Engine::beaconLoop()
         FD_ZERO(&readable);
         FD_SET(udp, &readable);
         timeval wait {0, 500'000};
+#ifdef _WIN32
         if (::select(0, &readable, nullptr, nullptr, &wait) != 1)
+#else
+        if (::select(udp+1,&readable,nullptr,nullptr,&wait)!=1)
+#endif
             continue;
         char buffer[4096];
         sockaddr_in from {};
+#ifdef _WIN32
         int length = sizeof from;
+#else
+        socklen_t length=sizeof from;
+#endif
         const int n = ::recvfrom(udp, buffer, sizeof buffer, 0, reinterpret_cast<sockaddr*>(&from), &length);
         if (n <= 0)
             continue;
@@ -2536,8 +2727,10 @@ void Engine::beaconLoop()
             changed();
     }
     ::closesocket(udp);
+#ifdef _WIN32
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#endif
 }
 
 void Engine::sendBeacons(SOCKET udp)

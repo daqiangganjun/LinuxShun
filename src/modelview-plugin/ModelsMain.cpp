@@ -9,13 +9,20 @@
 #include "../capture/IdleGraphics.h"
 #include "../capture-plugin/Protocol.h"
 #include "Phosphor.h"
+#ifdef _WIN32
 #include "PluginWindow.h"
 #include "QmlRuntime.h"
+#else
+#include "DataWindow.h"
+#include "ModelViewItem.h"
+#endif
 #include "SystemTheme.h"
 #include "WindowFrame.h"
+#ifdef _WIN32
 #include "platform/IdleTrim.h"
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
+#endif
 
 #include <QCoreApplication>
 #include <QCursor>
@@ -39,14 +46,18 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <QTranslator>
+#ifdef _WIN32
 #include <QWinEventNotifier>
+#endif
 
 #include <algorithm>
 #include <memory>
 #include <optional>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <tlhelp32.h>
+#endif
 
 using namespace Qt::StringLiterals;
 using namespace ws::modelview;
@@ -57,6 +68,7 @@ struct Text {
     Q_DECLARE_TR_FUNCTIONS(ModelsMain)
 };
 
+#ifdef _WIN32
 const QString kServerName = u"winshun.models.v1"_s;
 constexpr auto kUninstallKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
                                L"{C582F95C-EAF2-4AF2-961D-E35C4506652A}_is1"; // installer/WinShun.iss
@@ -86,6 +98,10 @@ QString installLocation()
     }
     return {};
 }
+#else
+const auto kServerName=qEnvironmentVariable("XDG_RUNTIME_DIR")+u"/winshun.models.v1"_s;
+QString modulePath(){return QCoreApplication::applicationFilePath();}
+#endif
 
 QString quoted(const QString& path)
 {
@@ -120,7 +136,9 @@ bool forwardToRunning(const QStringList& files)
         return false;
     // This launch is the user's click: its right to come to the front goes to
     // the window that is open.
+#ifdef _WIN32
     ::AllowSetForegroundWindow(ASFW_ANY);
+#endif
     for (const QString& file : files)
         socket.write(file.toUtf8() + '\n');
     socket.write("\n");
@@ -158,6 +176,7 @@ QJsonObject rememberedAppearance(const QString& dataDir)
 
 // A viewer started on its own runs on Win顺's Qt libraries, and an update
 // cannot replace them while it does: it leaves when Win顺 leaves.
+#ifdef _WIN32
 void quitWith(const QString& appDir, QObject* context)
 {
     const QString wanted = QDir::toNativeSeparators(QDir(appDir).filePath(u"WinShun.exe"_s));
@@ -185,6 +204,7 @@ void quitWith(const QString& appDir, QObject* context)
     }
     ::CloseHandle(processes);
 }
+#endif
 
 QJsonObject hideSearch()
 {
@@ -193,8 +213,13 @@ QJsonObject hideSearch()
 
 } // namespace
 
+#ifdef _WIN32
 extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int mode)
+#else
+int main()
+#endif
 {
+#ifdef _WIN32
     const bool preview = mode == 1;
     QString appDir = QString::fromWCharArray(host);
     if (appDir.isEmpty())
@@ -205,6 +230,12 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 
     const QStringList arguments = ws::pluginwindow::arguments();
+#else
+    auto arguments=ws::pluginwindow::arguments();
+    arguments.removeFirst();
+    const bool preview=arguments.contains(u"--preview-models"_s);
+    const auto appDir=ws::pluginwindow::applicationDir(arguments);
+#endif
     const auto option = [&](const QString& name) {
         const qsizetype index = arguments.indexOf(name);
         return index >= 0 && index + 1 < arguments.size() ? arguments[index + 1] : QString();
@@ -236,24 +267,38 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
 
     const bool software
         = appearance.value(u"renderer"_s).toString() == u"software" || arguments.contains(u"--software"_s);
+#ifdef _WIN32
     qputenv("QT_QPA_PLATFORM", software ? "windows:fontengine=gdi" : "windows:fontengine=freetype");
     ws::qmlruntime::prepare();
     QCoreApplication::setLibraryPaths({appDir});
+#endif
     QCoreApplication::setApplicationName(u"WinShunModels"_s);
     int argc = 1;
     char name[] = "WinShunModels";
     char* argv[] = {name, nullptr};
+#ifdef _WIN32
     QGuiApplication app(argc, argv);
+#else
+    QApplication app(argc,argv);
+#endif
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
     QGuiApplication::setQuitOnLastWindowClosed(false);
     if (alone && forwardToRunning(launchFiles))
         return 0;
+#ifdef _WIN32
     QQuickWindow::setGraphicsApi(software ? QSGRendererInterface::Software : QSGRendererInterface::Direct3D11);
+#else
+    if (software) QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+#endif
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     QImageReader::setAllocationLimit(256); // an 8192 × 8192 texture
     ws::SystemTheme::setBackdropAvailable(false);
     ws::phosphor::loadFonts();
+#ifdef _WIN32
     ws::pluginwindow::useUiFont(ws::pluginwindow::uiFontFile(appDir));
+#else
+    ws::pluginwindow::prepare<ModelTool,ModelView>();
+#endif
 
     QTranslator translator;
     ModelTool tool;
@@ -261,16 +306,20 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
 
     QQmlApplicationEngine engine;
     engine.addImportPath(appDir + u"/qml"_s);
+#ifdef _WIN32
     engine.addImageProvider(u"modelappicon"_s, new ws::pluginwindow::AppIcon(exe));
     ws::WindowFrame::setIcon(u"image://modelappicon/app"_s);
+#endif
     QQuickWindow* window = nullptr;
     const auto applyAppearance = [&](const QJsonObject& look) {
         qputenv("WS_LOCALE", look.value(u"locale"_s).toString(u"zh"_s).toUtf8());
         ws::pluginwindow::applyLook(look);
         ws::uiLanguage::apply(translator, u"models"_s, look.value(u"locale"_s).toString());
         engine.retranslate();
+#ifdef _WIN32
         if (window)
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
     };
     applyAppearance(appearance);
 
@@ -337,8 +386,10 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
             }
             window->create();
             frame.setWindow(window);
+#ifdef _WIN32
             ws::win::styleFramelessWindow(window, false);
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+#endif
             QObject::connect(window, &QQuickWindow::visibleChanged, &app, [&] {
                 if (window->isVisible())
                     return;
@@ -357,9 +408,14 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
         }
         if (!window->isVisible())
             place();
+#ifdef _WIN32
         ws::win::showInItsState(window); // Qt's word that it is open: what hangs on closing it works only then
         if (!preview)
             ws::win::bringToFront(window);
+#else
+        window->show();
+        if (!preview) window->requestActivate();
+#endif
         return true;
     };
 
@@ -370,8 +426,12 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
         if (picking || !showWindow())
             return;
         picking = true;
+#ifdef _WIN32
         const QString file = ws::shell::pickFile(reinterpret_cast<HWND>(window->winId()), Text::tr("打开模型文件"),
             {{Text::tr("模型文件（FBX、OBJ）"), u"*.fbx *.obj"_s}, {Text::tr("所有文件"), u"*.*"_s}});
+#else
+        const auto file=QFileDialog::getOpenFileName(nullptr,Text::tr("打开模型文件"),{},Text::tr("模型文件（FBX、OBJ） (*.fbx *.obj);;所有文件 (*)"));
+#endif
         picking = false;
         tool.openPath(file);
     }, Qt::QueuedConnection);
@@ -422,7 +482,11 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
             const QString said = !on ? Text::tr("已取消：双击 .fbx、.obj 不再用这里打开")
                 : association.isSet()
                 ? Text::tr("好了。双击 .fbx、.obj 时如果出现的是别的程序：右键 →「打开方式」→ 选「Win顺 模型预览」→ 始终")
+#ifdef _WIN32
                 : Text::tr("没能登记到 Windows");
+#else
+                : Text::tr("无法更新默认应用，请检查 mimeapps.list 的写入权限");
+#endif
             QMetaObject::invokeMethod(window, "say", Q_ARG(QVariant, said));
         });
     }
@@ -493,7 +557,9 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
         protocol->respond(first->value(u"id"_s),
             QJsonObject {{u"protocolVersion"_s, u"1"_s}, {u"name"_s, u"winshun.models"_s}});
     } else if (alone) {
+#ifdef _WIN32
         quitWith(appDir, &app);
+#endif
         if (!showWindow())
             return 4;
         for (const QString& file : launchFiles)

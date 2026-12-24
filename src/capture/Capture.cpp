@@ -890,14 +890,10 @@ void Capture::triggerCopy()
 
 void Capture::triggerRecord()
 {
-#ifdef Q_OS_WIN
     if (m_recorder && m_recorder->active())
         m_recorder->finish(); // asked again while it records: it stops, as by the hotkey
     else
         triggerQuick(QuickPurpose::Record);
-#else
-    platform->unavailable("recording / GIF");
-#endif
 }
 
 void Capture::triggerLong()
@@ -2005,8 +2001,6 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     if (m_state != State::Showing && m_state != State::Waiting)
         return;
 #ifdef Q_OS_LINUX
-    if (!platform->accept(action))
-        return;
     platform->withdraw();
     if (action != CaptureSession::Action::SavePrevious)
         platform->explicitPath.clear();
@@ -2678,10 +2672,11 @@ void Capture::hideAll()
         m_callbacks.ended();
     if (std::exchange(m_delayAfter, false))
         startDelayed(); // D in the overlay: the wait begins now it is gone
-#ifdef Q_OS_WIN
+#ifdef Q_OS_LINUX
+    if (m_recordRegion) recorder().selectedWindow = platform->windowId(m_recordRegion->rect);
+#endif
     if (const auto region = std::exchange(m_recordRegion, std::nullopt))
         recorder().prepare(region->rect, region->monitor, region->dpr);
-#endif
     if (const std::optional<LongRegion> region = std::exchange(m_longRegion, std::nullopt)) {
         if (m_callbacks.longStarting)
             m_callbacks.longStarting();
@@ -2689,7 +2684,6 @@ void Capture::hideAll()
     }
 }
 
-#ifdef Q_OS_WIN
 Recorder& Capture::recorder()
 {
     if (!m_recorder) {
@@ -2701,7 +2695,6 @@ Recorder& Capture::recorder()
     return *m_recorder;
 }
 
-#endif
 LongCapture& Capture::longCapture()
 {
     if (!m_long) {

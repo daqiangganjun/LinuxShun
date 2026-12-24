@@ -1,10 +1,12 @@
 #include "SessionMonitor.h"
 
+#ifdef _WIN32
 #include <appmodel.h>
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#endif
 
 #include <algorithm>
 #include <cwctype>
@@ -16,6 +18,7 @@ namespace micfeedback {
 
 namespace {
 
+#ifdef _WIN32
 template <class T>
 void releaseCom(T*& p) noexcept
 {
@@ -24,6 +27,7 @@ void releaseCom(T*& p) noexcept
         p = nullptr;
     }
 }
+#endif
 
 std::wstring lowerOf(const std::wstring& s)
 {
@@ -69,6 +73,7 @@ bool isGenericHostExe(const std::wstring& exePath, const std::wstring& aumid)
 
 // Extracts premultiplied 32-bit BGRA pixels from an HBITMAP returned by
 // IShellItemImageFactory::GetImage.
+#ifdef _WIN32
 IconBitmap bitmapToBgra(HBITMAP hbm)
 {
     if (!hbm)
@@ -213,6 +218,7 @@ void populateProcessDetails(DWORD pid, RawCaptureSession& out)
     }
     ::CloseHandle(h);
 }
+#endif
 
 } // namespace
 
@@ -310,6 +316,7 @@ ConsumerSummary classifySessions(const std::vector<RawCaptureSession>& raw, DWOR
     return out;
 }
 
+#ifdef _WIN32
 IconBitmap extractAppIcon(const std::wstring& aumid, const std::wstring& exePath, bool hasOwnIcon, int sizePx)
 {
     if (!aumid.empty()) {
@@ -412,5 +419,6 @@ ConsumerSummary inspectDeviceConsumers(IMMDevice* device, DWORD selfPid, int ico
     }
     return summary;
 }
+#endif
 
 } // namespace micfeedback

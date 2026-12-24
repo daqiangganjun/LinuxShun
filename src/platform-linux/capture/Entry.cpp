@@ -1,5 +1,8 @@
 #include "Platform.h"
+#include "../translate/Proxy.h"
 #include "Capture.h"
+#include "RecordingWorker.h"
+#include "CaptureOcr.h"
 #include "WaylandOverlay.h"
 #include "Clipboard.h"
 #include "Jobs.h"
@@ -26,6 +29,10 @@ std::optional<int> DesktopRuntime::prepare(int& argc, char** argv)
     ::umask(0077);
     for (int i = 1; i < argc; ++i)
         args.append(QString::fromUtf8(argv[i]));
+    if (args.contains(u"--recording-worker"_s)) {
+        QGuiApplication worker(argc, argv);
+        return capture::recording::recordingWorkerMain();
+    }
     if (args.value(0) == u"--clipboard-owner" && args.size() == 2) {
         QCoreApplication worker(argc, argv);
         worker.setApplicationName(u"WinShunCapture"_s);
@@ -34,7 +41,7 @@ std::optional<int> DesktopRuntime::prepare(int& argc, char** argv)
     struct stat st{};
     local = !args.contains(u"--plugin"_s) && !(args.isEmpty() && !fstat(0, &st) && S_ISFIFO(st.st_mode));
     if (args.contains(u"--help"_s)) {
-        qInfo("Usage: WinShunCapture [--capture | --ocr | --table | --translate | --long | --pin [image] | --fullscreen [output] | --window [output] | --copy-file | --settings | --delay | --restore | --restore-draft | --show-pins | --close-pins | --quit | --plugin]");
+        qInfo("Usage: WinShunCapture [--capture | --ocr | --table | --translate | --translate-selection | --record | --present | --long | --pin [image] | --fullscreen [output] | --window [output] | --copy-file | --settings | --delay | --restore | --restore-draft | --show-pins | --close-pins | --quit | --plugin]");
         return 0;
     }
     if (local && args.size() > 1)
@@ -53,6 +60,7 @@ QString DesktopRuntime::profile(const QJsonObject& params)
     const QDir data(path.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) : path);
     if (!data.mkpath(u"."_s))
         return {};
+    ws::network::settingsPath(data.canonicalPath());
     return data.canonicalPath();
 }
 
@@ -111,7 +119,7 @@ bool CaptureApp::idle() const
 {
     return !QApplication::activeModalWidget() && !capture::pendingJobs && !m_historyLoading && !m_pinPending && m_pinTicket == m_pinTurn
         && (!m_capture || (!m_capture->busy() && !m_capture->platform->freezing))
-        && !panelBusy() && (!m_editor || !m_editor->isOpen()) && (!m_pins || !m_pins->count())
+        && !presenterOpen() && (!m_capture || !m_capture->recordingPanel()) && !panelBusy() && (!m_editor || !m_editor->isOpen()) && (!m_pins || !m_pins->count())
         && (!m_groupPromptWindow || !m_groupPromptWindow->isVisible())
         && (!m_settingsWindow || !m_settingsWindow->isVisible());
 }
@@ -187,10 +195,30 @@ void CaptureApp::localCommand(const QStringList& args)
         pins().closeAll();
     } else if (cmd == u"--ocr") {
         startOcr(OcrMode::Read);
+    } else if (cmd == u"--translate-selection") {
+        const quint64 turn=property("selectionTurn").toULongLong()+1;
+        setProperty("selectionTurn",turn);
+        capture::dispatch(this,capture::selectedWords,[this,turn](const QString& words) {
+            if (turn!=property("selectionTurn").toULongLong()) return;
+            const auto out=capture::currentOutputs();
+            if (out.empty()) return;
+            showCaptureOcr({},1,QRect(out.front().pixels.center(),QSize(1,1)));
+            auto& reader=captureOcr();
+            if (words.isEmpty() || words.size()>capture::CaptureOcr::kMaxTranslate) {
+                reader.showTexts({},tr("划词翻译"),tr("请先选中不超过 3000 字的文本，再试一次。"));
+                return;
+            }
+            reader.showText(words);
+            reader.translate(words);
+        });
     } else if (cmd == u"--translate") {
         startOcr(OcrMode::Translate);
     } else if (cmd == u"--table") {
         startOcr(OcrMode::ReadTable);
+    } else if (cmd == u"--record") {
+        m_capture->triggerRecord();
+    } else if (cmd == u"--present") {
+        togglePresenter();
     } else if (cmd == u"--long") {
         m_capture->triggerLong();
     } else if (cmd == u"--delay") {

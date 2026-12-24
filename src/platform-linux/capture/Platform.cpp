@@ -1,4 +1,7 @@
 #include "Platform.h"
+#include "Presenter.h"
+#include "LaserTrailItem.h"
+#include "Recorder.h"
 #include "CaptureOcr.h"
 #include "platform/OcrPackage.h"
 #include "CaptureFormula.h"
@@ -46,7 +49,8 @@ void registerCaptureTypes()
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     observeClipboard();
     WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
-    qmlRegisterTypesAndRevisions<SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
+    qmlRegisterUncreatableMetaObject(presenterQml::staticMetaObject, "WinShun", 1, 0, "PresenterState", u"Enums"_s);
+    qmlRegisterTypesAndRevisions<Presenter, PresenterScreen, LaserTrailItem, Recorder, SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
         CaptureImage, CaptureLoupe, CapturePointer, CaptureScreen, CaptureSession, CaptureSettings,
         CaptureOcr, CaptureFormula, CaptureCollage, FormulaView, PictureView, LongCapture, OcrPackage, OcrModel, FormulaModel,
         AnnotationModel, AnnotationCanvas, CaptureEditor>("WinShun", 1);
@@ -113,8 +117,7 @@ void CaptureApp::configureSettings(QQuickWindow* window)
             const QString id = row->property("keyId").toString();
             const auto title = row->property("title").toString();
             const bool guarded = row->findChild<QQuickItem*>(u"captureGuardedKeysTabs"_s);
-            const bool later = key == u"captureHdrFile" || id == u"Cursor" || id == u"Record" ||
-                title.contains(u"录屏") || title.contains(u"演示");
+            const bool later = key == u"captureHdrFile" || id == u"Cursor";
             if (guarded || later) {
                 row->setEnabled(false);
                 row->setOpacity(0.55);

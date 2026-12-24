@@ -22,6 +22,9 @@
 // once, the rows saying so), and the card says how to have either for good.
 
 #include "winshun.h"
+#ifdef __linux__
+#include "PluginSettings.h"
+#endif
 
 #include "Http.h"
 #include "Dictionary.h"
@@ -115,6 +118,10 @@ struct Job {
 
 class Translate : public winshun::Plugin {
 public:
+#ifdef __linux__
+    const Json& settings() const { return m_linuxSettings; }
+    Json m_linuxSettings;
+#endif
     ~Translate() override
     {
         stopDictionaryWorker();
@@ -128,6 +135,9 @@ protected:
 
     Items query(const winshun::Query& q) override
     {
+#ifdef __linux__
+        if (q.command=="dictol" && settings()["provider"].toString()=="local") return offlineRows(chinese());
+#endif
         if (q.command == "dictol")
             return wsplugin::dict::lookupOnline(q, chinese());
         if (q.command == "dict") {
@@ -156,6 +166,9 @@ protected:
         const tr::Settings snapshot = tr::settingsFrom(settingsSnapshot);
         const bool zh = chinese();
         const bool settingsLinks = links();
+#ifdef __linux__
+        if (q.command=="dictol" && snapshot.provider=="local") { reply(dictionaryAnswer(offlineRows(zh))); return; }
+#endif
         if (q.command == "dictol") {
             m_worker = std::thread([this, q, zh, reply = std::move(reply)] {
                 const Items items = wsplugin::dict::lookupOnline(q, zh, &m_canceled);
@@ -210,6 +223,9 @@ protected:
 
     void initialized() override
     {
+#ifdef __linux__
+        m_linuxSettings = pluginSettings(Plugin::settings(), dataDir());
+#endif
         m_keyButton = statusLinks(); // read here, before any query thread runs
         m_service = serviceOf(tr::settingsFrom(settings()));
         publishUntried(tr::settingsFrom(settings()));
@@ -217,8 +233,14 @@ protected:
 
     void settingsChanged(const Json&) override
     {
+#ifdef __linux__
+        stopDictionaryWorker();
+#endif
         stopWorker();
         stopJob();
+#ifdef __linux__
+        m_linuxSettings = pluginSettings(Plugin::settings(), dataDir());
+#endif
         // Another service, key, address or model: what the last test said is
         // not about it. One that can be asked is tested at once, so a key
         // just pasted says straight away whether it works (no button to
@@ -262,6 +284,10 @@ protected:
         // 打开本地模型: their card, where the model is downloaded or chosen.
         if (a.trigger == "status" && a.action == "localmodel")
             return {winshun::effect::openUrl(wsplugin::kLocalModelsCard)};
+#ifdef __linux__
+        if (settings()["provider"].toString()=="local" && (a.action=="online" || a.action=="download"))
+            return {winshun::effect::notify(offlineRows(chinese()).front().title),winshun::effect::keep()};
+#endif
         if (a.command == "dict" && a.action == "download") {
             startDictionaryDownload(wsplugin::dict::bookFromId(a.item["data"]["book"].toString()));
             return {winshun::effect::keep()}; // the row says how far it is, then the words are there
@@ -282,6 +308,13 @@ protected:
     }
 
 private:
+#ifdef __linux__
+    static Items offlineRows(bool zh) {
+        return {Item("offline",zh?"本地模型离线模式已关闭联网查词和词库下载":"Online lookup and downloads are disabled in offline mode",
+            zh?"可使用已下载的词库，或在翻译设置中切换服务":"Use installed dictionaries or change the translation provider")
+            .withUrl("winshun:settings")};
+    }
+#endif
     static wsplugin::dict::Options dictionaryOptions(const Json& values)
     {
         wsplugin::dict::Options options;
@@ -290,6 +323,9 @@ private:
         if (values["showEnglish"].isBool())
             options.showEnglish = values["showEnglish"].toBool();
         options.autoOnline = values["autoOnline"].toBool();
+#ifdef __linux__
+        if (values["provider"].toString()=="local") options.autoOnline=false;
+#endif
         if (values["dictionaryRows"].isNumber())
             options.rowsPerSource = std::clamp(static_cast<int>(values["dictionaryRows"].toNumber()), 2, 10);
         return options;
@@ -498,6 +534,13 @@ private:
         }
         if (q.command == "dict")
             return std::nullopt;
+#ifdef __linux__
+        if (tr::awaitingKey(settings)) {
+            auto rows=tr::setupRows(settings,zh,m_keyButton);
+            if (!rows.empty()) rows.front().subtitle+=zh?"。请先在系统设置中启用并解锁 KDE 钱包。":" Enable and unlock KWallet in System Settings first.";
+            return rows;
+        }
+#endif
         if (unset(settings))
             return tr::setupRows(settings, zh, m_keyButton);
         if (dictionary && !tr::chatService(settings))
@@ -811,6 +854,14 @@ private:
                 buttons.push_back({"key", zh ? "获取密钥" : "Get a key"});
             if (localReady)
                 buttons.push_back({"uselocal", s.provider == "none" ? (zh ? "用本地模型" : "Use local model") : (zh ? "就用本地模型" : "Keep local model")});
+#ifdef __linux__
+            if (!localReady && tr::awaitingKey(s)) {
+                auto note=tr::setupStatus(s,zh,keyButton);
+                note+=zh?"。请在系统设置中启用并解锁 KDE 钱包，再保存密钥。":" Enable and unlock KWallet in System Settings, then save the key.";
+                status(note,-1,"idle",buttons);
+                return;
+            }
+#endif
             status(localReady ? tr::localReadyStatus(s, zh, keyButton) : tr::setupStatus(s, zh, keyButton), -1,
                 localReady && s.provider != "none" ? "ok" : "idle", buttons);
             return;
@@ -914,7 +965,17 @@ private:
 
 } // namespace
 
+#ifdef _WIN32
 int main()
 {
+#else
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    std::signal(SIGPIPE, SIG_IGN);
+    if (app.arguments().value(1) == QStringLiteral("--selection"))
+        return QProcess::execute(QCoreApplication::applicationDirPath() + QStringLiteral("/../../../../bin/WinShunCapture"),
+            {QStringLiteral("--translate-selection")});
+#endif
     return Translate().serve();
 }
