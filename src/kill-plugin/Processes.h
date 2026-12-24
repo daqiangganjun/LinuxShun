@@ -18,6 +18,9 @@
 
 namespace kill {
 
+#ifdef __linux__
+std::string cpuUsage(unsigned long pid);
+#endif
 struct Process {
     unsigned long pid = 0;
     std::wstring name; // the image name without ".exe", as Task Manager's details show it

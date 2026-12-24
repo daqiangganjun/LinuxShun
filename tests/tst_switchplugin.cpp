@@ -1,7 +1,9 @@
 // The real provider service and the real host/runner, with fake hardware for
 // writes. The production plugin smoke test changes only its own power request.
+#ifdef _WIN32
 #include "Host.h"
 #include "SwitchPlugin.h"
+#endif
 #include "SwitchWire.h"
 #include "SwitchService.h"
 
@@ -14,7 +16,9 @@
 #include <QTest>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <psapi.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -26,11 +30,14 @@
 
 using namespace Qt::StringLiterals;
 using namespace ws;
+#ifdef _WIN32
 using namespace ws::plugin;
+#endif
 using Kind = SwitchIntent::Kind;
 using Value = SwitchState::Value;
 using Availability = SwitchState::Availability;
 
+#ifdef _WIN32
 namespace {
 const QString kId = switchwire::kPlugin.toString();
 
@@ -244,6 +251,7 @@ void refreshOnChange(SwitchPlugin& bridge, Switches& cache)
     });
 }
 } // namespace
+#endif
 
 class SwitchPluginTest : public QObject {
     Q_OBJECT
@@ -283,6 +291,7 @@ private slots:
         QVERIFY(!switchwire::write(QJsonObject {}));
     }
 
+#ifdef _WIN32
     void capabilityRequiresPermission()
     {
         QFile file(QString::fromUtf8(WINSHUN_SWITCH_MANIFEST));
@@ -530,13 +539,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(cache.state(u"volume").availability != Availability::Unknown, 20000);
         QTRY_COMPARE_WITH_TIMEOUT(cache.state(u"keep-awake").on, Value::Off, 20000); // the old run let it go
     }
+#endif
 };
 
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+#ifdef _WIN32
     if (app.arguments().contains(u"--provider"_s))
         return serve(app);
+#endif
     SwitchPluginTest test;
     return QTest::qExec(&test, argc, argv);
 }

@@ -5,7 +5,12 @@
 
 #include "Firefox.h"
 
+#ifdef __linux__
+#include "Time.h"
+#include <sqlite3.h>
+#else
 #include <winsqlite/winsqlite3.h>
+#endif
 
 #include <QDir>
 #include <QFile>
@@ -97,6 +102,7 @@ private slots:
         QCOMPARE(entries(content).size(), size_t(1));
         QVERIFY(readFile((dir.filePath(QStringLiteral("missing"))).toUtf8().toStdString()).empty());
     }
+#ifdef _WIN32
     void findsFiles()
     {
         QTemporaryDir dir;
@@ -143,6 +149,7 @@ private slots:
         QCOMPARE(historyFiles(base, std::string(), {.chrome = false}).size(), size_t(0));
     }
     // The setting names one browser's Bookmarks file; the account list beside
+#endif
     // it is read too, or that browser loses its account bookmarks as well.
     void extraFileWithAccountBeside()
     {
@@ -171,7 +178,11 @@ private slots:
             if (c >= 'a' && c <= 'z')
                 c = static_cast<char>(c - 'a' + 'A');
         }
+#ifdef __linux__
+        QCOMPARE(bookmarkFiles(std::string(), upper).size(), size_t(0));
+#else
         QCOMPARE(bookmarkFiles(std::string(), upper).size(), size_t(1));
+#endif
 
         // A bare file name has no directory to look in: nothing is read
         // beside it, and it is not resolved against the working directory.
@@ -183,6 +194,7 @@ private slots:
     }
 
     // AccountBookmarks — sometimes with no Bookmarks at all.
+#ifdef _WIN32
     void findsAccountBookmarks()
     {
         QTemporaryDir dir;
@@ -207,6 +219,7 @@ private slots:
         QCOMPARE(q(browserOf(files[0], true)), Q("Chrome"));
         QCOMPARE(q(browserOf(files[3], true)), Q("Edge"));
     }
+#endif
     void browserNames()
     {
         QCOMPARE(q(browserOf("C:\\U\\a\\Local\\Google\\Chrome\\User Data\\Default\\Bookmarks", true)), Q("Chrome"));
@@ -493,6 +506,7 @@ private slots:
         QVERIFY(!QFile::exists(missing));
 
     }
+#ifdef _WIN32
     void historyFilesFound()
     {
         QTemporaryDir dir;
@@ -515,6 +529,7 @@ private slots:
         QCOMPARE(q(browserOf(files.back(), true)), Q("Brave"));
         QCOMPARE(historyFiles({}, "Bookmarks").size(), size_t(0)); // a bare name: nothing beside it
     }
+#endif
     void historySearch()
     {
         const long long now = localMicros(2026, 11, 14, 12, 0);
@@ -634,10 +649,12 @@ private slots:
         sqlite3_close(db);
 
         // Found under the profiles folder; not a places database: nothing.
+#ifdef _WIN32
         const std::vector<std::string> found = placesFiles(QDir::toNativeSeparators(dir.path()).toStdString(), {});
         QCOMPARE(found.size(), size_t(1));
         QVERIFY(q(found[0]).endsWith(Q("ab12.default-release\\places.sqlite")));
         QVERIFY(placesFiles({}, {}).empty());
+#endif
         const QString text = dir.filePath(Q("places.sqlite"));
         QFile plain(text);
         QVERIFY(plain.open(QIODevice::WriteOnly) && plain.write("not a database") > 0);

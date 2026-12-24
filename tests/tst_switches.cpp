@@ -28,7 +28,15 @@
 
 #include <windows.h>
 #include <objbase.h>
+#ifdef __linux__
+#include <QDBusReply>
+#include <QDir>
+#include <QDBusConnection>
+#include <unistd.h>
+inline DWORD GetCurrentThreadId() { return gettid(); }
+#else
 #include <powrprof.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -124,12 +132,14 @@ private:
     int m_waiting = 0;
 };
 
+#ifdef _WIN32
 bool inMultithreadedApartment()
 {
     APTTYPE type {};
     APTTYPEQUALIFIER qualifier {};
     return SUCCEEDED(::CoGetApartmentType(&type, &qualifier)) && type == APTTYPE_MTA;
 }
+#endif
 
 // The system as the fake backend has it, shared with the test: what reads
 // give, how writes go, and what was asked on which thread.
@@ -140,7 +150,9 @@ struct FakeSystem {
     std::vector<std::pair<QString, SwitchIntent>> writes; // as asked, in order
     int reads = 0;
     bool offGuiThread = true; // every read and write ran on another thread than the test's
+#ifdef _WIN32
     bool multithreaded = true; // ... in the multithreaded apartment
+#endif
     std::vector<QString> written; // written(id)
     bool writtenOnGuiThread = true;
     bool closed = false;
@@ -198,7 +210,9 @@ struct FakeSystem {
     void noteThread() // under the lock
     {
         offGuiThread = offGuiThread && ::GetCurrentThreadId() != guiThread;
+#ifdef _WIN32
         multithreaded = multithreaded && inMultithreadedApartment();
+#endif
     }
 };
 
@@ -399,12 +413,22 @@ std::unique_ptr<LidOverride> lidOver(const std::shared_ptr<FakePlans::Data>& dat
 
 // What Windows says is keeping the computer awake: ES_SYSTEM_REQUIRED (1) and
 // ES_DISPLAY_REQUIRED (2), whoever holds them.
+#ifdef __linux__
+unsigned long executionState()
+{
+    const auto request = QDBusMessage::createMethodCall(u"org.freedesktop.login1"_s,
+        u"/org/freedesktop/login1"_s,u"org.linuxshun.Fixture"_s,u"State"_s);
+    QDBusReply<uint> reply = QDBusConnection::systemBus().call(request);
+    return reply.value();
+}
+#else
 ULONG executionState()
 {
     ULONG state = 0;
     ::CallNtPowerInformation(SystemExecutionState, nullptr, 0, &state, sizeof state);
     return state;
 }
+#endif
 
 } // namespace
 
@@ -412,6 +436,14 @@ class SwitchesTest : public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef __linux__
+    void initTestCase()
+    {
+        const auto bus = qgetenv("DBUS_SYSTEM_BUS_ADDRESS");
+        QVERIFY2(bus == qgetenv("DBUS_SESSION_BUS_ADDRESS") && bus.startsWith("unix:path=" + qgetenv("HOME") + "/bus")
+            && QFile::exists(QDir::homePath() + u"/ready"), "Use the private bus fixture via CTest");
+    }
+#endif
     void readsAtStart();
     void toggleBecomesExplicit();
     void alreadyWritesNothing();
@@ -453,7 +485,9 @@ private slots:
     void lidHeldAndPutBack();
     void lidAfterACrash();
     void keepAwakeHoldsTheLid();
+#ifdef _WIN32
     void lidOnWindowsPlans();
+#endif
 };
 
 void SwitchesTest::readsAtStart()
@@ -468,7 +502,9 @@ void SwitchesTest::readsAtStart()
     QCOMPARE(rig.state(kHidden).on, Value::On);
     QCOMPARE(changed.count(), 2); // once each
     QVERIFY(rig.system->offGuiThread);
+#ifdef _WIN32
     QVERIFY(rig.system->multithreaded);
+#endif
 
     // No backend: an ordinary place, Enter opens its page.
     QCOMPARE(rig.state(u"volume"_s).availability, Availability::Unsupported);
@@ -497,7 +533,9 @@ void SwitchesTest::toggleBecomesExplicit()
     QCOMPARE(rig.state().on, Value::Off);
     QCOMPARE(rig.system->writesTo(kTheme), (QList<Kind> {Kind::On, Kind::Off}));
     QVERIFY(rig.system->offGuiThread);
+#ifdef _WIN32
     QVERIFY(rig.system->multithreaded);
+#endif
     // Told on the GUI thread after each write that changed something.
     QCOMPARE(rig.system->written, (std::vector<QString> {kTheme, kTheme}));
     QVERIFY(rig.system->writtenOnGuiThread);
@@ -1731,7 +1769,11 @@ void SwitchesTest::keepAwakeHoldsTheLid()
     plans->refuse = true;
     w = awake.write(kAwake, intent(Kind::AwakeFor, 30));
     QVERIFY(w.ok);
+#ifdef __linux__
+    QCOMPARE(w.after.error, u"合盖仍会睡眠，请检查 logind 权限和 Plasma 电源管理"_s);
+#else
     QCOMPARE(w.after.error, u"合盖仍会睡眠：Windows 没让改合盖的动作"_s);
+#endif
     plans->refuse = false;
     w = awake.write(kAwake, intent(Kind::On));
     QVERIFY(w.after.error.isEmpty());
@@ -1756,6 +1798,7 @@ void SwitchesTest::keepAwakeHoldsTheLid()
     desktop.close();
 }
 
+#ifdef _WIN32
 // Windows' own power plans: read and written on a copy of the active plan,
 // made for the test and deleted after it; the active plan is only read.
 void SwitchesTest::lidOnWindowsPlans()
@@ -1782,6 +1825,7 @@ void SwitchesTest::lidOnWindowsPlans()
     QCOMPARE(*plans->lid(active), *was);
     QVERIFY(!plans->lid(QUuid::createUuid())); // no such plan
 }
+#endif
 
 } // namespace ws
 

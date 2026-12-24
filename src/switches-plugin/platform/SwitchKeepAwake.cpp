@@ -3,8 +3,12 @@
 #include <QDebug>
 #include <QTimer>
 
+#ifdef __linux__
+#include "Power.h"
+#else
 #include <windows.h>
 #include <powrprof.h>
+#endif
 
 #include <utility>
 
@@ -13,6 +17,18 @@ namespace ws {
 // The power request, made with the system required, and the display as the
 // setting says. Cleared and closed with it, whichever way it goes (ended,
 // replaced, Win顺 exits).
+#ifdef __linux__
+struct SwitchKeepAwake::Request : Inhibitor {
+    bool screenError = false;
+    static std::unique_ptr<Request> make(bool screenOn)
+    {
+        auto request = std::make_unique<Request>();
+        if (!request->hold(QStringLiteral("sleep")) || (screenOn && !request->holdScreen(true))) return {};
+        return request;
+    }
+};
+bool SwitchKeepAwake::modernStandbyOnBattery() { return false; }
+#else
 struct SwitchKeepAwake::Request {
     HANDLE handle = nullptr;
 
@@ -71,6 +87,7 @@ bool SwitchKeepAwake::modernStandbyOnBattery()
     return ::GetPwrCapabilities(&capabilities) && capabilities.AoAc && ::GetSystemPowerStatus(&power)
         && power.ACLineStatus == 0;
 }
+#endif
 
 SwitchKeepAwake::SwitchKeepAwake(Clock now, std::unique_ptr<LidOverride> lid, SleepsAnyway sleepsAnyway)
     : m_now(std::move(now)), m_lid(std::move(lid)), m_sleepsAnyway(std::move(sleepsAnyway))
@@ -134,9 +151,17 @@ SwitchState SwitchKeepAwake::stateLocked(const QDateTime& now) const
     if (m_request && m_lidOutcome == LidOverride::Outcome::ByPolicy)
         state.error = tr("合盖仍会睡眠：合盖的动作由管理员统一设定");
     else if (m_request && m_lidOutcome == LidOverride::Outcome::Failed)
+#ifdef __linux__
+        state.error = tr("合盖仍会睡眠，请检查 logind 权限和 Plasma 电源管理");
+#else
         state.error = tr("合盖仍会睡眠：Windows 没让改合盖的动作");
+#endif
     else if (m_request && !m_screenOn && m_sleepsAnyway())
         state.error = tr("用电池时，熄屏一阵后这台电脑仍会睡眠");
+#ifdef __linux__
+    if (m_request && m_request->screenError)
+        state.error = tr("未能调整屏幕常亮，请检查 Plasma 屏幕保护服务");
+#endif
     return state;
 }
 
@@ -184,7 +209,11 @@ SwitchWrite SwitchKeepAwake::write(const QString&, const SwitchIntent& intent)
     if (!m_request) {
         std::unique_ptr<Request> request = Request::make(m_screenOn);
         if (!request) {
+#ifdef __linux__
+            result.error = tr("无法保持唤醒，请检查 logind 和 Plasma 电源管理权限");
+#else
             result.error = tr("没能保持唤醒：Windows 没有接受请求");
+#endif
             return result;
         }
         m_request = std::move(request);
@@ -250,7 +279,11 @@ void SwitchKeepAwake::configure(const QJsonObject& settings)
         if (!lidChanged && !screenChanged)
             return;
         if (screenChanged && m_request)
+#ifdef __linux__
+            m_request->screenError = !m_request->holdScreen(screenOn);
+#else
             m_request->holdScreen(screenOn);
+#endif
         if (lidChanged && lidWanted)
             holdLidLocked();
         else if (lidChanged) {

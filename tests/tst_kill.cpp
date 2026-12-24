@@ -11,13 +11,16 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <tlhelp32.h>
+#endif
 
 #include <memory>
 #include <string_view>
 
 namespace {
 
+#ifdef _WIN32
 struct HandleCloser {
     void operator()(HANDLE h) const
     {
@@ -86,6 +89,7 @@ bool gone(unsigned long pid, int ms = 3000)
     return !h || ::WaitForSingleObject(h.get(), ms) == WAIT_OBJECT_0;
 }
 
+#endif
 std::vector<unsigned long> pids(const std::vector<kill::Process>& list)
 {
     std::vector<unsigned long> out;
@@ -130,18 +134,29 @@ private slots:
 
     void nothingTypedLeavesOutWindowsOwnUnlessAsked()
     {
+#ifdef __linux__
+        const std::vector<kill::Process> all {{4,L"systemd", 1 << 20}, {10,L"notepad", 5 << 20}, {12,L"chrome", 50 << 20},
+            {13,L"pipewire", 30 << 20}, {14,L"kwin_wayland", 2 << 20}};
+#else
         const std::vector<kill::Process> all {{4, L"System", 1 << 20}, {10, L"notepad", 5 << 20}, {12, L"chrome", 50 << 20},
             {13, L"svchost", 30 << 20}, {14, L"CSRSS", 2 << 20}};
+#endif
         using Pids = std::vector<unsigned long>;
         QCOMPARE(pids(kill::pick(all, L"", false, 30, 99, nullptr)), (Pids {12, 10}));
         QCOMPARE(pids(kill::pick(all, L"", true, 30, 99, nullptr)), (Pids {12, 13, 10, 14, 4}));
         QCOMPARE(pids(kill::pick(all, L"", true, 2, 99, nullptr)), (Pids {12, 13}));
+#ifdef __linux__
+        QVERIFY(kill::isSystemName(L"pipewire"));
+        QVERIFY(!kill::isSystemName(L"pipewire2"));
+#else
         QVERIFY(kill::isSystemName(L"svchost"));
         QVERIFY(kill::isSystemName(L"Memory Compression"));
         QVERIFY(!kill::isSystemName(L"svchost2"));
+#endif
         QCOMPARE(kill::lower(L"ABC记事本Ä"), std::wstring(L"abc记事本ä"));
     }
 
+#ifdef _WIN32
     void snapshotHasEveryProcessWithItsMemory()
     {
         const std::vector<kill::Process> all = kill::snapshot();
@@ -207,6 +222,7 @@ private slots:
         QVERIFY(kill::errorText(ERROR_ACCESS_DENIED).back() != L'.');
         QCOMPARE(kill::errorText(0x7FFFFFF0u), std::wstring(L"error 2147483632"));
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(TstKill)

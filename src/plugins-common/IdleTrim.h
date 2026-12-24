@@ -19,7 +19,14 @@
 #pragma once
 
 #include <windows.h>
+#ifdef __linux__
+#include "Time.h"
+#include <fstream>
+#include <malloc.h>
+#include <unistd.h>
+#else
 #include <psapi.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -47,6 +54,12 @@ inline std::atomic<ULONGLONG> lastUse {0}; // GetTickCount64 when one last start
 // after a trim, the comparison holds all the same. SIZE_MAX: not told at all.
 inline SIZE_T workingSet()
 {
+#ifdef __linux__
+    SIZE_T pages, resident;
+    if (std::ifstream("/proc/self/statm") >> pages >> resident)
+        return resident * sysconf(_SC_PAGESIZE);
+    return SIZE_MAX;
+#else
     PROCESS_MEMORY_COUNTERS_EX2 counters {};
     counters.cb = sizeof(counters);
     if (!::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
@@ -57,6 +70,7 @@ inline SIZE_T workingSet()
             return SIZE_MAX;
     }
     return counters.PrivateWorkingSetSize != 0 ? counters.PrivateWorkingSetSize : counters.WorkingSetSize;
+#endif
 }
 
 // Whether a working set of `now` bytes (workingSet()) is given back, `floor`
@@ -99,7 +113,11 @@ inline void trimWhenIdle()
                 continue;
             if (!idle::dueFor(idle::workingSet(), floor))
                 continue;
+#ifdef __linux__
+            malloc_trim(0);
+#else
             ::SetProcessWorkingSetSizeEx(::GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
+#endif
             const SIZE_T after = idle::workingSet();
             floor = after == SIZE_MAX ? 0 : after;
         }

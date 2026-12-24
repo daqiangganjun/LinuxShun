@@ -1,6 +1,10 @@
 #include "Pins.h"
 
+#ifdef __linux__
+#include "PluginIo.h"
+#else
 #include <dwmapi.h>
+#endif
 
 #include <array>
 #include <optional>
@@ -8,6 +12,7 @@
 
 namespace topmost {
 
+#ifdef _WIN32
 namespace {
 
 constexpr DWORD kWait = 800; // ms for a busy program to take the async change
@@ -151,6 +156,7 @@ void syncOwnedTopmost(HWND owner, bool on)
 }
 
 } // namespace
+#endif
 
 bool listed(const Facts& f) noexcept
 {
@@ -170,6 +176,7 @@ bool pinnable(const Facts& f) noexcept
     return f.visible && !f.cloaked && !f.iconic && !f.shell && !f.transient && !f.ours && !f.noActivate && f.sized;
 }
 
+#ifdef _WIN32
 bool isTaskbar(HWND hwnd)
 {
     if (!hwnd || !::IsWindow(hwnd))
@@ -450,6 +457,7 @@ Result setPinned(HWND hwnd, bool on)
         syncOwnedTopmost(hwnd, on);
     return Result::Done;
 }
+#endif
 
 std::wstring lowered(std::wstring_view text)
 {
