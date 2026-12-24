@@ -3,6 +3,7 @@
 #include "DiagnosticLog.h"
 #include "IndexFolder.h"
 #include "Ntfs.h"
+#ifdef _WIN32
 #include "NtfsIndexer.h"
 #include "SaveDue.h"
 #include "ShellDisplayName.h"
@@ -24,6 +25,9 @@
 
 #include <windows.h>
 #include <winioctl.h>
+#else
+#include "index/Headers.inc"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -57,6 +61,7 @@ constexpr int kVerifyShare = 60; // a folder walked again no sooner than 60 time
 constexpr auto kVerifyWaitForAway = 2h; // ... and once the user is away, or this much later anyway
 
 // A folder's NTFS record number, 0 when unknown.
+#ifdef _WIN32
 std::uint32_t folderRecord(const std::wstring& path)
 {
     const win32::UniqueHandle h(::CreateFileW(win32::longPath(path).c_str(), FILE_READ_ATTRIBUTES,
@@ -281,6 +286,9 @@ bool leadsBack(std::wstring_view link, std::wstring_view target, std::span<const
 int crawlThreads()
 {
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 2, 8);
+#else
+#include "index/PlatformPaths.inc"
+#endif
 }
 
 // A walk again, behind an index that is already there to search: nobody is
@@ -351,6 +359,7 @@ std::int64_t secondsNow()
 // Whether a chosen folder is there, as a folder. Unknown: it cannot be told
 // (access denied), and what the index has of it stays.
 enum class Presence { Folder, Missing, Unknown };
+#ifdef _WIN32
 Presence presenceOf(const std::wstring& path)
 {
     WIN32_FILE_ATTRIBUTE_DATA data {};
@@ -398,6 +407,9 @@ std::vector<std::wstring> foldersAbove(std::wstring_view root, std::wstring_view
         out.emplace_back(path.substr(0, at));
     return out;
 }
+#else
+#include "index/FolderProbe.inc"
+#endif
 
 bool containsId(const std::vector<EntryId>& ids, EntryId id)
 {
@@ -453,6 +465,7 @@ std::size_t countBelow(const FileIndex& index, EntryId id)
 // the names compared as NTFS does. Caller holds a lock.
 EntryId findFolder(const FileIndex& index, std::wstring_view path)
 {
+#ifdef _WIN32
     if (const EntryId e = index.findPath(path); e != kNoEntry)
         return e;
     EntryId e = index.findPath(volumeOf(path));
@@ -590,6 +603,9 @@ std::optional<ScopeFile> readScopeFile(const QString& snapshotPath, bool& stale)
     if (!stamp || !in.exists())
         return std::nullopt;
     if (!in.open(QIODevice::ReadOnly)) {
+#else
+#include "index/ScopeStorage.inc"
+#endif
         stale = true;
         return std::nullopt;
     }
@@ -762,7 +778,11 @@ ScopedChanges changesInScope(std::vector<FsChange> changes,
             if (chosen.empty())
                 out.wholeLost = true;
             for (const std::wstring& f : chosen) {
+#ifdef _WIN32
                 if (c.path.size() == 2 || win32::equalsIgnoreCase(c.path, f)) {
+#else
+                if (c.path == f || (c.path.size() == 2 && c.path[1] == L':')) {
+#endif
                     owe(f); // the volume's root, or the folder watched itself
                     out.lost = true;
                 }
@@ -873,6 +893,7 @@ TranslatedLinkChanges translateLinkChanges(const std::vector<FsChange>& changes,
 IndexService::Scope::Scope(std::optional<std::vector<std::wstring>> folders, const std::vector<std::wstring>& extra)
     : m_set(folders.has_value())
 {
+#ifdef _WIN32
     for (std::wstring f : folders ? *folders : extra) {
         while (f.size() > 2 && f.back() == L'\\')
             f.pop_back();
@@ -903,6 +924,9 @@ IndexService::Scope::Scope(std::optional<std::vector<std::wstring>> folders, con
         const std::vector<std::wstring>& kept = on(volumeOf(f));
         return f.size() > 2 && !contains(kept, f);
     });
+#else
+#include "index/FolderRoots.inc"
+#endif
 }
 
 const std::vector<std::wstring>& IndexService::Scope::on(std::wstring_view root) const
@@ -943,6 +967,7 @@ std::shared_ptr<const HiddenFolders> hiddenOf(const CrawlRules& rules)
 
 } // namespace
 
+#ifdef _WIN32
 struct IndexService::Followed {
     std::size_t volume = 0;
     std::wstring root; // "C:"
@@ -1071,6 +1096,9 @@ IndexService::IndexService(QString folder, Options options, QObject* parent)
     contentCallbacks.dirty = [this] { m_dirty = true; };
     m_shareContent = std::make_unique<remotecontent::Indexer>(std::move(contentSource), std::move(contentCallbacks));
     m_shareContent->setShares(*m_contentShares.load());
+#else
+#include "index/Initialize.inc"
+#endif
 
     m_saveTimer.setInterval(kSaveCheck);
     connect(&m_saveTimer, &QTimer::timeout, this, &IndexService::saveInBackground);
@@ -1132,6 +1160,7 @@ void IndexService::start()
 {
     // Set once: a pass cut short and planned again (a drive plugged in, the
     // settings edited) waits only for what is left of the time.
+#ifdef _WIN32
     m_accessDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_options.accessWaitMs);
     launch(Pass::Startup);
     m_shares->start();
@@ -1248,6 +1277,9 @@ void IndexService::setScope(std::optional<std::vector<std::wstring>> folders)
     stopWorker(); // it reads the scope; the watcher thread keeps the old one until its current batch is done
     m_options.folders = std::move(folders);
     replaceScope();
+#else
+#include "index/Options.inc"
+#endif
     launch(Pass::Volumes);
 }
 
@@ -1286,6 +1318,7 @@ bool IndexService::foldersOnly() const
 
 std::vector<IndexService::FolderStatus> IndexService::folderStatuses() const
 {
+#ifdef _WIN32
     std::lock_guard lock(m_foldersMutex);
     return m_folderStatus;
 }
@@ -1419,6 +1452,9 @@ void IndexService::noteFoldersChanged()
 
 void IndexService::setVolumeAccess(std::shared_ptr<ntfs::VolumeAccess> access)
 {
+#else
+#include "index/FolderStatus.inc"
+#endif
     if (m_stopped || !access)
         return;
     {
@@ -1675,6 +1711,7 @@ void IndexService::shutdown()
     // of the session Windows gives us only seconds. Saving with them still
     // running is what the periodic save does anyway. Their contents' threads
     // wait for no server (a file being read is let go of: remotecontent::readFile).
+#ifdef _WIN32
     m_shares->requestStop();
     m_shareContent->requestStop(); // the indexer takes nothing more from them (stop() above)
     stopWorker();
@@ -1754,6 +1791,9 @@ void IndexService::run(std::stop_token stop, Pass pass)
     std::vector<UnreadyVolume> unready;
     std::vector<VolumeInfo> volumes
         = listLocalVolumes(m_options.includeRemovable || listedForScope, suspended, m_options.selectedDrives, &unready);
+#else
+#include "index/Lifecycle.inc"
+#endif
     std::vector<std::wstring> gone;
     for (const std::wstring& root : suspended) {
         const auto it = std::find_if(previous.begin(), previous.end(),
@@ -1795,6 +1835,7 @@ void IndexService::run(std::stop_token stop, Pass pass)
     if (pass == Pass::Startup) {
         setState(State::Loading);
         const std::lock_guard files(m_filesMutex); // a move waits until they are read
+#ifdef _WIN32
         if (auto contents = snapshot::load(indexfolder::snapshotPath(m_folder))) {
             for (std::size_t i = 0; i < volumes.size(); ++i) {
                 for (std::size_t j = 0; j < contents->volumes.size(); ++j) {
@@ -1931,6 +1972,9 @@ void IndexService::run(std::stop_token stop, Pass pass)
     // With no way to the journals yet, the index service may be on its way
     // (Options::accessWaitMs): waited for, so that no volume loses its place.
     awaitAccess(stop, volumes, journals, known);
+#else
+#include "index/Load.inc"
+#endif
     if (stop.stop_requested())
         return; // planned again by whoever stopped us, from what is stored
 
@@ -2003,6 +2047,7 @@ void IndexService::run(std::stop_token stop, Pass pass)
                 [&](const VolumeInfo& v) { return win32::equalsIgnoreCase(v.root, volumeOf(f)); });
             if (!here)
                 away.push_back({f, crawler->isExcludedPath(f) ? FolderStatus::State::Excluded : FolderStatus::State::Offline});
+#ifdef _WIN32
             else if (f.size() == 2)
                 away.push_back({f, FolderStatus::State::WholeDrive});
         }
@@ -2149,6 +2194,9 @@ void IndexService::run(std::stop_token stop, Pass pass)
     }
     ensureWatcher(); // watch before walking so nothing slips through
 
+#else
+#include "index/VolumePlan.inc"
+#endif
     // GitHub #52: the volumes walked for their chosen folders, brought in line with them.
     std::vector<std::wstring> folderWalks;
     if (!scoped.empty()) {
@@ -2198,6 +2246,7 @@ void IndexService::run(std::stop_token stop, Pass pass)
     }
 
     // Catch up where the index left off (quick), then read what must be read.
+#ifdef _WIN32
     std::vector<std::unique_ptr<Followed>> followed;
     const auto startFollowing = [&](std::size_t i) {
         auto f = follow(i);
@@ -2263,6 +2312,9 @@ void IndexService::awaitAccess(std::stop_token stop, const std::vector<VolumeInf
     }
 }
 
+#else
+#include "index/LocalPass.inc"
+#endif
 IndexService::RuleChange IndexService::applyRuleChanges(
     const CrawlRules& before, const Crawler& crawler, std::stop_token stop)
 {
@@ -2328,6 +2380,7 @@ IndexService::RuleChange IndexService::applyRuleChanges(
                 const auto [parentPath, name] = splitPath(f.path);
                 const EntryId parent = index->pathForUpdate(parentPath);
                 const std::string utf8 = toUtf8(name);
+#ifdef _WIN32
                 if (parent == kNoEntry || name.empty() || index->childForUpdate(parent, utf8, false) != kNoEntry)
                     continue;
                 const auto inherited = static_cast<std::uint8_t>(index->scan(parent).flags & EntryFlag::Inherited);
@@ -2488,6 +2541,9 @@ std::vector<std::wstring> IndexService::prepareScope(
             // What is neither in a chosen folder nor on the way to one.
             if (prune)
                 removed += pruneOutside(*index, rootId, keep, through);
+#else
+#include "index/Prepare.inc"
+#endif
             if (wasWhole)
                 m_scopedVolumes.push_back(root);
         }
@@ -2552,6 +2608,7 @@ bool IndexService::walkFolders(std::stop_token stop, FileIndex& index, const Cra
             }
             m_verifyOwed.clear();
         }
+#ifdef _WIN32
         std::erase_if(folders, [&](const std::wstring& f) { return !contains(scope->on(volumeOf(f)), f); });
         if (folders.empty())
             return true;
@@ -2627,6 +2684,9 @@ bool IndexService::walkFolders(std::stop_token stop, FileIndex& index, const Cra
                 // or not for this account (they stay).
                 const bool missing = presenceOf(path) == Presence::Missing;
                 const bool brokenLink = !missing && hasDirectoryLink(path) && linkTargetMissing(path);
+#else
+#include "index/Verify.inc"
+#endif
                 if ((missing || brokenLink) && driveLetterExists(volumeOf(path))) {
                     auto lock = index.writeLock();
                     if (const EntryId e = findFolder(index, path); e != kNoEntry) {
@@ -2716,6 +2776,7 @@ bool IndexService::syncWithDisk(std::stop_token stop, const std::vector<std::siz
     // the same time; the others are walked.
     std::vector<Crawler::Root> walks;
     std::vector<std::size_t> fromMft;
+#ifdef _WIN32
     for (const std::size_t i : which) {
         if (journals[i].journalId != 0) {
             fromMft.push_back(i);
@@ -3112,6 +3173,9 @@ bool IndexService::readJournal(Followed& f, std::stop_token stop)
     return true;
 }
 
+#else
+#include "index/Walk.inc"
+#endif
 bool IndexService::underExplicitExtra(std::wstring_view link) const
 {
     for (std::wstring_view extra : m_options.extraFolders) {
@@ -3131,6 +3195,7 @@ LinkCheck IndexService::checkLink(
         check.verdict = LinkVerdict::LinkExcluded;
         return check;
     }
+#ifdef _WIN32
     check.target = directoryLinkTarget(link);
     if (check.target.empty()) {
         check.error = ::GetLastError();
@@ -3579,6 +3644,9 @@ void IndexService::followJournals(
     }
 }
 
+#else
+#include "index/Links.inc"
+#endif
 void IndexService::ensureWatcher()
 {
     const auto chosen = scope();
@@ -3605,6 +3673,7 @@ void IndexService::ensureWatcher()
     // GitHub #52: a volume walked for its chosen folders whose root cannot be
     // watched (this account may not list it, as some D:\ are set up): the
     // folders themselves in its place.
+#ifdef _WIN32
     std::vector<ChangeWatcher::Fallback> instead;
     if (foldersOnly) {
         for (const std::wstring& root : walkedVolumes) {
@@ -3745,6 +3814,9 @@ void IndexService::ensureWatcher()
     }
     if (heldChanged)
         QMetaObject::invokeMethod(this, [this] { emit volumesChanged(); }, Qt::QueuedConnection);
+#else
+#include "index/Watcher.inc"
+#endif
 
     // GitHub #52: which chosen folders are watched (through their volume's
     // root, target volume's journal/root, or by themselves).
@@ -3779,6 +3851,7 @@ void IndexService::onChanges(std::vector<FsChange>&& changes)
     const auto crawler = this->crawler();
     const auto scope = this->scope();
     const auto table = m_linkTable.load();
+#ifdef _WIN32
     const auto stillThere = [](const std::wstring& path) { return presenceOf(path) == Presence::Folder; };
 
     // GitHub #532: translate target-volume events into alias paths BEFORE
@@ -3940,6 +4013,9 @@ void IndexService::takeLinksMade(std::stop_token stop)
             ensureWatcher();
             scheduleDisplayNameRefresh(false);
             if (!nested.empty() && !curScope->set())
+#else
+#include "index/Changes.inc"
+#endif
                 takeLinks(stop, {}, nested, true);
         }
     }
@@ -3984,6 +4060,7 @@ savedue::Unsaved IndexService::unsaved()
 
 IndexService::Save IndexService::writeSnapshot(const QString& path, std::vector<std::uint64_t>& segments)
 {
+#ifdef _WIN32
     if (state() != State::Ready)
         return Save::Skipped; // never persist a half-built index
     const auto index = m_index.load();
@@ -4113,6 +4190,9 @@ std::error_code IndexService::moveFiles(const QString& to, std::stop_token stop)
         return error;
     }
     m_folder = to;
+#else
+#include "index/Save.inc"
+#endif
     if (saved == Save::Written)
         m_content->saved(segments); // the segment files no snapshot refers to any more go
     files.unlock();
@@ -4168,6 +4248,7 @@ void IndexService::prewarm(std::stop_token stop)
     indexfolder::readIntoCache(m_content->segmentPaths(), cancelled);
 }
 
+#ifdef _WIN32
 void IndexService::scheduleDisplayNameRefresh(bool immediate)
 {
     const auto at = std::chrono::steady_clock::now() + (immediate ? 0ms : 150ms);
@@ -4281,6 +4362,9 @@ void IndexService::contentUnsureOf(const std::wstring& root)
         while (index->scan(e).parent != kNoEntry)
             e = index->scan(e).parent;
         return e == volume;
+#else
+#include "index/Maintenance.inc"
+#endif
     });
 }
 

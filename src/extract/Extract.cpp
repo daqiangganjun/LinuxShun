@@ -45,7 +45,11 @@ Status extract(Source& source, const Options& options, doctext::DocText& out)
 {
     out = {};
     Writer writer(out, options.maxText);
+#ifdef _WIN32
     const unsigned codePage = options.codePage != 0 ? options.codePage : ::GetACP();
+#else
+    const unsigned codePage = options.codePage ? options.codePage : 1252;
+#endif
     char buffer[2048];
     const std::size_t got = source.read(0, buffer, sizeof buffer);
     const std::string_view head(buffer, got);
@@ -100,7 +104,11 @@ Status extract(Source& source, const Options& options, doctext::DocText& out)
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out)
 {
     out = {};
+#ifdef _WIN32
     const unsigned codePage = options.codePage != 0 ? options.codePage : ::GetACP();
+#else
+    const unsigned codePage = options.codePage ? options.codePage : 1252;
+#endif
     char buffer[2048];
     const std::size_t got = source.read(0, buffer, sizeof buffer);
     const std::string_view head(buffer, got);

@@ -1,4 +1,7 @@
 #include "Favorites.h"
+#ifdef __linux__
+#include <QScopeGuard>
+#endif
 
 #include "AppCatalog.h"
 #include "HeldFile.h"
@@ -101,7 +104,11 @@ QString appStemName(const QString& path)
 
 QString lastName(const QString& path)
 {
+#ifdef _WIN32
     QString name = path.mid(path.lastIndexOf(u'\\') + 1);
+#else
+    QString name = path.mid(path.lastIndexOf(path.startsWith(u'/') ? u'/' : u'\\') + 1);
+#endif
     return name.isEmpty() ? path : name; // "C:\"
 }
 
@@ -337,7 +344,12 @@ Favorite favoriteForPath(QStringView path, bool folder)
     Favorite f;
     f.kind = folder ? Favorite::Kind::Folder : Favorite::Kind::File;
     f.path = QDir::toNativeSeparators(path.toString());
+#ifdef _WIN32
     if (f.path.size() > 3 && f.path.endsWith(u'\\'))
+#else
+    posix::normalizeFavorite(f.path);
+    if (f.path.size() > 1 && f.path.endsWith(u'/'))
+#endif
         f.path.chop(1);
     f.name = lastName(f.path);
     return f;
@@ -360,7 +372,13 @@ FavoriteRequest readFavoriteRequest(QByteArrayView json)
     const QJsonObject object = QJsonDocument::fromJson(json.toByteArray()).object();
     // A full path of the file system, and nothing a favorite of another kind has.
     const auto usable = [](const QString& path) {
+#ifdef _WIN32
         return path.size() <= 32767 && fits(Favorite::Kind::File, path) && QDir::isAbsolutePath(path);
+#else
+        const bool drive = path.size() >= 3 && path[0].isLetter() && path[1] == u':' && (path[2] == u'\\' || path[2] == u'/');
+        return path.size() <= 32767 && fits(Favorite::Kind::File, path) && !path.contains(QChar::Null)
+            && (path.startsWith(u'/') || drive || path.startsWith(u"\\\\"));
+#endif
     };
     for (const QJsonValue& value : object.value(u"add"_s).toArray()) {
         const QJsonObject item = value.toObject();
@@ -432,6 +450,9 @@ std::optional<Favorite> favoriteOf(const SearchResult& row)
         return std::nullopt;
     if (f.isFileOrFolder()) {
         f.path = QDir::toNativeSeparators(f.path);
+#ifdef __linux__
+        posix::normalizeFavorite(f.path);
+#endif
         f.name = lastName(f.path); // a content row's name may be anything
     }
     return f;
@@ -548,7 +569,11 @@ QString extensionOf(const Favorite& f)
     if (f.kind != Favorite::Kind::File)
         return {};
     const qsizetype dot = f.path.lastIndexOf(u'.');
+#ifdef _WIN32
     return dot > f.path.lastIndexOf(u'\\') ? f.path.mid(dot + 1).toLower() : QString();
+#else
+    return dot > f.path.lastIndexOf(u'/') ? f.path.mid(dot + 1).toLower() : QString();
+#endif
 }
 
 } // namespace
@@ -575,6 +600,10 @@ FavoriteList sortedFavorites(FavoriteList favorites, FavoriteSort sort, bool des
         keyed.append(std::move(k));
     }
     QCollator collator; // Explorer's: "2" before "10", case aside; Chinese by pinyin on a Chinese system
+#ifdef __linux__
+    if (collator.locale().language() == QLocale::C)
+        collator.setLocale(QLocale(QLocale::English));
+#endif
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     const auto byName = [&](const Keyed& a, const Keyed& b) { return collator.compare(a.favorite.name, b.favorite.name); };
@@ -770,7 +799,11 @@ std::optional<FavoritesFile> readFavoritesFile(QByteArrayView json, bool* newer)
         const QJsonObject entry = value.toObject();
         const std::optional<Favorite::Kind> kind = kindNamed(entry.value(u"kind"_s).toString());
         Favorite f;
+#ifdef _WIN32
         f.path = entry.value(u"path"_s).toString().trimmed();
+#else
+        f.path = entry.value(u"path"_s).toString();
+#endif
         if (!kind || f.path.isEmpty()) {
             ++result.skipped;
             continue;
@@ -808,7 +841,12 @@ std::optional<FavoritesFile> readFavoritesFile(QByteArrayView json, bool* newer)
         }
         if (f.isFileOrFolder() || f.isPortableApp()) {
             f.path = QDir::toNativeSeparators(f.path);
+#ifdef _WIN32
             if (f.path.size() > 3 && f.path.endsWith(u'\\'))
+#else
+            posix::normalizeFavorite(f.path);
+            if (f.path.size() > 1 && f.path.endsWith(u'/'))
+#endif
                 f.path.chop(1);
         }
         if (!fits(f.kind, f.path) || indexOfFavorite(result.favorites, f.path) >= 0) {
@@ -833,7 +871,11 @@ std::optional<FavoritesFile> readFavoritesFile(QByteArrayView json, bool* newer)
     result.order.sort = favoriteSortNamed(file.value(u"sort"_s).toString());
     result.order.descending = result.order.sort != FavoriteSort::None && file.value(u"descending"_s).toBool();
     for (const QJsonValue& value : file.value(u"manualOrder"_s).toArray()) {
+#ifdef _WIN32
         if (const QString path = value.toString().trimmed(); !path.isEmpty())
+#else
+        if (const QString path = value.toString(); !path.isEmpty())
+#endif
             result.order.manual.append(path);
     }
     return result;
@@ -845,7 +887,12 @@ FavoriteList favoritesFromPins(const QStringList& pinnedFolders)
     for (const QString& folder : pinnedFolders) {
         Favorite f;
         f.kind = Favorite::Kind::Folder;
+#ifdef _WIN32
         f.path = QDir::toNativeSeparators(folder.trimmed());
+#else
+        f.path = folder;
+        posix::normalizeFavorite(f.path);
+#endif
         if (f.path.isEmpty() || !fits(f.kind, f.path) || indexOfFavorite(favorites, f.path) >= 0)
             continue;
         f.name = lastName(f.path);
@@ -863,13 +910,23 @@ Favorites::Favorites(QString filePath, QString pinsFile, QObject* parent)
 
 void Favorites::load()
 {
+#ifdef __linux__
+    if (m_store.pending) { save(); return; }
+#endif
     m_items.clear();
     m_groups.clear();
     m_order = {};
     m_readOnly = false;
     // Waited for at the start only: this is the GUI thread.
     const bool again = m_held;
+#ifdef _WIN32
     m_held = fileHeld(QDir::toNativeSeparators(m_filePath).toStdWString(), again ? 0ms : 1000ms);
+#else
+    QFile file(m_filePath);
+    const auto state = posix::openForLoad(file);
+    m_held = state == posix::Read::Unknown;
+    m_store.loaded(file, state);
+#endif
     if (m_held) {
         if (!again)
             qWarning("WinShun: another program holds the favorites file, read again soon");
@@ -877,9 +934,20 @@ void Favorites::load()
         emit changed();
         return;
     }
+#ifdef _WIN32
     QFile file(m_filePath);
     if (file.open(QIODevice::ReadOnly)) {
+#else
+    if (state == posix::Read::Opened) {
+#endif
         const QByteArray bytes = file.read(kMaxFile);
+#ifdef __linux__
+        if (file.error() || bytes.size() != file.size()) {
+            m_readOnly = true;
+            qWarning("Incomplete favorites read");
+            return;
+        }
+#endif
         file.close();
         bool newer = false;
         if (const std::optional<FavoritesFile> read = readFavoritesFile(bytes, &newer)) {
@@ -890,6 +958,7 @@ void Favorites::load()
             m_readOnly = true; // a newer Win顺's: kept as it is, for when that one runs again
             qWarning("WinShun: the favorites were saved by a newer WinShun, not changed meanwhile");
         } else {
+#ifdef _WIN32
             // Kept aside, not overwritten by the next change: its user may want it back.
             const QString bad = m_filePath + u".bad"_s;
             QFile::remove(bad);
@@ -897,13 +966,31 @@ void Favorites::load()
                 m_readOnly = true;
             m_lostFile = true;
             qWarning("WinShun: the favorites could not be read, kept as %ls", qUtf16Printable(bad));
+#else
+            m_readOnly = m_lostFile = true;
+            qWarning("Invalid favorites file, leaving it untouched");
+#endif
         }
     } else if (!QFileInfo::exists(m_filePath) && !m_pinsFile.isEmpty() && QFileInfo::exists(m_pinsFile)) {
         // Once: the dialog box's pinned folders, newest first as it listed them.
         History pins(m_pinsFile, 1000);
         pins.load();
+#ifdef __linux__
+        if (!pins.loaded() || pins.items().isEmpty()) {
+            qWarning("Cannot confirm pinned folders, migration deferred");
+            return;
+        }
+#endif
         m_items = favoritesFromPins(pins.items());
         save();
+#ifdef __linux__
+        QFile verify(m_filePath);
+        if (m_store.failed || posix::openForLoad(verify) != posix::Read::Opened ||
+            verify.readAll() != writeFavoritesFile(m_items, m_order, m_groups) || verify.error()) {
+            qWarning("Favorites migration verification failed");
+            return;
+        }
+#endif
         if (!QFile::rename(m_pinsFile, m_pinsFile + u".migrated"_s))
             qWarning("WinShun: %ls taken into the favorites but not renamed", qUtf16Printable(m_pinsFile));
     }
@@ -958,6 +1045,9 @@ bool Favorites::add(Favorite favorite, qsizetype at)
         return false;
     keepSorted(true);
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -972,6 +1062,9 @@ int Favorites::addAll(const FavoriteList& favorites)
     if (added > 0) {
         keepSorted(true);
         save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
         emit changed();
     }
     return added;
@@ -1030,6 +1123,9 @@ Favorites::Merged Favorites::merge(const FavoriteList& favorites, const Favorite
     if (merged.added > 0 || merged.completed > 0 || groupsAdded) {
         keepSorted(merged.added > 0);
         save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
         emit changed();
     }
     return merged;
@@ -1040,19 +1136,31 @@ bool Favorites::remove(QStringView path)
     const qsizetype i = indexOf(path);
     if (i < 0)
         return false;
+#ifdef __linux__
+    m_store.removed.insert(pathtext::pathKey(path));
+#endif
     m_items.removeAt(i);
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
 
 int Favorites::removeAll(const QStringList& paths)
 {
+#ifdef __linux__
+    for (const auto& path : paths) m_store.removed.insert(pathtext::pathKey(path));
+#endif
     const qsizetype removed = m_items.removeIf([&](const Favorite& f) {
         return std::ranges::any_of(paths, [&](const QString& path) { return pathtext::samePath(path, f.path); });
     });
     if (removed > 0) {
         save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
         emit changed();
     }
     return static_cast<int>(removed);
@@ -1092,6 +1200,9 @@ bool Favorites::update(qsizetype index, const Favorite& favorite)
     m_items[index] = std::move(copy);
     keepSorted(false);
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1103,6 +1214,9 @@ bool Favorites::move(qsizetype from, qsizetype to)
     m_items.move(from, to);
     m_order.sort = FavoriteSort::None; // by hand now; the order before the first sort still kept
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1115,6 +1229,9 @@ QString Favorites::addGroup(const QString& name)
     const QString id = makeGroupId(m_groups);
     m_groups.append({id, trimmed});
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return id;
 }
@@ -1132,6 +1249,9 @@ bool Favorites::renameGroup(QStringView groupId, const QString& name)
         return false;
     m_groups[at].name = trimmed;
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1142,6 +1262,9 @@ bool Favorites::moveGroup(qsizetype from, qsizetype to)
         return false;
     m_groups.move(from, to);
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1158,6 +1281,9 @@ bool Favorites::removeGroup(QStringView groupId)
             f.group.clear();
     }
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1177,6 +1303,9 @@ bool Favorites::setItemGroupAt(qsizetype index, const QString& groupId)
         return false;
     m_items[index].group = groupId;
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1198,6 +1327,9 @@ bool Favorites::sortBy(FavoriteSort sort, bool descending, const FavoriteFactsMa
     m_items = std::move(sorted);
     m_order = std::move(order);
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1223,6 +1355,9 @@ bool Favorites::restoreOrder()
     m_items = std::move(restored);
     m_order = {};
     save();
+#ifdef __linux__
+    if (m_store.failed && !m_combining) return {};
+#endif
     emit changed();
     return true;
 }
@@ -1240,12 +1375,44 @@ void Favorites::replaceAll(const FavoritesFile& file)
 
 void Favorites::save()
 {
+#ifdef _WIN32
     if (readOnly())
         return;
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
     QSaveFile file(m_filePath);
     if (!file.open(QIODevice::WriteOnly) || file.write(writeFavoritesFile(m_items, m_order, m_groups)) < 0 || !file.commit())
         qWarning("WinShun: the favorites could not be saved to %ls", qUtf16Printable(m_filePath));
+#else
+    if (m_combining) return;
+    m_store.failed = m_store.pending = true;
+    const auto retry = qScopeGuard([&] {
+        if (!m_store.failed) return;
+        qWarning("Favorites update not committed");
+        if (!m_readOnly)
+            m_store.retry([this] { if (m_store.pending) save(); });
+    });
+    if (m_readOnly) return;
+    if (m_held || m_store.baseline != posix::identity(m_filePath)) {
+        Favorites disk(m_filePath);
+        disk.load();
+        if (disk.readOnly()) return;
+        disk.m_items.removeIf([&](const auto& item) { return m_store.removed.contains(pathtext::pathKey(item.path)); });
+        m_combining = true;
+        merge(disk.m_items, disk.m_groups);
+        m_combining = false;
+        m_store.baseline = disk.m_store.baseline;
+        m_held = false;
+    }
+    const auto target = posix::dataPath(m_filePath);
+    posix::Output file(target, false);
+    if (!QDir().mkpath(QFileInfo(target).absolutePath()) || file.previous != m_store.baseline || !file.open(QIODevice::WriteOnly))
+        return;
+    const auto bytes = writeFavoritesFile(m_items, m_order, m_groups);
+    if (file.write(bytes) != bytes.size() || !file.commit()) return;
+    m_store.removed.clear();
+    m_store.failed = m_store.pending = false;
+    m_store.baseline = posix::identity(m_filePath);
+#endif
 }
 
 } // namespace ws

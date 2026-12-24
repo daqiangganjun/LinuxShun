@@ -197,6 +197,10 @@ public:
         std::size_t done = 0;
         std::size_t total = 0;
         std::int64_t startedMs = 0; // steady clock (steadyMs), of the pass
+#ifdef __linux__
+        bool idleUnavailable = false;
+        bool storageError = false;
+#endif
     };
     Status status() const noexcept;
     // Called (from the reading thread) when a pass starts or ends; set before
@@ -350,6 +354,10 @@ public:
         bool take(EntryId entry, const FileText& text, std::uint64_t since);
 
     private:
+#ifdef __linux__
+        std::shared_ptr<FileIndex> m_origin;
+        std::uint64_t m_generation = 0;
+#endif
         ContentIndexer* m_indexer = nullptr;
         std::vector<std::wstring> m_localFolders;
         OwnFolders m_unread;

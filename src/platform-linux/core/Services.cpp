@@ -1,6 +1,7 @@
 #include "AppCatalog.h"
 #include "IndexService.h"
-#include "SearchSource.h"
+#include "Unc.h"
+#include "Wtf8.h"
 #include "SystemCatalog.h"
 #include "Unsupported.h"
 
@@ -50,11 +51,8 @@ void SystemCatalog::setPlaces(std::shared_ptr<const PlaceList> list)
 }
 void SystemCatalog::refresh(bool) { unsupported("SystemCatalog::refresh"); }
 
-int ContentIndexer::documentProcessLimit() noexcept { return std::clamp(int(std::thread::hardware_concurrency()) / 4, 2, 8); }
-std::uint64_t ContentIndexer::largeDocumentBytes() noexcept { return 16ull << 20; }
 struct ShareIndexer::Share {};
 struct remotecontent::Indexer::Share {};
-ChangeWatcher::~ChangeWatcher() = default;
 ShareIndexer::ShareIndexer(Source source, Options options, Callbacks callbacks)
     : m_source(std::move(source)), m_callbacks(std::move(callbacks)), m_options(std::move(options))
 {
@@ -67,67 +65,23 @@ remotecontent::Indexer::Indexer(Source source, Callbacks callbacks, Times times)
     unsupported("remotecontent::Indexer::Indexer");
 }
 remotecontent::Indexer::~Indexer() = default;
-ContentIndexer::ContentIndexer(std::shared_ptr<ContentIndex> content, Source source, Options options, Timing timing)
-    : m_content(std::move(content)), m_source(std::move(source)), m_timing(timing), m_options(std::move(options))
+std::vector<std::wstring> ShareIndexer::offlineRoots() const
 {
-    unsupported("ContentIndexer::ContentIndexer");
-}
-ContentIndexer::~ContentIndexer() = default;
-void ContentIndexer::setSearchBoxOpen(bool open) noexcept { m_searchBoxOpen.store(open); }
-
-IndexService::IndexService(QString folder, Options options, QObject* parent)
-    : QObject(parent), m_options(std::move(options)), m_folder(std::move(folder))
-{
-    setProperty("available", false);
-    setProperty("sharesAvailable", false);
-    m_index.store(m_options.initialIndex ? m_options.initialIndex : std::make_shared<FileIndex>());
-    m_contentIndexer = std::make_unique<ContentIndexer>(nullptr, ContentIndexer::Source{}, m_options.content);
-    m_shares = std::make_unique<ShareIndexer>(ShareIndexer::Source{}, ShareIndexer::Options{}, ShareIndexer::Callbacks{});
-    m_shareContent = std::make_unique<remotecontent::Indexer>(remotecontent::Indexer::Source{}, remotecontent::Indexer::Callbacks{});
-    unsupported("IndexService::IndexService");
-}
-IndexService::~IndexService() = default;
-void IndexService::start()
-{
-    if (!m_options.initialIndex) {
-        unsupported("IndexService::start");
-        return;
-    }
-    m_state.store(State::Ready);
-    setProperty("available", true);
-    emit stateChanged();
-}
-std::size_t IndexService::itemCount() const
-{
-    auto snapshot = index();
-    return snapshot->liveCount();
-}
-std::vector<IndexService::Reading> IndexService::readingVolumes() const
-{
-    unsupported("IndexService::readingVolumes");
+    if (!m_options.shares.empty()) unsupported("ShareIndexer::offlineRoots");
     return {};
 }
-
-quint64 SearchEngine::submit(Request request)
+std::vector<remotecontent::Indexer::Status> remotecontent::Indexer::statuses() const
 {
-    const auto id = ++m_latest;
-    QMetaObject::invokeMethod(this, [this, id, request = std::move(request)] {
-        if (isStale(id))
-            return;
-        auto* source = dynamic_cast<SearchSource*>(this);
-        if (!source)
-            unsupported("SearchEngine::submit");
-        setProperty("lastError", source ? QString() : QStringLiteral("not implemented on Linux: SearchEngine::submit"));
-        const auto rows = source ? source->find(request) : SearchResults{};
-        if (request.scope == Scope::Content) {
-            emit resultsReady(id, {}, source ? 0 : -1, 0);
-            if (!isStale(id)) emit contentResults(id, rows);
-            if (!isStale(id)) emit contentProgress(id, 0, 0, true);
-        } else {
-            emit resultsReady(id, rows, source ? rows.size() : -1, 0);
-        }
-    }, Qt::QueuedConnection);
-    return id;
+    unsupported("remotecontent::Indexer::statuses");
+    return {};
 }
-void SearchEngine::cancel() { ++m_latest; }
-} // namespace ws
+namespace remotecontent {
+#include "remoteStamp.inc"
+}
+
+namespace {
+std::string toUtf8(std::wstring_view s) { return wtf8::fromUtf16(wtf8::view(s)); }
+std::wstring wideName(const FileIndex& index, EntryId id) { return wtf8::toQString(index.name(id)).toStdWString(); }
+}
+#include "shareRoot.inc"
+}

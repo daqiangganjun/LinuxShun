@@ -4,7 +4,18 @@
 #include "DiagnosticLog.h"
 
 #include <cstring>
+#ifdef _WIN32
 #include <sddl.h>
+#else
+#include "ContentIo.h"
+#include "Unsupported.h"
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QScopeGuard>
+#endif
+#ifdef __linux__
+#include "ReadHandle.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -34,6 +45,7 @@ std::chrono::milliseconds timeFor(std::uint64_t size)
 
 enum class Io { Done, Failed, TimedOut, Cancelled };
 
+#ifdef _WIN32
 // Reads or writes all of `buffer` on the (overlapped) pipe by `deadline`.
 Io transfer(bool write, HANDLE pipe, HANDLE event, void* buffer, std::size_t n,
     std::chrono::steady_clock::time_point deadline, const std::function<bool()>& cancelled)
@@ -144,16 +156,20 @@ win32::UniqueHandle sandboxJob()
         return {};
     return job;
 }
+#endif
 
 } // namespace
 
 struct DocExtractor::Process {
+#ifdef _WIN32
     win32::UniqueHandle job; // closing it ends the process
     win32::UniqueHandle process;
     win32::UniqueHandle pipe;
     win32::UniqueHandle event;
+#endif
     std::chrono::steady_clock::time_point idleSince;
 
+#ifdef _WIN32
     ~Process()
     {
         // Gone, with the file handle it may hold, before this returns: a
@@ -163,6 +179,7 @@ struct DocExtractor::Process {
         if (process.valid())
             ::WaitForSingleObject(process.get(), 5000);
     }
+#endif
 };
 
 DocExtractor::DocExtractor(int maxProcesses, Priority priority, std::uint64_t alone)
@@ -171,7 +188,9 @@ DocExtractor::DocExtractor(int maxProcesses, Priority priority, std::uint64_t al
     , m_codePage(ContentScanner::legacyCodePage())
     , m_alone(alone)
 {
+#ifdef _WIN32
     m_reaper = std::jthread([this](std::stop_token stop) { reap(stop); });
+#endif
 }
 
 DocExtractor::~DocExtractor()
@@ -186,6 +205,7 @@ DocExtractor::~DocExtractor()
 
 std::wstring DocExtractor::programPath()
 {
+#ifdef _WIN32
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
         const DWORD n = ::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
@@ -197,10 +217,14 @@ std::wstring DocExtractor::programPath()
     }
     path.resize(path.find_last_of(L'\\') + 1);
     return path + L"WinShunExtract.exe";
+#else
+    return (QCoreApplication::applicationDirPath() + QStringLiteral("/WinShunExtract")).toStdWString();
+#endif
 }
 
 std::unique_ptr<DocExtractor::Process> DocExtractor::start()
 {
+#ifdef _WIN32
     static std::atomic<unsigned> counter {0};
     wchar_t name[96];
     std::swprintf(name, std::size(name), L"\\\\.\\pipe\\WinShun.extract.%lu.%u.%llu", ::GetCurrentProcessId(),
@@ -282,6 +306,14 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
         return nullptr;
     return p;
 }
+#else
+    if (!QFileInfo(QString::fromStdWString(programPath())).isExecutable()) {
+        qWarning("Document extractor executable unavailable");
+        return {};
+    }
+    return std::make_unique<Process>();
+}
+#endif
 
 std::unique_ptr<DocExtractor::Process> DocExtractor::acquire(const std::function<bool()>& cancelled)
 {
@@ -383,6 +415,7 @@ void DocExtractor::reap(std::stop_token stop)
 DocExtractor::Result DocExtractor::extractFile(
     std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
+#ifdef _WIN32
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
         nullptr));
@@ -395,14 +428,23 @@ DocExtractor::Result DocExtractor::extractFile(
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
     if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
         return {};
+#else
+    if (cancelled && cancelled()) return {.retry = true};
+    posix::Input file(path, cancelled);
+    struct stat info {};
+    if (!file.stat(info, cancelled) || info.st_size <= 0) return {};
+    struct { qint64 QuadPart; } size {info.st_size};
+#endif
     if (size.QuadPart > maxBytes) {
         Result result;
         result.large = true;
         return result;
     }
+#ifdef _WIN32
     FILE_IO_PRIORITY_HINT_INFO hint {};
     hint.PriorityHint = IoPriorityHintLow;
     ::SetFileInformationByHandle(file.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
+#endif
     return extract(file.get(), static_cast<std::uint64_t>(size.QuadPart), cancelled);
 }
 
@@ -415,6 +457,7 @@ bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std
         retry = true;
         return false;
     }
+#ifdef _WIN32
     HANDLE remote = nullptr;
     if (!::DuplicateHandle(::GetCurrentProcess(), file, p->process.get(), &remote, FILE_GENERIC_READ, FALSE, 0)) {
         release(std::move(p));
@@ -466,12 +509,22 @@ bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std
     }
     status = header.status;
     return true;
+#else
+    const auto done = qScopeGuard([&] { release(nullptr); });
+    if (cancelled && cancelled()) {
+        retry = true;
+        return false;
+    }
+    return posix::runExtractor(file, timeFor(size), m_priority == Priority::Background, m_codePage, kMaxProcessMemory,
+        magic, argument, maxPayload, cancelled, status, payload, retry);
+#endif
 }
 
 DocExtractor::Rendered DocExtractor::renderFile(
     std::wstring_view path, std::uint32_t largest, const std::function<bool()>& cancelled)
 {
     Rendered result;
+#ifdef _WIN32
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
     FILE_BASIC_INFO basic {};
@@ -483,6 +536,13 @@ DocExtractor::Rendered DocExtractor::renderFile(
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
     if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
         return result;
+#else
+    if (cancelled && cancelled()) return {.retry = true};
+    posix::Input file(path, cancelled);
+    struct stat info {};
+    if (!file.stat(info, cancelled) || info.st_size <= 0) return {};
+    struct { qint64 QuadPart; } size {info.st_size};
+#endif
     largest = std::min(largest, kLargestPicture);
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
@@ -512,6 +572,7 @@ DocExtractor::Rendered DocExtractor::renderFile(
 DocExtractor::Listed DocExtractor::listArchive(
     std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
 {
+#ifdef _WIN32
     Listed result;
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
@@ -539,12 +600,17 @@ DocExtractor::Listed DocExtractor::listArchive(
     else
         result.status = extractproto::Status::Failed;
     return result;
+#else
+    unsupported("DocExtractor::listArchive");
+    return {.status = extractproto::Status::Unsupported};
+#endif
 }
 
 DocExtractor::TableResult DocExtractor::extractTableFile(
     std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
     TableResult result;
+#ifdef _WIN32
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
         nullptr));
@@ -557,13 +623,22 @@ DocExtractor::TableResult DocExtractor::extractTableFile(
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
     if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
         return result;
+#else
+    if (cancelled && cancelled()) return {.retry = true};
+    posix::Input file(path, cancelled);
+    struct stat info {};
+    if (!file.stat(info, cancelled) || info.st_size <= 0) return {};
+    struct { qint64 QuadPart; } size {info.st_size};
+#endif
     if (size.QuadPart > maxBytes) {
         result.large = true;
         return result;
     }
+#ifdef _WIN32
     FILE_IO_PRIORITY_HINT_INFO hint {};
     hint.PriorityHint = IoPriorityHintLow;
     ::SetFileInformationByHandle(file.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
+#endif
     const std::uint64_t fileBytes = static_cast<std::uint64_t>(size.QuadPart);
     const bool alone = m_alone > 0 && fileBytes >= m_alone;
     if (alone && !takeAlone(cancelled)) {

@@ -6,7 +6,11 @@
 #include "Wtf8.h"
 
 #include <windows.h>
+#ifdef _WIN32
 #include <winioctl.h>
+#else
+#include "Scan.h"
+#endif
 
 #include <algorithm>
 #include <condition_variable>
@@ -21,6 +25,7 @@
 
 namespace ws {
 
+#ifdef _WIN32
 namespace {
 
 // \\.\E: with no access rights: asking the drivers about it needs none.
@@ -125,6 +130,7 @@ VolumeLocality probeVolumeLocality(wchar_t letter, UINT type, bool portableOs)
 }
 
 } // namespace
+#endif
 
 bool classifyExternalVolume(const VolumeExternalFacts& facts) noexcept
 {
@@ -155,6 +161,7 @@ VolumeLocality classifyVolumeLocality(const VolumeLocalityFacts& facts) noexcept
     return VolumeLocality::External;
 }
 
+#ifdef _WIN32
 bool isSystemDiskVolume(std::wstring_view root)
 {
     if (root.size() < 2 || root[1] != L':')
@@ -401,6 +408,7 @@ VolumePlacement placementOf(std::wstring_view root)
     return p;
 }
 
+#endif
 std::vector<std::vector<std::size_t>> readingGroups(
     const std::vector<VolumeInfo>& volumes, const std::vector<std::size_t>& which)
 {
@@ -428,14 +436,22 @@ namespace {
 // `path` is `dir` or something in it.
 bool atOrUnder(std::wstring_view path, std::wstring_view dir)
 {
+#ifdef _WIN32
     return path.size() >= dir.size() && (path.size() == dir.size() || path[dir.size()] == L'\\')
         && win32::equalsIgnoreCase(path.substr(0, dir.size()), dir);
+#else
+    return posix::under(path, dir);
+#endif
 }
 
 bool listed(const std::vector<std::wstring>& folders, std::wstring_view path)
 {
     return std::ranges::any_of(folders, [&](const std::wstring& f) {
+#ifdef _WIN32
         return f.size() == path.size() && win32::equalsIgnoreCase(f, path);
+#else
+        return f == path;
+#endif
     });
 }
 
@@ -450,6 +466,11 @@ bool OwnFolders::holds(std::wstring_view path) const
 Crawler::Crawler(CrawlRules rules)
     : m_rules(std::move(rules))
 {
+#ifdef __linux__
+    for (auto* list : {&m_rules.excludedPaths, &m_rules.lowPriorityPaths, &m_rules.keptPaths})
+        for (auto& path : *list)
+            while (path.size() > 1 && path.ends_with(L'/')) path.pop_back();
+#endif
     for (const std::wstring& kept : m_rules.keptPaths) {
         std::vector<std::wstring> arounds; // the excluded folders it is in (a path listed twice is one)
         for (const std::wstring& excluded : m_rules.excludedPaths) {
@@ -461,7 +482,11 @@ Crawler::Crawler(CrawlRules rules)
         m_kept.push_back(kept);
         // The folders on the way: the excluded one, then each one down to the kept one's.
         for (std::size_t end = arounds.front().size(); end != std::wstring::npos && end < kept.size();
+#ifdef _WIN32
              end = kept.find(L'\\', end + 1)) {
+#else
+                 end = kept.find(L'/', end + 1)) {
+#endif
             if (const std::wstring_view way = std::wstring_view(kept).substr(0, end); !listed(m_ways, way))
                 m_ways.emplace_back(way);
         }
@@ -476,8 +501,12 @@ bool Crawler::holdsOnlyTheWay(std::wstring_view folder) const
 bool Crawler::mayHoldOnlyTheWay(std::wstring_view name) const
 {
     return std::ranges::any_of(m_ways, [&](const std::wstring& way) {
+#ifdef _WIN32
         return way.size() > name.size() && way[way.size() - name.size() - 1] == L'\\'
             && win32::equalsIgnoreCase(std::wstring_view(way).substr(way.size() - name.size()), name);
+#else
+        return posix::leaf(way) == name;
+#endif
     });
 }
 
@@ -518,13 +547,21 @@ namespace {
 // "C:\a\.svn\pristine" ends with the tail ".svn\pristine".
 bool endsWithTail(std::wstring_view path, std::wstring_view tail)
 {
+#ifdef _WIN32
     return path.size() > tail.size() && path[path.size() - tail.size() - 1] == L'\\'
         && win32::equalsIgnoreCase(path.substr(path.size() - tail.size()), tail);
+#else
+    return path.size() > tail.size() && path[path.size() - tail.size() - 1] == L'/' && path.ends_with(tail);
+#endif
 }
 
 bool matchesNameRule(std::wstring_view rule, std::wstring_view fullPath, std::wstring_view name)
 {
+#ifdef _WIN32
     return rule.find(L'\\') == std::wstring_view::npos ? win32::equalsIgnoreCase(rule, name)
+#else
+    return rule.find(L'/') == std::wstring_view::npos ? rule == name
+#endif
                                                        : endsWithTail(fullPath, rule);
 }
 
@@ -532,23 +569,45 @@ bool matchesNameRule(std::wstring_view rule, std::wstring_view fullPath, std::ws
 
 bool Crawler::isExcludedDir(std::wstring_view fullPath, std::wstring_view name) const
 {
+#ifdef __linux__
+    if (fullPath.starts_with(L'/') && posix::forbidden(fullPath)) return true;
+#endif
     for (const auto& n : m_rules.excludedNames) {
         if (matchesNameRule(n, fullPath, name))
             return true;
     }
     if (holdsOnlyTheWay(fullPath))
         return false; // excluded, but a kept folder is in it
+#ifdef _WIN32
     if (std::ranges::any_of(m_rules.excludedPaths, [&](const std::wstring& p) { return win32::equalsIgnoreCase(p, fullPath); }))
+#else
+    if (listed(m_rules.excludedPaths, fullPath))
+#endif
         return true;
     if (m_ways.empty())
         return false;
     // In a folder that holds only the way to a kept one: the rest of the way, or the kept one.
+#ifdef _WIN32
     const std::size_t slash = fullPath.find_last_of(L'\\');
+#else
+    const std::size_t slash = std::max<std::size_t>(1, fullPath.rfind(L'/'));
+#endif
     return slash != std::wstring_view::npos && holdsOnlyTheWay(fullPath.substr(0, slash)) && !listed(m_kept, fullPath);
 }
 
 bool Crawler::isExcludedPath(std::wstring_view fullPath) const
 {
+#ifdef __linux__
+    if (fullPath.starts_with(L'/')) {
+        if (posix::forbidden(fullPath) || isExcludedDir(L"/", {})) return true;
+        if (m_rules.excludedNames.empty() && m_rules.excludedPaths.empty()) return false;
+        for (auto end = fullPath.size(); end > 1; end = fullPath.rfind(L'/', end - 1)) {
+            const auto part = fullPath.substr(0, end);
+            if (isExcludedDir(part, posix::leaf(part))) return true;
+        }
+        return false;
+    }
+#endif
     // Check every ancestor folder ("C:\a", "C:\a\b", ...) and the path itself;
     // on a share, from the server and share roots on ("\\nas", "\\nas\docs", "\\nas\docs\a", ...).
     const bool share = unc::isUnc(fullPath);
@@ -610,9 +669,14 @@ std::uint8_t Crawler::dirPriorityFlags(std::wstring_view fullPath, std::wstring_
 bool Crawler::isToolFolder(std::wstring_view fullPath, std::wstring_view name) const
 {
     return std::ranges::any_of(m_rules.lowPriorityNames, [&](const std::wstring& n) { return matchesNameRule(n, fullPath, name); })
+#ifdef _WIN32
         || std::ranges::any_of(m_rules.lowPriorityPaths, [&](const std::wstring& p) { return win32::equalsIgnoreCase(p, fullPath); });
+#else
+        || listed(m_rules.lowPriorityPaths, fullPath);
+#endif
 }
 
+#ifdef _WIN32
 namespace {
 
 constexpr std::size_t kDirReadBytes = 64 * 1024;
@@ -625,13 +689,18 @@ std::uint32_t recordNumber(LARGE_INTEGER fileId) noexcept
 }
 
 } // namespace
+#endif
 
 void Crawler::addToListing(DirListing& out, const Root& dir, std::string_view name, std::wstring_view wideName,
     std::uint8_t flags, bool descend, std::uint32_t record, FileTime modified, FileSize size, FileTime created) const
 {
     flags |= dir.inheritedFlags;
     if (flags & EntryFlag::Directory) {
+#ifdef _WIN32
         out.scratchPath.assign(dir.path).append(1, L'\\').append(wideName);
+#else
+        out.scratchPath = posix::join(dir.path, wideName);
+#endif
         if (isExcludedDir(out.scratchPath, wideName))
             return;
         flags |= dirPriorityFlags(out.scratchPath, wideName);
@@ -656,6 +725,7 @@ void Crawler::addToListing(DirListing& out, const Root& dir, std::string_view na
 
 // Returns false when the directory could not be read (access denied, gone):
 // the caller then leaves what the index already has untouched.
+#ifdef _WIN32
 bool Crawler::listDirectory(const Root& dir, DirListing& out) const
 {
     out.clear();
@@ -696,6 +766,12 @@ bool Crawler::listDirectory(const Root& dir, DirListing& out) const
         }
     }
 }
+#else
+bool Crawler::listDirectory(const Root& dir, DirListing& out) const
+{
+    return posix::list(*this, dir, out);
+}
+#endif
 
 namespace {
 
@@ -808,7 +884,11 @@ void reconcile(FileIndex& index, const Crawler::Root& dir, const DirListing& lis
 {
     if (dir.id >= index.slotCount() || index.scan(dir.id).isDeleted())
         return;
+#ifdef _WIN32
     existing.assign(index, dir.id, !unc::wslDistribution(dir.path).empty());
+#else
+    existing.assign(index, dir.id, true);
+#endif
 
     // Each name's own entry first, then what a name has become.
     matched.assign(listing.items.size(), kNoEntry);
@@ -862,11 +942,21 @@ void reconcile(FileIndex& index, const Crawler::Root& dir, const DirListing& lis
         if (item.descend) {
             std::wstring path;
             path.reserve(dir.path.size() + 1 + item.wideLength);
+#ifdef _WIN32
             path.append(dir.path).append(1, L'\\').append(listing.wideName(item));
+#else
+            path = posix::join(dir.path, listing.wideName(item));
+#endif
             subdirs.push_back({id, std::move(path), static_cast<std::uint8_t>(item.flags & EntryFlag::Inherited),
                 dir.volume, item.record});
         }
     }
+#ifdef __linux__
+    for (const auto& name : listing.unreadable) {
+        existing.takeSame(name, true);
+        existing.takeSame(name, false);
+    }
+#endif
     existing.forEachLeft(remove); // gone from disk
 }
 
@@ -894,8 +984,13 @@ bool Crawler::sync(FileIndex& index, std::vector<Root> roots, int threads, bool 
     shared.stack = std::move(roots);
 
     auto worker = [&] {
+#ifdef _WIN32
         if (lowPriority)
             ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+#else
+        if (lowPriority)
+            ::setpriority(PRIO_PROCESS, 0, 5);
+#endif
 
         DirListing listing;
         ChildMap existing;
@@ -924,7 +1019,11 @@ bool Crawler::sync(FileIndex& index, std::vector<Root> roots, int threads, bool 
                 break;
             }
 
+#ifdef _WIN32
             const bool listed = list ? list(task, listing) : listDirectory(task, listing);
+#else
+            const bool listed = list ? list(task, listing) : posix::list(*this, task, listing, stop);
+#endif
             if (listed) {
                 auto lock = index.writeLock();
                 reconcile(index, task, listing, existing, matched, subdirs, remove,
@@ -958,8 +1057,10 @@ bool Crawler::sync(FileIndex& index, std::vector<Root> roots, int threads, bool 
         }
         shared.cv.notify_all();
 
+#ifdef _WIN32
         if (lowPriority)
             ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+#endif
     };
 
     {
@@ -974,6 +1075,7 @@ bool Crawler::sync(FileIndex& index, std::vector<Root> roots, int threads, bool 
     return !stop.stop_requested();
 }
 
+#ifdef _WIN32
 PathProbe probePath(const std::wstring& path)
 {
     PathProbe p;
@@ -990,6 +1092,7 @@ PathProbe probePath(const std::wstring& path)
     }
     return p;
 }
+#endif
 
 namespace {
 
@@ -997,16 +1100,26 @@ constexpr std::size_t kApplyBatch = 256; // changes applied per write lock
 
 std::pair<std::wstring_view, std::wstring_view> splitPath(std::wstring_view path)
 {
+#ifdef _WIN32
     const std::size_t slash = path.find_last_of(L'\\');
     if (slash == std::wstring_view::npos)
         return {path, {}};
     return {path.substr(0, slash), path.substr(slash + 1)};
+#else
+    const auto slash = path.rfind(L'/');
+    if (slash == path.npos) return {path, {}};
+    return {path.substr(0, std::max<std::size_t>(1, slash)), path.substr(slash + 1)};
+#endif
 }
 
 bool isUnder(std::wstring_view path, std::wstring_view dir)
 {
+#ifdef _WIN32
     return path.size() > dir.size() && path[dir.size()] == L'\\'
         && win32::equalsIgnoreCase(path.substr(0, dir.size()), dir);
+#else
+    return path != dir && posix::under(path, dir);
+#endif
 }
 
 } // namespace
@@ -1047,8 +1160,10 @@ void applyChanges(FileIndex& index, const std::vector<FsChange>& changes, const 
                 const EntryScan& e = index.scan(id);
                 if (e.flags & (EntryFlag::Directory | EntryFlag::Root))
                     continue;
+#ifdef _WIN32
                 if (notify && notify->watchWrites && !notify->watchWrites(index, e))
                     continue;
+#endif
                 written[k - i] = true;
             }
         }
@@ -1060,7 +1175,11 @@ void applyChanges(FileIndex& index, const std::vector<FsChange>& changes, const 
                 return;
             if (changes[k].kind == Kind::Added || (changes[k].kind == Kind::RenamedTo && !changes[k].moveOnly)
                 || written[k - i])
+#ifdef _WIN32
                 probes[k - i] = probePath(changes[k].path);
+#else
+                probes[k - i] = posix::probe(crawler, changes[k].path);
+#endif
         }
 
         std::vector<Crawler::Root> newDirs;
@@ -1084,8 +1203,13 @@ void applyChanges(FileIndex& index, const std::vector<FsChange>& changes, const 
                 const EntryId parent = index.pathForUpdate(parentPath);
                 if (parent == kNoEntry || name.empty())
                     return;
+#ifdef _WIN32
                 const std::string utf8 = wtf8::fromUtf16(wtf8::view(name));
                 if (index.childForUpdate(parent, utf8, !unc::wslDistribution(path).empty()) != kNoEntry)
+#else
+            const std::string utf8 = posix::raw(name);
+            if (index.childForUpdate(parent, utf8, true) != kNoEntry)
+#endif
                     return;
                 auto flags = static_cast<std::uint8_t>(
                     Crawler::attributeFlags(p.attributes) | (index.scan(parent).flags & EntryFlag::Inherited));
@@ -1111,8 +1235,13 @@ void applyChanges(FileIndex& index, const std::vector<FsChange>& changes, const 
                 const EntryId parent = index.pathForUpdate(parentPath);
                 if (parent == kNoEntry || name.empty())
                     return false;
+#ifdef _WIN32
                 const std::string utf8 = wtf8::fromUtf16(wtf8::view(name));
                 const EntryId existing = index.childForUpdate(parent, utf8, !unc::wslDistribution(to).empty());
+#else
+            const std::string utf8 = posix::raw(name);
+            const EntryId existing = index.childForUpdate(parent, utf8, true);
+#endif
                 if (existing != kNoEntry && existing != id)
                     index.remove(existing); // replaced an existing item
                 return index.move(id, parent, utf8);
@@ -1127,7 +1256,11 @@ void applyChanges(FileIndex& index, const std::vector<FsChange>& changes, const 
                 const bool changed = !fromRename || index.modified(id) != p.modified || index.size(id) != p.size;
                 index.setModified(id, p.modified);
                 index.setSize(id, p.size);
+#ifdef _WIN32
                 if (notify) {
+#else
+            if (notify && (!notify->watchWrites || notify->watchWrites(index, index.scan(id)))) {
+#endif
                     if (changed)
                         notify->written.push_back(id);
                     notify->closed.push_back(id);
@@ -1207,6 +1340,7 @@ namespace {
 // Whether an index name (UTF-8) is `wide`, ignoring case as NTFS does.
 bool sameName(std::string_view utf8, const std::string& wideAsUtf8, std::wstring_view wide)
 {
+#ifdef _WIN32
     if (text::equalsIgnoreAsciiCase(utf8, wideAsUtf8))
         return true;
     if (std::all_of(utf8.begin(), utf8.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; }))
@@ -1214,6 +1348,9 @@ bool sameName(std::string_view utf8, const std::string& wideAsUtf8, std::wstring
     std::u16string decoded;
     wtf8::decodeAppend(decoded, utf8);
     return win32::equalsIgnoreCase(wtf8::wview(decoded), wide);
+#else
+    return utf8 == wideAsUtf8;
+#endif
 }
 
 } // namespace
@@ -1238,8 +1375,13 @@ std::size_t removeExcluded(FileIndex& index, const CrawlRules& rules)
     };
     std::vector<Segment> lastSegments;
     for (const std::wstring& rule : rules.excludedNames) {
+#ifdef _WIN32
         std::wstring last = rule.substr(rule.find_last_of(L'\\') + 1);
         std::string utf8 = wtf8::fromUtf16(wtf8::view(last));
+#else
+        std::wstring last(posix::leaf(rule));
+        std::string utf8 = posix::raw(last);
+#endif
         lastSegments.push_back({std::move(last), std::move(utf8)});
     }
     std::vector<EntryId> doomed;
@@ -1255,7 +1397,11 @@ std::size_t removeExcluded(FileIndex& index, const CrawlRules& rules)
                 continue;
             const auto id = static_cast<EntryId>((c << FileIndex::kChunkBits) + i);
             const std::wstring path = index.wpath(id);
+#ifdef _WIN32
             if (names.isExcludedDir(path, std::wstring_view(path).substr(path.find_last_of(L'\\') + 1)))
+#else
+            if (names.isExcludedDir(path, posix::leaf(path)))
+#endif
                 doomed.push_back(id);
         }
     }

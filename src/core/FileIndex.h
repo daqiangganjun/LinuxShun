@@ -497,12 +497,20 @@ public:
     const std::vector<EntryId>& roots() const noexcept { return m_roots; }
 
     // Names compare ignoring ASCII case, as NTFS does for most names.
+#ifdef _WIN32
     EntryId findChild(EntryId parent, std::string_view name, bool exactCase = false) const;
+#else
+    EntryId findChild(EntryId parent, std::string_view name, bool exactCase = true) const;
+#endif
     EntryId findPath(std::wstring_view path) const; // "C:\dir\file.txt", "\\host\share\dir\file.txt"
     std::u16string path16(EntryId id) const;
     void appendPath16(EntryId id, std::u16string& out) const;
     QString path(EntryId id) const;
     std::wstring wpath(EntryId id) const;
+#ifdef __linux__
+    std::function<std::wstring(std::wstring_view)> resolvePath;
+    std::wstring diskPath(std::wstring_view path) const { return resolvePath ? resolvePath(path) : std::wstring(path); }
+#endif
     int depth(EntryId id) const noexcept;
 
     // ---- write API ------------------------------------------------------

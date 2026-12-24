@@ -511,12 +511,21 @@ void AppInfo::prepareName()
 void AppInfo::prepare(const AppAliases& table)
 {
     prepareName();
+#ifdef _WIN32
     const QString file = target.mid(target.lastIndexOf(u'\\') + 1);
+#else
+    const QString file = target.mid(target.lastIndexOf(target.startsWith(u'/') ? u'/' : u'\\') + 1);
+#endif
     const qsizetype dot = file.lastIndexOf(u'.');
     const QString suffix = dot > 0 ? file.mid(dot + 1).toLower() : QString();
 
     // The program a desktop app is; not cmd.exe for a VS developer prompt.
+#ifdef _WIN32
     const QString stem = kind == AppKind::Desktop && suffix == u"exe" ? file.left(dot) : QString();
+#else
+    const QString stem = kind == AppKind::Desktop && target.startsWith(u'/') ? QFileInfo(file).completeBaseName()
+        : kind == AppKind::Desktop && suffix == u"exe" ? file.left(dot) : QString();
+#endif
     hosted = !stem.isEmpty() && runsSomethingElse(stem, arguments);
     const QString own = hosted ? QString() : stem;
     program = wtf8::fromUtf16(wtf8::view(own));
@@ -542,7 +551,11 @@ void AppInfo::prepare(const AppAliases& table)
     const bool uninstaller = name.contains(u"uninstall"_s, Qt::CaseInsensitive) || name.contains(u"卸载"_s)
         || file.startsWith(u"unins"_s, Qt::CaseInsensitive);
     // A shortcut among the portable programs is one of them, not a document.
+#ifdef _WIN32
     const bool document = !portable && !target.isEmpty() && !programSuffixes().contains(suffix);
+#else
+    const bool document = !portable && !target.isEmpty() && !target.startsWith(u'/') && !programSuffixes().contains(suffix);
+#endif
     auxiliary = kind == AppKind::Desktop && (uninstaller || document);
 }
 
@@ -909,18 +922,30 @@ std::vector<std::size_t> frequentApps(
     QSet<QString> left; // taken out of the list by the user
     left.reserve(hidden.size());
     for (const QString& path : hidden)
+#ifdef _WIN32
         left.insert(path.toCaseFolded());
+#else
+        left.insert(pathtext::pathKey(path));
+#endif
     // By id, and by program for desktop apps whose id is an AppUserModelID
     // where Windows recorded the program's path.
     QHash<QString, std::size_t> byId;
     QHash<QString, std::size_t> byProgram;
     for (std::size_t i = 0; i < apps.size(); ++i) {
         const AppInfo& app = apps[i];
+#ifdef _WIN32
         if (app.auxiliary || isWinShun(app) || (!left.isEmpty() && left.contains(app.launchPath().toCaseFolded())))
             continue;
         byId.insert(app.id.toCaseFolded(), i);
         if (app.kind == AppKind::Desktop && !app.target.isEmpty())
             byProgram.insert(app.target.toCaseFolded(), i);
+#else
+        if (app.auxiliary || isWinShun(app) || left.contains(pathtext::pathKey(app.launchPath())))
+            continue;
+        byId.insert(pathtext::pathKey(app.id), i);
+        if (app.kind == AppKind::Desktop && !app.target.isEmpty())
+            byProgram.insert(pathtext::pathKey(app.target), i);
+#endif
     }
 
     struct Ranked {
@@ -935,7 +960,11 @@ std::vector<std::size_t> frequentApps(
     for (const QString& path : history.items()) {
         if (!isAppLaunchPath(path) && !isListedProgram(path))
             continue;
+#ifdef _WIN32
         const auto it = byId.constFind(appKeyOf(path).toCaseFolded()); // a portable program's id is its path
+#else
+        const auto it = byId.constFind(pathtext::pathKey(appKeyOf(path)));
+#endif
         if (it == byId.cend())
             continue;
         const History::Use use = history.use(path);
@@ -949,9 +978,15 @@ std::vector<std::size_t> frequentApps(
         if (use.last <= 0 || now - use.last > kWindowsSpan)
             continue;
         std::optional<std::size_t> index;
+#ifdef _WIN32
         if (const auto id = byId.constFind(use.name.toCaseFolded()); id != byId.cend())
             index = *id;
         else if (const auto program = byProgram.constFind(expandKnownFolder(use.name).toCaseFolded());
+#else
+        if (const auto id = byId.constFind(pathtext::pathKey(use.name)); id != byId.cend())
+            index = *id;
+        else if (const auto program = byProgram.constFind(pathtext::pathKey(use.name));
+#endif
                  program != byProgram.cend())
             index = *program;
         if (index)

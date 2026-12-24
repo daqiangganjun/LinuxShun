@@ -1,5 +1,11 @@
 #include "PathText.h"
+#ifdef __linux__
+#include "PosixPath.h"
+#endif
 
+#ifdef __linux__
+#include "Crawler.h"
+#endif
 #include "Query.h"
 #include "ShellDisplayName.h"
 #include "Unc.h"
@@ -27,6 +33,10 @@ namespace ws::pathtext {
 
 QString pathKey(QStringView path)
 {
+#ifdef __linux__
+    if (path.startsWith(u'/'))
+        return path.toString();
+#endif
     if (path.startsWith(u"\\\\")) {
         const std::wstring wide = path.toString().toStdWString();
         const auto distro = unc::wslDistribution(wide);
@@ -41,6 +51,10 @@ QString pathKey(QStringView path)
 
 bool samePath(QStringView a, QStringView b)
 {
+#ifdef __linux__
+    if (a.startsWith(u'/') || b.startsWith(u'/'))
+        return a == b;
+#endif
     if (a.startsWith(u"\\\\") || b.startsWith(u"\\\\"))
         return a == b || pathKey(a) == pathKey(b);
     // Each recent item is looked for among all the rows (ws's 110 000): told
@@ -154,11 +168,21 @@ QString unwrapped(const QString& text)
 
 QString pathFromText(const QString& text)
 {
+#ifdef __linux__
+    if (text.startsWith(u'/'))
+        return QDir::cleanPath(text);
+#endif
     return normalized(unwrapped(text));
 }
 
 TypedPath splitTyped(const QString& text)
 {
+#ifdef __linux__
+    if (text.startsWith(u'/')) {
+        const auto slash = text.lastIndexOf(u'/');
+        return {QDir::cleanPath(text.left(slash + 1)), text.mid(slash + 1)};
+    }
+#endif
     QString line = unwrapped(text);
     line.replace(u'/', u'\\');
     if (line.size() == 2 && isDriveLetter(line[0]) && line[1] == u':')
@@ -174,6 +198,10 @@ TypedPath splitTyped(const QString& text)
 
 bool inChosenFolders(const QStringList& chosen, const QString& path)
 {
+#ifdef __linux__
+    if (path.startsWith(u'/'))
+        return std::ranges::any_of(chosen, [&](const auto& root) { return posix::under(path.toStdWString(), root.toStdWString()); });
+#endif
     QStringView p = QStringView(path);
     while (p.size() > 2 && p.endsWith(u'\\'))
         p.chop(1);
@@ -189,6 +217,10 @@ bool inChosenFolders(const QStringList& chosen, const QString& path)
 TypedPath typedOutside(const QString& text, const QStringList& chosen)
 {
     TypedPath typed = splitTyped(text);
+#ifdef __linux__
+    if (typed.folder.startsWith(u'/'))
+        return inChosenFolders(chosen, typed.folder) ? TypedPath{} : typed;
+#endif
     if (typed.folder.size() < 2 || !isDriveLetter(typed.folder[0]) || typed.folder[1] != u':'
         || inChosenFolders(chosen, typed.folder))
         return {};
@@ -206,6 +238,7 @@ ScopeNote scopeNote(bool foldersOnly, bool outside, bool dismissed, int rows, in
 
 RelativePath splitRelative(const QString& text)
 {
+#ifdef _WIN32
     const QString line = text.trimmed();
     const auto separator = [](QChar c) { return c == u'\\' || c == u'/'; };
     if (line.contains(u'\n') || line.startsWith(u'!') || !std::ranges::any_of(line, separator)
@@ -226,13 +259,27 @@ RelativePath splitRelative(const QString& text)
     if (path.names.isEmpty())
         return {};
     return path;
+#else
+    if (!text.contains(u'/') || text.startsWith(u'/') || text.startsWith(u'!'))
+        return {};
+    RelativePath path;
+    path.folder = text.endsWith(u'/');
+    path.names = text.split(u'/', Qt::SkipEmptyParts);
+    if (path.names.contains(QStringLiteral(".")) || path.names.contains(QStringLiteral("..")))
+        return {};
+    return path;
+#endif
 }
 
 SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
 {
     if (typed.folder.isEmpty() || max <= 0)
         return {};
+#ifdef _WIN32
     const QString prefix = typed.folder.endsWith(u'\\') ? typed.folder : typed.folder + u'\\';
+#else
+    const QString prefix = typed.folder.endsWith(u'/') ? typed.folder : typed.folder + u'/';
+#endif
     const NameMatcher matcher(parseQuery(typed.name));
     const bool all = typed.name.trimmed().isEmpty();
     struct Found {
@@ -240,6 +287,7 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         int score;
     };
     std::vector<Found> found;
+#ifdef _WIN32
     shellname::Resolver displayNames;
     const bool resolveLocalDisplayNames = !typed.folder.startsWith(u"\\\\");
     using Flag = QDirListing::IteratorFlag;
@@ -256,6 +304,23 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         row.modified = static_cast<std::uint32_t>(std::max<qint64>(0, entry.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
         if (!row.isDir)
             row.size = entry.size(); // for the sorts by size (#44)
+#else
+    DirListing listing;
+    if (!Crawler({}).listDirectory({kNoEntry, typed.folder.toStdWString()}, listing))
+        return {};
+    for (const auto& item : listing.items) {
+        SearchResult row;
+        row.isDir = item.flags & EntryFlag::Directory;
+        if (foldersOnly && !row.isDir)
+            continue;
+        const auto diskName = posix::text(listing.name(item));
+        const QString displayName;
+        row.name = diskName;
+        row.path = prefix + diskName;
+        row.modified = item.modified;
+        if (!row.isDir)
+            row.size = unpackSize(item.size);
+#endif
         NameMatcher::MatchResult match = all ? NameMatcher::MatchResult {0}
                                              : matcher.matchNameDetailed(wtf8::fromUtf16(wtf8::view(diskName)));
         if (!all && !displayName.isEmpty()) {
@@ -283,7 +348,11 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         return collator.compare(a.row.name, b.row.name) < 0;
     };
     const QFileInfo folderInfo(typed.folder);
+#ifdef _WIN32
     const bool self = all && folderInfo.isDir();
+#else
+    const bool self = all;
+#endif
     const auto keep = std::min<std::size_t>(found.size(), static_cast<std::size_t>(max - (self ? 1 : 0)));
     std::ranges::partial_sort(found, found.begin() + static_cast<std::ptrdiff_t>(keep), before);
 
@@ -292,12 +361,20 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
     if (self) {
         SearchResult row;
         row.path = typed.folder;
+#ifdef _WIN32
         const qsizetype slash = typed.folder.lastIndexOf(u'\\');
+#else
+        const qsizetype slash = typed.folder.lastIndexOf(u'/');
+#endif
         const QString diskName = slash < 0 || slash == typed.folder.size() - 1 ? typed.folder : typed.folder.mid(slash + 1);
+#ifdef _WIN32
         const shellname::FolderInfoQ info
             = resolveLocalDisplayNames ? displayNames.resolveFolderInfoQ(typed.folder, diskName) : shellname::FolderInfoQ {};
         row.name = info.displayName.isEmpty() ? diskName : info.displayName;
         row.icon = info.iconSpec;
+#else
+        row.name = diskName;
+#endif
         row.isDir = true;
         row.modified = static_cast<std::uint32_t>(std::max<qint64>(0, folderInfo.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
         rows.append(std::move(row));
@@ -335,6 +412,10 @@ QString folderFromAddress(const QString& caption)
 
 bool sameFolder(const QString& a, const QString& b)
 {
+#ifdef __linux__
+    if (a.startsWith(u'/'))
+        return QDir::cleanPath(a) == QDir::cleanPath(b);
+#endif
     const QString x = normalized(a);
     return !x.isEmpty() && x.compare(normalized(b), Qt::CaseInsensitive) == 0;
 }
@@ -362,6 +443,12 @@ QString parentFolder(const QString& path)
 
 QString excludeTarget(const QString& path, bool isDir)
 {
+#ifdef __linux__
+    if (path.startsWith(u'/')) {
+        const auto folder = isDir ? QDir::cleanPath(path) : QFileInfo(path).absolutePath();
+        return folder == u"/" ? QString() : folder;
+    }
+#endif
     QString folder = normalized(path.trimmed().replace(u'/', u'\\'));
     if (folder.isEmpty())
         return {};
@@ -372,6 +459,10 @@ QString excludeTarget(const QString& path, bool isDir)
 
 QString excludeAbove(const QString& folder)
 {
+#ifdef __linux__
+    if (folder.startsWith(u'/'))
+        return excludeTarget(folder, false);
+#endif
     const QString normal = normalized(folder.trimmed().replace(u'/', u'\\'));
     if (normal.isEmpty() || isRootFolder(normal))
         return {};
@@ -381,6 +472,10 @@ QString excludeAbove(const QString& folder)
 
 bool isDirectChild(const QString& folder, const QString& path)
 {
+#ifdef __linux__
+    if (folder.startsWith(u'/'))
+        return path != folder && QFileInfo(path).absolutePath() == QDir::cleanPath(folder);
+#endif
     const auto plain = [](QString text) {
         if (text.startsWith(u"\\\\?\\UNC\\"_s, Qt::CaseInsensitive))
             text = u"\\\\"_s + text.mid(8);

@@ -1,3 +1,4 @@
+#include "PosixPath.h"
 #include "Unc.h"
 #include "Win32Util.h"
 
@@ -20,7 +21,7 @@ unsigned long localStat(std::wstring_view input, bool* dir, std::int64_t* size,
         return ERROR_NOT_SUPPORTED;
     const auto path = QString::fromWCharArray(input.data(), input.size());
     struct statx st {};
-    if (statx(AT_FDCWD, QFile::encodeName(path).constData(), AT_STATX_DONT_SYNC,
+    if (statx(AT_FDCWD, posix::native(path).constData(), AT_STATX_DONT_SYNC,
             STATX_TYPE | STATX_SIZE | STATX_MTIME | STATX_BTIME, &st)) {
         if (errno != ENOENT && errno != ENOTDIR)
             return ERROR_ACCESS_DENIED;

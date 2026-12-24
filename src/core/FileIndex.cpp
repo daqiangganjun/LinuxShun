@@ -1,4 +1,7 @@
 #include "FileIndex.h"
+#ifdef __linux__
+#include "PosixPath.h"
+#endif
 #include "FolderSize.h"
 #include "SearchAccel.h"
 #include "Unc.h"
@@ -191,7 +194,11 @@ struct FileIndex::Storage {
             return {};
         block->data = ::MapViewOfFile(block->mapping.get(), FILE_MAP_WRITE, 0, 0, kSegmentBytes);
 #else
+#ifdef _WIN32
         if (!block->file.open() || !block->file.resize(kSegmentBytes))
+#else
+        if (!block->file.open() || !posix::allocate(block->file.handle(), kSegmentBytes))
+#endif
             return {};
         block->data = block->file.map(0, kSegmentBytes);
 #endif
@@ -1233,6 +1240,31 @@ std::pair<EntryId, std::size_t> FileIndex::shareRootOf(std::wstring_view path) c
 
 template <typename Lookup> EntryId FileIndex::walkPath(std::wstring_view path, Lookup&& lookup) const
 {
+#ifdef __linux__
+    if (path.starts_with(L'/')) {
+        EntryId id = kNoEntry;
+        std::size_t start = 0;
+        for (EntryId root : m_roots) {
+            const auto prefix = posix::text(name(root)).toStdWString();
+            if (prefix.size() > start && posix::under(path, prefix)) {
+                id = root;
+                start = prefix.size();
+            }
+        }
+        while (id != kNoEntry && start < path.size()) {
+            if (path[start] == L'/') {
+                ++start;
+                continue;
+            }
+            const auto end = path.find(L'/', start);
+            const auto component = posix::native(path.substr(start, end - start));
+            if (component.isEmpty()) return kNoEntry;
+            id = lookup(id, std::string_view(component), true);
+            start = end;
+        }
+        return id;
+    }
+#endif
     const bool exact = !unc::wslDistribution(path).empty();
     const std::wstring canonical = exact ? unc::normalize(path) : std::wstring();
     if (exact)
@@ -1295,15 +1327,28 @@ void FileIndex::appendPath16(EntryId id, std::u16string& out) const
     }
     const std::size_t start = out.size();
     auto appendName = [&](EntryId e) {
+#ifdef _WIN32
         if (out.size() > start)
             out.push_back(u'\\');
+#else
+        if (out.size() > start && out.back() != u'/')
+            out.push_back(out[start] == u'/' ? u'/' : u'\\');
+#endif
+#ifdef _WIN32
         wtf8::decodeAppend(out, name(e));
+#else
+        posix::appendName(out, name(e));
+#endif
     };
     for (auto it = deep.rbegin(); it != deep.rend(); ++it)
         appendName(*it);
     for (std::size_t k = n; k-- > 0;)
         appendName(chain[k]);
+#ifdef _WIN32
     if (n == 1 && deep.empty())
+#else
+    if (n == 1 && deep.empty() && out.size() > start && out[start] != u'/')
+#endif
         out.push_back(u'\\'); // a volume root: "C:\"
 }
 
@@ -1316,7 +1361,11 @@ QString FileIndex::path(EntryId id) const
 std::wstring FileIndex::wpath(EntryId id) const
 {
     const std::u16string p = path16(id);
+#ifdef _WIN32
     return std::wstring(p.begin(), p.end());
+#else
+    return wtf8::wview(p);
+#endif
 }
 
 int FileIndex::depth(EntryId id) const noexcept

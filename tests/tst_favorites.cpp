@@ -998,7 +998,11 @@ private slots:
         QVERIFY(writeAll(path, newer));
         Favorites store(path);
         store.load();
+#ifdef _WIN32
         QVERIFY(store.add(folder(u"D:\\a"_s)));
+#else
+        QVERIFY(!store.add(folder(u"D:\\a"_s)));
+#endif
         QCOMPARE(readAll(path), newer);
         QVERIFY(!QFile::exists(path + u".bad"_s));
     }

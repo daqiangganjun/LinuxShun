@@ -1,4 +1,7 @@
 #include "ClipStore.h"
+#ifdef __linux__
+#include "PosixPath.h"
+#endif
 
 #include "LinkPage.h"
 #include "MarkPlace.h"
@@ -237,7 +240,11 @@ bool Clip::picturesOnly() const
     const QStringList paths = files();
     return !paths.isEmpty() && std::ranges::all_of(paths, [](const QString& path) {
         const qsizetype dot = path.lastIndexOf(u'.');
+#ifdef _WIN32
         return dot > path.lastIndexOf(u'\\') + 1 && kPictures.contains(path.sliced(dot + 1).toLower());
+#else
+        return dot > path.lastIndexOf(u'/') + 1 && kPictures.contains(path.sliced(dot + 1).toLower());
+#endif
     });
 }
 
@@ -245,6 +252,7 @@ QStringList Clip::files() const
 {
     if (kind != ClipKind::Files && kind != ClipKind::Path)
         return {};
+#ifdef _WIN32
     QStringList paths;
     for (const QString& line : text.split(u'\n', Qt::SkipEmptyParts)) {
         const QString p = unquoted(line);
@@ -252,6 +260,9 @@ QStringList Clip::files() const
             paths.append(QDir::toNativeSeparators(p));
     }
     return paths;
+#else
+    return posix::files(text);
+#endif
 }
 
 // --- ClipMatcher ------------------------------------------------------------
@@ -427,7 +438,11 @@ ClipBundle bundle(std::span<const Clip* const> clips, const std::function<QStrin
             if (clip->kind != ClipKind::Files)
                 continue;
             for (const QString& file : clip->files()) {
+#ifdef _WIN32
                 if (!result.files.contains(file, Qt::CaseInsensitive))
+#else
+                if (!result.files.contains(file))
+#endif
                     result.files.append(file);
             }
         }

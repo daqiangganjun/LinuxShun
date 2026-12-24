@@ -249,6 +249,11 @@ public:
         std::int64_t lastVerified = 0; // seconds since 1970 (UTC); 0: never
         std::chrono::milliseconds took {0}; // the last walk
         bool watching = true; // its changes come in as they happen; false: only with the next walk
+#ifdef __linux__
+        std::vector<std::wstring> unreadablePaths;
+        std::vector<std::wstring> skippedMounts;
+        std::uint64_t overflows = 0;
+#endif
         bool operator==(const FolderStatus&) const = default;
     };
 
@@ -664,6 +669,10 @@ private:
 #endif
     mutable std::mutex m_foldersMutex;
     std::vector<FolderStatus> m_folderStatus; // folderStatuses(); guarded by m_foldersMutex
+#ifdef __linux__
+    struct Local;
+    std::unique_ptr<Local> m_local;
+#endif
     bool m_stopped = false;
 };
 

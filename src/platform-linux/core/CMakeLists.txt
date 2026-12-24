@@ -1,24 +1,95 @@
-set(core_files PasteFile Download FileIndex LinkPage WebSuggest Unc WebDav ClipStore ContentDetails ContentPattern ContentReport DiagnosticLog Favorites
+set(core_files IndexService IndexFolder Crawler ContentIndexer DocExtractor SearchEngine ContentIndex ContentScanner FileText PasteFile Download FileIndex LinkPage WebSuggest Unc WebDav ClipStore ContentDetails ContentPattern ContentReport DiagnosticLog Favorites
     FuzzyMatch HiddenFolders History KeyChord NameSearch PathText Pinyin PinyinTable ProxyAddress
     Query QueryHistory Release RunLine SeasonalTheme SecretText SettingsMatch ShareWidth SwitchCommand
     SyntaxSpans TextUtil WebShortcut WinShunUri WorkerPool Wtf8)
 list(TRANSFORM core_files PREPEND "${core}/")
 list(TRANSFORM core_files APPEND ".cpp")
 upstream_block(cleanName "${core}/AppCatalog.cpp" "QString cleanAppName(QStringView" "bool portableHelper(")
-upstream_block(contentSizes "${core}/ContentIndex.cpp" "// ---- ContentSizeLimits " "// ---- OtherTextTypes ")
 add_library(wscore STATIC ${core_files} Core.cpp Services.cpp DiskProbe.cpp UnsupportedCore.cpp WebCodec.cpp IndexStorage.cpp
     ${core}/IndexService.h ${core}/SearchEngine.h ${core}/AppCatalog.h ${core}/SystemCatalog.h)
 target_include_directories(wscore PUBLIC ${core} ${src}/extract PRIVATE . ${repo}/third_party/miniz)
 target_link_libraries(wscore PUBLIC Qt6::Core Qt6::Sql linux_compat PRIVATE miniz)
 set_target_properties(wscore PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${generated}")
 
-add_executable(core_test CoreTest.cpp)
+add_library(test_results STATIC QueuedResults.h)
+target_link_libraries(test_results PUBLIC wscore)
+
+add_executable(core_test CoreTest.cpp CoreLink.cpp)
 # 强制检查整个归档，避免链接器回收未引用分节而掩盖未解析引用。
 target_link_options(core_test PRIVATE -Wl,--no-gc-sections)
 target_link_libraries(core_test PRIVATE -Wl,--whole-archive wscore -Wl,--no-whole-archive)
 add_test(NAME core_only COMMAND core_test)
-foreach(test IN ITEMS tst_winshunuri tst_seasonaltheme)
+foreach(test IN ITEMS tst_encoding tst_savedue tst_querysyntax tst_preferred tst_fuzzymatch tst_winshunuri tst_seasonaltheme)
     add_executable(${test} "${repo}/tests/${test}.cpp")
     target_link_libraries(${test} PRIVATE wscore Qt6::Test)
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
+
+foreach(test IN ITEMS tst_preferred tst_querysyntax tst_fuzzymatch)
+    target_link_libraries(${test} PRIVATE test_results)
+endforeach()
+
+add_executable(index_test IndexTest.cpp)
+target_link_libraries(index_test PRIVATE wscore Qt6::Test)
+add_test(NAME native_index COMMAND index_test)
+
+set(pdfium "${repo}/build/deps/pdfium-8086")
+set(archive "${pdfium}.tgz")
+set(digest 588577cf52dabc1a444988bac841920df54cc2f141801424de97ab04f4fbb935)
+if(NOT EXISTS "${archive}")
+    file(DOWNLOAD https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8086/pdfium-linux-x64.tgz
+        "${archive}" EXPECTED_HASH SHA256=${digest} TLS_VERIFY ON)
+endif()
+file(SHA256 "${archive}" actual)
+if(NOT actual STREQUAL digest)
+    message(FATAL_ERROR "Invalid PDFium 8086 archive")
+endif()
+if(NOT EXISTS "${pdfium}/lib/libpdfium.so")
+    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${pdfium}")
+endif()
+set(parsers Cfb Doc Epub Extract Markup Mhtml Ooxml Pdf Ppt Psd Rtf Writer Xls Xml Zip)
+list(TRANSFORM parsers PREPEND "${src}/extract/")
+list(TRANSFORM parsers APPEND ".cpp")
+add_library(wsextract STATIC ${parsers} WebCodec.cpp)
+target_include_directories(wsextract PUBLIC ${src}/extract PRIVATE . ${pdfium}/include ${repo}/third_party/miniz)
+target_link_libraries(wsextract PUBLIC Qt6::Core linux_compat PRIVATE miniz "${pdfium}/lib/libpdfium.so")
+
+target_sources(wscore PRIVATE Scan.cpp ReadHandle.cpp BoundedIo.cpp Storage.cpp StableFile.cpp PosixPath.cpp ${core}/Snapshot.cpp)
+target_include_directories(wscore PUBLIC . PRIVATE ${repo}/third_party/zstd)
+target_link_libraries(wscore PRIVATE zstd_full)
+target_sources(wscore PRIVATE ExtractProcess.cpp ContentRead.cpp)
+add_executable(WinShunExtract ExtractMain.cpp)
+target_link_libraries(WinShunExtract PRIVATE wsextract)
+set_target_properties(WinShunExtract index_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
+add_dependencies(wscore WinShunExtract)
+
+upstream_block(remoteStamp "${core}/RemoteContent.cpp" "namespace {
+
+// stampOf()" "ReadError readErrorOf(")
+set(catalog "${core}/AppCatalog.cpp")
+upstream_block(appConstants "${catalog}" "constexpr QStringView kLaunchPrefix" "// System.AppUserModel.")
+upstream_block(appHelpers "${catalog}" "const QStringList& programSuffixes()" "struct ComApartment {")
+upstream_block(appWords "${catalog}" "std::vector<std::string> splitWords(" "bool isListedProgram(")
+upstream_block(appQuery "${catalog}" "QString appKeyOf(" "const AppInfo* findApp(")
+upstream_block(appRank "${catalog}" "std::vector<AppHit> searchApps(" "QString rot13(")
+upstream_block(placeQuery "${core}/SystemCatalog.cpp" "void PlaceInfo::prepare()" "std::pair<QString, QString> splitCommand(")
+target_sources(wscore PRIVATE Catalog.cpp ChangeWatcher.cpp)
+qt_add_resources(wscore "core_catalog" PREFIX "/winshun" BASE "${core}" FILES "${core}/apps.txt")
+
+
+upstream_block(docFixtures "${repo}/tests/tst_core.cpp" "QByteArray makeZip(" "std::string makePsd(")
+target_link_libraries(index_test PRIVATE miniz)
+target_include_directories(index_test PRIVATE "${repo}/third_party/miniz")
+include(UpstreamTests.cmake)
+target_compile_definitions(tst_encoding PRIVATE WS_SOURCE_DIR="${repo}")
+
+add_executable(index_bench IndexBench.cpp)
+target_link_libraries(index_bench PRIVATE wscore Qt6::Test)
+target_compile_definitions(index_bench PRIVATE INDEX_BENCH_DIR="${generated}")
+upstream_block(shareRoot "${core}/ShareIndexer.cpp" "std::size_t ShareIndexer::dropUnknownRoots(" "void ShareIndexer::setStatus(")
+upstream_block(placePredicates "${core}/SystemCatalog.cpp" "bool windowsPlacesRead(" "void SystemCatalog::refresh(")
+upstream_block(recency "${catalog}" "double recency(" "std::vector<AppUse> windowsAppUses(")
+upstream_block(frequent "${catalog}" "std::vector<std::size_t> frequentApps(" "bool appTargetGone(")
+upstream_block(installedNames "${catalog}" "bool holdsWord(" "AppList loadInstalledApps(")
+add_test(NAME app_core_symbols COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/CheckAppLink.py" "${CMAKE_NM}" "${generated}" "${core}")
+include(IndexSections.cmake)

@@ -20,6 +20,7 @@ namespace ws {
 
 bool win32::equalsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept
 {
+    if (a.starts_with(L"/") || b.starts_with(L"/")) return a == b;
     return QString::fromWCharArray(a.data(), a.size()).compare(QString::fromWCharArray(b.data(), b.size()), Qt::CaseInsensitive) == 0;
 }
 
@@ -50,36 +51,6 @@ std::vector<unc::Known> unc::knownShares()
 }
 
 std::wstring unc::preferredOpenPath(std::wstring_view path) { return std::wstring(path); }
-bool indexfolder::onlyIndexFiles(const QString&)
-{
-    unsupported("indexfolder::onlyIndexFiles");
-    return false;
-}
 
-constexpr QStringView appPrefix = u"shell:AppsFolder\\";
-constexpr QStringView placePrefix = u"winshun-place:";
-QString AppInfo::launchPath() const { return portable ? id : appPrefix + id; }
-bool isAppLaunchPath(QStringView path) noexcept { return path.startsWith(appPrefix, Qt::CaseInsensitive); }
-QString appIdOf(QStringView path) { return isAppLaunchPath(path) ? path.mid(appPrefix.size()).toString() : QString(); }
 #include "cleanName.inc"
-QString placePath(const QString& key) { return placePrefix + key; }
-bool isPlacePath(QStringView path) noexcept { return path.startsWith(placePrefix); }
-QString placeKeyOf(QStringView path) { return isPlacePath(path) ? path.mid(placePrefix.size()).toString() : QString(); }
-
-class RecentOnDisk {};
-SearchEngine::SearchEngine(IndexService* index, AppCatalog* apps, SystemCatalog* places, QObject* parent)
-    : QObject(parent), m_index(index), m_apps(apps), m_places(places), m_slowReads(0)
-{
 }
-SearchEngine::~SearchEngine() = default;
-Crawler::Crawler(CrawlRules rules) : m_rules(std::move(rules)) { unsupported("Crawler::Crawler"); }
-struct DocExtractor::Process {};
-DocExtractor::DocExtractor(int maximum, Priority priority, std::uint64_t alone)
-    : m_max(maximum), m_priority(priority), m_codePage(CP_UTF8), m_alone(alone)
-{
-    unsupported("DocExtractor::DocExtractor");
-}
-DocExtractor::~DocExtractor() = default;
-
-#include "contentSizes.inc"
-} // namespace ws

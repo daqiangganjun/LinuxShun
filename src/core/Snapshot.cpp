@@ -1,4 +1,7 @@
 #include "Snapshot.h"
+#ifdef __linux__
+#include "StableFile.h"
+#endif
 
 #include <QDir>
 #include <QFile>
@@ -7,7 +10,12 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <compressapi.h>
+#else
+#include "PosixPath.h"
+#include <zstd.h>
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -125,6 +133,7 @@ std::uint64_t checksum(std::span<const char> data) noexcept
 
 std::optional<std::vector<char>> pack(std::span<const char> raw)
 {
+#ifdef _WIN32
     COMPRESSOR_HANDLE compressor = nullptr;
     if (!::CreateCompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &compressor))
         return std::nullopt;
@@ -134,6 +143,11 @@ std::optional<std::vector<char>> pack(std::span<const char> raw)
         out.size() - sizeof(BlockHeader), &packed);
     ::CloseCompressor(compressor);
     if (!ok)
+#else
+    std::vector<char> out(sizeof(BlockHeader) + ZSTD_compressBound(raw.size()));
+    const auto packed = ZSTD_compress(out.data() + sizeof(BlockHeader), out.size() - sizeof(BlockHeader), raw.data(), raw.size(), 2);
+    if (ZSTD_isError(packed))
+#endif
         return std::nullopt;
     const BlockHeader header {
         static_cast<std::uint32_t>(raw.size()), static_cast<std::uint32_t>(packed), checksum(raw)};
@@ -144,6 +158,7 @@ std::optional<std::vector<char>> pack(std::span<const char> raw)
 
 std::optional<std::vector<char>> unpack(std::span<const uchar> packed, std::size_t rawSize, std::uint64_t sum)
 {
+#ifdef _WIN32
     DECOMPRESSOR_HANDLE decompressor = nullptr;
     if (!::CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &decompressor))
         return std::nullopt;
@@ -151,6 +166,11 @@ std::optional<std::vector<char>> unpack(std::span<const uchar> packed, std::size
     SIZE_T size = 0;
     const bool ok = ::Decompress(decompressor, packed.data(), packed.size(), out.data(), out.size(), &size);
     ::CloseDecompressor(decompressor);
+#else
+    std::vector<char> out(rawSize);
+    const auto size = ZSTD_decompress(out.data(), out.size(), packed.data(), packed.size());
+    const bool ok = !ZSTD_isError(size);
+#endif
     if (!ok || size != rawSize || checksum(out) != sum)
         return std::nullopt;
     return out;
@@ -448,7 +468,15 @@ bool save(const FileIndex& index, const std::vector<VolumeInfo>& volumes,
         return false;
     };
     QDir().mkpath(QFileInfo(filePath).absolutePath());
+#ifdef __linux__
+    if (!posix::safeTarget(posix::dataPath(filePath)) || (QFileInfo::exists(filePath) && !posix::owned(posix::dataPath(filePath))))
+        return failed(QStringLiteral("its temporary file could not be made: unsafe snapshot destination"));
+#endif
+#ifdef _WIN32
     QSaveFile file(filePath); // atomic replace: a crash never leaves half a snapshot
+#else
+    posix::Output file(filePath);
+#endif
     if (!file.open(QIODevice::WriteOnly))
         return failed(QStringLiteral("its temporary file could not be made: ") + file.errorString());
 
@@ -636,11 +664,16 @@ bool save(const FileIndex& index, const std::vector<VolumeInfo>& volumes,
 std::optional<Contents> load(const QString& filePath)
 {
     QFile file(filePath);
+#ifdef _WIN32
     if (!file.open(QIODevice::ReadOnly))
+#else
+    if (posix::openForLoad(file) != posix::Read::Opened)
+#endif
         return std::nullopt;
     const qint64 size = file.size();
     if (size < 32)
         return std::nullopt;
+#ifdef _WIN32
     uchar* data = file.map(0, size);
     if (!data)
         return std::nullopt;
@@ -650,9 +683,19 @@ std::optional<Contents> load(const QString& filePath)
         uchar* p;
         ~Unmap() { f.unmap(p); }
     } unmap {file, data};
+#else
+    const auto storage = file.readAll();
+    if (storage.size() != size || file.error())
+        return std::nullopt;
+    const auto* data = reinterpret_cast<const uchar*>(storage.constData());
+#endif
 
     const auto bytes = static_cast<std::size_t>(size);
     const bool packed = std::memcmp(data, kPackedMagic, sizeof kPackedMagic) == 0;
+#ifdef __linux__
+    if (!packed && (size > (64 << 20) || std::memcmp(data, kMagic, sizeof kMagic) != 0))
+        return std::nullopt;
+#endif
     std::optional<Unpacker> blocks;
     if (packed)
         blocks.emplace(std::span<const uchar>(data + sizeof kPackedMagic, bytes - sizeof kPackedMagic));
@@ -664,7 +707,11 @@ std::optional<Contents> load(const QString& filePath)
 
     Contents contents;
     const auto volumeCount = r.get<std::uint32_t>();
+#ifdef _WIN32
     if (!r.ok() || volumeCount > 26)
+#else
+    if (!r.ok() || volumeCount > 65536)
+#endif
         return std::nullopt;
     for (std::uint32_t i = 0; i < volumeCount; ++i) {
         VolumeInfo volume;

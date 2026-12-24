@@ -12,6 +12,9 @@
 #include <vector>
 
 namespace ws {
+#ifdef __linux__
+namespace posix { struct Tree; }
+#endif
 
 // What to skip and what to rank lower while indexing.
 //   *Paths: absolute folder paths without a trailing backslash.
@@ -182,8 +185,14 @@ struct DirListing {
     // children read from the disk, not gone into: their full paths (GitHub #364).
     std::vector<std::wstring> links;
 
+#ifdef __linux__
+    std::vector<std::string> unreadable;
+#endif
     void clear()
     {
+#ifdef __linux__
+        unreadable.clear();
+#endif
         names.clear();
         wideNames.clear();
         items.clear();
@@ -209,6 +218,9 @@ public:
     // cannot be read: the index then keeps what it has for it.
     using Lister = std::function<bool(const Root& dir, DirListing& out)>;
 
+#ifdef __linux__
+    std::shared_ptr<posix::Tree> tree;
+#endif
     explicit Crawler(CrawlRules rules);
 
     // Reconciles everything below `roots` with the disk: adds new items,

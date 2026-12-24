@@ -1,4 +1,7 @@
 #include "History.h"
+#ifdef __linux__
+#include <QScopeGuard>
+#endif
 
 #include "HeldFile.h"
 #include "Query.h"
@@ -47,8 +50,12 @@ QString History::key(const QString& path)
 
 void History::load()
 {
+#ifdef __linux__
+    if (m_store.pending) { save(); return; }
+#endif
     m_items.clear();
     m_uses.clear();
+#ifdef _WIN32
     m_held = fileHeld(QDir::toNativeSeparators(m_filePath).toStdWString(), std::chrono::milliseconds(500));
     QFile file(m_filePath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
@@ -56,6 +63,39 @@ void History::load()
     while (!file.atEnd() && m_items.size() < m_capacity) {
         const QStringList fields = QString::fromUtf8(file.readLine()).trimmed().split(u'\t');
         const QString& path = fields.first();
+#else
+    QFile file(m_filePath);
+    const auto state = posix::openForLoad(file);
+    m_held = state == posix::Read::Unknown;
+    m_store.loaded(file, state);
+    if (m_held)
+        m_store.retry([this] { if (m_store.pending) save(); else if (m_held) load(); });
+    if (state != posix::Read::Opened)
+        return;
+    const auto bytes = file.readAll();
+    if (file.error() || bytes.size() != file.size() || !bytes.isValidUtf8()) {
+        m_held = true;
+        return;
+    }
+    constexpr QStringView tag = u"linuxshun-path-v1:";
+    for (const auto& line : bytes.split('\n')) {
+        if (line.isEmpty())
+            continue;
+        auto fields = QString::fromUtf8(line).split(u'\t');
+        if (fields.front().startsWith(tag)) {
+            const auto data = QByteArray::fromBase64Encoding(fields.front().mid(tag.size()).toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+            if (!data || !data.decoded.isValidUtf8()) {
+                m_held = true;
+                return;
+            }
+            fields.front() = QString::fromUtf8(data.decoded);
+        } else if ((fields.size() < 3 || fields[1].toInt() <= 0) && !fields.front().contains(u":\\")) {
+            m_held = true;
+        }
+        if (m_items.size() >= m_capacity)
+            continue;
+        const auto& path = fields.front();
+#endif
         if (path.isEmpty() || m_uses.contains(key(path)))
             continue;
         Entry entry;
@@ -159,6 +199,9 @@ void History::record(const QString& path, const QString& query, qint64 now)
 void History::remove(const QString& path)
 {
     if (m_items.removeIf([&](const QString& p) { return pathtext::samePath(p, path); }) > 0) {
+#ifdef __linux__
+        m_store.removed.insert(key(path));
+#endif
         m_uses.remove(key(path));
         save();
     }
@@ -168,6 +211,9 @@ void History::clear()
 {
     if (m_items.isEmpty())
         return;
+#ifdef __linux__
+    for (const auto& item : m_items) m_store.removed.insert(key(item));
+#endif
     m_items.clear();
     m_uses.clear();
     save();
@@ -282,17 +328,51 @@ QStringList History::ranked(const QString& query, qint64 now) const
     return out;
 }
 
+#ifdef _WIN32
 void History::save() const
+#else
+void History::save()
+#endif
 {
+#ifdef _WIN32
     if (m_held)
         return;
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
     QSaveFile file(m_filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
         return;
+#else
+    m_store.pending = true;
+    const auto retry = qScopeGuard([&] {
+        if (!m_store.pending) return;
+        qWarning("History update not committed, retrying");
+        m_store.retry([this] { if (m_store.pending) save(); else if (m_held) load(); });
+    });
+    if (m_held || m_store.baseline != posix::identity(m_filePath)) {
+        History disk(m_filePath, m_capacity);
+        disk.load();
+        if (disk.m_held) return;
+        for (const auto& item : disk.m_items) {
+            if (m_items.size() >= m_capacity) break;
+            if (m_store.removed.contains(key(item)) || m_uses.contains(key(item))) continue;
+            m_items.append(item);
+            m_uses.insert(key(item), disk.m_uses.value(key(item)));
+        }
+        m_store.baseline = disk.m_store.baseline;
+        m_held = false;
+    }
+    const auto target = posix::dataPath(m_filePath);
+    posix::Output file(target, false);
+    if (!QDir().mkpath(QFileInfo(target).absolutePath()) || file.previous != m_store.baseline || !file.open(QIODevice::WriteOnly))
+        return;
+#endif
     for (const QString& item : m_items) {
         const Entry entry = m_uses.value(key(item));
+#ifdef _WIN32
         file.write(item.toUtf8());
+#else
+        file.write("linuxshun-path-v1:" + item.toUtf8().toBase64());
+#endif
         file.write("\t" + QByteArray::number(entry.use.count) + "\t" + QByteArray::number(entry.use.last) + "\t"
             + QByteArray::number(entry.weight, 'g', 9));
         for (const Typed& typed : entry.typed) {
@@ -303,7 +383,15 @@ void History::save() const
             file.write("\t" + kAdminMark.toUtf8() + "\t1\t" + QByteArray::number(entry.use.last));
         file.write("\n");
     }
+#ifdef _WIN32
     file.commit();
+#else
+    if (!file.error() && file.commit()) {
+        m_store.pending = false;
+        m_store.removed.clear();
+        m_store.baseline = posix::identity(m_filePath);
+    }
+#endif
 }
 
 } // namespace ws

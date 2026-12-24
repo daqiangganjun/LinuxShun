@@ -12,13 +12,15 @@
 using namespace Qt::StringLiterals;
 using namespace ws;
 
+namespace ws { bool applicationIndexApi(); }
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    if (!applicationIndexApi()) return 12;
     IndexService service({}, {});
     AppCatalog apps;
     SystemCatalog places;
-    SearchEngine engine(&service, &apps, &places);
+    SearchEngine engine(nullptr, &apps, &places);
     if (!service.index() || !service.contentIndexer() || service.metaObject() != &IndexService::staticMetaObject)
         return 1;
     const auto saved = std::make_shared<AppList>(1);
@@ -32,7 +34,7 @@ int main(int argc, char** argv)
         if (request == id && total < 0)
             ++replies;
     });
-    id = engine.submit({});
+    id = engine.submit({.text = u"unavailable"_s});
     app.processEvents();
     if (!id || replies != 1)
         return 3;

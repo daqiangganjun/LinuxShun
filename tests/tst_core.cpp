@@ -3585,7 +3585,12 @@ private slots:
         QCOMPARE(index.childForUpdate(big, "file1234.txt", true), ids[1234]); // builds the table
         QCOMPARE(index.childForUpdate(big, "FILE1234.TXT", false), ids[1234]);
         QCOMPARE(index.childForUpdate(big, "FILE1234.TXT", true), kNoEntry);
+#ifdef _WIN32
         QCOMPARE(index.findChild(big, "File7.TXT"), ids[7]); // readers use it too
+#else
+        QCOMPARE(index.findChild(big, "File7.TXT", false), ids[7]);
+        QCOMPARE(index.findChild(big, "File7.TXT"), kNoEntry);
+#endif
 
         index.remove(ids[10]);
         QCOMPARE(index.childForUpdate(big, "file10.txt", false), kNoEntry);
@@ -6539,9 +6544,13 @@ private slots:
         QCOMPARE(before.mappingFailures, std::size_t(0));
         QVERIFY(before.mappedFiles >= (32u << 20));
         for (const auto& [address, size] : index.memoryBlocks()) {
+#ifdef _WIN32
             MEMORY_BASIC_INFORMATION info {};
             QVERIFY(::VirtualQuery(address, &info, sizeof info));
             QCOMPARE(info.Type, DWORD(MEM_MAPPED));
+#else
+            QVERIFY(fileBacked(address, size));
+#endif
         }
         index.remove(gone);
         index.compact();
@@ -8806,8 +8815,13 @@ private slots:
         index.add(docs, "x.txt", 0);
         index.add(docs, "X.TXT", 0);
         QVERIFY(crawler.sync(index, {{root, rootPath, 0}}, 2, true, {}));
+#ifdef _WIN32
         QCOMPARE(index.findPath(L"X:\\docs\\NEW.txt"), fresh);
         QCOMPARE(index.name(fresh), std::string_view("NEW.txt"));
+#else
+        QVERIFY(index.scan(fresh).isDeleted());
+        QVERIFY(index.findPath(L"X:\\docs\\NEW.txt") != kNoEntry);
+#endif
         std::vector<std::string> names;
         for (EntryId c = index.entry(docs).firstChild(); c != kNoEntry; c = index.entry(c).nextSibling)
             names.emplace_back(index.name(c));
@@ -16545,7 +16559,12 @@ private slots:
             QVERIFY(!beforeScopeChange.take(7, text, beforeScopeChange.since()));
 
             ContentIndexer::Intake scoped(&indexer);
+#ifdef _WIN32
             QVERIFY(scoped.wants((root + u"\\Project\\nested\\a.txt"_s).toStdWString()));
+#else
+            QVERIFY(scoped.wants((root + u"/project/nested/a.txt"_s).toStdWString()));
+            QVERIFY(!scoped.wants((root + u"/Project/nested/a.txt"_s).toStdWString()));
+#endif
             QVERIFY(!scoped.wants((root + u"\\project2\\a.txt"_s).toStdWString()));
             QVERIFY(!scoped.wants((root + u"\\a.txt"_s).toStdWString()));
         }

@@ -11,6 +11,9 @@
 #include <QDateTime>
 #include <QDir>
 #include <QSignalSpy>
+#ifdef __linux__
+#include "QueuedResults.h"
+#endif
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -452,7 +455,12 @@ private slots:
         apps.setApps(appList);
 
         SearchEngine engine(&service, &apps, nullptr);
+#ifdef _WIN32
         QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+#else
+        QueuedResults queuedResults(engine);
+        QSignalSpy spy(&queuedResults, &QueuedResults::ready);
+#endif
         History history(dir.filePath(u"history.json"_s));
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         FavoriteList favorites {{Favorite::Kind::App, informer, u"System Informer"_s, {}}};
@@ -555,7 +563,12 @@ private slots:
         apps.setApps(appList);
 
         SearchEngine engine(&service, &apps, nullptr);
+#ifdef _WIN32
         QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+#else
+        QueuedResults queuedResults(engine);
+        QSignalSpy spy(&queuedResults, &QueuedResults::ready);
+#endif
         const auto run = [&](const QString& text, FuzzyMode mode, Scope scope = Scope::All) -> SearchResults {
             SearchEngine::Request req;
             req.text = text;

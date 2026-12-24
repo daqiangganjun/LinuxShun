@@ -1,4 +1,7 @@
 #include "HiddenFolders.h"
+#ifdef __linux__
+#include "PosixPath.h"
+#endif
 
 #include "Win32Util.h"
 #include "Wtf8.h"
@@ -11,7 +14,11 @@ namespace {
 
 std::wstring_view lastPart(std::wstring_view rule)
 {
+#ifdef _WIN32
     const std::size_t slash = rule.find_last_of(L'\\');
+#else
+    const std::size_t slash = rule.find_last_of(L'/');
+#endif
     return slash == std::wstring_view::npos ? rule : rule.substr(slash + 1);
 }
 
@@ -38,7 +45,11 @@ HiddenFolders::HiddenFolders(CrawlRules rules)
 bool HiddenFolders::mayBeNamed(std::string_view name) const
 {
     std::u16string wide;
+#ifdef _WIN32
     wtf8::decodeAppend(wide, name);
+#else
+    posix::appendName(wide, name);
+#endif
     return std::ranges::any_of(m_lastNames, [&](const std::wstring& n) { return win32::equalsIgnoreCase(n, wtf8::wview(wide)); });
 }
 
@@ -49,9 +60,13 @@ bool HiddenFolders::ruleFor(const FileIndex& index, EntryId folder) const
     if (!root && !mayBeNamed(index.name(folder)))
         return false;
     std::wstring path = index.wpath(folder);
+#ifdef _WIN32
     if (path.size() > 2 && path.back() == L'\\')
         path.pop_back(); // a root alone: "C:\"
     return m_rules.isExcludedDir(path, root ? std::wstring_view(path) : lastPart(path));
+#else
+    return root ? m_rules.isExcludedPath(path) : m_rules.isExcludedDir(path, lastPart(path));
+#endif
 }
 
 bool HiddenFolders::folderHidden(const FileIndex& index, EntryId folder, Memo& memo) const
@@ -89,16 +104,33 @@ bool HiddenFolders::hides(const FileIndex& index, const EntryScan& entry, Memo& 
         const std::string_view name = index.name(entry);
         if (entry.parent == kNoEntry) {
             std::u16string wide;
+#ifdef _WIN32
             wtf8::decodeAppend(wide, name);
+#else
+            posix::appendName(wide, name);
+#endif
+#ifdef _WIN32
             return m_rules.isExcludedDir(wtf8::wview(wide), wtf8::wview(wide));
+#else
+            return m_rules.isExcludedPath(wtf8::wview(wide));
+#endif
         }
         if (mayBeNamed(name)) {
             std::wstring path = index.wpath(entry.parent);
+#ifdef _WIN32
             if (!path.empty() && path.back() != L'\\')
                 path.push_back(L'\\');
+#else
+            if (!path.ends_with(L'/'))
+                path.push_back(L'/');
+#endif
             const std::size_t start = path.size();
             std::u16string wide;
+#ifdef _WIN32
             wtf8::decodeAppend(wide, name);
+#else
+            posix::appendName(wide, name);
+#endif
             path.append(wtf8::wview(wide));
             if (m_rules.isExcludedDir(path, std::wstring_view(path).substr(start)))
                 return true;

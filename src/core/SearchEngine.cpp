@@ -34,7 +34,15 @@
 #include <QTimeZone>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <psapi.h>
+#else
+#include "PosixPath.h"
+#include "SearchSource.h"
+#include "Unsupported.h"
+#include <sys/resource.h>
+#include <sys/sysinfo.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -186,6 +194,10 @@ private:
 
     static QString driveKey(const QString& path)
     {
+#ifdef __linux__
+        if (path.startsWith(u'/'))
+            return QStringLiteral("/");
+#endif
         if (path.size() >= 2 && path[1] == u':')
             return path.left(2).toUpper();
         if (path.startsWith(u"\\\\")) {
@@ -199,11 +211,15 @@ private:
     // With "\\?\" when longer than Windows takes otherwise.
     static std::wstring longPath(const QString& path)
     {
+#ifdef _WIN32
         if (path.size() < MAX_PATH - 12 || path.startsWith(u"\\\\?\\"))
             return path.toStdWString();
         if (path.startsWith(u"\\\\"))
             return L"\\\\?\\UNC\\" + path.mid(2).toStdWString();
         return L"\\\\?\\" + path.toStdWString();
+#else
+        return path.toStdWString();
+#endif
     }
 
     static void run(std::shared_ptr<State> state, QString key)
@@ -272,15 +288,25 @@ namespace {
 // not told).
 DWORD pageFaults() noexcept
 {
+#ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters {};
     counters.cb = sizeof counters;
     return ::GetProcessMemoryInfo(::GetCurrentProcess(), &counters, sizeof counters) ? counters.PageFaultCount : 0;
+#else
+    rusage usage {};
+    return getrusage(RUSAGE_SELF, &usage) ? 0 : DWORD(usage.ru_minflt + usage.ru_majflt);
+#endif
 }
 
 int memoryLoad() noexcept
 {
+#ifdef _WIN32
     MEMORYSTATUSEX memory {sizeof memory};
     return ::GlobalMemoryStatusEx(&memory) ? static_cast<int>(memory.dwMemoryLoad) : -1;
+#else
+    struct sysinfo memory {};
+    return sysinfo(&memory) || !memory.totalram ? -1 : int(100 - 100 * memory.freeram / memory.totalram);
+#endif
 }
 
 // ...or, as asked, the files written last: a list to scroll through
@@ -348,7 +374,11 @@ bool ofType(const QString& path, bool isDir, const std::vector<std::string>& typ
     if (types.empty() && hidden.empty())
         return true;
     const bool anyFile = everyFile(types);
+#ifdef _WIN32
     const qsizetype slash = std::max(path.lastIndexOf(u'\\'), path.lastIndexOf(u'/'));
+#else
+    const qsizetype slash = path.lastIndexOf(u'/');
+#endif
     if (!isDir && !hidden.names.empty() && nameMatchesAny(wtf8::fromUtf16(wtf8::view(path.sliced(slash + 1))), hidden.names))
         return false;
     const qsizetype dot = path.lastIndexOf(u'.');
@@ -542,7 +572,11 @@ bool duplicatesApp(const SearchResult& file, const SearchResult& app)
 {
     if (app.isWeb())
         return false; // a page on the web, not anything on this computer
+#ifdef _WIN32
     if (app.app == AppKind::Desktop && !app.target.isEmpty() && file.path.compare(app.target, Qt::CaseInsensitive) == 0)
+#else
+    if (app.app == AppKind::Desktop && !app.target.isEmpty() && pathtext::samePath(file.path, app.target))
+#endif
         return true;
     return file.name.size() == app.name.size() + 4 && file.name.endsWith(u".lnk", Qt::CaseInsensitive)
         && file.name.startsWith(app.name, Qt::CaseInsensitive)
@@ -567,7 +601,11 @@ SearchResult fromIndex(const FileIndex& index, EntryId id)
     SearchResult r;
     r.created = knownTime(index.created(id));
     const std::string_view shown = e.isDir() ? index.displayName(id) : std::string_view {};
+#ifdef _WIN32
     r.name = wtf8::toQString(shown.empty() ? index.name(e) : shown);
+#else
+    r.name = shown.empty() ? posix::text(index.name(e)) : wtf8::toQString(shown);
+#endif
     r.path = index.path(id);
     r.isDir = e.isDir();
     if (r.isDir) {
@@ -606,7 +644,11 @@ SearchResults fromHits(const FileIndex& index, const std::vector<NameHit>& hits,
             const EntryScan& e = index.scan(id);
             SearchResult& row = out[i];
             row.created = knownTime(index.created(id));
+#ifdef _WIN32
             const QString diskName = wtf8::toQString(index.name(e));
+#else
+            const QString diskName = posix::text(index.name(e));
+#endif
             if (e.parent == kNoEntry) {
                 row.path = index.path(id);
             } else {
@@ -614,8 +656,14 @@ SearchResults fromHits(const FileIndex& index, const std::vector<NameHit>& hits,
                 if (slot.id != e.parent) {
                     slot.id = e.parent;
                     slot.prefix = index.path(e.parent);
+#ifdef _WIN32
                     if (!slot.prefix.endsWith(u'\\'))
                         slot.prefix.append(u'\\');
+#else
+                    const auto slash = slot.prefix.startsWith(u'/') ? u'/' : u'\\';
+                    if (!slot.prefix.endsWith(slash))
+                        slot.prefix.append(slash);
+#endif
                 }
                 row.path.reserve(slot.prefix.size() + diskName.size());
                 row.path = slot.prefix;
@@ -653,10 +701,15 @@ SearchResult fromDisk(const QString& path, const RecentOnDisk::Item& item)
 {
     SearchResult r;
     r.path = QDir::toNativeSeparators(path);
+#ifdef _WIN32
     r.name = r.path.mid(r.path.lastIndexOf(u'\\') + 1);
+#else
+    r.name = r.path.mid(r.path.lastIndexOf(u'/') + 1);
+#endif
     if (r.name.isEmpty())
         r.name = r.path;
     r.isDir = item.isDir;
+#ifdef _WIN32
     if (r.isDir) {
         const shellname::FolderInfoQ info = shellname::folderInfo(r.path);
         if (!info.displayName.isEmpty())
@@ -664,6 +717,7 @@ SearchResult fromDisk(const QString& path, const RecentOnDisk::Item& item)
         if (!info.iconSpec.isEmpty())
             r.icon = info.iconSpec;
     }
+#endif
     r.recent = true;
     r.modified = item.modified;
     r.created = item.created;
@@ -870,13 +924,21 @@ qsizetype promoteHistory(SearchResults& results, const SearchEngine::Request& re
     // Typed in a folder's window, its rows and the others each have their
     // own; the folder itself is with the others, as in the index (UnderAny).
     QString stem = part == RecentPart::Anywhere ? QString() : folder;
+#ifdef _WIN32
     while (stem.endsWith(u'\\'))
+#else
+    while (stem.size() > 1 && stem.endsWith(u'/'))
+#endif
         stem.chop(1); // "D:\" as "D:", which unc::contains wants
     const std::wstring stemPath = stem.toStdWString();
     const auto fits = [&](const QString& path) {
         if (stem.isEmpty())
             return true;
+#ifdef _WIN32
         const bool in = unc::contains(stemPath, path.toStdWString());
+#else
+        const bool in = posix::under(path.toStdWString(), stemPath);
+#endif
         switch (part) {
         case RecentPart::Typed:
             return in;
@@ -999,7 +1061,11 @@ SearchResults::iterator exactFirst(SearchResults::iterator begin, SearchResults:
         if (matcher.isExactName(r.name, r.isDir))
             return true;
         if (r.isDir && !r.path.isEmpty()) {
+#ifdef _WIN32
             const qsizetype slash = r.path.lastIndexOf(u'\\');
+#else
+            const qsizetype slash = r.path.lastIndexOf(u'/');
+#endif
             if (slash >= 0 && slash + 1 < r.path.size())
                 return matcher.isExactName(QStringView(r.path).mid(slash + 1), true);
         }
@@ -1318,7 +1384,11 @@ SearchResults favoriteRows(const QList<const Favorite*>& favorites, const AppLis
             continue; // its catalog has not been read yet
         if (f.isFileOrFolder()) {
             const std::wstring wide = r.path.toStdWString();
+#ifdef _WIN32
             const std::wstring share = r.path.startsWith(u"\\\\") ? wide : unc::fromMappedDrive(wide);
+#else
+            const std::wstring share;
+#endif
             if (index && !share.empty() && index->shares().offline(share)) {
                 r.offline = true;
             } else {
@@ -1480,7 +1550,11 @@ void promoteFavorites(SearchResults& results, qint64& total, const SearchEngine:
         }
         put.push_back(std::move(rows[i]));
     }
+#ifdef _WIN32
     if (keyed && !put.isEmpty() && put.first().path.compare(favorites[keyword].path, Qt::CaseInsensitive) == 0) {
+#else
+    if (keyed && !put.isEmpty() && pathtext::samePath(put.first().path, favorites[keyword].path)) {
+#endif
         put.first().score = kTypedKeywordScore; // as a web keyword's row: nothing a plugin pushes goes above it
         put.first().exact = true;
     }
@@ -1682,6 +1756,24 @@ quint64 SearchEngine::submit(Request request)
     const Lane lane = laneOf(request);
     leaveBehind(now);
     m_latest.store(id);
+#ifdef __linux__
+    const bool recentOnly = request.text.isEmpty() && request.scope != Scope::Content && !request.browse
+        && request.startList == StartList::Opened && request.nameSet == NameSet::Shown && !request.filter.any()
+        && request.folders.isEmpty() && request.typeFolders.isEmpty() && request.walkFolders.isEmpty() && request.walkFolder.isEmpty();
+    if (auto* preview = dynamic_cast<SearchSource*>(this); preview || (!m_index && !recentOnly)) {
+        QMetaObject::invokeMethod(this, [this, preview, id, request = std::move(request)] {
+            if (isStale(id)) return;
+            const auto rows = preview ? preview->find(request) : SearchResults{};
+            if (!preview) setProperty("lastError", QStringLiteral("Index service is not started"));
+            if (request.scope == Scope::Content) {
+                emit resultsReady(id, {}, preview ? 0 : -1, 0);
+                if (!isStale(id)) emit contentResults(id, rows);
+                if (!isStale(id)) emit contentProgress(id, 0, 0, true);
+            } else emit resultsReady(id, rows, preview ? rows.size() : -1, 0);
+        }, Qt::QueuedConnection);
+        return id;
+    }
+#endif
     if ((lane == Lane::Names && request.nameSet == NameSet::Shown)
         || (lane == Lane::Scans && request.scope == Scope::Content && !request.contentIndexedOnly
             && request.contentSet == ContentSet::Listed)) {
@@ -2093,10 +2185,18 @@ void SearchEngine::runNameSearch(const Job& job)
         // the box completes them (navigation::typedIn), the index's rows still
         // the window folder's. Other words ("报告", "*.pdf"): that folder's.
         const pathtext::TypedPath listedPath = [&] {
+#ifdef _WIN32
             if (!typedIn || request.regex || !(request.text.contains(u'\\') || request.text.contains(u'/')))
+#else
+            if (!typedIn || request.regex || !request.text.contains(u'/'))
+#endif
                 return typedPath;
             const QString& folder = typedPath.folder;
+#ifdef _WIN32
             pathtext::TypedPath from = pathtext::splitTyped((folder.endsWith(u'\\') ? folder : folder + u'\\') + request.text);
+#else
+            pathtext::TypedPath from = pathtext::splitTyped((folder.endsWith(u'/') ? folder : folder + u'/') + request.text);
+#endif
             return from.folder.isEmpty() ? typedPath : from;
         }();
         // A network folder is listed only when its server answers: one that
@@ -2162,7 +2262,11 @@ void SearchEngine::runNameSearch(const Job& job)
                 // The folder itself (nothing typed after it) stays on top as
                 // the current place; the rest, rows and matches, in the order.
                 const bool self = listedPath.name.trimmed().isEmpty() && !rows.isEmpty()
+#ifdef _WIN32
                     && rows.front().path.compare(listedPath.folder, Qt::CaseInsensitive) == 0;
+#else
+                    && rows.front().path == listedPath.folder;
+#endif
                 SearchResults merged = std::move(results); // the index's first: a tie keeps them ahead
                 for (auto it = rows.begin() + (self ? 1 : 0); it != rows.end(); ++it)
                     merged.push_back(std::move(*it));
@@ -2433,7 +2537,11 @@ void SearchEngine::runNameSearch(const Job& job)
                     if (!ofType(row.path, row.isDir, types, hidden))
                         continue;
                     row.modified = index->modified(id);
+#ifdef _WIN32
                     const qsizetype opened = request.history.indexOf(row.path, 0, Qt::CaseInsensitive);
+#else
+                    const qsizetype opened = request.history.indexOf(row.path);
+#endif
                     const bool aside = index->scan(id).flags & (EntryFlag::LowPriority | EntryFlag::Hidden);
                     led.push_back({std::move(row), opened < 0 ? request.history.size() : opened, aside, index->depth(id)});
                 }
@@ -2455,7 +2563,11 @@ void SearchEngine::runNameSearch(const Job& job)
             if (!led.empty()) {
                 total -= results.removeIf([&](const SearchResult& r) {
                     return std::ranges::any_of(
+#ifdef _WIN32
                         led, [&](const Led& l) { return l.row.path.compare(r.path, Qt::CaseInsensitive) == 0; });
+#else
+                        led, [&](const Led& l) { return l.row.path == r.path; });
+#endif
                 });
                 SearchResults rows;
                 for (Led& l : led)
@@ -2719,6 +2831,7 @@ LeftOutDrives SearchEngine::unindexedDrives()
         return m_leftOutDrives; // as a moment ago: the drives are asked about with every keystroke
     m_leftOutDrivesAt = now;
     m_leftOutDrives.clear();
+#ifdef _WIN32
     const std::vector<std::wstring> indexed = m_index->volumeRoots();
     // The computer's own disks once the index has planned its volumes: before
     // (loading, the first build) none is listed yet, and every one would be.
@@ -2755,6 +2868,13 @@ LeftOutDrives SearchEngine::unindexedDrives()
             continue; // no media (an empty card reader), or not ready
         m_leftOutDrives.push_back({QString::fromWCharArray(root, 2), QString::fromWCharArray(label), true});
     }
+#else
+    static const bool reported = [] {
+        unsupported("SearchEngine::unindexedDrives");
+        return true;
+    }();
+    Q_UNUSED(reported);
+#endif
     return m_leftOutDrives;
 }
 
@@ -2796,29 +2916,45 @@ void SearchEngine::runDriveWalk(const Job& job)
     if (!request.walkFolders.isEmpty()) {
         rawRoots.reserve(static_cast<std::size_t>(request.walkFolders.size()));
         for (const QString& f : request.walkFolders) {
+#ifdef _WIN32
             std::wstring s = QDir::toNativeSeparators(f.trimmed()).toStdWString();
             while (!s.empty() && s.back() == L'\\')
                 s.pop_back();
+#else
+            auto s = QDir::cleanPath(f).toStdWString();
+#endif
             if (!s.empty())
                 rawRoots.push_back(std::move(s));
         }
     } else if (!request.walkFolder.isEmpty()) {
+#ifdef _WIN32
         std::wstring s = QDir::toNativeSeparators(request.walkFolder.trimmed()).toStdWString();
         while (!s.empty() && s.back() == L'\\')
             s.pop_back();
+#else
+        auto s = QDir::cleanPath(request.walkFolder).toStdWString();
+#endif
         if (!s.empty())
             rawRoots.push_back(std::move(s));
     }
     const auto under = [](std::wstring_view path, std::wstring_view ancestor) {
+#ifdef _WIN32
         return path.size() > ancestor.size() && path[ancestor.size()] == L'\\'
             && win32::equalsIgnoreCase(path.substr(0, ancestor.size()), ancestor);
+#else
+        return path != ancestor && posix::under(path, ancestor);
+#endif
     };
     std::vector<std::wstring> roots;
     roots.reserve(rawRoots.size());
     for (std::size_t i = 0; i < rawRoots.size(); ++i) {
         const std::wstring& candidate = rawRoots[i];
         const bool duplicate = std::any_of(rawRoots.begin(), rawRoots.begin() + static_cast<std::ptrdiff_t>(i),
+#ifdef _WIN32
             [&](const std::wstring& prev) { return win32::equalsIgnoreCase(prev, candidate); });
+#else
+            [&](const std::wstring& prev) { return prev == candidate; });
+#endif
         const bool nested = std::ranges::any_of(rawRoots, [&](const std::wstring& other) { return under(candidate, other); });
         if (!duplicate && !nested)
             roots.push_back(candidate);
@@ -2901,7 +3037,11 @@ void SearchEngine::runDriveWalk(const Job& job)
             if (!matcher.nameMayMatch(nameView, extensionLength(nameView, false), pinyin::hasHan(nameView)))
                 return;
         }
+#ifdef _WIN32
         const std::wstring path = folder.empty() ? std::wstring(name) : folder + L'\\' + std::wstring(name);
+#else
+        const std::wstring path = posix::join(folder, name);
+#endif
         const QString qpath = QString::fromStdWString(path);
         if (!request.typeFolders.isEmpty() && !pathtext::inChosenFolders(request.typeFolders, qpath))
             return;
@@ -2942,14 +3082,24 @@ void SearchEngine::runDriveWalk(const Job& job)
         // When walking excluded folders on demand, check whether the excluded
         // folder itself matches the query too.
         if (multiWalk && !driveRoot) {
+#ifdef _WIN32
             const PathProbe probed = probePath(start);
             if (probed.attributes == INVALID_FILE_ATTRIBUTES || !(probed.attributes & FILE_ATTRIBUTE_DIRECTORY))
                 continue;
             const std::size_t slash = start.find_last_of(L'\\');
+#else
+            if (!volumeReadyNow(start)) continue;
+            const PathProbe probed {};
+            const auto slash = start.rfind(L'/');
+#endif
             if (slash != std::wstring::npos && slash + 1 < start.size()) {
                 std::string utf8Buf;
                 std::vector<Hit> rootHit;
+#ifdef _WIN32
                 tryMatch(start.substr(0, slash), std::wstring_view(start).substr(slash + 1), true, 0,
+#else
+                tryMatch(start.substr(0, std::max<std::size_t>(1, slash)), std::wstring_view(start).substr(slash + 1), true, 0,
+#endif
                     knownTime(probed.modified), knownTime(probed.created), 0, utf8Buf, rootHit);
                 if (!rootHit.empty()) {
                     std::lock_guard lock(batchMutex);
@@ -2959,12 +3109,16 @@ void SearchEngine::runDriveWalk(const Job& job)
             }
         }
 
+#ifdef _WIN32
         int threads = 1;
         if (start.size() >= 2 && start[1] == L':') {
             const std::wstring_view drive(start.data(), 2);
             if (!isExternalVolume(drive) && !placementOf(drive).seeks)
                 threads = std::clamp(scanPool().size(), 1, 4);
         }
+#else
+        const int threads = std::clamp(scanPool().size(), 1, 3);
+#endif
 
         struct WalkState {
             std::mutex mutex;
@@ -2999,6 +3153,7 @@ void SearchEngine::runDriveWalk(const Job& job)
                 subdirs.clear();
                 localHits.clear();
                 int localSeen = 0;
+#ifdef _WIN32
                 WIN32_FIND_DATAW fd;
                 const win32::UniqueFind find(::FindFirstFileExW(win32::longPath(folder + L"\\*").c_str(), FindExInfoBasic,
                     &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH));
@@ -3034,6 +3189,26 @@ void SearchEngine::runDriveWalk(const Job& job)
                 } else if (request.countWalk && ::GetLastError() != ERROR_FILE_NOT_FOUND) {
                     incomplete.store(true);
                 }
+#else
+                DirListing entries;
+                if (!Crawler({}).listDirectory({kNoEntry, folder}, entries))
+                    incomplete.store(true);
+                for (const auto& item : entries.items) {
+                    if (stale() || stopWalk.load()) {
+                        stopWalk = true;
+                        break;
+                    }
+                    const auto name = posix::text(entries.name(item)).toStdWString();
+                    if (item.descend) {
+                        auto path = posix::join(folder, name);
+                        if (path == request.skipWalkTree) continue;
+                        subdirs.emplace_back(std::move(path), depth + 1);
+                    }
+                    ++localSeen;
+                    tryMatch(folder, name, item.flags & EntryFlag::Directory, depth, knownTime(item.modified),
+                        knownTime(item.created), unpackSize(item.size), utf8Buf, localHits);
+                }
+#endif
 
                 seen.fetch_add(localSeen, std::memory_order_relaxed);
                 if (!localHits.empty()) {
@@ -3501,7 +3676,11 @@ void SearchEngine::runContentSearch(const Job& job)
         workers.reserve(threadCount);
         for (int t = 0; t < threadCount; ++t) {
             workers.emplace_back([&] {
+#ifdef _WIN32
                 ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#else
+                ::setpriority(PRIO_PROCESS, 0, 3);
+#endif
                 struct ResolvedMeta {
                     std::size_t index = 0;
                     std::wstring path;
@@ -3607,12 +3786,20 @@ void SearchEngine::runContentSearch(const Job& job)
                         } else if (!text && intake.wants(path)) {
                             const std::uint64_t since = intake.since();
                             ContentIndexer::FileText read
+#ifdef _WIN32
                                 = ContentIndexer::readFile(path, maxBytes, stale, &documents());
+#else
+                                = ContentIndexer::readFile(index->diskPath(path), maxBytes, stale, &documents());
+#endif
                             intake.take(candidate.id, read, since);
                             text = std::move(read.document);
                             overLimit = read.large;
                         } else if (!text) {
+#ifdef _WIN32
                             DocExtractor::Result read = documents().extractFile(path, maxBytes, stale);
+#else
+                            DocExtractor::Result read = documents().extractFile(index->diskPath(path), maxBytes, stale);
+#endif
                             if (read.status == extractproto::Status::Ok)
                                 text = std::move(read.text);
                             overLimit = read.large;
@@ -3630,13 +3817,21 @@ void SearchEngine::runContentSearch(const Job& job)
                         }
                     } else if (!candidate.indexed && intake.wants(path)) {
                         const std::uint64_t since = intake.since();
+#ifdef _WIN32
                         ContentIndexer::Scanned read = ContentIndexer::scanFile(path, maxBytes, scanner, stale);
+#else
+                        ContentIndexer::Scanned read = ContentIndexer::scanFile(index->diskPath(path), maxBytes, scanner, stale);
+#endif
                         intake.take(candidate.id, read.text, since);
                         match = std::move(read.match);
                         overLimit = read.text.large;
                         unreadable = read.text.error != 0 && !overLimit;
                     } else {
+#ifdef _WIN32
                         match = scanner.scanFile(path, maxBytes, stale, &overLimit, &unreadable);
+#else
+                        match = scanner.scanFile(index->diskPath(path), maxBytes, stale, &overLimit, &unreadable);
+#endif
                     }
                     if (unreadable && candidate.fresh) {
                         // Still held by its writer, most likely: the indexer reads it later.
@@ -3656,7 +3851,11 @@ void SearchEngine::runContentSearch(const Job& job)
                         continue;
                     SearchResult r;
                     r.path = QString::fromStdWString(path);
+#ifdef _WIN32
                     r.name = r.path.mid(r.path.lastIndexOf(u'\\') + 1);
+#else
+                    r.name = r.path.mid(r.path.lastIndexOf(u'/') + 1);
+#endif
                     r.modified = modified;
                     r.created = knownTime(created);
                     if (size != kUnknownSize) r.size = static_cast<std::int64_t>(unpackSize(size));
@@ -3733,7 +3932,9 @@ void SearchEngine::runContentSearch(const Job& job)
     }
     enter("giving its memory back");
     candidates = decltype(candidates)(); // free them before compacting (`= {}` keeps the capacity)
+#ifdef _WIN32
     ::HeapCompact(::GetProcessHeap(), 0); // return the scan's scratch memory to the OS
+#endif
 }
 
 } // namespace ws

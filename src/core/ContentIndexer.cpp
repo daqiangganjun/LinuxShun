@@ -13,8 +13,18 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <bcrypt.h>
 #include <shellapi.h>
+#else
+#include "ContentIo.h"
+#include <sys/sysinfo.h>
+#include <sys/resource.h>
+#include <QScopeGuard>
+#endif
+#ifdef __linux__
+#include "ReadHandle.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -159,7 +169,11 @@ class ActiveReads {
     {
         return {{u"kind"_s, slot.bulk ? u"bulk"_s : slot.document ? u"document"_s : u"text"_s},
             {u"volume"_s, slot.volume}, {u"extension"_s, slot.extension}, {u"hard_disk"_s, slot.hardDisk},
+#ifdef _WIN32
             {u"stage"_s, QString::fromLatin1(slot.stage)}, {u"elapsed_ms"_s, steadyMs() - slot.started}};
+#else
+            {u"stage"_s, QString::fromLatin1(slot.stage)}, {u"elapsed_ms"_s, qint64(steadyMs() - slot.started)}};
+#endif
     }
 public:
     explicit ActiveReads(std::size_t capacity) : m_slots(diagnostics::enabled() ? capacity : 0) {}
@@ -223,6 +237,7 @@ public:
 
 // WINSHUN_BULK_VERIFY=1: every file read the bulk way is read the usual way
 // too, and the grams compared (wsbench --service --content reports).
+#ifdef _WIN32
 bool bulkVerify()
 {
     static const bool on = [] {
@@ -242,16 +257,21 @@ bool bulkChecks()
     }();
     return on;
 }
+#endif
 
 // WINSHUN_CROWDED=0: crowded folders' files are not put last (for wsbench
 // --service --content, to compare).
 bool crowdedLast()
 {
+#ifdef _WIN32
     static const bool on = [] {
         wchar_t value[8] {};
         return !(::GetEnvironmentVariableW(L"WINSHUN_CROWDED", value, 8) > 0 && value[0] == L'0');
     }();
     return on;
+#else
+    return qgetenv("WINSHUN_CROWDED") != "0";
+#endif
 }
 
 // An extension as one number, for counting: up to 8 characters packed and
@@ -281,8 +301,13 @@ int readers(bool away)
 
 bool batterySaverOn()
 {
+#ifdef _WIN32
     SYSTEM_POWER_STATUS status {};
     return ::GetSystemPowerStatus(&status) && status.SystemStatusFlag == 1;
+#else
+    QFile profile(QStringLiteral("/sys/firmware/acpi/platform_profile"));
+    return profile.open(QIODevice::ReadOnly) && profile.readLine().trimmed() == "low-power";
+#endif
 }
 
 // A file's size and stamp (ContentIndex::stampOf), from its attributes.
@@ -292,6 +317,7 @@ struct FileStamp {
 };
 std::optional<FileStamp> statOf(std::wstring_view path)
 {
+#ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA data {};
     if (!::GetFileAttributesExW(win32::longPath(path).c_str(), GetFileExInfoStandard, &data))
         return std::nullopt;
@@ -299,6 +325,12 @@ std::optional<FileStamp> statOf(std::wstring_view path)
     const std::int64_t time
         = (static_cast<std::int64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
     return FileStamp {static_cast<std::uint64_t>(size), ContentIndex::stampOf(size, time)};
+#else
+    posix::Input file(path);
+    struct stat info {};
+    if (!file.stat(info)) return {};
+    return FileStamp {std::uint64_t(info.st_size), posix::stamp(info)};
+#endif
 }
 
 // Documents that are copies of others, the same bytes ("report (1).pdf", a
@@ -363,7 +395,11 @@ public:
     }
 
 private:
+#ifdef _WIN32
     using Digest = std::array<UCHAR, 32>; // SHA-256
+#else
+    using Digest = QByteArray;
+#endif
     enum class State : std::uint8_t { Reading, Added, Failed };
     struct Doc {
         Doc(EntryId e, std::wstring p, std::uint32_t s)
@@ -390,6 +426,7 @@ private:
     static std::optional<Digest> hash(
         const std::wstring& path, std::uint32_t stamp, const std::function<bool()>& cancelled)
     {
+#ifdef _WIN32
         win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
             nullptr));
@@ -424,6 +461,9 @@ private:
         if (!BCRYPT_SUCCESS(::BCryptFinishHash(hashing, digest.data(), static_cast<ULONG>(digest.size()), 0)))
             return std::nullopt;
         return digest;
+#else
+        return posix::hashDocument(path, stamp, cancelled);
+#endif
     }
 
     std::mutex m_mutex;
@@ -533,6 +573,10 @@ void ContentIndexer::setOptions(Options options)
         std::lock_guard lock(m_mutex);
         if (options == m_options)
             return;
+#ifdef __linux__
+        ++m_scopeRevision;
+        m_interrupt = true;
+#endif
         for (std::size_t k = 0; k < ContentSizeLimits::kKinds; ++k) {
             if (options.sizeLimits.bytes[k] > m_options.sizeLimits.bytes[k]) {
                 m_content->markEmptyChanged(); // files that were too large may fit now
@@ -541,10 +585,12 @@ void ContentIndexer::setOptions(Options options)
         }
         if (!options.enabled)
             m_content->clear();
+#ifdef _WIN32
         if (options.local != m_options.local || options.localFolders != m_options.localFolders) {
             ++m_scopeRevision;
             m_interrupt = true;
         }
+#endif
         m_options = std::move(options);
         m_filter = std::make_shared<const ContentFilter>(filterOf(m_options));
         m_optionsChanged = true;
@@ -635,6 +681,10 @@ void ContentIndexer::volumesChanged()
 ContentIndexer::Status ContentIndexer::status() const noexcept
 {
     Status s;
+#ifdef __linux__
+    s.idleUnavailable = m_idleOnly && !posix::idleAvailable();
+    s.storageError = m_content->storageError();
+#endif
     s.reading = m_reading.load();
     s.done = m_passDone.load(); // of the last pass once it is over
     s.total = m_passTotal.load();
@@ -665,10 +715,21 @@ QJsonObject ContentIndexer::diagnosticStatus() const
         : m_searchBoxOpen.load() ? u"paused-search-window"_s : searchBoxHolds() ? u"waiting-after-search-window"_s
         : m_content->searching() ? u"paused-content-search"_s : u"reading"_s;
     return {{u"phase"_s, phase}, {u"reading"_s, active}, {u"paused_by_user"_s, m_userPaused.load()},
+#ifdef __linux__
+        {u"idle_available"_s, posix::idleAvailable()}, {u"storage_error"_s, m_content->storageError()},
+#endif
         {u"idle_only"_s, m_idleOnly.load()}, {u"waiting_for_idle"_s, !active && m_waitingForIdle.load()},
         {u"done"_s, static_cast<qint64>(m_passDone.load())}, {u"total"_s, static_cast<qint64>(m_passTotal.load())},
+#ifdef _WIN32
         {u"elapsed_ms"_s, active ? steadyMs() - m_passStartedMs.load() : 0},
+#else
+        {u"elapsed_ms"_s, qint64(active ? steadyMs() - m_passStartedMs.load() : 0)},
+#endif
+#ifdef _WIN32
         {u"no_progress_ms"_s, active ? steadyMs() - m_lastProgressMs.load() : 0},
+#else
+        {u"no_progress_ms"_s, qint64(active ? steadyMs() - m_lastProgressMs.load() : 0)},
+#endif
         {u"indexed_files"_s, static_cast<qint64>(stats.documents)}, {u"pending_files"_s, static_cast<qint64>(stats.pending)},
         {u"document_texts"_s, static_cast<qint64>(stats.texts)},
         {u"index_bytes"_s, static_cast<qint64>(stats.segmentBytes + stats.textBytes)},
@@ -700,6 +761,9 @@ void ContentIndexer::pause()
     {
         std::unique_lock lock(m_mutex);
         m_paused = true;
+#ifdef __linux__
+        ++m_scopeRevision;
+#endif
         m_interrupt = true; // the next pass, after resume(), clears it
         m_cv.notify_all();
         m_cv.wait(lock, [this] { return !m_passRunning; });
@@ -782,7 +846,11 @@ void ContentIndexer::run(std::stop_token stop)
         const bool firstRun = m_content->stats().documents == 0;
         lock.lock();
         if (!firstRun) {
+#ifdef _WIN32
             diagnostics::record(u"content-startup-delay"_s, {{u"milliseconds"_s, m_timing.start.count()}});
+#else
+            diagnostics::record(u"content-startup-delay"_s, {{u"milliseconds"_s, qint64(m_timing.start.count())}});
+#endif
             m_cv.wait_until(lock, stop, started + m_timing.start, [] { return false; });
         }
     }
@@ -827,7 +895,14 @@ void ContentIndexer::run(std::stop_token stop)
                 m_cv.wait_for(lock, stop, kRetryDelay, [this] { return m_optionsChanged; });
             continue;
         }
+#ifdef _WIN32
         m_cv.wait_for(lock, stop, m_timing.interval, [this] { return m_woken || m_optionsChanged; });
+#else
+        auto until = std::chrono::steady_clock::now() + m_timing.interval;
+        for (const auto& [id, at] : m_recentReads)
+            if (at + m_timing.cooldown > std::chrono::steady_clock::now()) until = std::min(until, at + m_timing.cooldown);
+        m_cv.wait_until(lock, stop, until, [this] { return m_woken || m_optionsChanged; });
+#endif
         const bool woken = m_woken && !m_optionsChanged;
         if (woken) {
             // Until no more files to read have come for a while (Timing).
@@ -860,6 +935,9 @@ void ContentIndexer::waitForIdle(std::unique_lock<std::mutex>& lock, std::stop_t
     while (!stop.stop_requested() && !m_optionsChanged && !still() && std::chrono::steady_clock::now() < until) {
         lock.unlock();
         const bool idle = win32::userAway(kIdleAfter);
+#ifdef __linux__
+        if (!posix::idleAvailable()) { lock.lock(); return; }
+#endif
         lock.lock();
         if (idle) {
             diagnostics::record(u"content-computer-idle"_s);
@@ -1165,10 +1243,15 @@ int ContentIndexer::documentProcesses() noexcept
     // time: a document of drawings took 1.2 GB to read, and eight of those
     // while the rest of the computer waits for what is left is worse than the
     // minutes they save.
+#ifdef _WIN32
     MEMORYSTATUSEX memory {};
     memory.dwLength = sizeof memory;
     if (::GlobalMemoryStatusEx(&memory) && memory.dwMemoryLoad >= 70
         && memory.ullAvailPhys < std::uint64_t {4} << 30)
+#else
+    struct sysinfo memory {};
+    if (sysinfo(&memory) == 0 && memory.freeram * memory.mem_unit < (4ull << 30) && memory.freeram * 10 < memory.totalram * 3)
+#endif
         return 1;
     return documentProcessLimit();
 }
@@ -1185,9 +1268,15 @@ std::uint64_t ContentIndexer::largeDocumentBytes() noexcept
     // and kept up to 179 MB once done; below 16 MB, 70 MB at most.
     // WINSHUN_LARGE_DOCUMENT_MB: another size (0: none, to compare).
     static const std::uint64_t bytes = [] {
+#ifdef _WIN32
         wchar_t value[16] {};
         const DWORD n = ::GetEnvironmentVariableW(L"WINSHUN_LARGE_DOCUMENT_MB", value, 16);
         const std::uint64_t mb = n > 0 && n < 16 ? std::wcstoull(value, nullptr, 10) : 16;
+#else
+        bool ok;
+        auto value = qgetenv("WINSHUN_LARGE_DOCUMENT_MB").toULongLong(&ok);
+        const auto mb = ok ? value : 16;
+#endif
         return std::min<std::uint64_t>(mb, 1u << 20) << 20;
     }();
     return bytes;
@@ -1235,12 +1324,20 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             {u"looked_at"_s, static_cast<qint64>(look.everyFile ? index->liveCount() : look.files.size())}};
     }
     gathered.insert(u"files"_s, static_cast<qint64>(work.size()));
+#ifdef _WIN32
     gathered.insert(u"elapsed_ms"_s, steadyMs() - gatherStarted);
+#else
+    gathered.insert(u"elapsed_ms"_s, qint64(steadyMs() - gatherStarted));
+#endif
     diagnostics::record(u"content-gather-finished"_s, gathered);
     // Only while the computer is idle (setIdleOnly), a large round waits for
     // that; the files stay listed for the next pass (Lookout::planned).
     const bool largeRound = work.size() > kIdleOnlyFew;
+#ifdef _WIN32
     m_waitingForIdle = largeRound && m_idleOnly.load() && !win32::userAway(kIdleAfter);
+#else
+    m_waitingForIdle = largeRound && m_idleOnly.load() && posix::idleAvailable() && !win32::userAway(kIdleAfter);
+#endif
     if (m_waitingForIdle.load()) {
         m_passDone = 0;
         m_passTotal = work.size();
@@ -1321,6 +1418,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     // queue; what a session does not give comes back to the usual way
     // (`late`). One session at a time scans a hard disk (`scanning`): its
     // heads would jump between the volumes' MFTs.
+#ifdef _WIN32
     struct BulkVolume {
         std::size_t volume;
         std::vector<const Work*> files;
@@ -1385,12 +1483,15 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
         for (const Work* w : bv.files)
             inBulk[static_cast<std::size_t>(w - work.data())] = true;
     }
+#endif
     {
         const std::uint64_t large = largeDocumentBytes();
         const auto lock = index->readLock(); // the sizes
         for (const Work& w : work) {
+#ifdef _WIN32
             if (inBulk[static_cast<std::size_t>(&w - work.data())])
                 continue;
+#endif
             if (Queue* q = hardDiskQueue[w.volume])
                 q->files.push_back(&w);
             else if (!w.document)
@@ -1458,6 +1559,10 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     std::condition_variable gate; // waiting threads may go on, or one has ended
     std::condition_variable room; // a queue has room again
     const int threads = documentThreads + readerThreads;
+#ifdef __linux__
+    const std::vector<int> bulkVolumes;
+    const std::shared_ptr<ntfs::VolumeAccess> access;
+#endif
     ActiveReads activeReads(static_cast<std::size_t>(threads) + volumes.size());
     QJsonArray diskInfo;
     std::size_t docCount = 0;
@@ -1491,6 +1596,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     // them at most, with those of the batches on their way, `coming`), and
     // files a session will not give, for the usual way (`late`). `feeders`:
     // sessions still at work.
+#ifdef _WIN32
     struct Ready {
         const Work* work;
         std::uint64_t since;
@@ -1510,6 +1616,9 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
         std::lock_guard lock(bulkMutex);
         return !ready.empty() || !late.empty();
     };
+#else
+    const auto bulkLeft = [] { return false; };
+#endif
 
     const auto anyLeft = [](const std::vector<Queue*>& mine) {
         return std::any_of(mine.begin(), mine.end(), [](const Queue* q) { return q->next.load() < q->files.size(); });
@@ -1550,7 +1659,11 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             const auto lock = index->readLock();
             if (index->scan(w.entry).isDeleted())
                 return true;
+#ifdef _WIN32
             path = index->wpath(w.entry);
+#else
+            path = index->diskPath(index->wpath(w.entry));
+#endif
         }
         ActiveReads::Scope activity(activeReads, slot, volumes[w.volume].root, w.document, hardDisk, path);
         if (w.checkOnly) {
@@ -1558,6 +1671,10 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             if (!stamp)
                 return true; // gone or busy: the next pass sees
             if (*stamp == w.stamp) {
+#ifdef __linux__
+                std::shared_lock gate(m_intakeGate);
+                if (interrupted(stop)) return true;
+#endif
                 m_content->confirm(w.entry);
                 return true;
             }
@@ -1577,6 +1694,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
         // the user's reads as well (on a solid-state disk that only made
         // reading 5-15 times slower). Not while handing over to the index,
         // whose lock others wait for.
+#ifdef _WIN32
         struct Background {
             bool on = false;
             explicit Background(bool quiet) { begin(quiet); }
@@ -1592,6 +1710,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             }
             ~Background() { end(); }
         } background(disk.quiet);
+#endif
         const std::optional<FileStamp> file = w.document ? statOf(path) : std::nullopt;
         activity.stage("document-hash-or-copy");
         const std::optional<Copies::Original> original
@@ -1599,18 +1718,32 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             ? copies.find(w.entry, path, file->size, file->stamp, cancelled)
             : std::nullopt;
         bool copied = false;
+#ifdef _WIN32
         if (original) {
             background.end();
             copied = m_content->addCopy(w.entry, original->entry, original->stamp, file->stamp, since);
+#else
+        if (original && stampOf(path) == file->stamp) {
+            std::shared_lock gate(m_intakeGate);
+            if (interrupted(stop)) return true;
+            copied = m_content->addCopy(w.entry, original->entry, original->stamp, file->stamp, since);
+#endif
             if (copied)
                 ++m_copies;
+#ifdef _WIN32
             else
                 background.begin(disk.quiet);
+#endif
         }
         if (!copied) {
             activity.stage(w.document ? "document-open-prefetch-extract" : "text-open-read");
             const FileText text = readFile(path, maxBytes, cancelled, &m_documents, disk);
+#ifdef _WIN32
             background.end();
+#else
+            std::shared_lock gate(m_intakeGate);
+            if (interrupted(stop)) return true;
+#endif
             activity.stage("add-to-content-index");
             if (text.outcome == Outcome::Skipped)
                 return true;
@@ -1630,6 +1763,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     };
     // The grams of a file the bulk way delivered, into the index; false when
     // the index has no room left.
+#ifdef _WIN32
     const auto takeGrams = [&](Ready& r) {
         const Work& w = *r.work;
         if (m_content->knows(w.entry))
@@ -1672,6 +1806,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             qWarning("WinShun: %ls is unchanged by its record, but not by its attributes", path.c_str());
         }
     };
+#endif
     const auto worker = [&](int t) {
         const bool forDocuments = t < documentThreads;
         const std::vector<Queue*>& mine = forDocuments ? documentQueues : readerQueues;
@@ -1689,6 +1824,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             }
             // Announced before looking at `hold`: a merge waits for it.
             busy.fetch_add(1);
+#ifdef _WIN32
             if (!forDocuments && !hold.load()) {
                 // The bulk way's hand-overs first: their bytes are in memory
                 // already; then the files it would not give.
@@ -1721,6 +1857,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
                     continue;
                 }
             }
+#endif
             Queue* from = nullptr;
             bool left = true;
             const Work* w = hold.load() ? nullptr : take(mine, from, left);
@@ -1754,6 +1891,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     // back to the usual way, and fetches the bytes of the rest in batches as
     // memory allows and while nobody searches. What it did not deliver by the
     // end goes the usual way too.
+#ifdef _WIN32
     const auto feed = [&](BulkVolume& bv) {
         const Volume& vol = volumes[bv.volume];
         const std::wstring root = QString::fromStdString(vol.root).toStdWString();
@@ -1981,6 +2119,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
         }
         finish();
     };
+#endif
 
     const auto report = [&](const QString& event, double perSecond = -1) {
         if (!diagnostics::enabled())
@@ -1988,7 +2127,11 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
         QJsonObject status = diagnosticStatus();
         if (hold.load() && !m_merging.load())
             status[u"phase"_s] = u"waiting-for-readers-before-merge"_s;
+#ifdef _WIN32
         status[u"elapsed_ms"_s] = steadyMs() - m_passStartedMs.load();
+#else
+        status[u"elapsed_ms"_s] = qint64(steadyMs() - m_passStartedMs.load());
+#endif
         if (perSecond >= 0)
             status[u"recent_files_per_second"_s] = perSecond;
         status[u"average_files_per_second"_s] = static_cast<double>(m_passDone.load()) * 1000
@@ -2001,7 +2144,9 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
         status[u"allowed_readers"_s] = allowed.load();
         status[u"hard_disk_readers"_s] = hardDiskRoom(away);
         status[u"busy_readers"_s] = busy.load();
+#ifdef _WIN32
         status[u"bulk_sessions_active"_s] = feeders.load();
+#endif
         status[u"active_operations"_s] = activeReads.snapshot();
         diagnostics::record(event, std::move(status));
     };
@@ -2011,9 +2156,11 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     QString lastPhase;
     m_content->beginReads();
     {
+#ifdef _WIN32
         std::vector<std::jthread> feederThreads; // joined after the workers: those wait for them
         for (BulkVolume& bv : bulkVolumes)
             feederThreads.emplace_back([&feed, &bv] { feed(bv); });
+#endif
         std::vector<std::jthread> workers;
         for (int t = 0; t < threads; ++t)
             workers.emplace_back(worker, t);
@@ -2052,7 +2199,11 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
                         if (q.hardDisk && hardDiskRoom(away) > q.room.exchange(hardDiskRoom(away)))
                             letGo = true;
                     }
+#ifdef _WIN32
                     if (!away && largeRound && m_idleOnly.load()) {
+#else
+                if (!away && largeRound && m_idleOnly.load() && posix::idleAvailable()) {
+#endif
                         backForIdle = true; // the rest waits for the next idle time
                         halt = true;
                         letGo = true;
@@ -2237,9 +2388,12 @@ void ContentIndexer::tidy(std::size_t added)
             recordMergeFailure("tidy", m_mergeBackoff.fail(std::chrono::steady_clock::now()));
         }
     }
+#ifdef _WIN32
     ::HeapCompact(::GetProcessHeap(), 0); // hand back the read buffers and gram lists
+#endif
 }
 
+#ifdef _WIN32
 namespace {
 
 // Opens a file to read it for the index, at low I/O priority (very low when
@@ -2289,9 +2443,11 @@ win32::UniqueHandle openText(std::wstring_view path, std::int64_t maxBytes, Cont
 
 } // namespace
 
+#endif
 ContentIndexer::FileText ContentIndexer::readFile(std::wstring_view path, std::int64_t maxBytes,
     const std::function<bool()>& cancelled, DocExtractor* documents, HardDisk disk)
 {
+#ifdef _WIN32
     FileText out;
     const bool document = isDocumentPath(path);
     if (document && !documents)
@@ -2370,6 +2526,10 @@ ContentIndexer::FileText ContentIndexer::readFile(std::wstring_view path, std::i
     out.outcome = Outcome::Indexed;
     return out;
 }
+#else
+    return posix::readLocal(path, maxBytes, cancelled, documents, nullptr).text;
+}
+#endif
 
 ContentIndexer::FileText ContentIndexer::extractDocument(HANDLE file, std::uint64_t size, DocExtractor* documents,
     const std::function<bool()>& cancelled)
@@ -2418,6 +2578,7 @@ ContentIndexer::FileText ContentIndexer::collectText(std::span<const char> bytes
 ContentIndexer::Scanned ContentIndexer::scanFile(std::wstring_view path, std::int64_t maxBytes,
     const ContentScanner& scanner, const std::function<bool()>& cancelled)
 {
+#ifdef _WIN32
     Scanned out;
     const win32::UniqueHandle file = openText(path, maxBytes, out.text, false); // a search: the user waits for it
     if (!file.valid())
@@ -2467,6 +2628,10 @@ ContentIndexer::Scanned ContentIndexer::scanFile(std::wstring_view path, std::in
     return out;
 }
 
+#else
+    return posix::readLocal(path, maxBytes, cancelled, nullptr, &scanner);
+}
+#endif
 ContentIndexer::Intake::Intake(ContentIndexer* indexer)
 {
     if (!indexer)
@@ -2483,6 +2648,10 @@ ContentIndexer::Intake::Intake(ContentIndexer* indexer)
     }
     if (!indexer->m_source.ready())
         return; // as the indexer: ids may not be final yet
+#ifdef __linux__
+    m_origin = indexer->m_source.index ? indexer->m_source.index() : nullptr;
+    m_generation = m_origin ? m_origin->generation() : 0;
+#endif
     for (const Volume& v : indexer->m_source.volumes()) {
         if (v.suspended)
             continue;
@@ -2491,14 +2660,20 @@ ContentIndexer::Intake::Intake(ContentIndexer* indexer)
             wtf8::decodeAppend(root, v.root);
             m_remote.emplace_back(wtf8::wview(root));
         } else if (local)
+#ifdef _WIN32
             m_roots.push_back(QString::fromStdString(v.root).toStdWString() + L'\\');
+#else
+            m_roots.push_back(posix::text(v.root).toStdWString());
+#endif
     }
     if (m_roots.empty() && m_remote.empty())
         return;
+#ifdef _WIN32
     for (auto& folder : m_localFolders) {
         if (!folder.empty() && !folder.ends_with(L'\\'))
             folder += L'\\';
     }
+#endif
     m_indexer = indexer;
     m_indexer->m_content->beginReads();
 }
@@ -2517,8 +2692,12 @@ ContentIndexer::Intake::~Intake()
 bool ContentIndexer::Intake::wants(std::wstring_view path) const noexcept
 {
     const auto under = [&](const std::wstring& folder) {
+#ifdef _WIN32
         return !folder.empty() && path.size() > folder.size()
             && win32::equalsIgnoreCase(path.substr(0, folder.size()), folder);
+#else
+        return path.size() > folder.size() && posix::under(path, folder);
+#endif
     };
     return (std::ranges::any_of(m_roots, under) && !m_unread.holds(path)
             && (m_localFolders.empty() || std::ranges::any_of(m_localFolders, under)))
@@ -2537,6 +2716,10 @@ bool ContentIndexer::Intake::take(EntryId entry, const FileText& text, std::uint
     if (!m_indexer || text.outcome == Outcome::Skipped)
         return false;
     std::shared_lock gate(m_indexer->m_intakeGate);
+#ifdef __linux__
+    if (m_origin && (m_indexer->m_source.index() != m_origin || m_origin->generation() != m_generation))
+        return false;
+#endif
     {
         std::lock_guard lock(m_indexer->m_mutex);
         if (m_indexer->still() || !m_indexer->m_options.enabled || m_indexer->m_stopping.load()

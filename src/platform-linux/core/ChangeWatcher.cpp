@@ -1,0 +1,376 @@
+#include "ChangeWatcher.h"
+#include "IndexService.h"
+#include "Scan.h"
+#include <map>
+#include <poll.h>
+#include <set>
+#include <sys/eventfd.h>
+#include <sys/inotify.h>
+
+namespace ws {
+using namespace std::chrono_literals;
+namespace {
+using Clock = std::chrono::steady_clock;
+using Kind = FsChange::Kind;
+constexpr auto mask = IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF
+    | IN_MOVE_SELF | IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB;
+struct Root {
+    posix::Fd queue {inotify_init1(IN_NONBLOCK | IN_CLOEXEC)};
+    std::wstring path;
+    std::map<int, std::set<std::wstring>> aliases;
+    std::map<std::wstring, int> watches;
+    std::map<int, std::wstring> parents;
+    std::map<int, unsigned> retired;
+    bool incomplete = false;
+    int parentError = 0;
+    std::uint64_t overflows = 0;
+    explicit Root(std::wstring name) : path(std::move(name)) {}
+
+    void forget(const std::wstring& dir)
+    {
+        auto erase = [&](auto it) {
+            const auto wd = it->second;
+            if (auto a = aliases.find(wd); a != aliases.end()) {
+                a->second.erase(it->first);
+                if (a->second.empty()) {
+                    aliases.erase(a);
+                    if (!parents.contains(wd) && !inotify_rm_watch(queue.fd, wd))
+                        ++retired[wd];
+                }
+            }
+            return watches.erase(it);
+        };
+        if (const auto it = watches.find(dir); it != watches.end()) erase(it);
+        const auto prefix = dir == L"/" ? dir : dir + L'/';
+        auto it = watches.lower_bound(prefix);
+        while (it != watches.end() && it->first.starts_with(prefix)) it = erase(it);
+    }
+
+    void drain(std::vector<FsChange>& batch, bool writes)
+    {
+        std::map<unsigned, std::size_t> moved;
+        alignas(inotify_event) char bytes[65536];
+        for (int j = 0; j < 8; ++j) {
+            const auto size = ::read(queue.fd, bytes, sizeof bytes);
+            if (size <= 0) break;
+            for (int i = 0; i < size;) {
+                const auto& e = *reinterpret_cast<const inotify_event*>(bytes + i);
+                i += sizeof e + e.len;
+                if (e.mask & IN_Q_OVERFLOW) {
+                    incomplete = true;
+                    ++overflows;
+                    batch.push_back({Kind::Overflow, path});
+                    continue;
+                }
+                if (auto it = retired.find(e.wd); it != retired.end()) {
+                    if ((e.mask & IN_IGNORED) && --it->second == 0) retired.erase(it);
+                    continue;
+                }
+                if (auto parent = parents.find(e.wd); parent != parents.end()) {
+                    if ((e.mask & (IN_MOVE_SELF | IN_DELETE_SELF | IN_UNMOUNT)) ||
+                        (e.len && (e.mask & (IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE | IN_CREATE))
+                            && posix::text(e.name).toStdWString() == parent->second)) {
+                        batch.push_back({Kind::Removed, path});
+                        batch.push_back({Kind::Added, path});
+                    }
+                    if (e.mask & IN_IGNORED) parents.erase(parent);
+                }
+                const auto found = aliases.find(e.wd);
+                if (found == aliases.end()) continue;
+                const auto names = found->second;
+                if (e.mask & IN_IGNORED) {
+                    for (const auto& dir : names) watches.erase(dir);
+                    aliases.erase(found);
+                    continue;
+                }
+                for (const auto& dir : names) {
+                    if (e.mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
+                        if (path == dir) batch.push_back({Kind::Removed, path});
+                        continue;
+                    }
+                    if (!e.len) continue;
+                    const auto full = posix::join(dir, posix::text(e.name).toStdWString());
+                    if (names.size() == 1 && !(e.mask & IN_ISDIR) && e.cookie) {
+                        if (e.mask & IN_MOVED_FROM)
+                            moved[e.cookie] = batch.size();
+                        if (auto from = moved.find(e.cookie); (e.mask & IN_MOVED_TO) && from != moved.end()
+                            && from->second + 1 == batch.size()) {
+                            batch.back().kind = Kind::RenamedFrom;
+                            batch.push_back({Kind::RenamedTo, full});
+                            continue;
+                        }
+                    }
+                    // 目录和跨队列移动需要重新注册监听，且不能复用被替换目录的旧正文。
+                    if (e.mask & (IN_MOVED_FROM | IN_DELETE)) {
+                        if (e.mask & IN_ISDIR) forget(full);
+                        batch.push_back({Kind::Removed, full});
+                    } else if (e.mask & (IN_MOVED_TO | IN_CREATE)) {
+                        if (e.mask & IN_MOVED_TO) batch.push_back({Kind::Removed, full});
+                        batch.push_back({Kind::Added, full});
+                    } else if (writes && !(e.mask & IN_ISDIR)) {
+                        batch.push_back({Kind::Modified, full});
+                    }
+                }
+            }
+        }
+    }
+};
+}
+
+struct ChangeWatcher::Platform {
+    posix::Fd event {eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
+    std::map<std::wstring, std::shared_ptr<Root>> roots;
+    struct Gap {
+        LostEventsBackoff backoff;
+        Clock::time_point due {};
+        int error = 0;
+    };
+    std::map<std::wstring, Gap> gaps;
+    std::set<std::wstring> skipped;
+    int limit = -1;
+    bool managed = false;
+
+    void wake() const
+    {
+        if (event.fd >= 0 && eventfd_write(event.fd, 1) && errno != EAGAIN)
+            qWarning("Watcher wake failed (errno %d)", errno);
+    }
+    void fail(const std::wstring& path, int error)
+    {
+        auto& gap = gaps[path];
+        const auto now = Clock::now();
+        if (!gap.error) qWarning("Directory coverage incomplete (errno %d)", error);
+        gap.error = error;
+        if (gap.due == Clock::time_point::max() || gap.due <= now) {
+            gap.due = now + gap.backoff.next(now);
+            wake();
+        }
+    }
+    std::shared_ptr<Root> owner(const std::wstring& path) const
+    {
+        std::shared_ptr<Root> best;
+        for (const auto& [key, root] : roots)
+            if (posix::under(path, key) && (!best || key.size() > best->path.size())) best = root;
+        return best;
+    }
+};
+
+ChangeWatcher::ChangeWatcher(Handler handler, Tell tell)
+    : m_handler(std::move(handler)), m_tell(tell), m_platform(std::make_unique<Platform>())
+{
+    bool ok;
+    const auto limit = qEnvironmentVariableIntValue("LINUXSHUN_WATCH_LIMIT", &ok);
+    if (ok) m_platform->limit = limit;
+    m_thread = std::jthread([this](std::stop_token stop) { run(stop); });
+}
+ChangeWatcher::~ChangeWatcher() { shutdown(); }
+void ChangeWatcher::shutdown()
+{
+    m_thread.request_stop();
+    m_platform->wake();
+    if (m_thread.joinable()) m_thread.join();
+}
+void ChangeWatcher::setTell(Tell tell) { std::lock_guard guard(m_mutex); m_tell = tell; }
+std::vector<std::wstring> ChangeWatcher::roots() const
+{
+    std::lock_guard guard(m_mutex);
+    return m_watching;
+}
+
+namespace {
+void enroll(ChangeWatcher& watcher, const std::wstring& path)
+{
+    auto dir = posix::bounded([path] {
+        return std::make_shared<posix::Fd>(posix::openPath(posix::native(path), O_DIRECTORY | O_RDONLY));
+    });
+    if (!dir || (*dir)->fd < 0) return;
+    watcher.track((*dir)->fd, path);
+    DirListing list;
+    if (!Crawler({}).listDirectory({kNoEntry,path}, list)) return;
+    for (auto& child : list.items)
+        if (child.descend) enroll(watcher, posix::join(path, list.wideName(child)));
+}
+}
+
+void ChangeWatcher::setRoots(std::vector<std::wstring> roots, std::vector<Fallback> instead)
+{
+    std::unique_lock guard(m_mutex);
+    m_instead = std::move(instead);
+    auto& p = *m_platform;
+    std::erase_if(p.roots, [&](const auto& pair) { return std::ranges::find(roots, pair.first) == roots.end(); });
+    for (const auto& name : roots) {
+        if (!p.roots.contains(name)) p.roots[name] = std::make_shared<Root>(name);
+    }
+    std::erase_if(p.gaps, [&](const auto& pair) { return !p.owner(pair.first); });
+    std::erase_if(p.skipped, [&](const auto& path) { return !p.owner(path); });
+    m_watching = roots;
+    p.wake();
+    const bool managed = p.managed;
+    guard.unlock();
+    if (!managed) {
+        for (const auto& name : roots) {
+            ancestors(name, name);
+            enroll(*this, name);
+        }
+    }
+}
+
+void ChangeWatcher::track(int fd, const std::wstring& path)
+{
+    std::lock_guard lock(m_mutex);
+    auto root = m_platform->owner(path);
+    if (!root) return;
+    const auto limit = m_platform->limit;
+    if (limit >= 0 && root->watches.size() >= std::size_t(limit) && !root->watches.contains(path)) {
+        m_platform->fail(path, ENOSPC);
+        return;
+    }
+    const auto handle = "/proc/self/fd/" + QByteArray::number(fd);
+    const int wd = inotify_add_watch(root->queue.fd, handle, mask);
+    if (wd < 0) {
+        m_platform->fail(path, errno);
+        return;
+    }
+    if (auto it = root->watches.find(path); it != root->watches.end() && it->second != wd) root->forget(path);
+    root->aliases[wd].insert(path);
+    root->watches[path] = wd;
+    if (path != root->path || !root->parentError) m_platform->gaps.erase(path);
+    if (root->path == path) root->incomplete = false;
+}
+
+void ChangeWatcher::ancestors(const std::wstring& root, const std::wstring& path)
+{
+    std::shared_ptr<Root> target;
+    {
+        std::lock_guard guard(m_mutex);
+        target = m_platform->owner(root);
+        if (!target) return;
+        if (target->queue.fd < 0) {
+            target->queue.fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+            if (target->queue.fd < 0) {
+                m_platform->fail(root, errno);
+                return;
+            }
+            m_platform->wake();
+        }
+    }
+    auto result = posix::bounded([path, target] {
+        std::map<int, std::wstring> list;
+        int error = 0;
+        for (auto dir = std::wstring_view(path); dir.size() > 1;) {
+            auto child = posix::leaf(dir);
+            dir = dir.substr(0, std::max<std::size_t>(1, dir.rfind(L'/')));
+            posix::Fd fd(posix::openPath(posix::native(dir), O_DIRECTORY | O_PATH));
+            if (fd.fd < 0 && errno == ENOENT) continue;
+            if (fd.fd < 0) { error = errno; continue; }
+            const auto alias = "/proc/self/fd/" + QByteArray::number(fd.fd);
+            auto wd = inotify_add_watch(target->queue.fd, alias, IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO
+                | IN_MOVE_SELF | IN_DELETE_SELF | IN_MASK_ADD);
+            if (wd < 0) { error = errno; continue; }
+            list.emplace(wd, child);
+        }
+        return std::pair(std::move(list), error);
+    });
+    std::lock_guard guard(m_mutex);
+    if (target != m_platform->owner(root)) return;
+    target->parentError = result ? result->second : ETIMEDOUT;
+    if (target->parentError) m_platform->fail(root, target->parentError);
+    if (!result) return;
+    for (const auto& [wd, child] : target->parents)
+        if (!result->first.contains(wd) && !target->aliases.contains(wd) && !inotify_rm_watch(target->queue.fd, wd))
+            ++target->retired[wd];
+    target->parents = std::move(result->first);
+}
+
+void ChangeWatcher::failed(const std::wstring& path, int error)
+{
+    std::lock_guard guard(m_mutex);
+    m_platform->fail(path, error);
+}
+void ChangeWatcher::managedByCrawler()
+{
+    std::lock_guard guard(m_mutex);
+    m_platform->managed = true;
+}
+void ChangeWatcher::skip(const std::wstring& path)
+{
+    std::lock_guard guard(m_mutex);
+    m_platform->skipped.insert(path);
+}
+ChangeWatcher::Coverage ChangeWatcher::coverage(std::wstring_view path) const
+{
+    std::lock_guard guard(m_mutex);
+    Coverage out;
+    for (const auto& [key, gap] : m_platform->gaps)
+        if (posix::under(key, path)) out.failed.push_back(key);
+    for (const auto& key : m_platform->skipped)
+        if (posix::under(key, path)) out.skipped.push_back(key);
+    if (auto root = m_platform->owner(std::wstring(path))) {
+        out.overflows = root->overflows;
+        out.watching = !root->incomplete && out.failed.empty() && root->watches.contains(root->path);
+    } else out.watching = false;
+    return out;
+}
+
+void ChangeWatcher::run(std::stop_token stop)
+{
+    std::vector<FsChange> batch;
+    auto deliver = Clock::time_point::max();
+    while (!stop.stop_requested()) {
+        std::vector<pollfd> fds {{m_platform->event.fd, POLLIN, 0}};
+        std::vector<std::shared_ptr<Root>> roots;
+        auto next = deliver;
+        {
+            std::lock_guard guard(m_mutex);
+            for (const auto& [key, root] : m_platform->roots) {
+                roots.push_back(root);
+                fds.push_back({root->queue.fd, POLLIN, 0});
+            }
+            for (const auto& [key, gap] : m_platform->gaps) next = std::min(next, gap.due);
+        }
+        const int timeout = next == Clock::time_point::max() ? -1 :
+            int(std::max(0ms, std::chrono::ceil<std::chrono::milliseconds>(next - Clock::now())).count());
+        if (poll(fds.data(), fds.size(), timeout) < 0 && errno == EINTR) continue;
+        if (stop.stop_requested()) break;
+        if (fds.front().revents) {
+            eventfd_t value;
+            eventfd_read(m_platform->event.fd, &value);
+        }
+        {
+            std::lock_guard guard(m_mutex);
+            for (std::size_t i = 0; i < roots.size(); ++i)
+                if (fds[i+1].revents && m_platform->owner(roots[i]->path) == roots[i]) roots[i]->drain(batch, m_platform->managed || m_tell == Tell::Writes);
+            for (auto& [path, gap] : m_platform->gaps) {
+                if (gap.due > Clock::now()) continue;
+                batch.push_back({Kind::Overflow, path, false, true});
+                gap.due = Clock::time_point::max();
+            }
+        }
+        if (!batch.empty()) {
+            if (deliver == Clock::time_point::max()) deliver = Clock::now() + 15ms;
+            if (deliver <= Clock::now() || batch.size() >= 2048) {
+                bool managed;
+                {
+                    std::lock_guard lock(m_mutex);
+                    managed = m_platform->managed;
+                    for (const auto& change : batch) {
+                        if (change.kind != Kind::Removed) continue;
+                        auto it = m_platform->gaps.lower_bound(change.path);
+                        while (it != m_platform->gaps.end() && posix::under(it->first, change.path))
+                            it = m_platform->gaps.erase(it);
+                    }
+                }
+                if (!managed)
+                    for (auto& c : batch)
+                        if (c.kind == Kind::Added && volumeReadyNow(c.path)) enroll(*this, c.path);
+                m_handler(std::move(batch));
+                batch.clear();
+                deliver = Clock::time_point::max();
+            }
+        }
+    }
+}
+
+std::size_t ChangeWatcher::bufferBytes(const std::wstring&) { return 65536; }
+std::size_t ChangeWatcher::bufferAfter(std::size_t, bool, unsigned long) { return 65536; }
+}

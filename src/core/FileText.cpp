@@ -11,7 +11,11 @@
 
 #include <QStringDecoder>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "ContentIo.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -76,12 +80,16 @@ QString decode(std::string_view bytes, TextEncoding encoding)
         return QStringDecoder(QStringConverter::Utf16BE)(QByteArrayView(bytes));
     case TextEncoding::Ansi: {
         const UINT codePage = ContentScanner::legacyCodePage();
+#ifdef _WIN32
         const int n = ::MultiByteToWideChar(codePage, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
         if (n <= 0)
             return {};
         QString out(n, Qt::Uninitialized);
         ::MultiByteToWideChar(codePage, 0, bytes.data(), static_cast<int>(bytes.size()), reinterpret_cast<wchar_t*>(out.data()), n);
         return out;
+#else
+        return webcodec::decode(QByteArrayView(bytes), codePage, false).value_or(QString());
+#endif
     }
     }
     return {};
@@ -97,9 +105,14 @@ Result readTextFile(HANDLE file, std::uint64_t size, const std::function<bool()>
     while (got < want) {
         if (cancelled && cancelled())
             return result;
+#ifdef _WIN32
         DWORD n = 0;
         const DWORD ask = static_cast<DWORD>(std::min<std::size_t>(want - got, 1u << 20));
         if (!::ReadFile(file, bytes.data() + got, ask, &n, nullptr))
+#else
+        const auto n = ::pread(posix::descriptor(file), bytes.data() + got, std::min<std::size_t>(want - got, 1u << 20), got);
+        if (n < 0)
+#endif
             return result;
         if (n == 0)
             break;
@@ -127,6 +140,7 @@ Result read(const std::wstring& path, const Sources& sources, std::int64_t maxBy
     // Neither read nor write access to begin with: no antivirus scan of a
     // file whose text the content index has, and no download of a cloud
     // file (nor a recall of one kept elsewhere); a folder opens too.
+#ifdef _WIN32
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL, nullptr));
@@ -139,11 +153,18 @@ Result read(const std::wstring& path, const Sources& sources, std::int64_t maxBy
         return result;
     }
     return read(file.get(), path, sources, maxBytes, cancelled);
+#else
+    posix::Fd file(posix::openPath(posix::native(path), O_RDONLY));
+    if (file.fd < 0)
+        return {errno == ENOENT ? Status::Missing : Status::Unreadable};
+    return read(posix::handle(file.fd), path, sources, maxBytes, cancelled);
+#endif
 }
 
 Result read(void* file, const std::wstring& path, const Sources& sources, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
     Result result;
+#ifdef _WIN32
     BY_HANDLE_FILE_INFORMATION data {};
     if (!::GetFileInformationByHandle(file, &data))
         return result;
@@ -152,6 +173,12 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
         return result;
     }
     const std::uint64_t size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+#else
+    struct stat data {};
+    if (::fstat(posix::descriptor(file), &data) || !S_ISREG(data.st_mode))
+        return {S_ISDIR(data.st_mode) ? Status::Folder : Status::Unreadable};
+    const auto size = std::uint64_t(data.st_size);
+#endif
     result.document = isDocumentPath(path);
 
     if (result.document && sources.index && sources.content) {
@@ -161,6 +188,7 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
             // On a server or in WSL the text can be older than the file for a
             // while (RemoteContent reads a changed file again after a pause):
             // kept only when it is of the file as the index has it now (#114).
+#ifdef _WIN32
             const auto written = (static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32)
                 | data.ftLastWriteTime.dwLowDateTime;
             if (const EntryId id = sources.index->findPath(path); id != kNoEntry
@@ -168,6 +196,9 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
                         ? sources.content->docStamp(id) == ContentIndex::stampOf(static_cast<std::int64_t>(size),
                             static_cast<std::int64_t>(written))
                         : (!unc::isUnc(path) || sources.content->docStamp(id) == remotecontent::stampOf(*sources.index, id))))
+#else
+            if (const EntryId id = sources.index->findPath(path); id != kNoEntry && sources.content->docStamp(id) == posix::stamp(data))
+#endif
                 kept = sources.content->textOf(id);
         }
         if (kept) {
@@ -181,10 +212,12 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
         }
     }
 
+#ifdef _WIN32
     if (data.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) {
         result.status = Status::CloudOnly;
         return result;
     }
+#endif
     if (result.document && static_cast<std::int64_t>(size) > maxBytes) {
         result.status = Status::TooLarge;
         return result;
@@ -193,6 +226,7 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
         return result;
     // The same file again, now to read it: what was opened, not what the
     // path leads to by now.
+#ifdef _WIN32
     const win32::UniqueHandle reading(::ReOpenFile(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         FILE_FLAG_SEQUENTIAL_SCAN));
     if (!reading.valid())
@@ -204,6 +238,11 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
     hint.PriorityHint = IoPriorityHintLow;
     ::SetFileInformationByHandle(reading.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
     DocExtractor::Result read = sources.extractor->extract(reading.get(), size, cancelled);
+#else
+    if (!result.document)
+        return readTextFile(file, size, cancelled);
+    DocExtractor::Result read = sources.extractor->extract(file, size, cancelled);
+#endif
     if (read.status != extractproto::Status::Ok) {
         result.status = read.large ? Status::TooLarge : Status::Unreadable;
         return result;
@@ -259,7 +298,11 @@ std::size_t wholePart(std::string_view body, TextEncoding encoding, unsigned cod
             return nl + 1;
         std::size_t whole = 0;
         for (std::size_t i = 0; i < body.size();) {
+#ifdef _WIN32
             const std::size_t len = ::IsDBCSLeadByteEx(codePage, static_cast<BYTE>(at(i))) ? 2 : 1;
+#else
+            const std::size_t len = posix::lead(codePage, at(i)) ? 2 : 1;
+#endif
             if (i + len > body.size())
                 break;
             i += len;
@@ -281,6 +324,7 @@ std::optional<QString> strictly(std::string_view bytes, unsigned codePage)
 {
     if (bytes.empty())
         return QString();
+#ifdef _WIN32
     const int n = ::MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
     if (n <= 0)
         return std::nullopt;
@@ -288,6 +332,9 @@ std::optional<QString> strictly(std::string_view bytes, unsigned codePage)
     ::MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()),
         reinterpret_cast<wchar_t*>(text.data()), n);
     return text;
+#else
+    return webcodec::decode(QByteArrayView(bytes), codePage);
+#endif
 }
 
 // The code page of a text that is neither UTF-8 nor UTF-16. The system's
@@ -360,6 +407,7 @@ Head decodeHead(std::string_view bytes, std::uint64_t total)
 Head readHead(const std::wstring& path, std::size_t maxBytes)
 {
     Head head;
+#ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA data {};
     if (!::GetFileAttributesExW(win32::longPath(path).c_str(), GetFileExInfoStandard, &data)) {
         const DWORD error = ::GetLastError();
@@ -380,12 +428,26 @@ Head readHead(const std::wstring& path, std::size_t maxBytes)
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (!file.valid())
         return head;
+#else
+    posix::Fd file(posix::openPath(posix::native(path), O_RDONLY));
+    if (file.fd < 0)
+        return {errno == ENOENT ? Status::Missing : Status::Unreadable};
+    struct stat data {};
+    if (::fstat(file.fd, &data) || !S_ISREG(data.st_mode))
+        return {S_ISDIR(data.st_mode) ? Status::Folder : Status::Unreadable};
+    const auto size = std::uint64_t(data.st_size);
+#endif
     const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(size, maxBytes));
     std::string bytes(want, '\0');
     std::size_t got = 0;
     while (got < want) {
+#ifdef _WIN32
         DWORD n = 0;
         if (!::ReadFile(file.get(), bytes.data() + got, static_cast<DWORD>(want - got), &n, nullptr))
+#else
+        const auto n = ::read(file.fd, bytes.data() + got, want - got);
+        if (n < 0)
+#endif
             return head;
         if (n == 0)
             break;

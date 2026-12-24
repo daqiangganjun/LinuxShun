@@ -5,6 +5,9 @@
 #include <cstring>
 #include <string_view>
 
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include <windows.h>
 
 namespace ws::extract {
@@ -57,6 +60,7 @@ public:
         n = static_cast<std::size_t>(std::min<std::uint64_t>(n, m_size - offset));
         std::size_t total = 0;
         while (total < n) {
+#ifdef _WIN32
             OVERLAPPED at {};
             const std::uint64_t pos = offset + total;
             at.Offset = static_cast<DWORD>(pos);
@@ -65,6 +69,11 @@ public:
             const auto ask = static_cast<DWORD>(std::min<std::size_t>(n - total, 1u << 30));
             if (!::ReadFile(m_file, static_cast<char*>(buffer) + total, ask, &got, &at) || got == 0)
                 break;
+#else
+            const auto got = ::pread(int(reinterpret_cast<intptr_t>(m_file)), static_cast<char*>(buffer) + total, n - total, offset + total);
+            if (got <= 0)
+                break;
+#endif
             total += got;
         }
         return total;

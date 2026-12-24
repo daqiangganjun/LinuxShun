@@ -13,7 +13,12 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <bcrypt.h>
+#else
+#include "ContentIo.h"
+#include <QCryptographicHash>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -86,6 +91,7 @@ bool isCurrent(std::uint8_t state) noexcept
 // 96 bits of the SHA-256 of some bytes.
 std::optional<grams::Fingerprint> printOf(std::span<const std::byte> bytes)
 {
+#ifdef _WIN32
     std::array<UCHAR, 32> digest {};
     // The bytes are not written to: the parameter is not const only for C's sake.
     auto* const input = reinterpret_cast<PUCHAR>(const_cast<std::byte*>(bytes.data()));
@@ -93,6 +99,10 @@ std::optional<grams::Fingerprint> printOf(std::span<const std::byte> bytes)
         || !BCRYPT_SUCCESS(::BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, input, static_cast<ULONG>(bytes.size()),
             digest.data(), static_cast<ULONG>(digest.size()))))
         return std::nullopt;
+#else
+    const auto digest = QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
+        QCryptographicHash::Sha256);
+#endif
     grams::Fingerprint out;
     std::memcpy(&out.high, digest.data(), sizeof out.high);
     std::memcpy(&out.low, digest.data() + sizeof out.high, sizeof out.low);
@@ -411,12 +421,21 @@ public:
     {
         QDir().mkpath(QFileInfo(path).absolutePath());
         const SegmentHeader placeholder {};
+#ifdef _WIN32
         m_ok = m_file.open(QIODevice::WriteOnly) && put(&placeholder, sizeof placeholder)
+#else
+        m_created = m_file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+        m_ok = m_created && posix::claim(m_file.handle()) && put(&placeholder, sizeof placeholder)
+#endif
             && put(prints.data(), prints.size() * sizeof(Print)) && put(listed.data(), listed.size_bytes());
     }
     ~SegmentWriter()
     {
+#ifdef _WIN32
         if (!m_finished)
+#else
+        if (m_created && !m_finished)
+#endif
             m_file.remove(); // no part of a segment under a segment's name (but after a crash)
     }
     SegmentWriter(const SegmentWriter&) = delete;
@@ -515,6 +534,9 @@ private:
     // it names (Segment::makeDurable). Waiting for each held a first build's
     // reads back: about 20 ms a segment, one segment at a time.
     QFile m_file;
+#ifdef __linux__
+    bool m_created = false;
+#endif
     bool m_finished = false;
     std::uint32_t m_contentBegin;
     std::uint32_t m_contentEnd;
@@ -747,7 +769,11 @@ private:
                 float gain = 0;
                 for (const std::uint32_t t : termsOf(docs[i]))
                     gain += saves[t];
+#ifdef _WIN32
                 (i < half ? s.gainsLeft[i] : s.gainsRight[i - half]) = {gain, docs[i]};
+#else
+                (i < half ? s.gainsLeft[i] : s.gainsRight[i - half]) = std::make_pair(gain, docs[i]);
+#endif
             }
         };
         const auto byGain = [](const std::pair<float, std::uint32_t>& a, const std::pair<float, std::uint32_t>& b) {
@@ -972,8 +998,12 @@ Collector::Collector(TextEncoding encoding, unsigned ansiCodePage)
     , m_trigrams((kTrigrams + 63) / 64, 0)
 {
     if (encoding == TextEncoding::Ansi) {
+#ifdef _WIN32
         CPINFO info {};
         m_doubleByte = ::GetCPInfo(ansiCodePage, &info) && info.MaxCharSize > 1;
+#else
+        m_doubleByte = posix::lead(ansiCodePage, 0x81);
+#endif
     }
 }
 
@@ -1144,7 +1174,11 @@ void Collector::feedAnsi(const char* p, std::size_t n)
     }
     std::size_t end = 0;
     while (end < n) {
+#ifdef _WIN32
         if (::IsDBCSLeadByteEx(m_codePage, static_cast<BYTE>(p[end]))) {
+#else
+        if (posix::lead(m_codePage, p[end])) {
+#endif
             if (end + 1 >= n)
                 break;
             end += 2;
@@ -1155,11 +1189,15 @@ void Collector::feedAnsi(const char* p, std::size_t n)
     m_carry.assign(p + end, n - end);
     if (end == 0)
         return;
+#ifdef _WIN32
     const int wide = ::MultiByteToWideChar(m_codePage, 0, p, static_cast<int>(end), nullptr, 0);
     if (wide <= 0)
         return;
     m_wide.resize(static_cast<std::size_t>(wide));
     ::MultiByteToWideChar(m_codePage, 0, p, static_cast<int>(end), reinterpret_cast<wchar_t*>(m_wide.data()), wide);
+#else
+    m_wide = webcodec::decode({p, qsizetype(end)}, m_codePage, false).value_or(QString()).toStdU16String();
+#endif
     for (const char16_t u : m_wide)
         unit(u);
 }
@@ -1373,8 +1411,10 @@ public:
     static std::shared_ptr<const Segment> open(const QString& path, std::uint64_t number, bool written = false);
     ~Segment()
     {
+#ifdef _WIN32
         if (m_view)
             ::UnmapViewOfFile(m_view);
+#endif
     }
     Segment(const Segment&) = delete;
     Segment& operator=(const Segment&) = delete;
@@ -1487,8 +1527,12 @@ private:
     std::uint64_t m_number;
     std::wstring m_path; // to flush it, while it is not durable
     mutable std::atomic<bool> m_durable {true};
+#ifdef _WIN32
     win32::UniqueHandle m_file;
     win32::UniqueHandle m_mapping;
+#else
+    QFile m_file;
+#endif
     void* m_view = nullptr;
     std::uint64_t m_size = 0;
     SegmentHeader m_header {};
@@ -1503,6 +1547,7 @@ std::shared_ptr<const ContentIndex::Segment> ContentIndex::Segment::open(
     const QString& path, std::uint64_t number, bool written)
 {
     std::shared_ptr<Segment> s(new Segment(number));
+#ifdef _WIN32
     const std::wstring native = win32::longPath(QDir::toNativeSeparators(path).toStdWString());
     // Shared for writing too: makeDurable() opens it so, for a moment.
     // A freshly written segment may briefly be held by an antivirus scanner
@@ -1533,6 +1578,16 @@ std::shared_ptr<const ContentIndex::Segment> ContentIndex::Segment::open(
     if (!s->m_view)
         return nullptr;
     s->m_size = static_cast<std::uint64_t>(size.QuadPart);
+#else
+    s->m_file.setFileName(path);
+    if (posix::openForLoad(s->m_file) != posix::Read::Opened || s->m_file.size() < qint64(sizeof(SegmentHeader)))
+        return nullptr;
+    s->m_size = s->m_file.size();
+    s->m_view = s->m_file.map(0, s->m_size);
+    if (!s->m_view)
+        return nullptr;
+    s->m_durable.store(!written, std::memory_order_relaxed);
+#endif
     const auto* bytes = static_cast<const std::uint8_t*>(s->m_view);
     std::memcpy(&s->m_header, bytes, sizeof(SegmentHeader));
     const SegmentHeader& h = s->m_header;
@@ -1564,11 +1619,18 @@ void ContentIndex::Segment::makeDurable() const
         return;
     // FlushFileBuffers wants a handle that may write. A disk that cannot
     // flush is not asked again (QSaveFile did not mind either).
+#ifdef _WIN32
     const win32::UniqueHandle file(::CreateFileW(m_path.c_str(), GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file.valid() || !::FlushFileBuffers(file.get()))
         qWarning("WinShun: segment %llu of the content index could not be flushed to the disk (error %lu)",
             static_cast<unsigned long long>(m_number), ::GetLastError());
+#else
+    if (::fsync(m_file.handle())) {
+        qWarning("Content segment flush failed (errno %d)", errno);
+        return;
+    }
+#endif
     m_durable.store(true, std::memory_order_release);
 }
 
@@ -1718,6 +1780,7 @@ class ContentIndex::TextFile {
 public:
     static std::shared_ptr<TextFile> open(const QString& path, std::uint64_t number, bool create)
     {
+#ifdef _WIN32
         win32::UniqueHandle file(::CreateFileW(win32::longPath(QDir::toNativeSeparators(path).toStdWString()).c_str(),
             GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
             create ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -1728,6 +1791,19 @@ public:
         out->m_file = std::move(file);
         out->m_number = number;
         out->m_size = static_cast<std::uint64_t>(size.QuadPart);
+#else
+        auto out = std::make_shared<TextFile>();
+        out->m_file.fd = posix::openRegular(posix::native(path), O_RDWR | (create ? O_CREAT | O_EXCL : 0), create ? 0600 : 0);
+        struct stat info {};
+        if (out->m_file.fd < 0 || ::fstat(out->m_file.fd, &info))
+            return nullptr;
+        out->m_number = number;
+        out->m_size = info.st_size;
+        if (!(create ? posix::claim(out->m_file.fd) : posix::owned(out->m_file.fd))) {
+            if (create) posix::discardCreated(path, out->m_file.fd);
+            return nullptr;
+        }
+#endif
         return out;
     }
 
@@ -1738,6 +1814,7 @@ public:
     {
         std::lock_guard lock(m_appendMutex);
         const std::uint64_t at = m_size.load();
+#ifdef _WIN32
         OVERLAPPED where {};
         where.Offset = static_cast<DWORD>(at);
         where.OffsetHigh = static_cast<DWORD>(at >> 32);
@@ -1745,6 +1822,10 @@ public:
         if (data.size() > 0x7FFF'FFFF
             || !::WriteFile(m_file.get(), data.data(), static_cast<DWORD>(data.size()), &written, &where)
             || written != static_cast<DWORD>(data.size()))
+#else
+        const auto written = ::pwrite(m_file.fd, data.data(), data.size(), at);
+        if (written != data.size())
+#endif
             return std::nullopt;
         m_size = at + written;
         return at;
@@ -1755,15 +1836,23 @@ public:
         if (offset + bytes > m_size.load())
             return false;
         out.resize(static_cast<qsizetype>(bytes));
+#ifdef _WIN32
         OVERLAPPED where {};
         where.Offset = static_cast<DWORD>(offset);
         where.OffsetHigh = static_cast<DWORD>(offset >> 32);
         DWORD got = 0;
         return ::ReadFile(m_file.get(), out.data(), bytes, &got, &where) && got == bytes;
+#else
+        return ::pread(m_file.fd, out.data(), bytes, offset) == bytes;
+#endif
     }
 
 private:
+#ifdef _WIN32
     win32::UniqueHandle m_file;
+#else
+    posix::Fd m_file;
+#endif
     std::uint64_t m_number = 0;
     std::atomic<std::uint64_t> m_size {0};
     std::mutex m_appendMutex;
@@ -2404,6 +2493,13 @@ void ContentIndex::endReads()
 bool ContentIndex::add(EntryId entry, std::span<const grams::Key> keys, bool empty, std::uint32_t stamp,
     std::uint64_t since, QByteArrayView text, bool large)
 {
+#ifdef __linux__
+    if (m_storageError.load()) {
+        std::unique_lock lock(m_mutex);
+        if (std::chrono::steady_clock::now() < m_retryStorage) return false;
+        m_storageError = false;
+    }
+#endif
     const bool hasGrams = !empty && !keys.empty();
     const bool hasText = !text.isEmpty() && text.size() <= 0x7FFF'FFFF;
     const auto textBytes = static_cast<std::uint32_t>(hasText ? text.size() : 0);
@@ -2439,10 +2535,17 @@ bool ContentIndex::add(EntryId entry, std::span<const grams::Key> keys, bool emp
         // Room in memory first, as these may let go of the lock: what is
         // looked up below is looked up after.
         if (!m_memory.empty() && m_memory.size() + keys.size() > kFlushPairs)
+#ifdef _WIN32
             flush(lock);
+#else
+            if (!m_flushing && !flush(lock)) return false;
+#endif
         // Grams come faster than a segment is written (on 16 threads,
         // without an antivirus): past another segment's worth, wait for it.
         m_flushed.wait(lock, [&] { return !m_flushing || m_memory.size() + keys.size() <= kFlushPairs; });
+#ifdef __linux__
+        if (m_storageError) return false;
+#endif
     }
     // The document's text: one a document has (found before, or come
     // meanwhile), else the one appended; appended again, under the lock,
@@ -2466,6 +2569,13 @@ bool ContentIndex::add(EntryId entry, std::span<const grams::Key> keys, bool emp
             m_textGarbage += textRef->bytes; // appended for this document alone
         return false;
     };
+#ifdef __linux__
+    if (hasText && !textRef) {
+        m_retryStorage = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+        if (!m_storageError.exchange(true)) qWarning("Content text storage failed, delaying retry");
+        return refuse();
+    }
+#endif
     if (m_docEntry.size() >= kMaxIds)
         return refuse();
     // As looked up before, unless the contents were numbered anew meanwhile
@@ -2494,7 +2604,11 @@ bool ContentIndex::add(EntryId entry, std::span<const grams::Key> keys, bool emp
         useText(doc, *textRef, textPrint);
     replaceLocked(entry, doc);
     if (m_memory.size() >= kFlushPairs)
+#ifdef _WIN32
         flush(lock); // last: nothing is looked up after
+#else
+        if (!m_flushing && !flush(lock)) return false;
+#endif
     return true;
 }
 
@@ -2617,6 +2731,10 @@ bool ContentIndex::flush(std::unique_lock<std::shared_mutex>& lock)
     }
     m_writing.reset();
     if (!segment) { // the pairs go back to memory, before those that came since
+#ifdef __linux__
+        m_storageError = true;
+        m_retryStorage = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+#endif
         qWarning("WinShun: content index flush segment %llu failed (%s)", static_cast<unsigned long long>(number),
             wrote ? "open" : "write");
         m_memory.insert(m_memory.begin(), writing->begin(), writing->end());
@@ -3511,7 +3629,11 @@ bool ContentIndex::restore(std::span<const char> data, std::size_t entryCount, c
         const bool inUse = numeric
             && (text ? m_textFile && m_textFile->number() == number
                      : std::find(used.begin(), used.end(), number) != used.end());
+#ifdef _WIN32
         if (!inUse && !QFile::remove(dir.filePath(name)) && numeric)
+#else
+        if (!inUse && numeric && posix::owned(dir.filePath(name)))
+#endif
             (text ? m_obsoleteTexts : m_obsolete).push_back(number);
     }
     m_changed = !ok || upgraded;
@@ -3559,13 +3681,21 @@ void ContentIndex::saved(const std::vector<std::uint64_t>& saved)
         if (std::find(saved.begin(), saved.end(), number) != saved.end())
             return false; // that snapshot still refers to it (merged away since)
         const QString path = segmentPath(number);
+#ifdef _WIN32
         return !QFile::exists(path) || QFile::remove(path);
+#else
+        return !posix::owned(path) || QFile::remove(path);
+#endif
     });
     std::erase_if(m_obsoleteTexts, [&](std::uint64_t number) {
         if (std::find(saved.begin(), saved.end(), number) != saved.end())
             return false;
         const QString path = textPath(number);
+#ifdef _WIN32
         return !QFile::exists(path) || QFile::remove(path);
+#else
+        return !posix::owned(path) || QFile::remove(path);
+#endif
     });
 }
 

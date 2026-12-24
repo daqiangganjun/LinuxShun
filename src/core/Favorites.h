@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __linux__
+#include "StableFile.h"
+#endif
 
 #include "SearchTypes.h"
 
@@ -329,6 +332,10 @@ private:
     void keepSorted(bool added); // after a change, before it is saved
     void save();
 
+#ifdef __linux__
+    posix::Persistence m_store;
+    bool m_combining = false;
+#endif
     QString m_filePath;
     QString m_pinsFile;
     FavoriteList m_items;

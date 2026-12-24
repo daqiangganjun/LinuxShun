@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __linux__
+#include "StableFile.h"
+#endif
 
 #include <QHash>
 #include <QString>
@@ -43,6 +46,9 @@ public:
 
     explicit History(QString filePath, int capacity = 200);
 
+#ifdef __linux__
+    bool loaded() const { return !m_held && !m_store.pending; }
+#endif
     void load();
     // `query`: what was typed to find it (empty: not found by typing, which
     // only counts the path). Kept as normalize() makes it.
@@ -90,7 +96,12 @@ private:
         bool admin = false;
     };
 
+#ifdef _WIN32
     void save() const;
+#else
+    void save();
+    posix::Persistence m_store;
+#endif
     static QString key(const QString& path);
 
     QString m_filePath;

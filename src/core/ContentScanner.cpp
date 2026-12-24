@@ -1,11 +1,18 @@
 #include "ContentScanner.h"
+#ifdef __linux__
+#include "ReadHandle.h"
+#endif
 
 #include "TextUtil.h"
 #include "Win32Util.h"
 
 #include <QStringDecoder>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "ContentIo.h"
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -50,6 +57,7 @@ constexpr std::size_t kRegexTailBytes = 64 * 1024; // of a line not yet whole, k
 
 unsigned systemLegacyCodePage()
 {
+#ifdef _WIN32
     const UINT acp = ::GetACP();
     if (acp != CP_UTF8)
         return acp;
@@ -67,6 +75,9 @@ unsigned systemLegacyCodePage()
     default:
         return 1252;
     }
+#else
+    return posix::legacyPage();
+#endif
 }
 
 std::size_t unitOf(TextEncoding e) noexcept
@@ -157,6 +168,7 @@ ContentScanner::ContentScanner(const ContentPattern& pattern, unsigned ansiCodeP
         term.utf16le = ByteFinder(std::move(le));
         term.utf16be = ByteFinder(std::move(be));
 
+#ifdef _WIN32
         const auto* wide = reinterpret_cast<const wchar_t*>(text.utf16());
         const int wideLen = static_cast<int>(text.size());
         BOOL usedDefault = FALSE;
@@ -168,6 +180,15 @@ ContentScanner::ContentScanner(const ContentPattern& pattern, unsigned ansiCodeP
             if (!usedDefault)
                 term.ansi.emplace(std::move(ansi));
         }
+#else
+        const auto codec = "CP" + QByteArray::number(m_codePage);
+        QStringEncoder encoder(codec.constData(), QStringConverter::Flag::Stateless);
+        if (encoder.isValid()) {
+            const QByteArray bytes = encoder(text);
+            if (!encoder.hasError())
+                term.ansi.emplace(bytes.toStdString());
+        }
+#endif
     }
 }
 
@@ -553,12 +574,16 @@ QString ContentScanner::decode(const char* data, std::size_t length, TextEncodin
         return decoder(QByteArrayView(data, len));
     }
     case TextEncoding::Ansi: {
+#ifdef _WIN32
         const int n = ::MultiByteToWideChar(codePage, 0, data, static_cast<int>(length), nullptr, 0);
         if (n <= 0)
             return {};
         QString out(n, Qt::Uninitialized);
         ::MultiByteToWideChar(codePage, 0, data, static_cast<int>(length), reinterpret_cast<wchar_t*>(out.data()), n);
         return out;
+#else
+        return webcodec::decode({data, len}, codePage, false).value_or(QString());
+#endif
     }
     }
     return {};
@@ -894,6 +919,7 @@ std::optional<ContentMatch> ContentScanner::scanFile(
         *large = false;
     if (unreadable)
         *unreadable = false;
+#ifdef _WIN32
     win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
         nullptr));
@@ -931,6 +957,23 @@ std::optional<ContentMatch> ContentScanner::scanFile(
         }
         return got;
     };
+#else
+    posix::Input file(path, cancelled);
+    struct stat st {};
+    if (!file.stat(st, cancelled)) {
+        if (unreadable) *unreadable = true;
+        return {};
+    }
+    if (maxBytes > 0 && st.st_size > maxBytes) {
+        if (large) *large = true;
+        return {};
+    }
+    const ReadFn read = [&](char* data, std::size_t count) {
+        const auto got = file.read(data, count, cancelled);
+        if (got < 0 && unreadable) *unreadable = true;
+        return got > 0 ? std::size_t(got) : 0;
+    };
+#endif
     return scan(read, kChunkBytes, cancelled);
 }
 

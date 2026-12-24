@@ -1,5 +1,9 @@
 #pragma once
 
+#ifdef __linux__
+#include <memory>
+#include <string_view>
+#endif
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +27,9 @@ struct FsChange {
     // cannot be made, nothing comes in its place (applyChanges), let alone
     // walked; the chosen folders' walk sets them right.
     bool moveOnly = false;
+#ifdef __linux__
+    bool retry = false;
+#endif
 };
 
 // Watches whole volumes for name changes with ReadDirectoryChangesW on one
@@ -86,6 +93,21 @@ public:
     // read: each would lose the root's events and have it walked again.
     static std::size_t bufferAfter(std::size_t bytes, bool completed, unsigned long error);
 
+#ifdef __linux__
+    struct Coverage {
+        std::vector<std::wstring> failed;
+        std::vector<std::wstring> skipped;
+        bool watching = true;
+        std::uint64_t overflows = 0;
+    };
+    Coverage coverage(std::wstring_view path) const;
+    void track(int fd, const std::wstring& path);
+    void failed(const std::wstring& path, int error);
+    void managedByCrawler();
+    void skip(const std::wstring& path);
+    void shutdown();
+    void ancestors(const std::wstring& root, const std::wstring& physical);
+#endif
 private:
     void run(std::stop_token stop);
 
@@ -98,6 +120,10 @@ private:
     std::vector<std::wstring> m_watching;
     std::uint64_t m_requested = 0;
     std::uint64_t m_done = 0;
+#ifdef __linux__
+    struct Platform;
+    std::unique_ptr<Platform> m_platform;
+#endif
     void* m_wake = nullptr; // event: m_wanted changed
     std::jthread m_thread;
 };

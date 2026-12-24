@@ -44,29 +44,9 @@ shellname::FolderInfoQ shellname::Resolver::resolveFolderInfoQ(const QString&, c
     return {};
 }
 
-auto findApp(const AppList &, QStringView) -> const AppInfo *
-{
-    unsupported("findApp");
-    return {};
-}
 
-auto isListedProgram(QStringView) -> bool
-{
-    unsupported("isListedProgram");
-    return false;
-}
 
-auto programApp(const QString &) -> AppInfo
-{
-    unsupported("programApp");
-    return {};
-}
 
-auto searchApps(const AppList &, const ParsedQuery &, const NameMatcher &, const QStringList &, const History::Affinities &, FuzzyMode) -> std::vector<AppHit>
-{
-    unsupported("searchApps");
-    return {};
-}
 
 auto windowsAppUses() -> std::vector<AppUse>
 {
@@ -74,64 +54,11 @@ auto windowsAppUses() -> std::vector<AppUse>
     return {};
 }
 
-auto frequentApps(const AppList &, const History &, const std::vector<AppUse> &, qint64, std::size_t, const QStringList &) -> std::vector<std::size_t>
-{
-    unsupported("frequentApps");
-    return {};
-}
 
 auto userIsAdministrator() -> bool
 {
     unsupported("userIsAdministrator");
     return false;
-}
-
-auto isPowerCommand(QStringView) noexcept -> bool
-{
-    unsupported("isPowerCommand");
-    return false;
-}
-
-auto powerCommandAction(QStringView) noexcept -> QStringView
-{
-    unsupported("powerCommandAction");
-    return {};
-}
-
-auto powerCommandNeedsConfirm(QStringView) noexcept -> bool
-{
-    unsupported("powerCommandNeedsConfirm");
-    return false;
-}
-
-auto comesWithSwitches(QStringView) noexcept -> bool
-{
-    unsupported("comesWithSwitches");
-    return false;
-}
-
-auto isOwnPlace(const PlaceInfo &) noexcept -> bool
-{
-    unsupported("isOwnPlace");
-    return false;
-}
-
-auto isOwnCommand(QStringView) noexcept -> bool
-{
-    unsupported("isOwnCommand");
-    return false;
-}
-
-auto windowsPlacesRead(const PlaceList &) noexcept -> bool
-{
-    unsupported("windowsPlacesRead");
-    return false;
-}
-
-auto searchPlaces(const PlaceList &, const ParsedQuery &, const NameMatcher &, const QStringList &, const History::Affinities &) -> std::vector<PlaceHit>
-{
-    unsupported("searchPlaces");
-    return {};
 }
 
 auto splitCommand(const QString &) -> std::pair<QString, QString>
@@ -144,48 +71,6 @@ auto describeCommand(const QString &) -> QString
 {
     unsupported("describeCommand");
     return {};
-}
-
-auto rankedBefore(const SearchResult &, const SearchResult &, RankBy) noexcept -> bool
-{
-    unsupported("rankedBefore");
-    return false;
-}
-
-auto appResult(const AppInfo &, bool, int) -> SearchResult
-{
-    unsupported("appResult");
-    return {};
-}
-
-auto favoriteResult(const Favorite &, const AppList *, const PlaceList *, QStringView, const FavoriteGroupList *) -> SearchResult
-{
-    unsupported("favoriteResult");
-    return {};
-}
-
-auto OwnFolders::holds(std::wstring_view) const -> bool
-{
-    unsupported("OwnFolders::holds");
-    return false;
-}
-
-auto hasDirectoryLink(std::wstring_view, std::wstring_view) -> bool
-{
-    unsupported("hasDirectoryLink");
-    return false;
-}
-
-auto Crawler::isExcludedDir(std::wstring_view, std::wstring_view) const -> bool
-{
-    unsupported("Crawler::isExcludedDir");
-    return false;
-}
-
-auto Crawler::isExcludedPath(std::wstring_view) const -> bool
-{
-    unsupported("Crawler::isExcludedPath");
-    return false;
 }
 
 auto tray::running(const AppList &, const SearchResults &) -> std::vector<TrayApp>
@@ -301,18 +186,6 @@ auto ShareIndexer::offline(std::wstring_view) const -> bool
     return false;
 }
 
-auto ContentScanner::decodeText(std::string_view) -> QString
-{
-    unsupported("ContentScanner::decodeText");
-    return {};
-}
-
-auto DocExtractor::extractTableFile(std::wstring_view, std::int64_t, const std::function<bool ()> &) -> TableResult
-{
-    unsupported("DocExtractor::extractTableFile");
-    return {};
-}
-
 auto wsl::distributions() -> std::vector<Distribution>
 {
     unsupported("wsl::distributions");
@@ -367,18 +240,6 @@ auto commandlaunch::terminalOfApp(const QString &, const QString &) -> QString
     return {};
 }
 
-auto filetext::read(const std::wstring &, const Sources &, std::int64_t, const std::function<bool ()> &) -> Result
-{
-    unsupported("filetext::read");
-    return {};
-}
-
-auto filetext::readHead(const std::wstring &, std::size_t) -> Head
-{
-    unsupported("filetext::readHead");
-    return {};
-}
-
 auto webdav::clientDisabled() -> bool
 {
     unsupported("webdav::clientDisabled");
@@ -397,4 +258,6 @@ auto webdav::clientRunning() -> bool
     return false;
 }
 
+bool share::answersNow(std::wstring_view, bool, std::chrono::milliseconds) { unsupported("share::answersNow"); return false; }
+QString shellname::folderIcon(const QString&) { unsupported("shellname::folderIcon"); return {}; }
 } // namespace ws

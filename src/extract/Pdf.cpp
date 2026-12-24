@@ -24,9 +24,11 @@ bool loadPdfium()
         // program (Win顺, WinShunExtract) and in the folders the process added
         // with AddDllDirectory: a library plugin lives in the user's plugins
         // folder, and its stub adds Win顺's. Never PATH or the current folder.
+#ifdef _WIN32
         if (!::LoadLibraryExW(
                 L"pdfium.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_USER_DIRS))
             return false;
+#endif
         FPDF_InitLibrary();
         return true;
     }();

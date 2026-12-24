@@ -81,6 +81,10 @@ void decodeAppend(std::u16string& out, std::string_view in)
             }
             cp = (cp << 6) | (cc & 0x3F);
         }
+#ifdef __linux__
+        if ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000) || cp > 0x10FFFF)
+            ok = false;
+#endif
         if (!ok) {
             out.push_back(0xFFFD);
             ++i;

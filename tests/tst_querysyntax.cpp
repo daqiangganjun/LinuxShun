@@ -7,6 +7,9 @@
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
+#ifdef __linux__
+#include "QueuedResults.h"
+#endif
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
@@ -428,7 +431,12 @@ private slots:
 
         IndexService index(dir.filePath(u"index"_s), IndexService::Options {});
         SearchEngine engine(&index);
+#ifdef _WIN32
         QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+#else
+        QueuedResults queuedResults(engine);
+        QSignalSpy spy(&queuedResults, &QueuedResults::ready);
+#endif
         SearchEngine::Request req;
         req.scope = Scope::All;
         req.startList = StartList::Opened;

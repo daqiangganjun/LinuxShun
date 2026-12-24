@@ -433,6 +433,9 @@ public:
         std::uint64_t textBytes = 0; // the text file, with what dead documents left
     };
     Stats stats() const;
+#ifdef __linux__
+    bool storageError() const { return m_storageError.load(); }
+#endif
 
 private:
     class Segment;
@@ -494,6 +497,10 @@ private:
     void resetLocked();
 
     QString m_directory;
+#ifdef __linux__
+    std::atomic<bool> m_storageError {false};
+    std::chrono::steady_clock::time_point m_retryStorage {};
+#endif
     mutable std::shared_mutex m_mutex;
     // Documents, by id.
     std::vector<EntryId> m_docEntry;

@@ -8,6 +8,9 @@
 
 #include <QSet>
 #include <QSignalSpy>
+#ifdef __linux__
+#include "QueuedResults.h"
+#endif
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -157,7 +160,12 @@ private slots:
                 index->setModified(static_cast<EntryId>(i), t += 100); // each a little later
         }
         SearchEngine engine(&service);
+#ifdef _WIN32
         QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+#else
+        QueuedResults queuedResults(engine);
+        QSignalSpy spy(&queuedResults, &QueuedResults::ready);
+#endif
         const auto search = [&](const QString& text, Scope scope, const QStringList& preferred,
                                 KindOrder kindOrder = KindOrder::FilesFirst, RankBy rankBy = RankBy::Match) {
             spy.clear();
@@ -306,7 +314,12 @@ private slots:
             index->add(tool, "plan.txt", EntryFlag::LowPriority);
         }
         SearchEngine engine(&service);
+#ifdef _WIN32
         QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+#else
+        QueuedResults queuedResults(engine);
+        QSignalSpy spy(&queuedResults, &QueuedResults::ready);
+#endif
         const QString root = u"F:\\wsfolderstest\\"_s;
         const auto search = [&](SearchEngine::Request request) {
             spy.clear();

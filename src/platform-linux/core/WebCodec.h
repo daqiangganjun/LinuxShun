@@ -5,5 +5,5 @@
 #include <optional>
 
 namespace ws::webcodec {
-std::optional<QString> decode(QByteArrayView bytes, unsigned codePage);
+std::optional<QString> decode(QByteArrayView bytes, unsigned codePage, bool strict = true);
 }

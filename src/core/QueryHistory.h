@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __linux__
+#include "StableFile.h"
+#endif
 
 #include <QStringList>
 #include <optional>
@@ -17,7 +20,12 @@ public:
     void resetNavigation();
 
 private:
+#ifdef _WIN32
     bool save() const;
+#else
+    bool save();
+    posix::Persistence m_store;
+#endif
     QString m_fileName;
     bool m_held = false; // load() found the file held by another program (HeldFile.h): not written over
     QStringList m_items;

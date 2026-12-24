@@ -7,8 +7,13 @@
 #include <QFileInfo>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <cfgmgr32.h>
 #include <winioctl.h>
+#else
+#include "StableFile.h"
+#include <sys/stat.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -47,9 +52,13 @@ std::vector<File> filesIn(const QString& folder)
     for (const QFileInfo& f :
         QDir(contentPath(folder)).entryInfoList({u"*.grams"_s, u"*.texts"_s}, QDir::Files | QDir::Hidden))
         files.push_back({kContent + u'/' + f.fileName(), static_cast<std::uint64_t>(f.size())});
+#ifdef __linux__
+    std::erase_if(files, [&](const auto& f) { return !posix::owned(QDir(folder).filePath(f.name)); });
+#endif
     return files;
 }
 
+#ifdef _WIN32
 std::wstring nativePath(const QString& folder, const QString& name)
 {
     return win32::longPath(QDir::toNativeSeparators(QDir::cleanPath(folder + u'/' + name)).toStdWString());
@@ -188,6 +197,7 @@ bool removableAbove(DEVINST disk)
     return false;
 }
 
+#endif
 } // namespace
 
 QString snapshotPath(const QString& folder)
@@ -207,7 +217,11 @@ QString scopePath(const QString& folder)
 
 bool hasIndex(const QString& folder)
 {
+#ifdef _WIN32
     return QFileInfo(snapshotPath(folder)).isFile();
+#else
+    return posix::owned(snapshotPath(folder));
+#endif
 }
 
 std::uint64_t size(const QString& folder)
@@ -221,6 +235,7 @@ std::uint64_t size(const QString& folder)
 bool onlyIndexFiles(const QString& folder)
 {
     const auto all = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
+#ifdef _WIN32
     const auto isSegment = [](const QFileInfo& f) {
         return f.isFile()
             && (f.suffix().compare(u"grams", Qt::CaseInsensitive) == 0
@@ -236,10 +251,25 @@ bool onlyIndexFiles(const QString& folder)
                 && (entry.fileName().size() == name.size() || entry.fileName()[name.size()] == u'.');
         });
     });
+#else
+    const auto path = posix::dataPath(folder);
+    if (path.isEmpty() || QFileInfo(path).isSymLink()) return false;
+    posix::Fd dir(posix::openPath(posix::native(path), O_DIRECTORY | O_RDONLY));
+    if (dir.fd < 0) return errno == ENOENT;
+    for (const auto& entry : QDir(path).entryInfoList(all)) {
+        if (entry.isSymLink()) return false;
+        if (entry.fileName() == kContent && entry.isDir()) {
+            for (const auto& file : QDir(entry.filePath()).entryInfoList(all))
+                if (!posix::owned(file.filePath())) return false;
+        } else if ((entry.fileName() != kSnapshot && entry.fileName() != kScope) || !posix::owned(entry.filePath())) return false;
+    }
+    return true;
+#endif
 }
 
 bool onExternalDisk(const QString& folder)
 {
+#ifdef _WIN32
     const QString path = QDir::cleanPath(QDir::fromNativeSeparators(folder));
     if (path.size() < 2 || path[1] != u':')
         return false;
@@ -298,6 +328,10 @@ std::optional<bool> onSpinningDisk(const QString& folder)
     }
     return unknown ? std::nullopt : std::optional(false);
 }
+#else
+    return isExternalVolume(folder.toStdWString());
+}
+#endif
 
 void readIntoCache(const std::vector<QString>& files, const std::function<bool()>& cancelled)
 {
@@ -305,6 +339,7 @@ void readIntoCache(const std::vector<QString>& files, const std::function<bool()
     constexpr DWORD kChunk = 1 << 20;
     const auto buffer = std::make_unique_for_overwrite<char[]>(kChunk);
     for (const QString& path : files) {
+#ifdef _WIN32
         const std::wstring native = win32::longPath(QDir::toNativeSeparators(path).toStdWString());
         const win32::UniqueHandle file(::CreateFileW(native.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -312,12 +347,20 @@ void readIntoCache(const std::vector<QString>& files, const std::function<bool()
             continue; // merged away meanwhile
         alignas(8) FILE_IO_PRIORITY_HINT_INFO hint {IoPriorityHintLow};
         ::SetFileInformationByHandle(file.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
+#else
+        posix::Fd file(posix::openRegular(posix::native(path)));
+        if (file.fd < 0) continue;
+#endif
         for (;;) {
             if (cancelled())
                 return;
             const auto started = std::chrono::steady_clock::now();
+#ifdef _WIN32
             DWORD got = 0;
             if (!::ReadFile(file.get(), buffer.get(), kChunk, &got, nullptr) || got == 0)
+#else
+            if (::read(file.fd, buffer.get(), kChunk) <= 0)
+#endif
                 break;
             // Out of the cache it took no time. Off the disk: rest as long
             // (a fifth of a second at most, so that cancelling is quick).
@@ -335,14 +378,20 @@ std::error_code copy(const QString& from, const QString& to, const Progress& pro
     for (const File& f : files)
         total += f.bytes;
 
+#ifdef _WIN32
     remove(to); // what an earlier attempt left there
     std::error_code error;
     std::filesystem::create_directories(std::filesystem::path(contentPath(to).toStdWString()), error);
     if (error)
         return error;
+#else
+    if (!onlyIndexFiles(to) || !filesIn(to).empty()) return std::make_error_code(std::errc::file_exists);
+    if (!QDir().mkpath(contentPath(to))) return std::make_error_code(std::errc::permission_denied);
+#endif
 
     std::uint64_t before = 0;
     for (const File& f : files) {
+#ifdef _WIN32
         Copying copying {progress, before, total};
         BOOL cancel = FALSE;
         if (!::CopyFileExW(nativePath(from, f.name).c_str(), nativePath(to, f.name).c_str(),
@@ -351,11 +400,27 @@ std::error_code copy(const QString& from, const QString& to, const Progress& pro
             remove(to);
             return error;
         }
+#else
+        QFile input(QDir(from).filePath(f.name));
+        posix::Output output(QDir(to).filePath(f.name));
+        bool ok = posix::openForLoad(input) == posix::Read::Opened && posix::owned(input.handle())
+            && output.previous.isEmpty() && output.open(QIODevice::WriteOnly);
+        while (ok && !input.atEnd()) {
+            const auto data = input.read(1 << 20);
+            ok = !data.isEmpty() && output.write(data) == data.size()
+                && (!progress || progress(before + input.pos(), total));
+        }
+        if (!ok || input.error() || !output.commit()) {
+            remove(to);
+            return std::make_error_code(std::errc::io_error);
+        }
+#endif
         before += f.bytes;
     }
     // On the disk before the originals are deleted: a power cut right after
     // must not take both. The pages stay in the file cache, for the first
     // searches from the new place.
+#ifdef _WIN32
     for (const File& f : files) {
         const win32::UniqueHandle file(::CreateFileW(nativePath(to, f.name).c_str(), GENERIC_WRITE, FILE_SHARE_READ,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -365,6 +430,7 @@ std::error_code copy(const QString& from, const QString& to, const Progress& pro
             return error;
         }
     }
+#endif
     if (progress)
         progress(total, total);
     return {};
@@ -373,8 +439,13 @@ std::error_code copy(const QString& from, const QString& to, const Progress& pro
 void remove(const QString& folder)
 {
     for (const File& f : filesIn(folder))
+#ifdef _WIN32
         ::DeleteFileW(nativePath(folder, f.name).c_str());
     ::RemoveDirectoryW(nativePath(folder, kContent).c_str()); // only once it is empty
+#else
+        if (const auto file = QDir(folder).filePath(f.name); posix::owned(file)) QFile::remove(file);
+    ::rmdir(posix::native(contentPath(folder)));
+#endif
 }
 
 } // namespace ws::indexfolder

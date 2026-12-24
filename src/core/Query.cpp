@@ -1,4 +1,7 @@
 #include "Query.h"
+#ifdef __linux__
+#include "PosixPath.h"
+#endif
 
 #include "FuzzyMatch.h"
 #include "PathText.h"
@@ -731,7 +734,11 @@ bool regexMatches(const QRegularExpression& expression, std::string_view name)
 {
     thread_local std::u16string utf16;
     utf16.clear();
+#ifdef _WIN32
     wtf8::decodeAppend(utf16, name);
+#else
+    posix::appendName(utf16, name);
+#endif
     return expression.matchView(QStringView(utf16.data(), static_cast<qsizetype>(utf16.size()))).hasMatch();
 }
 
@@ -833,9 +840,17 @@ qsizetype folderPathAt(const QString& text, qsizetype from, QString& path)
     }
     const bool drive = rest.size() >= 3 && rest[0].isLetter() && rest[0].unicode() < 128 && rest[1] == u':'
         && isScopeSeparator(rest[2]);
+#ifdef _WIN32
     if (!drive && !rest.startsWith(u"\\\\") && !rest.startsWith(u'%'))
+#else
+    if (!rest.startsWith(u'/') && !drive && !rest.startsWith(u"\\\\") && !rest.startsWith(u'%'))
+#endif
         return 0;
+#ifdef _WIN32
     for (qsizetype i = 2; i < rest.size(); ++i) {
+#else
+    for (qsizetype i = 0; i < rest.size(); ++i) {
+#endif
         if (rest[i] == u'"')
             return 0;
         if (separatorEnds(i)) {
@@ -1301,7 +1316,13 @@ ParsedQuery parseQuery(const QString& text, bool regexTerms, bool allowFuzzyPref
     if (typed.folder.isEmpty()) {
         addWords(text, spans);
     } else {
+#ifdef _WIN32
         const QString folder = typed.folder.endsWith(u'\\') ? typed.folder : typed.folder + u'\\';
+#else
+        const QString folder = typed.folder.startsWith(u'/') ?
+            (typed.folder.endsWith(u'/') ? typed.folder : typed.folder + u'/') :
+            (typed.folder.endsWith(u'\\') ? typed.folder : typed.folder + u'\\');
+#endif
         const QString rest = typed.name.trimmed();
         // No name starts with a space: after "\ " the folder's path has ended,
         // and syntax tokens or several words there are separate terms ("D:\ 报告 2025", "D:\ ^foo").
@@ -1387,8 +1408,13 @@ ParsedQuery parseQuery(const QString& text, bool regexTerms, bool allowFuzzyPref
             }
         }
 
+#ifdef _WIN32
         if (!quotedLiteral && std::any_of(token.cbegin(), token.cend(), isPathSeparator)) {
             QStringList parts = token.split(separatorRegex());
+#else
+        if (!quotedLiteral && std::any_of(token.cbegin(), token.cend(), isPathSeparator)) {
+            QStringList parts = token.startsWith(u'/') ? token.split(u'/') : token.split(separatorRegex());
+#endif
             const QString last = parts.takeLast();
             for (const QString& part : parts) {
                 if (!part.isEmpty())
@@ -2530,7 +2556,12 @@ NameMatcher::MatchResult NameMatcher::matchPathDetailed(const QString& fullPath,
     }
     if (!m_filter.fits(modified, size, isDir))
         return {};
+#ifdef _WIN32
     QStringList parts = fullPath.split(separatorRegex(), Qt::SkipEmptyParts);
+#else
+    QStringList parts = fullPath.startsWith(u'/') ? fullPath.split(u'/', Qt::SkipEmptyParts)
+                                                   : fullPath.split(separatorRegex(), Qt::SkipEmptyParts);
+#endif
     if (parts.isEmpty())
         return {};
     const std::string name = wtf8::fromUtf16(wtf8::view(parts.takeLast()));

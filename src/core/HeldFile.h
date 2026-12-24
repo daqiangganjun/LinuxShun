@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __linux__
+#include "PosixPath.h"
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -39,7 +42,11 @@ inline bool fileHeld(const std::wstring& path, std::chrono::milliseconds patienc
             return false; // none there
 #else
         QFile file(QString::fromStdWString(path));
+#ifdef _WIN32
         if (file.open(QIODevice::ReadOnly) || !file.exists())
+#else
+        if (posix::openForLoad(file) != posix::Read::Unknown)
+#endif
             return false;
 #endif
         if (std::chrono::steady_clock::now() >= until)

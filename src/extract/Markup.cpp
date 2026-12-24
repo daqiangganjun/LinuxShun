@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include "WebCodec.h"
+#endif
 // Documents that are text files under a document's name: HTML or XML tables
 // that web systems export as ".xls", Excel 2003's XML spreadsheets, CSV
 // saved as ".xls", and the like.
@@ -147,6 +150,7 @@ char32_t entity(std::u16string_view name)
 
 std::u16string decodeCodePage(std::string_view bytes, unsigned codePage)
 {
+#ifdef _WIN32
     std::u16string out;
     std::size_t done = 0;
     while (done < bytes.size()) {
@@ -173,6 +177,9 @@ std::u16string decodeCodePage(std::string_view bytes, unsigned codePage)
         done += n;
     }
     return out;
+#else
+    return webcodec::decode(QByteArrayView(bytes.data(), bytes.size()), codePage, false).value_or(QString()).toStdU16String();
+#endif
 }
 
 Status extractPlain(std::string_view bytes, Writer& out, unsigned codePage)
