@@ -23,7 +23,7 @@
 
 #include "winshun.h"
 #ifdef __linux__
-#include "PluginSettings.h"
+#include "TranslationSettings.h"
 #endif
 
 #include "Http.h"
@@ -125,6 +125,10 @@ public:
     ~Translate() override
     {
         stopDictionaryWorker();
+#ifdef __linux__
+        for (auto& [_,cmd] : m_commands) cmd.cancel=true;
+        m_commands.clear();
+#endif
         stopWorker();
         stopJob();
         stopTest();
@@ -159,6 +163,31 @@ protected:
 
     void queryAsync(const winshun::Query& q, std::function<void(Json)> reply) override
     {
+#ifdef __linux__
+        if (q.source=="command" && (q.command=="tr" || q.command=="aidict")) {
+            const auto snapshot=tr::settingsFrom(settings());
+            const bool zh=chinese(), showLinks=links();
+            std::erase_if(m_commands,[](const auto& job){return job.second.done.load();});
+            if (m_commands.size()>=16 || m_commands.contains(q.queryId)) {
+                reply(itemsAnswer({{tr::failedRow(zh ? "翻译请求过多" : "Too many requests",zh)}}));
+                return;
+            }
+            auto& command=m_commands[q.queryId];
+            command.worker=std::jthread([this,&command,q,snapshot,zh,showLinks,reply=std::move(reply)] {
+                Json answer;
+                try {
+                    const auto selected=serviceFor(snapshot,q);
+                    if (auto early=gate(q,selected,zh)) answer=itemsAnswer({std::move(*early)});
+                    else answer=itemsAnswer(once(q,selected,zh,kCommandBudgetMs,showLinks,&command.cancel));
+                } catch (...) {
+                    answer=itemsAnswer({{tr::failedRow(zh?"无法完成请求":"Could not complete the request",zh)}});
+                }
+                reply(std::move(answer));
+                command.done=true;
+            });
+            return;
+        }
+#endif
         stopWorker();
         m_queryId = q.queryId;
         m_canceled = false;
@@ -215,6 +244,12 @@ protected:
 
     void cancel(long long queryId) override
     {
+#ifdef __linux__
+        if (auto found=m_commands.find(queryId); found!=m_commands.end()) {
+            found->second.cancel=true;
+            return;
+        }
+#endif
         if (queryId == m_queryId) {
             m_canceled = true;
             wakeWaiter();
@@ -235,6 +270,10 @@ protected:
     {
 #ifdef __linux__
         stopDictionaryWorker();
+#endif
+#ifdef __linux__
+        for (auto& [_,cmd] : m_commands) cmd.cancel=true;
+        m_commands.clear();
 #endif
         stopWorker();
         stopJob();
@@ -261,6 +300,10 @@ protected:
     void shuttingDown() override
     {
         stopDictionaryWorker();
+#ifdef __linux__
+        for (auto& [_,cmd] : m_commands) cmd.cancel=true;
+        m_commands.clear();
+#endif
         stopWorker();
         stopJob();
         stopTest();
@@ -631,7 +674,11 @@ private:
     }
 
     // One request, answered within `budgetMs`.
+#ifdef _WIN32
     Outcome once(const winshun::Query& q, const tr::Settings& settings, bool zh, int budgetMs, bool settingsLinks)
+#else
+    Outcome once(const winshun::Query& q, const tr::Settings& settings, bool zh, int budgetMs, bool settingsLinks,const std::atomic_bool* commandCancel=nullptr)
+#endif
     {
         const tr::TranslationInput input = q.command == "aidict"
             ? tr::TranslationInput {winshun::trim(q.text), settings.target.empty() ? "auto" : settings.target}
@@ -645,11 +692,20 @@ private:
             return {};
         const tr::Request request = tr::buildRequest(settings, text, target, q.command == "aidict");
         const int left = budgetMs - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
+#ifdef _WIN32
         const tr::Response response = send(settings, request, left, &m_canceled);
+#else
+        const tr::Response response=send(settings,request,left,commandCancel ? commandCancel : &m_canceled);
+#endif
         logRequest(settings, started, response);
+#ifdef _WIN32
         if (m_canceled)
             return {};
         return conclude(q, settings, response, nullptr, text, target, zh, settingsLinks);
+#else
+        if (commandCancel ? commandCancel->load() : m_canceled.load()) return {};
+        return conclude(q,settings,response,nullptr,text,target,zh,settingsLinks);
+#endif
     }
 
     // One request to a service, a busy one asked again (postRetrying). A
@@ -954,6 +1010,13 @@ private:
     std::atomic_bool m_dictionaryBusy = false;
     std::mutex m_downloadMutex; // m_download
     Download m_download;
+#ifdef __linux__
+    struct CommandRequest {
+        std::atomic_bool cancel=false,done=false;
+        std::jthread worker;
+    };
+    std::map<long long,CommandRequest> m_commands;
+#endif
     std::thread m_worker;
     std::atomic_bool m_canceled = false;
     long long m_queryId = 0;

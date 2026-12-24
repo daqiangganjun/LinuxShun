@@ -8,6 +8,7 @@
 
 #ifdef __linux__
 #include "Topmost.h"
+#include <QTimer>
 #endif
 #include "winshun.h"
 
@@ -51,12 +52,41 @@ protected:
     std::string name() const override { return "winshun.topmost"; }
 
 #ifdef __linux__
+    QObject m_windowChanges;
+    void queryAsync(const Query& q,std::function<void(Json)> reply) override
+    {
+        if (auto* wm=ws::plugins::desktop().wm.data(); wm && wm->windows().isEmpty()) {
+            QTimer::singleShot(120,&m_windowChanges,[this,q,reply=std::move(reply)] { reply(queryResult(q)); });
+        } else reply(queryResult(q));
+    }
+    Json queryResult(const Query& q) override
+    {
+        // KWin 的窗口列表可在首次查询返回后才到达。宿主只刷新声明了 rerun 的查询。
+        return Json::Object {{"items",winshun::itemsJson(query(q))},{"rerun",2}};
+    }
     void hotkeysInvalidated() override { m_hotkey = "\x01"; applyHotkey(); }
 #endif
     void initialized() override
     {
         m_note = std::make_unique<topmost::Note>();
         m_borders = std::make_unique<topmost::Borders>();
+#ifdef __linux__
+        if (auto* wm=ws::plugins::desktop().wm.data()) {
+            using namespace KWayland::Client;
+            auto track=[this](PlasmaWindow* window) {
+                auto changed=[this]{ refresh(); };
+                QObject::connect(window,&PlasmaWindow::unmapped,&m_windowChanges,changed);
+                QObject::connect(window,&PlasmaWindow::titleChanged,&m_windowChanges,changed);
+                QObject::connect(window,&PlasmaWindow::keepAboveChanged,&m_windowChanges,changed);
+                QObject::connect(window,&PlasmaWindow::geometryChanged,&m_windowChanges,changed,Qt::SingleShotConnection);
+            };
+            for (auto* window:wm->windows()) track(window);
+            QObject::connect(wm,&PlasmaWindowManagement::windowCreated,&m_windowChanges,[this,track](PlasmaWindow* window){
+                track(window);
+                refresh();
+            });
+        }
+#endif
         applyLook();
         applyBorder();
         applyHotkey();

@@ -16,6 +16,9 @@
 #include "platform/SiteIcons.h"
 #include "FilePreview.h"
 #include "Host.h"
+#ifdef __linux__
+#include "SwitchPlugin.h"
+#endif
 #include "IndexService.h"
 #include "KeyChord.h"
 #include "Merge.h"
@@ -882,8 +885,15 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
             return;
         }
         if (ws::isPowerCommand(place.target)) { // Win顺's own power/session commands (GitHub #428)
+#ifdef _WIN32
             const auto powerAction = power::parseAction(ws::powerCommandAction(place.target).toString());
             if (!powerAction) {
+#else
+            const auto command=ws::powerCommandAction(place.target);
+            const auto powerAction=command==u"signout" ? u"logout"_s : command.toString();
+            const auto provider=m_plugins ? SwitchPlugin::provider(m_plugins->catalog()) : QString();
+            if (provider.isEmpty() || !SwitchPlugin::powerCommands(*m_plugins)) {
+#endif
                 flash(tr("暂不支持“%1”").arg(place.name));
                 return;
             }
@@ -897,10 +907,18 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
             }
             disarmPower();
             emit dismissRequested();
+#ifdef _WIN32
             power::execute(*powerAction, [self = QPointer(this), name = place.name](const QString& error) {
                 if (!error.isEmpty() && self)
                     emit self->openFailed(u"%1（%2）"_s.arg(name, error));
             });
+#else
+            m_plugins->request(provider,u"systemSwitches/power"_s,{{u"action"_s,powerAction},
+                {u"confirmed"_s,true}},[self=QPointer(this),name=place.name](bool ok,const QJsonValue& result){
+                if (self && (!ok || !result.toObject().value(u"ok"_s).toBool()))
+                    emit self->openFailed(self->tr("%1未执行，请检查系统会话和权限。").arg(name));
+            });
+#endif
             return;
         }
         remember(place.path, fromSearch ? m_shownText : QString());

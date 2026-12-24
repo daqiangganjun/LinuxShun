@@ -1,6 +1,7 @@
 #include "LinuxStartup.h"
 #include "clipboard/WinV.h"
 #include "Desktop.h"
+#include "BundledPlugins.h"
 #include "FilePreview.h"
 #include "QmlRuntime.h"
 #include <QCryptographicHash>
@@ -180,7 +181,11 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
             return 2;
         }
         QProcess tool;
-        tool.setProgram(QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s);
+        const auto bin=QCoreApplication::applicationDirPath();
+        const auto program=plugin::bundled::program(QDir::cleanPath(bin+u"/../share/linuxshun/plugins/winshun.capture"_s),
+            u"winshun.capture"_s,u"WinShunCapture"_s);
+        if (program.isEmpty()) { qCritical("Missing capture program"); return 2; }
+        tool.setProgram(program);
         tool.setArguments({u"--capture"_s});
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert(u"WS_DATA_DIR"_s,path);

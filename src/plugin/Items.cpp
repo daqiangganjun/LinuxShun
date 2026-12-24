@@ -284,6 +284,14 @@ Effects parseEffects(const QJsonValue& value)
         } else if (type == u"notify") {
             effect.kind = Effect::Kind::Notify;
             effect.text = o.value(u"text"_s).toString();
+#ifdef __linux__
+        } else if (type == u"paste") {
+            effect.text=o.value(u"text"_s).toString();
+            if (effect.text.isEmpty() || effect.text.size()>1000000) continue;
+            effect.kind=Effect::Kind::Keep;
+            effect.paste=true;
+            effect.pasteExclude=o.value(u"exclude"_s).toString();
+#endif
         } else if (type == u"copy") {
             effect.kind = Effect::Kind::Copy;
             effect.text = o.value(u"text"_s).toString();

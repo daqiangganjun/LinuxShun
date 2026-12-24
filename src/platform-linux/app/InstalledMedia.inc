@@ -20,6 +20,7 @@ if (mode.startsWith("installed-")) {
     };
     auto frame = [&]{return qApp->property("overlayFrame").toLongLong();};
     VERIFY(source.isValid() && app.m_pluginHost);
+#include "PluginFlow.inc"
     VERIFY(until([&]{return hidden() && w->property("prewarmed").toBool() && d.shortcuts.contains(400);},9000));
     if (mode=="installed-commands") {
         auto file=work+u"/alpha space.png"_s, next=work+u"/next.png"_s;

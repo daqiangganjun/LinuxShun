@@ -181,6 +181,9 @@ using namespace std::chrono_literals;
 
 #ifdef _WIN32
 namespace ws::appparts {
+#else
+namespace ws {
+#endif
 
 bool localSendNeedsUpdate(const plugin::Catalog& catalog)
 {
@@ -188,6 +191,7 @@ bool localSendNeedsUpdate(const plugin::Catalog& catalog)
     return entry && entry->manifest && QVersionNumber::fromString(entry->manifest->version) < QVersionNumber(1, 0, 1);
 }
 
+#ifdef _WIN32
 QScreen* screenOf(HMONITOR monitor)
 {
     for (QScreen* screen : QGuiApplication::screens()) {
@@ -213,8 +217,6 @@ void reconcileScreenScale(const char* when)
         stale > 0 ? "told to read the monitors again" : "its observer of display changes was not found");
 }
 
-#else
-namespace ws {
 #endif
 QList<std::pair<QString, QString>> favoriteKeywords(const Favorites& favorites)
 {
@@ -1463,7 +1465,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_clipboard.get(), &Clipboard::pinTextRequested, this, &App::pinText);
     connect(m_clipboard.get(), &Clipboard::editRequested, this,
         [this](qint64 id, const QString& file) { pictureAction(u"edit"_s, id, file, false); });
-#ifdef _WIN32
     connect(m_clipboard.get(), &Clipboard::lanSendSetupRequested, this, [this](bool update) {
         hideClipboard(false);
         if (update) {
@@ -1478,7 +1479,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         [this](const QString& text, const QStringList& files) { lanSend(text, files, true); });
     // The history changed (a screenshot taken, removed, put back): the
     // launcher's screenshot list too, while it shows it.
-#endif
     connect(m_clipboard.get(), &Clipboard::categoriesChanged, m_launcher.get(), &Launcher::refreshScreenshots);
 #ifdef _WIN32
     connect(m_clipboard.get(), &Clipboard::keysReleased, this, [this] {

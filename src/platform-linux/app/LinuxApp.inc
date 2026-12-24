@@ -61,11 +61,17 @@
     bool prepareToQuit();
     void createPluginHost();
     void applyPlugins();
+    void applySwitches();
+    std::unique_ptr<SwitchPlugin> m_switchPlugin;
+    std::unique_ptr<Switches> m_switches;
+    void lanSend(const QString&,const QStringList&,bool);
     const WebShortcuts& activeWebShortcuts() const;
     void applyWebSearch();
     bool openWebSearch(const QString&);
     QList<Settings::CommandHotkey> m_commandHotkeys;
     QHash<QString,QString> m_commandHotkeyErrors;
+    QHash<QString,QString> m_settingHotkeyErrors;
+    void setPluginHotkeyErrors(const QString&,const QJsonObject&);
     int m_selectionAsk=0;
     void commandHotkey(const QString&);
     void applyCommandHotkeys();

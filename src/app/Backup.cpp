@@ -189,16 +189,31 @@ void Backup::exportFor(const QString& file, const QString& unlessHash, std::func
     const QString settingsFile = Settings::filePath();
     const QString dataFolder = Settings::dataDir();
     const QString version = QCoreApplication::applicationVersion();
+#ifdef _WIN32
     QThreadPool::globalInstance()->start([file, unlessHash, settingsFile, dataFolder, version, done = std::move(done)]() mutable {
+#else
+    QThreadPool::globalInstance()->start([file, unlessHash, settingsFile, dataFolder, version,
+        self=QPointer(this), ordinary=m_ordinaryOnly, done = std::move(done)]() mutable {
+#endif
         Exported result;
         result.when = QDateTime::currentDateTime();
         const backupfiles::Packed packed = backupfiles::pack(
+#ifdef _WIN32
             backupfiles::collect(settingsFile, dataFolder), version, result.when, true, backupsecrets::sealedNow());
+#else
+            backupfiles::collect(settingsFile, dataFolder), version, result.when, true,
+            ordinary ? QByteArray() : backupsecrets::sealedNow());
+#endif
         result.hash = packed.changes; // nothing to upload again while only the remembered differs
 #ifdef Q_OS_LINUX
-        if (!credentials::problem().isEmpty())
+        if (!ordinary && !credentials::problem().isEmpty()) {
             result.problem = credentials::problem();
-        else
+            QMetaObject::invokeMethod(qApp, [self, error=result.problem] {
+                if (!self) return;
+                self->m_walletProblem = error;
+                emit self->changed();
+            });
+        } else
 #endif
         if (packed.zip.isEmpty())
             result.problem = Backup::tr("有文件读不出来");

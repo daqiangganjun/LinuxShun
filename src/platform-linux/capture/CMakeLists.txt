@@ -209,9 +209,9 @@ target_link_libraries(WinShunCapture PRIVATE capture_ui)
 set_target_properties(WinShunCapture PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
 set(executable "${generated}/bin/WinShunCapture")
 configure_file(org.linuxshun.capture.desktop.in "${generated}/share/applications/org.linuxshun.capture.desktop" @ONLY)
-install(TARGETS WinShunCapture RUNTIME DESTINATION bin)
+install(TARGETS WinShunCapture RUNTIME DESTINATION lib/linuxshun/plugins/winshun.capture)
 install(CODE "
-    set(executable \"\${CMAKE_INSTALL_PREFIX}/bin/WinShunCapture\")
+    set(executable \"\${CMAKE_INSTALL_PREFIX}/lib/linuxshun/plugins/winshun.capture/WinShunCapture\")
     configure_file(\"${CMAKE_CURRENT_SOURCE_DIR}/org.linuxshun.capture.desktop.in\"
         \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/applications/org.linuxshun.capture.desktop\" @ONLY)")
 install(FILES "${repo}/resources/fonts/AlibabaPuHuiTi-3-55-Regular.ttf" DESTINATION bin/fonts)
@@ -316,10 +316,6 @@ target_compile_definitions(tst_ocr PRIVATE WINSHUN_TABLE_MODEL="${CMAKE_CURRENT_
 target_sources(capture_ui PRIVATE Panels.cpp ${cap}/LongCapture.cpp ${plugin}/LineWindow.cpp ${plugin}/LineZoom.cpp ${plugin}/LineHost.cpp)
 target_sources(wscapture PRIVATE ${cap}/ScrollGrabber.cpp)
 
-# SDK 的 JSON 与结果行独立于其余 Windows 标准流封装。
-set(sdk "${src}/plugins-sdk/winshun.h")
-upstream_block(sdkJson "${sdk}" "#include <atomic>" "inline std::string utf8(")
-upstream_block(sdkTrim "${sdk}" "inline std::string trim(" "inline void debug(")
 include("${port}/translate/Translate.cmake")
 target_link_libraries(capture_ui PRIVATE translation)
 add_library(capture_translation STATIC TranslationService.cpp)

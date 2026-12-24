@@ -1535,6 +1535,9 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.clipboardRead = permissions.has(Permission::ClipboardRead);
     spec.clipboardWrite = permissions.has(Permission::ClipboardWrite);
     spec.ui = permissions.has(Permission::Ui);
+#ifdef __linux__
+    spec.network=permissions.has(Permission::Network) || permissions.has(Permission::NetworkListen);
+#endif
     spec.strict = runtime.sandbox == SandboxLevel::Strict;
     spec.oem = runtime.encoding == Encoding::Oem;
     spec.stdinOpen = runtime.mode == RunMode::Resident;
@@ -1706,6 +1709,9 @@ void Host::onStarted(std::uint64_t instance, quint32 pid)
     });
     const QJsonObject params {{u"protocolVersion"_s, QString::fromLatin1(kProtocolVersion)}, {u"winshun"_s, m_options.version},
         {u"capabilities"_s, QJsonObject {{u"hostHotkeys"_s, hostHotkeys}, {u"hostUi"_s, hostUi}, {u"details"_s, true},
+#ifdef __linux__
+                                          {u"paste"_s,e->source==Entry::Source::Bundled && e->manifest->permissions.has(Permission::Ui)},
+#endif
                                           {u"pictureEdit"_s, pictureEdit}, {u"settingsSync"_s, settingsSync},
                                           {u"settingsLinks"_s, true}, {u"commandLinks"_s, true}, {u"statusLinks"_s, true}, {u"statusCards"_s, true},
                                           {u"statusCopy"_s, true}, {u"statusChoiceAction"_s, true}}},
@@ -2825,7 +2831,7 @@ Host::State Host::state(const QString& id) const
 #else
     if (!e) {
         s.status = State::Status::Unusable;
-        s.error = u"未安装随包的截图插件"_s;
+        s.error = u"未安装此随包插件"_s;
         return s;
     }
 #endif

@@ -127,7 +127,11 @@ const QStringList kLowPriorityNames {
 // in Recent for every file opened ("报告.docx.lnk"), which would go before
 // the file itself when its whole name is typed; nor appref-ms, whose apps
 // are in the Start menu too.
+#ifdef _WIN32
 const QStringList kDefaultPreferredTypes {u"exe"_s, u"bat"_s, u"cmd"_s, u"ps1"_s, u"msi"_s};
+#else
+const QStringList kDefaultPreferredTypes {u"desktop"_s, u"appimage"_s, u"sh"_s, u"bash"_s, u"run"_s};
+#endif
 // Unlike most keys, written only when not the default: a later version's
 // better list reaches everyone who never changed it. Not done for all keys:
 // the uninstaller reads [Clipboard] WinV and [Taskbar] WinS from the file, and
@@ -158,10 +162,15 @@ const QStringList kDefaultContentExtensions {
 // Password managers: most mark what they copy as not for clipboard history
 // (see ClipboardWatcher), these are skipped in any case.
 const QStringList kDefaultClipboardExcludedApps {
+#ifdef _WIN32
     u"KeePass.exe"_s,
     u"KeePassXC.exe"_s,
     u"1Password.exe"_s,
     u"Bitwarden.exe"_s,
+#else
+    u"keepass"_s, u"keepassxc"_s, u"org.keepassxc.KeePassXC"_s, u"1password"_s,
+    u"com.1password.1Password"_s, u"bitwarden"_s, u"com.bitwarden.desktop"_s,
+#endif
 };
 
 // Folders on network shares that NAS boxes (Synology, QNAP) and Macs keep for
@@ -394,7 +403,11 @@ constexpr BuiltInFileType kBuiltInFileTypes[] {
     {"audio", QT_TRANSLATE_NOOP("ws::Settings", "音频"),
         "mp3 wav flac aac m4a ogg opus wma ape aiff alac mid midi amr"},
     {"archives", QT_TRANSLATE_NOOP("ws::Settings", "压缩包"), "zip rar 7z tar gz tgz bz2 xz zst iso cab lzh arj"},
+#ifdef _WIN32
     {"programs", QT_TRANSLATE_NOOP("ws::Settings", "程序"), "exe msi msix appx bat cmd ps1 vbs com lnk"},
+#else
+    {"programs", QT_TRANSLATE_NOOP("ws::Settings", "程序"), "desktop appimage sh bash run bin deb flatpakref"},
+#endif
     {"ebooks", QT_TRANSLATE_NOOP("ws::Settings", "电子书"), "epub mobi azw azw3 fb2 djvu chm cbz cbr"},
     {"code", QT_TRANSLATE_NOOP("ws::Settings", "代码"),
         "c h cpp hpp cc cxx cs java kt py js mjs ts jsx tsx go rs swift rb php lua html htm css scss json xml yaml "
@@ -1875,6 +1888,7 @@ void Settings::load()
     // existing users' system-search choice once; a fresh profile starts off.
     // Persist the marker even when off, so the second load is not an upgrade.
     if (!s.value(u"Plugins/SwitchesMigrated"_s, false).toBool()) {
+#ifdef _WIN32
         if (!plugin(switchwire::kPlugin) && !firstRun) {
             PluginConfig config;
             config.id = switchwire::kPlugin.toString();
@@ -1885,6 +1899,7 @@ void Settings::load()
             s.setValue(group + u"Enabled"_s, config.enabled);
             s.setValue(group + u"Confirmed"_s, config.confirmed);
         }
+#endif
         s.setValue(u"Plugins/SwitchesMigrated"_s, true);
         s.sync();
     }

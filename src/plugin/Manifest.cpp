@@ -583,6 +583,9 @@ Setting readSetting(const QJsonValue& value, int index, Check& check)
     if (!kTypes.contains(s.type))
         check.fail(where + u".type 要是 text、password、bool、number、choice、folder、file 或 hotkey"_s);
     s.title = textOr(o.value(u"title"_s), where + u".title"_s, check);
+#ifdef __linux__
+    s.disabled = o.value(u"disabled"_s).toBool();
+#endif
     s.hint = textOr(o.value(u"hint"_s), where + u".hint"_s, check);
     s.defaultValue = o.value(u"default"_s);
     if (o.contains(u"options"_s)) {

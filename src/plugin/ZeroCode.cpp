@@ -5,7 +5,11 @@
 
 #include <QDir>
 
+#ifdef _WIN32
 #include <shlobj.h>
+#else
+#include "GoPaths.h"
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -33,6 +37,7 @@ namespace {
 
 QString expanded(const QString& path)
 {
+#ifdef _WIN32
     // Older zero-code manifests name these folders below %USERPROFILE%.
     // Resolve the symbolic prefix before expanding the environment so moved
     // and OneDrive-managed folders follow the user's current Windows settings.
@@ -63,6 +68,9 @@ QString expanded(const QString& path)
         break;
     }
     return QString::fromStdWString(win32::expandEnvironment(path.toStdWString()));
+#else
+    return plugins::expandPath(path);
+#endif
 }
 
 Item base(const Command& command, const QString& locale)

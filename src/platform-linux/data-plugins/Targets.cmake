@@ -29,7 +29,7 @@ set(os "${src}/ocr-search-plugin")
 set(pdf "${repo}/build/deps/pdfium-8086")
 add_library(wsocrsearch STATIC ${os}/OcrSource.cpp ${os}/OcrStore.cpp ${os}/OcrWorker.cpp ${dp}/Pictures.cpp)
 target_include_directories(wsocrsearch PUBLIC "${os}" PRIVATE "${pdf}/include" "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(wsocrsearch PUBLIC wscapture Qt6::Sql wsextract "${pdf}/lib/libpdfium.so")
+target_link_libraries(wsocrsearch PUBLIC plugin_sdk wscapture Qt6::Sql wsextract "${pdf}/lib/libpdfium.so")
 qt_add_resources(wsocrsearch ocr_search_opencc PREFIX /ocr-search BASE "${repo}/third_party/opencc"
     FILES "${repo}/third_party/opencc/TSCharacters.txt")
 add_executable(WinShunOcrSearch ${os}/OcrController.cpp ${os}/OcrMain.cpp)

@@ -1,5 +1,5 @@
 #pragma once
-#include "../translate/Proxy.h"
+#include "../plugins/Proxy.h"
 
 #include "platform/Http.h"
 #include "Download.h"

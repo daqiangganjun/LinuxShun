@@ -57,7 +57,11 @@ SwitchState SwitchPlugin::unavailable() const
 {
     SwitchState state;
     state.availability = SwitchState::Availability::Blocked;
+#ifdef _WIN32
     state.note = tr("系统开关插件暂不可用，可打开 Windows 设置");
+#else
+    state.note = tr("系统开关插件未就绪，请检查插件状态或打开 KDE 系统设置。");
+#endif
     return state;
 }
 
@@ -109,8 +113,12 @@ Switches::Remote SwitchPlugin::remote()
             });
     };
     remote.written = [](const QString& id) {
+#ifdef _WIN32
         if (id == u"theme")
             settingbroadcast::send(settingbroadcast::Area::ImmersiveColorSet);
+#else
+        Q_UNUSED(id);
+#endif
     };
     return remote;
 }

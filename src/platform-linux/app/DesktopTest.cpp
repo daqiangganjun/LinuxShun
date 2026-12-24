@@ -1,9 +1,13 @@
 #include "Desktop.h"
+#include "Backup.h"
 #include "FilePreview.h"
 #include "DropPie.h"
 #include "PiePlatform.h"
 #include "platform/PageRead.h"
 #include "PluginGallery.h"
+#include "Switches.h"
+#include <QJsonArray>
+#include <QDirIterator>
 #include "HealthMonitor.h"
 #include "MissingFiles.h"
 #include "platform/WindowSearch.h"
@@ -84,8 +88,9 @@ public:
     int protocol() const { return 0; }
     bool registered() const { return true; }
     QString service;
+    QUrl intercepted;
 public slots:
-    void testLink(const QUrl&) { qInfo("Intercepted private test link"); }
+    void testLink(const QUrl& url) { intercepted=url; qInfo("Intercepted private test link"); }
     void RegisterStatusNotifierItem(const QString& name) { service = name; }
 signals:
     void StatusNotifierHostRegistered();
@@ -191,6 +196,7 @@ public:
 #include "ToolFlow.inc"
 #include "HostFlow.inc"
 #include "PreviewFlow.inc"
+#include "PageFlow.inc"
 #include "FocusFlow.inc"
 #include "InstalledMedia.inc"
 #include "InstalledFlow.inc"

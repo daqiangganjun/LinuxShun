@@ -91,6 +91,9 @@ QString toastTitle(ToastFrom from, const QString& pluginId, const QString& plugi
 
 bool plainLocalPath(QStringView p)
 {
+#ifdef __linux__
+    if (p.startsWith(u'/')) return !p.contains(QChar::Null) && !p.split(u'/').contains(u"..");
+#endif
     if (p.size() < 3 || p[1] != u':' || (p[2] != u'\\' && p[2] != u'/'))
         return false;
     if (!((p[0] >= u'A' && p[0] <= u'Z') || (p[0] >= u'a' && p[0] <= u'z')))

@@ -2429,7 +2429,6 @@ void Clipboard::saveAsFiles(int row, bool merged)
     });
 }
 
-#ifdef _WIN32
 void Clipboard::sendLan(int row)
 {
     if (!m_lanSendAvailable) {
@@ -2473,7 +2472,6 @@ void Clipboard::sendLan(int row)
     });
 }
 
-#endif
 void Clipboard::copyText(const QString& text, bool remember)
 {
     copyFormula(text, ClipFormula::None, {}, {}, remember);
@@ -3220,12 +3218,6 @@ QVariantList Clipboard::menuItems(int row) const
         };
         if (danger)
             map.insert(u"danger"_s, true);
-#ifdef __linux__
-        if (action == SendLan) {
-            map.insert(u"enabled"_s, false);
-            map.insert(u"text"_s, text + tr("（Linux 暂不支持）"));
-        }
-#endif
         return map;
     };
     // A key shown here also does what its entry does with the menu closed
@@ -3394,13 +3386,6 @@ QVariantList Clipboard::categoryMenuItems(int category) const
 
 void Clipboard::trigger(int row, int action)
 {
-#ifdef __linux__
-    if (action == SendLan) {
-        unsupported("Clipboard::sendLan");
-        flash(tr("Linux 版暂不支持此操作。"));
-        return;
-    }
-#endif
     if (action >= MoveToGroup) {
         moveToGroup(row, action - MoveToGroup);
         return;

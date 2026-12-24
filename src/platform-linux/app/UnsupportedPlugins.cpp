@@ -61,33 +61,9 @@ QStringList plugin::install::unconfirmed(const Manifest& candidate, const QStrin
     return upstream::unconfirmed(candidate, approved);
 }
 
-auto plugin::rowFile(const PluginRow &) -> QString
-{
-    unsupported("plugin::rowFile");
-    return {};
-}
-
-auto plugin::parseDetails(const QJsonValue &, const QString &) -> DetailsAnswer
-{
-    unsupported("plugin::parseDetails");
-    return {};
-}
-
 auto plugin::programs::find(Program, QString *) -> QString
 {
     unsupported("plugin::programs::find");
-    return {};
-}
-
-auto plugin::runZeroCode(const Command &, const QString &, const QString &) -> Items
-{
-    unsupported("plugin::runZeroCode");
-    return {};
-}
-
-auto plugin::zeroCodePathArgument(const Run &, const QString &) -> QString
-{
-    unsupported("plugin::zeroCodePathArgument");
     return {};
 }
 

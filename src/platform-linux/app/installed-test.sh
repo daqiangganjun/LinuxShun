@@ -22,8 +22,11 @@ for file in Path(prefix).rglob('*'):
     if any(repo.encode(codec) in data for codec in ('utf-8','utf-16-le','utf-16-be')):
         sys.exit(f"Build path found in {file.name}")
 PY
+export LINUXSHUN_NO_LAN=1
 for tool in WinShun WinShunExtract WinShunCapture WinShunClipboard; do
-    ldd -r "$prefix/bin/$tool" >"$tool.ldd"
+    exe=$prefix/bin/$tool
+    if [[ $tool == WinShunCapture ]]; then exe=$prefix/lib/linuxshun/plugins/winshun.capture/$tool; fi
+    ldd -r "$exe" >"$tool.ldd"
     if grep -E 'not found|undefined symbol|/build/deps/|/native-port/bin/' "$tool.ldd"; then exit 1; fi
 done
 grep -F "$prefix/bin/../lib/linuxshun/libpdfium.so" WinShunExtract.ldd
@@ -37,7 +40,7 @@ apps=$work/home/.local/share/applications
 mkdir -p "$apps" home/.config/menus
 cp /etc/xdg/menus/plasma-applications.menu home/.config/menus/applications.menu
 printf '[Desktop Entry]\nType=Application\nName=Clipboard source\nExec=%s/tools/clipboard_fixture\n' "$work" >"$apps/org.linuxshun.source.desktop"
-if [[ $mode == installed-readers || $mode == installed-commands ]]; then
+if [[ $mode == installed-readers || $mode == installed-commands || $mode == installed-pack-* ]]; then
     mkdir -m 700 profile/components
     cp -a "$out/capture/components/ppocr-v6-ort1.30.0-linux-x64" profile/components/
 fi
@@ -80,8 +83,12 @@ fi
 status=0
 NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --height 900" "$port/nested-session.sh" "$work" bash -euc '
     export LANG="$1" LC_ALL="$1" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
+    export LINUXSHUN_NO_LAN=1
     export PATH="$WORK/tools:$PATH" INPUT_TOOL="$WORK/tools/nested_input" WINSHUN_APP_TEST="$2"
     export WINSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
+    if [[ $2 == installed-pack-* ]]; then
+        exec bash "$3/tests/linux-host/Session.sh" "$3" "$2"
+    fi
     if [[ $2 == installed-audit* ]]; then
         printf "#!/bin/sh\nexit 0\n" > "$WORK/tools/konsole"
         chmod +x "$WORK/tools/konsole"
@@ -114,7 +121,7 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
         kill -0 "$parent" 2>/dev/null || break
         if [[ -s "$WORK/restart" ]]; then
             child=$(cat "$WORK/restart")
-            [[ "$child" =~ ^[0-9]+$ && $(readlink "/proc/$child/exe") == "$WORK/prefix/bin/WinShunCapture" ]]
+            [[ "$child" =~ ^[0-9]+$ && $(readlink "/proc/$child/exe") == "$WORK/prefix/lib/linuxshun/plugins/winshun.capture/WinShunCapture" ]]
             grep -Eq "^PPid:[[:space:]]+$parent$" "/proc/$child/status"
             kill -KILL "$child"
             break
@@ -127,8 +134,14 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
     sleep 0.15
     "$INPUT_TOOL" snapshot
     mv desktop.png screens/13-exited.png
-' run "${LANG:-C.UTF-8}" "$mode" >runtime.log 2>&1 || status=$?
+' run "${LANG:-C.UTF-8}" "$mode" "$(realpath "$port/../..")" >runtime.log 2>&1 || status=$?
 cat runtime.log
+if [[ $mode == installed-pack-* ]]; then
+    target="$port/../../build/host3-screens"
+    if [[ ${LANG:-C} == C* ]]; then target="$target/en"; fi
+    mkdir -p "$target"
+    if compgen -G "screens/*.png" >/dev/null; then cp screens/*.png "$target/"; fi
+fi
 if [[ -f profile/plugins.log ]]; then tail -24 profile/plugins.log; fi
 if [[ $mode == installed-commands ]]; then
     mkdir -p "$out/screens-host2"

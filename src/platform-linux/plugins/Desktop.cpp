@@ -30,7 +30,10 @@ Desktop::Desktop(QObject* parent) : QObject(parent)
     registry->create(wayland->display());
     registry->setup();
     // 注册表、管理器、窗口及桌面的初始属性分三次到达。
-    for (int i = 0; i < 3; ++i) wl_display_roundtrip(wayland->display());
+    for (int i = 0; i < 3; ++i) {
+        if (wl_display_roundtrip(wayland->display()) < 0) break;
+        if (wm) QCoreApplication::sendPostedEvents(wm, QEvent::MetaCall);
+    }
     if (!wm) unsupported("KWin plasma window management (check the installed desktop file)");
 }
 bool Desktop::here(PlasmaWindow* w) const

@@ -388,9 +388,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         editor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
         editor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
-#ifdef _WIN32
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
-#endif
         // Queued: the recorder that sent the keys stops first, then its list is made again.
         connect(editor, &SettingsEditor::clipboardEntryHotkeyRequested, this, &App::setEntryHotkey, Qt::QueuedConnection);
         editor->setClipboardEntryHotkeys(entryHotkeyRows());
@@ -833,7 +831,6 @@ void App::showUpdate()
     showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showUpdateDialog"); });
 }
 
-#ifdef _WIN32
 void App::lanSend(const QString& text, const QStringList& files, bool fromHistory)
 {
     if (!m_pluginHost || !m_pluginHost->catalog().enabled(u"winshun.localsend"_s)
@@ -848,6 +845,7 @@ void App::lanSend(const QString& text, const QStringList& files, bool fromHistor
     m_launcher->runPluginCommand(u"winshun.localsend"_s, u"send"_s, fromHistory ? u"clipboard"_s : u"files"_s, text, files);
 }
 
+#ifdef _WIN32
 void App::handleCommand(const QString& command)
 {
     if (command == u"toggle") {

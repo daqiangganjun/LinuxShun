@@ -65,7 +65,6 @@
 
 #else
 #include "Desktop.h"
-#include "CaptureFeatures.h"
 #endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
@@ -198,12 +197,6 @@ void App::showTrayMenu()
                         continue;
                     }
                     shell::MenuItem item {0, title, o.value(u"checked"_s).toBool(), o.value(u"enabled"_s).toBool(true)};
-#ifdef __linux__
-                    if (id == u"winshun.capture" && deferredCapture(o.value(u"id"_s).toString())) {
-                        item.enabled = false;
-                        item.text += tr("（Linux 暂不支持）");
-                    }
-#endif
                     if (o.value(u"children"_s).isArray() && depth < 2) {
                         item.children = self(o.value(u"children"_s).toArray(), self, depth + 1);
                     } else {

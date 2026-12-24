@@ -1297,6 +1297,9 @@ signals:
     void tileRowsChanged();
     // The settings window, on the 插件 page at this plugin's card: a plugin
     // row opening "winshun:settings" (its own card only; performPlugin).
+#ifdef __linux__
+    void pluginPasteRequested(const QString& text,const QString& exclude);
+#endif
     void pluginSettingsRequested(const QString& pluginId);
     // The settings window at one of its pages or options (GitHub #601): the
     // place's own command, "winshun:settings/<page>" or ".../option/<key>".

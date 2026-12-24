@@ -37,10 +37,4 @@ void Clipboard::confirmedCopy(std::function<void()> begin, std::function<void(bo
     if (!m_pasting && !m_encodingCopy) confirmCopy(false);
 }
 
-void Clipboard::sendLan(int)
-{
-    unsupported("Clipboard::sendLan");
-    flash(tr("Linux 版暂不支持从剪贴板发送内容"));
-}
-
 } // namespace ws

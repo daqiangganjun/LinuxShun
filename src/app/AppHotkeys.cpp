@@ -1127,13 +1127,18 @@ void App::favoriteHotkey(const QString& keys)
         openingSeen(TriggerWindow::Launcher);
 }
 
+#endif
 void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
 {
     const QString prefix = owner + u'/';
     m_settingHotkeyErrors.removeIf([&](QHash<QString, QString>::iterator it) { return it.key().startsWith(prefix); });
     for (auto it = errors.constBegin(); it != errors.constEnd(); ++it) {
         const QString key = hotkeys::normalized(it.key());
+#ifdef _WIN32
         m_settingHotkeyErrors.insert(prefix + (key.isEmpty() ? it.key().trimmed() : key), it->toInt() == int(ERROR_INVALID_PARAMETER)
+#else
+        m_settingHotkeyErrors.insert(prefix + (key.isEmpty() ? it.key().trimmed() : key), it->toInt() == 87
+#endif
                 ? tr("无法识别“%1”，请重新设置。").arg(it.key())
                 : hotkeyTakenMessage(it.key()));
     }
@@ -1141,6 +1146,7 @@ void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
         m_settingsEditor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
 }
 
+#ifdef _WIN32
 QString App::hotkeyHolder(const QString& keys) const
 {
     if (const int id = m_messages ? m_messages->hotkeyHolder(keys) : 0) {

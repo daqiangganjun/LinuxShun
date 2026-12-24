@@ -32,6 +32,8 @@
 #include "ShortcutAgain.h"
 #include "SystemCatalog.h"
 #include "SystemTheme.h"
+#include "SwitchPlugin.h"
+namespace ws { bool localSendNeedsUpdate(const plugin::Catalog&); }
 #include "UiFont.h"
 #include "Updater.h"
 #include "WindowFrame.h"

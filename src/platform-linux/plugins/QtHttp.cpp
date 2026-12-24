@@ -10,7 +10,7 @@ HttpResult http(QNetworkRequest request, QByteArray method, const QByteArray& da
                 const std::atomic_bool& cancel, int timeoutMs, qsizetype limit)
 {
     const auto url = request.url();
-    if (!url.isValid() || (url.scheme() != u"https" && !(url.scheme() == u"http" &&
+    if (!ws::network::allowed(url) || (url.scheme() != u"https" && !(url.scheme() == u"http" &&
         (QHostAddress(url.host()).isLoopback() || url.host() == u"localhost"))))
         return {0, {}, QStringLiteral("Expected HTTPS or loopback HTTP")};
     if (cancel) return {0, {}, QStringLiteral("Canceled")};

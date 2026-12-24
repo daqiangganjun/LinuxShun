@@ -372,7 +372,14 @@ void App::refreshTrayBadge()
 void App::syncCaptureKeys(bool refresh)
 {
     updateScreenshotPlugin();
-    if (!m_pluginKeyRelay || !m_pluginHost || !screenshotPluginOn()) return;
+    if (!m_pluginKeyRelay || !m_pluginHost) return;
+    if (refresh) {
+        for (const auto& entry : m_pluginHost->catalog().entries())
+            if (entry.id!=u"winshun.capture" && entry.manifest && entry.manifest->resident()
+                    && m_pluginHost->catalog().enabled(entry.id))
+                m_pluginHost->notify(entry.id,u"hotkeysInvalidated"_s,{},false);
+    }
+    if (!screenshotPluginOn()) return;
     const auto errors=m_pluginKeyRelay->errors();
     if (m_settingsEditor) {
         auto messages=m_commandHotkeyErrors;
@@ -555,6 +562,8 @@ void App::resetDesktop()
     m_desktop->tray.reset();
     m_desktop->menu = nullptr;
     m_launcher.reset();
+    m_switches.reset();
+    m_switchPlugin.reset();
     m_pluginHost.reset();
     m_pluginKeyRelay.reset();
     m_engine.reset();

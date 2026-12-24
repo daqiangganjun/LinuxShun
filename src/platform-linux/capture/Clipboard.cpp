@@ -9,6 +9,9 @@
 #include <QDir>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QSocketNotifier>
+#include <QScopeGuard>
+#include <sys/syscall.h>
 #include <QProcess>
 #include <QUuid>
 #include <sys/socket.h>
@@ -175,10 +178,23 @@ int serveClipboard(const QString& token)
     } else {
         return 2;
     }
+    const auto origin=QString::fromUtf8(QByteArray::fromBase64(header.split(' ').value(1).trimmed()));
+    int source=-1;
+    const auto closeSource=qScopeGuard([&]{ if (source>=0) ::close(source); });
+    std::unique_ptr<QSocketNotifier> lifetime;
+    if (origin.startsWith(u"sync:")) {
+        ucred sender{};
+        socklen_t size=sizeof(sender);
+        if (::getsockopt(channel.socketDescriptor(),SOL_SOCKET,SO_PEERCRED,&sender,&size)) return 2;
+        source=int(::syscall(SYS_pidfd_open,sender.pid,0));
+        if (source<0) return 2;
+        lifetime=std::make_unique<QSocketNotifier>(source,QSocketNotifier::Read);
+        QObject::connect(lifetime.get(),&QSocketNotifier::activated,qApp,[]{QCoreApplication::quit();});
+    }
     return holdSelection(mime, data, [&] {
         channel.write("OK");
         channel.flush();
         channel.disconnectFromServer();
-    }, QString::fromUtf8(QByteArray::fromBase64(header.split(' ').value(1).trimmed())));
+    },origin);
 }
 }

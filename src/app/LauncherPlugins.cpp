@@ -1,7 +1,4 @@
 // Launcher's keywords and the plugins behind them.
-#ifdef __linux__
-#include "CaptureFeatures.h"
-#endif
 #include "Launcher.h"
 #include "LauncherParts.h"
 #include "platform/ContentOpen.h"
@@ -10,6 +7,9 @@
 #include "FileIconProvider.h"
 #include "FileIndex.h"
 #include "Host.h"
+#ifdef __linux__
+#include "DesktopSearch.h"
+#endif
 #include "KeyChord.h"
 #include "Merge.h"
 #include "ZeroCode.h"
@@ -537,10 +537,6 @@ void Launcher::onPluginResults(std::uint64_t queryId, const QString& pluginId, c
             before.append(m_results.at(i)->path);
     }
     plugin::Items filtered = items;
-#ifdef __linux__
-    if (pluginId == u"winshun.capture")
-        filtered.removeIf([](const auto& item) { return deferredCapture(item.id); });
-#endif
     const QStringList typeFolders = fileTypeFolders();
     if (!m_keyword && !typeFolders.isEmpty()) {
         const QStringList extensions = fileExtensions();
@@ -843,10 +839,14 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
             // plugin off: nothing, the launcher stays open to say so).
             if (!pluginOpenAllowed(p.pluginId))
                 return;
+#ifdef _WIN32
             if (p.openArgs.isEmpty() && p.openCwd.isEmpty())
                 shell::open(p.openTarget, false, reportFailure(result.name));
             else if (!shell::startUnelevated(p.openTarget.toStdWString(), p.openArgs.toStdWString(), p.openCwd.toStdWString()).valid())
                 emit openFailed(result.name);
+#else
+            openPluginTarget(p.openTarget,p.openArgs,p.openCwd,reportFailure(result.name));
+#endif
             emit dismissRequested();
             return;
         }
@@ -977,6 +977,17 @@ void Launcher::applyEffects(const QString& pluginId, const QList<ws::plugin::Eff
 {
     bool hide = false;
     for (const plugin::Effect& e : effects) {
+#ifdef __linux__
+        if (e.paste) {
+            const auto* entry=m_plugins ? m_plugins->catalog().find(pluginId) : nullptr;
+            if (hide && entry && entry->source==plugin::Entry::Source::Bundled && m_plugins->catalog().enabled(pluginId)
+                && entry->manifest && entry->manifest->permissions.has(plugin::Permission::Ui)) {
+                emit dismissRequested();
+                emit pluginPasteRequested(e.text,e.pasteExclude);
+            } else flash(tr("此插件不能在当前窗口粘贴。"));
+            return;
+        }
+#endif
         switch (e.kind) {
         case plugin::Effect::Kind::Hide:
             hide = true;
@@ -1005,10 +1016,14 @@ void Launcher::applyEffects(const QString& pluginId, const QList<ws::plugin::Eff
             } else if (pluginOpenAllowed(pluginId)) {
                 if (e.open.kind == plugin::Open::Kind::Url)
                     shell::openUrl(e.open.target);
+#ifdef _WIN32
                 else if (e.open.args.isEmpty() && e.open.cwd.isEmpty())
                     shell::open(e.open.target, false);
                 else
                     shell::startUnelevated(e.open.target.toStdWString(), e.open.args.toStdWString(), e.open.cwd.toStdWString());
+#else
+                else openPluginTarget(e.open.target,e.open.args,e.open.cwd,reportFailure(e.open.target));
+#endif
             }
             break;
         case plugin::Effect::Kind::Replace:

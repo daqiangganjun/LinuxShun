@@ -85,7 +85,16 @@ int main(int argc, char** argv)
     };
     const auto mode = QByteArrayView(argv[1]);
     qint64 released=0;
-    if (mode == "focus") {
+    if (mode.startsWith("click-") || mode.startsWith("context-")) {
+        const auto coords=QByteArray(argv[1]).split('-');
+        if (coords.size()!=3) return 2;
+        org_kde_kwin_fake_input_pointer_motion_absolute(device,wl_fixed_from_int(coords.at(1).toInt()),wl_fixed_from_int(coords.at(2).toInt()));
+        pause(50);
+        const auto button=mode.startsWith("context") ? BTN_RIGHT : BTN_LEFT;
+        org_kde_kwin_fake_input_button(device,button,1);
+        pause(50);
+        org_kde_kwin_fake_input_button(device,button,0);
+    } else if (mode == "focus") {
         char action;
         while (::read(STDIN_FILENO,&action,1)==1) {
             if (action == 'z') key(KEY_Z,2);
@@ -121,16 +130,18 @@ int main(int argc, char** argv)
         key(mode=="read-text" ? KEY_J : mode=="clipboard" ? KEY_F8 : KEY_A);
         org_kde_kwin_fake_input_keyboard_key(device, mode=="clipboard" ? KEY_LEFTSHIFT : KEY_LEFTALT, 0);
         org_kde_kwin_fake_input_keyboard_key(device, KEY_LEFTCTRL, 0);
-    } else if (mode == "region" || mode == "page-region") {
+    } else if (mode == "region" || mode == "page-region" || mode=="text-region") {
         auto move = [&](int x,int y) {
             org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(x), wl_fixed_from_int(y));
             pause(28);
         };
         const bool page = mode=="page-region";
-        move(page ? 135 : 260,page ? 130 : 180);
+        const bool words=mode=="text-region";
+        move(words ? 559 : page ? 135 : 260,words ? 545 : page ? 130 : 180);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 1);
         pause(38);
-        if (page) { move(560,418); move(784,609); }
+        if (words) { move(712,584);move(1020,663); }
+        else if (page) { move(560,418); move(784,609); }
         else for (int i = 1; i <= 8; ++i) move(260+i*80,180+i*50);
         org_kde_kwin_fake_input_button(device, BTN_LEFT, 0);
     }
@@ -191,6 +202,13 @@ int main(int argc, char** argv)
     }
     else if (mode == "zebra") { key(KEY_Z); key(KEY_E); key(KEY_B); key(KEY_R); key(KEY_A); }
     else if (mode=="double-shift") { key(KEY_LEFTSHIFT); pause(75); key(KEY_LEFTSHIFT); }
+    else if (mode == "command-translate") {
+        org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTCTRL,1);
+        org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTALT,1);
+        key(KEY_U);
+        org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTALT,0);
+        org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTCTRL,0);
+    }
     else if (mode == "letter") key(KEY_Z);
     else if (mode == "away") {
         org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_int(30), wl_fixed_from_int(24));

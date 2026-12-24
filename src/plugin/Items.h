@@ -96,6 +96,10 @@ struct Effect {
     // Reveal: {type: "reveal", path}: the file manager on its folder, the item
     // selected (only selects: no program starts); gone, its folder if still there.
     enum class Kind { Hide, Keep, SetQuery, Notify, Copy, Open, Replace, Reveal };
+#ifdef __linux__
+    QString pasteExclude;
+    bool paste=false;
+#endif
     Kind kind = Kind::Hide;
     QString text; // SetQuery, Notify, Copy
     Open open; // Open; Reveal: a Path, its target only

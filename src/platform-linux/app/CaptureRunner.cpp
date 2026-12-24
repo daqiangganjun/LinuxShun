@@ -52,6 +52,33 @@ std::uint64_t Runner::launch(const Spec& spec)
     auto* process = &child->process;
     auto env = QProcessEnvironment::systemEnvironment();
     for (const auto& [key,value] : spec.env) env.insert(key, value);
+    QString program=path;
+    QStringList args=spec.args;
+    if (spec.strict) {
+        const auto data=env.value(u"WS_DATA_DIR"_s);
+        const auto temp=data+u"/tmp"_s;
+        if (!QFileInfo(u"/usr/bin/bwrap"_s).isExecutable() || data.isEmpty() || QFileInfo(data).canonicalFilePath()!=data
+            || !QDir().mkpath(temp) || QFileInfo(temp).canonicalFilePath()!=temp) {
+            QTimer::singleShot(0,this,[this,id,path]{
+                m_children.erase(id);
+                emit failed(id,u"sandbox"_s,EACCES,u"Check bubblewrap and plugin data permissions"_s,path);
+            });
+            return id;
+        }
+        program=u"/usr/bin/bwrap"_s;
+        QStringList box{u"--die-with-parent"_s,u"--unshare-pid"_s,u"--unshare-ipc"_s,
+            u"--ro-bind"_s,u"/"_s,u"/"_s,u"--proc"_s,u"/proc"_s,u"--dev"_s,u"/dev"_s,
+            u"--bind"_s,data,data};
+        if (!spec.network) box<<u"--unshare-net"_s;
+        if (!spec.ui) {
+            for (auto key : {"WAYLAND_DISPLAY","DISPLAY","DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR"}) env.remove(QString::fromLatin1(key));
+            env.insert(u"QT_QPA_PLATFORM"_s,u"offscreen"_s);
+        }
+        env.insert(u"TMPDIR"_s,temp);
+        env.insert(u"XDG_CACHE_HOME"_s,temp);
+        box<<u"--"_s<<path;
+        args=box+args;
+    }
     process->setProcessEnvironment(env);
     process->setWorkingDirectory(spec.cwd);
     const auto owner = getpid();
@@ -108,7 +135,7 @@ std::uint64_t Runner::launch(const Spec& spec)
         });
     });
     if (!spec.stdinOpen) process->setStandardInputFile(QProcess::nullDevice());
-    process->start(path, spec.args);
+    process->start(program,args);
     return id;
 }
 void Runner::send(std::uint64_t instance, const QByteArray& bytes)
@@ -118,7 +145,13 @@ void Runner::send(std::uint64_t instance, const QByteArray& bytes)
 }
 void Runner::stop(std::uint64_t instance)
 {
-    if (auto it=m_children.find(instance); it!=m_children.end()) it->second->process.kill();
+    if (auto it=m_children.find(instance); it!=m_children.end()) {
+        auto& child=it->second->process;
+        child.closeWriteChannel();
+        QTimer::singleShot(650,&child,[&child] {
+            if (child.state()!=QProcess::NotRunning) child.kill();
+        });
+    }
 }
 void Runner::shutdown()
 {

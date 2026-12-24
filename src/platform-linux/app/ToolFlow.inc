@@ -8,6 +8,8 @@ if (mode == "tools") {
     ini.setValue(u"Setting.endpoint"_s,u"http://127.0.0.1:%1/v1"_s.arg(server.serverPort()));
     ini.setValue(u"Setting.model"_s,u"example"_s);
     ini.sync();
+    app.m_pluginHost->setPluginSettings(u"winshun.translate"_s,{{u"provider"_s,u"openai"_s},
+        {u"endpoint"_s,u"http://127.0.0.1:%1/v1"_s.arg(server.serverPort())},{u"model"_s,u"example"_s}});
     using Result = mcp::ToolResult;
     auto results = std::make_shared<QHash<int,QList<Result>>>();
     auto call = [&](int tag,QStringView name,QJsonObject args) {
@@ -17,6 +19,11 @@ if (mode == "tools") {
         return true;
     };
     auto done = [&](int tag,bool success) {
+        if (results->contains(tag) && success && results->value(tag).first().isError) {
+            static QSet<int> seen;
+            if (!seen.contains(tag)) qWarning()<<"Tool failed"<<tag<<results->value(tag).first().errorText;
+            seen.insert(tag);
+        }
         return results->value(tag).size()==1 && results->value(tag).first().isError!=success;
     };
     auto count = [&]{return app.m_clipStore->clips().size();};
@@ -60,6 +67,23 @@ if (mode == "tools") {
     second->disconnectFromHost();
     VERIFY(until([&]{return done(5,true);}) && results->value(5).first().structured.value(u"text"_s).toString()==u"translated");
     VERIFY(d.translations.isEmpty() && done(4,false));
+    const auto cloud=work+u"/cloud"_s;
+    VERIFY(QDir().mkpath(cloud));
+    const QJsonObject pack{{u"file"_s, cloud+u"/archive.zip"_s}};
+    VERIFY(call(17,u"backup_export",pack) && until([&]{return done(17,false);}));
+    VERIFY(!app.m_backup->walletProblem().isEmpty() && !QFileInfo::exists(pack.value(u"file"_s).toString()));
+    VERIFY(app.m_backup->setProperty("ordinaryOnly",true));
+    VERIFY(call(12,u"backup_export",pack) && until([&]{return done(12,true);}));
+    VERIFY(call(13,u"backup_restore",pack) && until([&]{return done(13,true);}));
+    VERIFY(!app.m_backup->pending().isEmpty());
+    app.m_backup->cancelRestore();
+    app.m_sync->configure(true,cloud,true);
+    const auto ledger=cloud+u"/sync.json"_s;
+    VERIFY(call(14,u"sync_export",{{u"file"_s,ledger}}) && until([&]{return done(14,true);}));
+    VERIFY(QFileInfo(ledger).size()>0);
+    VERIFY(call(15,u"sync_merge",{{u"files"_s,QJsonArray{ledger}}}) && until([&]{return done(15,true);}));
+    VERIFY(results->value(15).first().structured.value(u"merged"_s).toInt()==1);
+    VERIFY(call(16,u"backup_restore",{{u"file"_s,cloud+u"/../archive.zip"_s}}) && done(16,false));
     VERIFY(call(7,u"show_ocr_setup",{}) && done(7,true));
     VERIFY(until([&]{auto* win=app.m_settingsWindow.data(); return win && win->isVisible()
         && win->property("currentPage")==win->property("clipboardPage");}));

@@ -90,6 +90,9 @@
 
 #else
 #include "Desktop.h"
+#include "IndexTools.h"
+#include "DesktopSearch.h"
+#include "platform/Paster.h"
 #include "TranslationService.h"
 #include "TranslateText.h"
 #include <QRegularExpression>
@@ -514,9 +517,7 @@ void App::setUpAppTools()
             }
             // A key not allowed is reported in errors; the others still register.
             const QJsonObject errors = m_pluginKeyRelay->replace(owner, keys);
-#ifdef _WIN32
             setPluginHotkeyErrors(owner, errors);
-#endif
             // For a plugin that shows its own errors: who, when it is Win顺.
             QJsonObject reasons;
             for (auto it = errors.constBegin(); it != errors.constEnd(); ++it) {
@@ -767,6 +768,14 @@ void App::setUpAppTools()
             // `look`, a PNG of it drawn 3 times its size (base64), what the
             // history shows. Said back as `formula`: an older Win顺 says
             // nothing, and copies the text alone.
+#ifdef __linux__
+            const auto received=m_clipWatcher->sequence();
+            done=[this,received,reply=std::move(done)](mcp::ToolResult result) {
+                if (result.isError && m_clipWatcher->sequence()!=received)
+                    return reply({{{u"superseded"_s,true},{u"kept"_s,false}}});
+                reply(std::move(result));
+            };
+#endif
             const QString form = arguments.value(u"formula"_s).toString();
             static const QHash<QString, ClipFormula> forms {{u"latex"_s, ClipFormula::Latex},
                 {u"markdown"_s, ClipFormula::Markdown}, {u"word"_s, ClipFormula::MathMl}, {u"typst"_s, ClipFormula::Typst}};
@@ -776,7 +785,7 @@ void App::setUpAppTools()
                 done({});
 #else
                 m_clipboard->confirmedCopy([&]{ m_clipboard->copyText(text, !m_clipWatcher->consumeIgnore() && m_settings.clipboard && !m_clipboardPaused); },
-                    [done](bool ok){ done(ok ? mcp::ToolResult{} : toolError(u"Clipboard text transfer failed"_s)); });
+                    [done](bool ok){ done(ok ? mcp::ToolResult{} : toolError(u"Clipboard text transfer failed"_s)); },received);
 #endif
                 return;
             }
@@ -808,7 +817,7 @@ void App::setUpAppTools()
 #else
             }, [done](bool ok) {
                 done(ok ? mcp::ToolResult{{{u"formula"_s, true}}} : toolError(u"Clipboard formula transfer failed"_s));
-            });
+            },received);
 #endif
         }});
     // An entry of the history onto the clipboard again (编辑's copy of a
@@ -1033,7 +1042,6 @@ void App::setUpAppTools()
             });
             done({});
         }});
-#ifdef _WIN32
     // The cloud backup plugin (GitHub #276; winshun:backup): a backup of the
     // settings as 导出备份 makes it, into the plugin's data folder ({hash,
     // when, written}; nothing written when it is what the plugin has, `unless`);
@@ -1073,6 +1081,7 @@ void App::setUpAppTools()
             else
                 done(toolError(u"Win顺 is still starting"_s));
         }});
+#ifdef _WIN32
     // UIAccess Band-2 DWM mirror surface for winshun.capture over full-screen
     // Band-8 Store apps (e.g. Media Player): the plugin stays ordinary
     // Medium-IL, while protected WinShunService.exe hosts the Band-2 mirror.
@@ -1186,6 +1195,7 @@ void App::createPluginHost()
     if (QFileInfo::exists(appDir + u"\\plugins"_s))
         options.bundledPluginDir = appDir + u"\\plugins"_s;
 #else
+    options.elevatedHost=false;
     options.dataRoot = dataDir + u"/plugins"_s;
     options.bundledPluginDir = QDir::cleanPath(appDir + u"/../share/linuxshun/plugins"_s);
     const auto safeDirectory = [](const QString& path) {
@@ -1397,8 +1407,8 @@ void App::createPluginHost()
 #ifdef __linux__
             if (id == kScreenshotPlugin) m_desktop->cancelTranslations();
 #endif
-#ifdef _WIN32
             setPluginHotkeyErrors(id, {});
+#ifdef _WIN32
             if (m_pluginUi)
                 m_pluginUi->closePluginWindows(id);
 #endif
@@ -1451,8 +1461,8 @@ void App::createPluginHost()
 #ifdef __linux__
         if (id == kScreenshotPlugin) m_desktop->cancelTranslations();
 #endif
-#ifdef _WIN32
         setPluginHotkeyErrors(id, {});
+#ifdef _WIN32
         m_pluginTapActions.erase(id);
         if (m_pluginUi)
             m_pluginUi->closePluginWindows(id);
@@ -1546,6 +1556,26 @@ void App::createPluginHost()
     m_pluginHost->setToolBridge(std::move(bridge));
     pluginsChanged();
     m_pluginHost->catalog().setWatching(true); // a folder put into plugins\ is a plugin at once
+#endif
+#ifdef __linux__
+    m_pluginHost->setToolBridge(indexTools(m_pluginHost.get(),m_index.get(),[this]{return m_settings;}));
+    connect(m_launcher.get(),&Launcher::pluginPasteRequested,this,[this](const QString& text,const QString& exclude) {
+        const auto target=m_launcherTarget;
+        const auto program=QString::fromStdWString(paste::programNameOf(target));
+        if (!target || !paste::authorized() || program.isEmpty() ||
+            inhibitDoubleTap(program,false,false,false,exclude.split(u';',Qt::SkipEmptyParts))) {
+            if (target && paste::authorized()) return showDesktopError(tr("当前程序已排除，未自动粘贴。"));
+            if (!m_clipWatcher) return showDesktopError(tr("无法使用剪贴板。"));
+            m_clipWatcher->write({.text=text},[](auto n){
+                showDesktopError(n ? tr("已复制，请在目标窗口按 Ctrl+V。") : tr("未能复制，请检查剪贴板权限。"));
+            });
+            return;
+        }
+        if (paste::foreground() && paste::foreground()!=target) return showDesktopError(tr("目标窗口已改变，未自动粘贴。"));
+        m_clipboard->setField(nullptr,{});
+        m_clipboard->setTarget(target);
+        m_clipboard->pasteText(text);
+    });
 #endif
     m_launcher->setPluginHost(m_pluginHost.get());
 #ifdef __linux__
@@ -1669,6 +1699,7 @@ void App::installMovedPlugins()
     });
 }
 
+#endif
 void App::applySwitches()
 {
     if (!m_pluginHost || !m_launcher)
@@ -1694,16 +1725,19 @@ void App::applySwitches()
             else
                 m_switches->refresh(id);
         });
+#ifdef _WIN32
         connect(m_switches.get(), &Switches::changed, this, [this](const QString& id) {
             if (id == u"keep-awake" && m_messages)
                 m_messages->setTrayTooltip(trayTooltip());
         });
+#endif
     }
+#ifdef _WIN32
     if (m_messages)
         m_messages->setTrayTooltip(trayTooltip());
+#endif
 }
 
-#endif
 // Win顺's own places (SystemCatalog::setOwnPlaces, GitHub #389, #390, #601): its
 // settings, their pages and options, and each plugin's, found in the search box, remembered and kept
 // among the favorites (with a keyword: a word of one's own for them) as any
@@ -1736,6 +1770,10 @@ void App::applyOwnPlaces()
         place.ownKeywords.removeDuplicates();
         own.push_back(std::move(place));
     }
+#ifdef __linux__
+    if (m_switchPlugin)
+        appendSwitchPlaces(own,m_language,SwitchPlugin::powerCommands(*m_pluginHost));
+#endif
     m_places->setOwnPlaces(std::move(own));
 }
 
@@ -1847,10 +1885,17 @@ void App::applyPlugins()
     applyAiBridge(); // the cards' "给 AI 用" switches
 #endif
     pluginPicturesChanged(); // 贴到屏幕 and 编辑 come and go with the screenshot plugin's switch
-#ifdef _WIN32
     applySwitches();
+#ifdef __linux__
+    applyOwnPlaces();
+    if (m_clipboard) {
+#endif
     const bool update = localSendNeedsUpdate(catalog);
     m_clipboard->setLanSendAvailable(catalog.enabled(u"winshun.localsend"_s) && !update, update);
+#ifdef __linux__
+    }
+#endif
+#ifdef _WIN32
     shellmenu::applyLanSend(catalog.enabled(u"winshun.localsend"_s) && !update);
     applyScreenshots(); // and 截图历史
     restorePrintScreen();

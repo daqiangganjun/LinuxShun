@@ -35,6 +35,7 @@
 #else
 #include "Clipboard.h"
 #include <QDBusInterface>
+#include <QThread>
 #include <QUrl>
 #endif
 
@@ -959,12 +960,13 @@ int main(int argc,char** argv)
     QCoreApplication app(argc,argv);
     if (argc==3 && app.arguments()[1]==QStringLiteral("--clipboard-owner")) return ws::capture::serveClipboard(app.arguments()[2]);
     ws::capture::observeClipboard();
-    std::thread worker([&]{
+    std::unique_ptr<QThread> worker(QThread::create([&]{
         const auto code=SyncPlugin().serve();
         QMetaObject::invokeMethod(&app,[code]{ QCoreApplication::exit(code); });
-    });
+    }));
+    worker->start();
     const int code=app.exec();
-    worker.join();
+    worker->wait();
     return code;
 }
 #endif

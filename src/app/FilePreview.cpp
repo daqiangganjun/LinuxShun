@@ -1423,7 +1423,7 @@ void FilePreview::load(const Item& item, bool followed)
                     loaded->kind = Picture;
                     loaded->imageSize = image.size();
 #ifdef __linux__
-                    if (suffix==u"pdf") summary.insert(1,QCoreApplication::translate("ws::FilePreview","首页预览，打开文件可查看其余页面"));
+                    if (suffix==u"pdf") summary.insert(1,QCoreApplication::translate("ws::FilePreview","连续分页"));
 #endif
                     if (suffix != u"ai") // a picture's pixels; a drawing has no size in them
                         summary.insert(1, u"%1 × %2"_s.arg(drawn.size.fullWidth).arg(drawn.size.fullHeight));
@@ -1592,6 +1592,22 @@ void FilePreview::load(const Item& item, bool followed)
                 }
             }
 #endif
+#ifdef __linux__
+            QString fallback;
+            static const QStringList office={u"docx"_s,u"doc"_s,u"xls"_s,u"xlsx"_s,u"ppt"_s,u"pptx"_s,
+                u"odt"_s,u"ods"_s,u"odp"_s,u"rtf"_s,u"wps"_s};
+            if (!done && !isDir && !stale() && office.contains(suffix)) {
+                step("converting Office document");
+                const auto converted=officePreview(path,stale,fallback);
+                if (!converted.isEmpty() && !stale()) {
+                    loaded->source=converted;
+                    loaded->kind=Picture;
+                    loaded->imageSize=QSize(720,920);
+                    summary.insert(1,u"LibreOffice"_s);
+                    done=true;
+                }
+            }
+#endif
             // A document nothing here shows (no Office, only WPS; its handler
             // failed; or it came from the internet): its text, read in the
             // document reader's locked-down process.
@@ -1608,6 +1624,10 @@ void FilePreview::load(const Item& item, bool followed)
                             if (number > 0)
                                 number = lines.numbers.value(number - 1);
                         }
+#ifdef __linux__
+                        if (!fallback.isEmpty()) summary.insert(1,fallback);
+                        else
+#endif
                         summary.insert(1, QCoreApplication::translate("ws::FilePreview", "只显示文字"));
                         done = true;
                     }
@@ -1654,6 +1674,12 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_reading = false;
     m_shown = m_item;
     m_shown.isDir = loaded->isDir;
+#ifdef __linux__
+    if (m_shown.name.isEmpty() && !m_shown.path.isEmpty()) {
+        const auto path=QDir::cleanPath(m_shown.path);
+        m_shown.name=path==u"/" ? path : QFileInfo(path).fileName();
+    }
+#endif
     m_source = loaded->source;
     m_folderIcon = loaded->folderIcon;
     m_kind = loaded->kind;

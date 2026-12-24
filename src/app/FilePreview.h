@@ -71,6 +71,9 @@ class FilePreview : public QObject {
     // What the file is read from: its path, or the share behind a drive
     // letter this process does not have (GitHub #702).
     Q_PROPERTY(QString source READ source NOTIFY contentChanged FINAL)
+#ifdef __linux__
+    Q_PROPERTY(QUrl pageSource READ pageSource NOTIFY contentChanged FINAL)
+#endif
     // A line under the name: the type, the size, when written, and per kind
     // the picture's size, the text's encoding ("UTF-8 · 120 行"), …
     Q_PROPERTY(QString summary READ summary NOTIFY contentChanged FINAL)
@@ -233,6 +236,10 @@ public:
     QString path() const { return m_shown.path; }
     QString iconUrl() const;
     QString source() const { return m_source; }
+#ifdef __linux__
+    QUrl pageSource() const { return m_kind==Picture && m_source.endsWith(u".pdf",Qt::CaseInsensitive)
+        ? QUrl::fromLocalFile(m_source) : QUrl(); }
+#endif
     // Why a file's attributes cannot be read (Windows' `error`), as the window
     // says it.
     static QString unreadable(unsigned long error, unsigned driveType, bool elevated, const QString& path);

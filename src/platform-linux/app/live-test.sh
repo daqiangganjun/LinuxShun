@@ -98,6 +98,7 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
         mkdir -p "$MESA_SHADER_CACHE_DIR" "$QML_DISK_CACHE_PATH"
     fi
     export EXPECTED_SCALE="$2" LANG="$5" LC_ALL="$5"
+    if [[ $3 == pages && -x "$4/../../../build/deps/office/root/usr/lib/libreoffice/program/soffice.bin" ]]; then export LINUXSHUN_TEST_OFFICE=$(realpath "$4/../../../build/deps/office/root"); fi
     kscreen-doctor output.1.scale."$2"
     if [[ $3 == software ]]; then export QT_QUICK_BACKEND=software; fi
     if [[ $3 == fallback ]]; then export __EGL_VENDOR_LIBRARY_FILENAMES="$WORK/no-egl-driver.json"; fi
@@ -148,6 +149,7 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     fi
 ' run "$bin" "${3:-1}" "${4:-desktop}" "$port/app" "${LANG:-C.UTF-8}" >"$work/runtime.log" 2>&1 || status=$?
 cat "$work/runtime.log"
+if [[ ${4:-} == pages ]]; then for f in "$work"/*.png; do [[ ! -f $f ]] || cp "$f" "$port/../../build/host3-screens/"; done; fi
 if [[ ${4:-desktop} == preview2 || ${4:-desktop} == host2 ]]; then
     screens=$(dirname "$bin")/../screens-host2
     mkdir -p "$screens"

@@ -175,6 +175,9 @@ struct Command {
 };
 
 struct Setting {
+#ifdef __linux__
+    bool disabled = false;
+#endif
     QString key;
     QString type; // text | password | bool | number | choice | folder | file | hotkey
     Text title;

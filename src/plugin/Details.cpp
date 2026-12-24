@@ -1,6 +1,13 @@
 #include "Details.h"
 
+#ifdef _WIN32
 #include "Win32Util.h"
+#else
+#include <QDir>
+#include <QFileInfo>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <QJsonObject>
 
@@ -39,6 +46,7 @@ bool reservedName(QStringView component)
 
 bool plainFilePath(QStringView text)
 {
+#ifdef _WIN32
     if (text.size() < 4 || text.size() > 32767)
         return false;
     QString path = text.toString();
@@ -74,6 +82,10 @@ bool plainFilePath(QStringView text)
             return false;
     }
     return true;
+#else
+    return text.startsWith(u'/') && text.size()>1 && !text.contains(QChar::Null)
+        && QDir::cleanPath(text.toString())==text;
+#endif
 }
 
 QString rowFile(const PluginRow& row)
@@ -81,12 +93,17 @@ QString rowFile(const PluginRow& row)
     if (row.openKind != PluginRow::OpenKind::Path || !row.openArgs.isEmpty() || !row.openCwd.isEmpty()
         || !plainFilePath(row.openTarget))
         return {};
+#ifdef _WIN32
     return QString(row.openTarget).replace(u'/', u'\\');
+#else
+    return row.openTarget;
+#endif
 }
 
 namespace {
 
 // The path a handle's file or folder really has ("C:\…", without "\\?\").
+#ifdef _WIN32
 QString finalPath(HANDLE handle)
 {
     std::wstring buffer(512, L'\0');
@@ -108,11 +125,13 @@ QString finalPath(HANDLE handle)
         path.remove(0, 4);
     return path;
 }
+#endif
 
 } // namespace
 
 QString fileInFolder(const QString& path, const QString& folder)
 {
+#ifdef _WIN32
     const QString native = QString(path).replace(u'/', u'\\');
     if (!plainFilePath(native) || native.startsWith(u"\\\\"_s) || folder.isEmpty())
         return {};
@@ -143,6 +162,14 @@ QString fileInFolder(const QString& path, const QString& folder)
     if (real.size() <= root.size() || !real.startsWith(root, Qt::CaseInsensitive))
         return {};
     return real;
+#else
+    if (!plainFilePath(path) || folder.isEmpty() || !path.startsWith(folder+u'/')) return {};
+    const QFileInfo info(path);
+    struct stat st{};
+    if (info.canonicalFilePath()!=path || ::lstat(QFile::encodeName(path),&st) || !S_ISREG(st.st_mode)
+        || st.st_uid!=getuid() || st.st_nlink!=1) return {};
+    return path;
+#endif
 }
 
 DetailsAnswer parseDetails(const QJsonValue& result, const QString& dataDir)

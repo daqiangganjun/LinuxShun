@@ -94,6 +94,7 @@ if (mode=="preview2") {
     VERIFY(preview->selectAll() && preview->copyAllText());
     VERIFY(show(u"probe2.md"_s,FilePreview::Text) && preview->markdown());
     VERIFY(show(u"probe3.pdf"_s,FilePreview::Picture));
+    VERIFY(!preview->pageSource().isEmpty());
     VERIFY(preview->zoom(FilePreview::ZoomIn) && preview->zoom(FilePreview::ZoomOut));
     VERIFY(show(u"probe4.zip"_s,FilePreview::Archive));
     VERIFY(show(u"probe5.docx"_s,FilePreview::Text) && preview->allText().contains(u"OfficePreview"));
@@ -108,7 +109,7 @@ if (mode=="preview2") {
     VERIFY(w->grabWindow().save(work+u"/thumbnail.png"_s));
     VERIFY(show(u"broken.png"_s,FilePreview::Facts));
     VERIFY(show(u"broken.pdf"_s,FilePreview::Facts));
-    VERIFY(show({},FilePreview::Facts));
+    VERIFY(show({},FilePreview::Facts) && preview->name()==u"owned");
     for (auto name : {u"movie.mp4"_s,u"audio.wav"_s}) {
         VERIFY(show(name,FilePreview::Video));
         VERIFY(until([&]{auto* media=preview->window()->findChild<VideoView*>();return media && media->status()==VideoView::Ready;}));

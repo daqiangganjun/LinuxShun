@@ -10,6 +10,11 @@ static Response request(const char* method, const std::string& address, const st
     const bool post=std::string_view(method)=="POST";
     QDeadlineTimer until(std::max(budgetMs,0));
     QUrl url(QString::fromStdString(address),QUrl::StrictMode);
+    if (qEnvironmentVariableIsSet("WINSHUN_NESTED") && url.host()==u"api.dictionaryapi.dev") {
+        const QUrl fixture(qEnvironmentVariable("LINUXSHUN_TEST_SERVICE"));
+        if (!loopbackUrl(fixture)) return {0,{},ERROR_WINHTTP_CANNOT_CONNECT};
+        url=fixture.resolved(QUrl(u"/lookup/"_s+url.fileName()));
+    }
     const bool local=loopbackUrl(url);
     QNetworkAccessManager manager;
     for (int hop=0; hop<6; ++hop) {

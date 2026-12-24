@@ -457,7 +457,7 @@ void PluginSettings::setDeveloperMode(bool on)
 {
 #ifdef __linux__
     unsupported("PluginSettings::setDeveloperMode");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
+    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
     return;
 #endif
     if (m_editor->m_settings.pluginDeveloperMode == on)
@@ -592,17 +592,25 @@ QVariantList PluginSettings::permissionRows(const plugin::Manifest& m) const
     if (!m.runtime)
         row(QString(), tr("不运行自己的程序：Win顺 按它的清单打开网址、程序或文件夹，用你的普通权限，不是管理员"), true);
     else if (strict)
+#ifdef _WIN32
         row(QString(), tr("在严格沙箱里运行：低完整性，不是管理员，写不了你的文件（只能写它自己的数据文件夹）；内存上限 %1 MB").arg(m.runtime->memoryMB), true);
     else if (m.permissions.has(plugin::Permission::Elevated))
         row(QString(), tr("以普通用户权限运行；Win顺 以管理员身份运行时例外（见下）；内存上限 %1 MB").arg(m.runtime->memoryMB), true);
     else
         row(QString(), tr("以普通用户权限运行，不是管理员；内存上限 %1 MB").arg(m.runtime->memoryMB), true);
+#else
+        row(QString(), tr("在隔离环境中以普通用户身份运行，仅插件数据目录可写。"), true);
+    else
+        row(QString(), tr("以当前用户身份运行，不提升权限。"), true);
+#endif
     using P = plugin::Permission;
     // First: what matters most. Only while Win顺 itself is elevated, never
     // with a UAC prompt.
+#ifdef _WIN32
     if (m.permissions.has(P::Elevated))
         row(u"elevated"_s, permissionText(P::Elevated), true,
             tr("Win顺 以管理员身份运行时，这个插件也以管理员身份运行，能操作以管理员身份打开的窗口"));
+#endif
     // Held to by the job only in the strict sandbox (runner: makeJob).
     if (m.permissions.has(P::Processes))
         row(u"processes"_s, permissionText(P::Processes), strict);
@@ -636,8 +644,13 @@ QVariantList PluginSettings::permissionRows(const plugin::Manifest& m) const
         row(u"notifications"_s, permissionText(P::Notifications), true, tr("经 Win顺 弹出，每 2 秒最多一条"));
     if (m.permissions.has(P::SystemSettings))
         row(u"system:settings"_s, permissionText(P::SystemSettings), false, tr("以普通用户权限更改；Win顺 不能阻止它直接改系统设置"));
+#ifdef _WIN32
     if (m.permissions.has(P::SystemPower))
         row(u"system:power"_s, permissionText(P::SystemPower), true, tr("只能通过 Win顺 关机、重启、睡眠，插件自己没有这个权限"));
+#else
+    if (m.permissions.has(P::SystemPower))
+        row(u"system:power"_s, permissionText(P::SystemPower), false, tr("从搜索框执行电源操作时需要确认，锁屏除外。"));
+#endif
     if (m.permissions.has(P::SelectionRead))
         row(u"selection:read"_s, permissionText(P::SelectionRead), true, tr("由 Win顺 读前台窗口里选中的字，不经过剪贴板；浏览器等 Chromium 程序不读"));
     return rows;
@@ -873,6 +886,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
 
     // `elevated`, while Win顺 runs as administrator and the plugin is on: it
     // runs so (a shield by its name).
+#ifdef _WIN32
     if (m.permissions.has(plugin::Permission::Elevated) && c.enabled && c.usable && m_host->hostElevated()) {
         c.elevation = u"elevated"_s;
         c.elevationNote = tr("以管理员身份运行");
@@ -883,6 +897,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         c.elevation = u"host"_s;
         c.elevationNote = normalRightsNote();
     }
+#endif
 
     // The declared settings and their values (a password's: whether one is kept).
     const QJsonObject values = m_host->pluginSettings(id);
@@ -894,6 +909,9 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
             continue;
         }
         QVariantMap row {{u"key"_s, s.key}, {u"type"_s, s.type}, {u"title"_s, s.title.pick(m_locale).isEmpty() ? s.key : s.title.pick(m_locale)},
+#ifdef __linux__
+            {u"disabled"_s,s.disabled},
+#endif
             {u"hint"_s, s.hint.pick(m_locale)}};
         const QJsonValue value = values.value(s.key);
         if (s.type == u"password") {
@@ -1246,6 +1264,11 @@ void PluginSettings::setSettingValue(const QString& id, const QString& key, cons
     const plugin::Entry* e = m_host->catalog().find(id);
     if (!e || !e->manifest)
         return;
+#ifdef __linux__
+    const auto& fields=e->manifest->settings;
+    auto field=std::ranges::find(fields,key,&plugin::Setting::key);
+    if (field==fields.end() || field->disabled) return;
+#endif
     QString text;
     if (value.typeId() == QMetaType::Bool)
         text = value.toBool() ? u"true"_s : u"false"_s;
@@ -1308,7 +1331,7 @@ void PluginSettings::installFromFolder()
 {
 #ifdef __linux__
     unsupported("PluginSettings::installFromFolder");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
+    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
     return;
 #endif
     afterTheHandler([this] {
@@ -1323,7 +1346,7 @@ void PluginSettings::installFromArchive()
 {
 #ifdef __linux__
     unsupported("PluginSettings::installFromArchive");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
+    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
     return;
 #endif
     afterTheHandler([this] {
@@ -1338,7 +1361,7 @@ void PluginSettings::install(const QString& given)
 {
 #ifdef __linux__
     unsupported("PluginSettings::install");
-    setMessage(tr("Linux 插件沙箱尚未移植，仅支持随包插件。"));
+    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
     return;
 #endif
     afterTheHandler([this, given] { installFrom(given, {}, {}); });

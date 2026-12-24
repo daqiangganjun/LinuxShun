@@ -8,7 +8,7 @@ foreach(header IN LISTS headers)
 endforeach()
 set(app_files
     DropPie HealthMonitor BackgroundStatus FilePreview ThumbnailHost ThumbnailProvider VideoView SavedWindowSize
-    main App AppPlugins AiSettings AppIndex AppClipboardWindow AppLauncherWindow AppHotkeys AppSettingsWindow AppTray
+    main App AppPlugins SwitchPlugin AiSettings AppIndex AppClipboardWindow AppLauncherWindow AppHotkeys AppSettingsWindow AppTray
     WindowPlacer Updater SettingsEditorAi Settings Clipboard ClipModel
     Launcher LauncherActions LauncherHints LauncherHome LauncherPanel LauncherPlugins LauncherPreview
     LauncherRows LauncherScope LauncherSearch ResultModel FavoritesSettings UserAppsSettings
@@ -23,7 +23,7 @@ set(app_files
     platform/SiteIcons platform/TrayBadge)
 list(TRANSFORM app_files PREPEND "${app}/")
 list(TRANSFORM app_files APPEND ".cpp")
-set(plugin_files AiBridge TranslateText Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
+set(plugin_files Details ZeroCode AiBridge TranslateText Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
 list(TRANSFORM plugin_files PREPEND "${src}/plugin/")
 list(TRANSFORM plugin_files APPEND ".cpp")
 set_source_files_properties(${src}/plugin/Merge.cpp PROPERTIES COMPILE_OPTIONS "-include;QDir")
@@ -46,6 +46,8 @@ target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
 target_link_libraries(WinShun PRIVATE linux_actions capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
     -l:libKF6GlobalAccel.so.6 -l:libKF6StatusNotifierItem.so.6 -l:libLayerShellQtInterface.so.6 -l:libKF6Wallet.so.6 -l:libcrypto.so.3)
+target_include_directories(linux_actions PRIVATE "${port}/plugins")
+qt_add_resources(WinShun switch_words PREFIX /winshun BASE "${core}" FILES "${core}/places.txt")
 target_include_directories(WinShun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
     "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
 target_link_libraries(linux_actions PUBLIC Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
@@ -55,7 +57,7 @@ add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-tes
 # 这些探针、发布入口与辅助服务仅验证目标文件，不把独立入口并入预览。
 add_library(reuse_check OBJECT
     ${app}/MovedPlugins.cpp ${app}/NoProbes.cpp
-    ${app}/PluginCommands.cpp ${app}/SwitchPlugin.cpp ${app}/probes/ArchivePreviewProbe.cpp
+    ${app}/PluginCommands.cpp ${app}/probes/ArchivePreviewProbe.cpp
     ${app}/probes/PluginUiPreview.cpp ${app}/probes/MenuFirstFrameProbe.cpp)
 foreach(target IN ITEMS WinShun reuse_check linux_actions failure_test)
     target_include_directories(${target} PRIVATE . ${repo}/third_party/miniz ${app} ${app}/platform ${src}/mcp ${src}/plugin ${src}/plugin/runner ${src}/capture ${repo}/third_party/zstd)
@@ -63,6 +65,8 @@ foreach(target IN ITEMS WinShun reuse_check linux_actions failure_test)
 endforeach()
 file(GLOB qml_files CONFIGURE_DEPENDS "${app}/qml/*.qml")
 include(LinuxSources.cmake)
+include(Pages.cmake)
+include(IndexTools.cmake)
 # Qt 6.10 尚未提供 Accessible.expanded，只在构建副本中移除这一处绑定。
 set(share_controls "${app}/qml/ShareScanControls.qml")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${share_controls}")
@@ -151,7 +155,7 @@ set_tests_properties(desktop_data update_feed PROPERTIES ENVIRONMENT "QT_QPA_PLA
 add_test(NAME desktop_software COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
     "$<TARGET_FILE:WinShun>" "${port}" 1 software)
 include(Input.cmake)
-foreach(scenario IN ITEMS tools host2 preview2 review instant indexing quota mixed latency conflict service crash config release fallback)
+foreach(scenario IN ITEMS tools host2 preview2 pages review instant indexing quota mixed latency conflict service crash config release fallback)
     add_test(NAME desktop_${scenario} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
         "$<TARGET_FILE:WinShun>" "${port}" 1 ${scenario})
 endforeach()
@@ -162,12 +166,12 @@ file(READ "${src}/capture-plugin/package/plugin.json" metadata)
 string(JSON metadata SET "${metadata}" runtime program "\"WinShunCapture\"")
 string(JSON metadata SET "${metadata}" runtime args "[\"--plugin\"]")
 string(JSON metadata SET "${metadata}" permissions "[\"ui\",\"clipboard:write\",\"notifications\",\"winshun:open\"]")
-string(JSON metadata SET "${metadata}" commands 0 description zh "\"截图、长截图、拼图、贴图、识别屏幕文字、表格、翻译与截图设置\"")
-string(JSON metadata SET "${metadata}" commands 0 description en "\"Capture, scroll, combine, pin, read text and tables, translate and configure screenshots\"")
+string(JSON metadata SET "${metadata}" commands 0 description zh "\"截图、录屏、演示、长截图、拼图、贴图、识别屏幕文字、表格、翻译与截图设置\"")
+string(JSON metadata SET "${metadata}" commands 0 description en "\"Capture, record, present, scroll, combine, pin, read text and tables, translate and configure screenshots\"")
 string(JSON metadata SET "${metadata}" name zh "\"截图与贴图\"")
 string(JSON metadata SET "${metadata}" name en "\"Capture and pin\"")
-string(JSON metadata SET "${metadata}" description zh "\"截图、标注、长截图、拼图、贴图、识字与翻译\"")
-string(JSON metadata SET "${metadata}" description en "\"Capture, scroll, annotate, combine, pin, read and translate\"")
+string(JSON metadata SET "${metadata}" description zh "\"截图、录屏、演示、标注、长截图、拼图、贴图、识字与翻译\"")
+string(JSON metadata SET "${metadata}" description en "\"Capture, record, present, scroll, annotate, combine, pin, read and translate\"")
 file(CONFIGURE OUTPUT "${generated}/${bundle}/plugin.json" CONTENT "${metadata}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/capture-plugin/package/plugin.json")
 install(FILES "${generated}/${bundle}/plugin.json" DESTINATION "${bundle}")
@@ -180,10 +184,15 @@ add_custom_target(focus_stress COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-te
     "$<TARGET_FILE:WinShun>" "${port}" 1 stress DEPENDS WinShun USES_TERMINAL)
 set_source_files_properties(DesktopTest.cpp PROPERTIES COMPILE_OPTIONS "-O1")
 set_tests_properties(desktop_tools PROPERTIES TIMEOUT 30)
-set_tests_properties(desktop_preview2 desktop_host2 PROPERTIES TIMEOUT 30)
+set_tests_properties(desktop_preview2 desktop_host2 desktop_pages PROPERTIES TIMEOUT 30)
 add_test(NAME installed_commands COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/installed-test.sh" "${generated}" "${port}" installed-commands)
 set_tests_properties(installed_commands PROPERTIES TIMEOUT 30)
 add_executable(tst_markdownpreview ${repo}/tests/tst_markdownpreview.cpp ${app}/MarkdownPreview.cpp)
 target_include_directories(tst_markdownpreview PRIVATE ${app})
 target_link_libraries(tst_markdownpreview PRIVATE wscore Qt6::Gui Qt6::Test)
 add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview)
+foreach(part base desktop switches storage media network capture translate errors paste visual reader cloud)
+    add_test(NAME host_${part} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/installed-test.sh"
+        "${generated}" "${port}" installed-pack-${part})
+    set_tests_properties(host_${part} PROPERTIES TIMEOUT 30)
+endforeach()

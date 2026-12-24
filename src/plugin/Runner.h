@@ -56,6 +56,9 @@ public:
         bool clipboardRead = false;
         bool clipboardWrite = false;
         bool ui = false;
+#ifdef __linux__
+        bool network = false;
+#endif
         bool strict = false; // low integrity, restricted token
         bool oem = false; // its stdout is in the OEM code page
         bool stdinOpen = true; // false: its stdin is NUL (once plugins)

@@ -72,6 +72,19 @@ void pieplatform::transfer(const std::vector<std::wstring>& files,const QString&
         done(ok);
     });
 }
+void openPluginTarget(const QString& target,const QString& args,const QString& cwd,std::function<void(bool)> done)
+{
+    if (args.isEmpty() && cwd.isEmpty() && QDir::isAbsolutePath(target))
+        return shell::open(target,false,std::move(done));
+    QThreadPool::globalInstance()->start([=] {
+        auto program=target;
+        if (!program.contains(u'/')) program=QStandardPaths::findExecutable(program);
+        const bool ok=QDir::isAbsolutePath(program) && QFileInfo(program).isExecutable()
+            && (cwd.isEmpty() || QDir::isAbsolutePath(cwd)) && detached(program,QProcess::splitCommand(args),cwd);
+        if (done) done(ok);
+    });
+}
+
 bool launchDesktop(const QString& path)
 {
     const auto id = appIdOf(path);

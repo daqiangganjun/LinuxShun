@@ -1,5 +1,5 @@
 #include "Platform.h"
-#include "../translate/Proxy.h"
+#include "../plugins/Proxy.h"
 #include "Capture.h"
 #include "RecordingWorker.h"
 #include "CaptureOcr.h"
