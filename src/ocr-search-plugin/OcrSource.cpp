@@ -23,7 +23,15 @@
 #include <fpdf_edit.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
+#ifdef _WIN32
 #include <objbase.h>
+#else
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <QThread>
+#include <QDateTime>
+#include <windows.h>
+#endif
 
 #include <cmath>
 #include <mutex>
@@ -57,6 +65,9 @@ QByteArray readFile(const QString& path)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         fail(file.errorString());
+#ifdef __linux__
+    if (::flock(file.handle(),LOCK_SH|LOCK_NB)) fail(QObject::tr("文件正在使用，请稍后重试"));
+#endif
     const qint64 size = file.size();
     if (size > kMaxFile)
         fail(QObject::tr("超过单文件 100 MB 的识别上限"));
@@ -69,6 +80,7 @@ QByteArray readFile(const QString& path)
     return bytes;
 }
 
+#ifdef _WIN32
 struct ComScope {
     bool initialized = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     ~ComScope()
@@ -77,6 +89,7 @@ struct ComScope {
             ::CoUninitialize();
     }
 };
+#endif
 
 QImage opaque(QImage image)
 {
@@ -115,7 +128,9 @@ int longestSide(QSize stored, Use use)
 QImage decode(QByteArray bytes, Use use, int frame = 0, int* frames = nullptr, QSize* stored = nullptr,
     const QString& unreadable = {})
 {
+#ifdef _WIN32
     ComScope com;
+#endif
     QSize original;
     // Its size first, from the header alone: a frame larger than one pixel is
     // refused before any pixel is decoded (decodePictureData's maxPixels).
@@ -505,12 +520,17 @@ bool supportedSuffix(const QString& suffix)
 // and a damaged file look the same to both readers, hence "may".
 QString missingCodec(const QString& suffix)
 {
+#ifdef _WIN32
     if (suffix == u"heic" || suffix == u"heif")
         return QObject::tr("读不出这张图片，可能需要在 Microsoft Store 安装“HEIF 图像扩展”和“HEVC 视频扩展”");
     if (suffix == u"avif")
         return QObject::tr("读不出这张图片，可能需要在 Microsoft Store 安装“AV1 视频扩展”");
     if (suffix == u"webp")
         return QObject::tr("读不出这张图片，可能需要在 Microsoft Store 安装“WebP 图像扩展”");
+#else
+    if (suffix==u"heic" || suffix==u"heif" || suffix==u"avif" || suffix==u"webp")
+        return QObject::tr("无法读取 %1 图片，请检查文件和 Qt 图片格式插件").arg(suffix.toUpper());
+#endif
     return {};
 }
 bool legacySuffix(const QString& suffix)
@@ -519,6 +539,7 @@ bool legacySuffix(const QString& suffix)
     return types.contains(suffix);
 }
 // Offline, recall on open or on data access (cloud placeholders).
+#ifdef _WIN32
 bool offlineAttributes(DWORD attributes)
 {
     return attributes & (FILE_ATTRIBUTE_OFFLINE | 0x00040000 | 0x00400000);
@@ -541,6 +562,9 @@ std::wstring listPattern(const QString& folder)
         path = path.startsWith(u"\\\\"_s) ? u"\\\\?\\UNC\\"_s + path.mid(2) : u"\\\\?\\"_s + path;
     return (path + u'*').toStdWString();
 }
+#else
+bool offlineAttributes(DWORD) { return false; }
+#endif
 
 struct Listed {
     QString path;
@@ -560,6 +584,7 @@ void walk(const QString& root, const std::function<bool(const QString&)>& enter,
     while (!folders.isEmpty()) {
         stopped(cancel);
         const QString folder = folders.takeLast();
+#ifdef _WIN32
         const QString prefix = folder.endsWith(u'\\') ? folder : folder + u'\\';
         WIN32_FIND_DATAW data;
         const HANDLE find = ::FindFirstFileExW(listPattern(folder).c_str(), FindExInfoBasic, &data,
@@ -599,6 +624,22 @@ void walk(const QString& root, const std::function<bool(const QString&)>& enter,
         } while (::FindNextFileW(find, &data));
         if (::GetLastError() != ERROR_NO_MORE_FILES)
             unreadable->append(folder);
+#else
+        QDir dir(folder);
+        if (!dir.exists() || !dir.isReadable() || QFileInfo(folder).isSymLink()) {
+            unreadable->append(folder);
+            continue;
+        }
+        for (const auto& info:dir.entryInfoList(QDir::AllEntries|QDir::NoSymLinks|QDir::Hidden|QDir::NoDotAndDotDot,QDir::NoSort)) {
+            stopped(cancel);
+            const auto path=info.filePath();
+            if (info.isDir()) {
+                if (enter(path)) folders.append(path);
+            } else if (info.isFile() && (supported(path) || legacyDocument(path))) {
+                visit({path,info.size(),info.lastModified().toMSecsSinceEpoch(),0});
+            }
+        }
+#endif
     }
 }
 
@@ -606,6 +647,7 @@ void walk(const QString& root, const std::function<bool(const QString&)>& enter,
 // Windows' background priority (very low I/O), as the main app's quiet mode.
 // Not while this thread recognises pictures itself (tests): Qt's image
 // threads it starts then could not inherit the priority.
+#ifdef _WIN32
 struct BackgroundMode {
     bool on;
     explicit BackgroundMode(bool enable)
@@ -620,6 +662,14 @@ struct BackgroundMode {
             ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
     }
 };
+#else
+struct BackgroundMode {
+    QThread* thread=QThread::currentThread();
+    QThread::Priority old=thread->priority();
+    explicit BackgroundMode(bool enable) { if (enable) thread->setPriority(QThread::LowPriority); }
+    ~BackgroundMode() { if (old!=QThread::InheritPriority) thread->setPriority(old); }
+};
+#endif
 } // namespace
 
 bool supported(const QString& path)
@@ -632,8 +682,12 @@ bool legacyDocument(const QString& path)
 }
 bool onlineOnly(const QString& path)
 {
+#ifdef _WIN32
     const DWORD attributes = ::GetFileAttributesW(reinterpret_cast<LPCWSTR>(path.utf16()));
     return attributes != INVALID_FILE_ATTRIBUTES && offlineAttributes(attributes);
+#else
+    return QFileInfo(path).isFile() && ::access(QFile::encodeName(path),R_OK)!=0 && errno==ENODATA;
+#endif
 }
 
 Extraction extractImages(

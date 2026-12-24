@@ -33,6 +33,7 @@ struct Control {
     QByteArray rich;
     QByteArray bmp;
     bool monitor = false;
+    bool primary = false;
     int sending = 0;
     bool finished = false;
 
@@ -85,12 +86,16 @@ struct Control {
             },
             [](void* data, auto*, ext_data_control_offer_v1* offer) {
                 auto& self = *static_cast<Control*>(data);
+                if (self.primary) return self.discard(offer);
                 self.discard(std::exchange(self.current, offer));
                 if (self.monitor)
                     ++serial;
             },
             [](void* data, auto*) { static_cast<Control*>(data)->finished = true; },
-            [](void* data, auto*, ext_data_control_offer_v1* offer) { static_cast<Control*>(data)->discard(offer); }
+            [](void* data, auto*, ext_data_control_offer_v1* offer) {
+                auto& self = *static_cast<Control*>(data);
+                self.discard(self.primary ? std::exchange(self.current,offer) : offer);
+            }
         };
         device = ext_data_control_manager_v1_get_data_device(manager, seat);
         ext_data_control_device_v1_add_listener(device, &listener, this);
@@ -107,6 +112,7 @@ void serve(Control& control, int fd, const char* type)
     QByteArray bytes = control.payload;
     if (!strcmp(type, "text/html") || !strcmp(type, "application/mathml+xml"))
         bytes = control.rich;
+    if (!strcmp(type,"application/x-kde-passwordManagerHint") || !strcmp(type,"x-kde-passwordManagerHint")) bytes="secret";
     if (!strcmp(type, kImageOriginMime))
         bytes = control.origin;
     if (!strcmp(type, "image/bmp")) {
@@ -208,10 +214,14 @@ int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::fu
     ext_data_control_source_v1_offer(control.source, mime.constData());
     if (mime == "image/png") {
         ext_data_control_source_v1_offer(control.source, "image/bmp");
-        if (!origin.isEmpty()) {
-            control.origin = origin.toUtf8();
-            ext_data_control_source_v1_offer(control.source, kImageOriginMime);
-        }
+    }
+    if (origin==u"sync:secret") {
+        ext_data_control_source_v1_offer(control.source,"application/x-kde-passwordManagerHint");
+        ext_data_control_source_v1_offer(control.source,"x-kde-passwordManagerHint");
+    }
+    if (!origin.isEmpty()) {
+        control.origin = origin.toUtf8();
+        ext_data_control_source_v1_offer(control.source, kImageOriginMime);
     }
     if (mime == "text/html" || mime == "application/mathml+xml") {
         const auto split = bytes.indexOf('\0');
@@ -241,12 +251,26 @@ int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::fu
     return QCoreApplication::exec();
 }
 
-Selection readSelection(const QByteArray& requested, const std::function<void(qsizetype)>& progress)
+QString selectedWords()
+{
+    Control control;
+    control.primary=true;
+    if (!control.connect() || !control.current) return {};
+    const auto formats=control.offers.value(control.current);
+    for (const auto type: {"text/plain;charset=utf-8","text/plain"}) {
+        if (formats.contains(type))
+            return QString::fromUtf8(receive(control,type,64*1024)).trimmed();
+    }
+    return {};
+}
+
+Selection readSelection(const QByteArray& requested, const std::function<void(qsizetype)>& progress,bool skipSecret)
 {
     Control control;
     if (!control.connect())
         return {.error = u"Wayland ext-data-control-v1 unavailable"_s};
     const auto formats = control.offers.value(control.current);
+    if (skipSecret && (formats.contains("application/x-kde-passwordManagerHint") || formats.contains("x-kde-passwordManagerHint"))) return {};
     QByteArray type;
     for (const char* candidate : {"image/png", "image/jpeg", "image/webp", "image/bmp", "text/uri-list",
              "text/plain;charset=utf-8", "text/plain", "text/html", "application/mathml+xml"}) {

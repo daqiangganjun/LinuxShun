@@ -1,4 +1,8 @@
 #include "Util.h"
+#ifdef __linux__
+#include <openssl/rand.h>
+#undef emit
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -24,12 +28,17 @@ void emit(const char* level, const std::string& line)
         return;
     }
     const std::string text = std::string("localsend ") + level + ": " + line + "\n";
+#ifdef _WIN32
     DWORD written = 0;
     ::WriteFile(::GetStdHandle(STD_ERROR_HANDLE), text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+#else
+    ::write(2,text.data(),text.size());
+#endif
 }
 
 } // namespace
 
+#ifdef _WIN32
 std::string narrow(std::wstring_view text)
 {
     if (text.empty())
@@ -51,6 +60,10 @@ std::wstring wide(std::string_view text)
         ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
     return out;
 }
+#else
+std::string narrow(std::wstring_view s){ return QString::fromWCharArray(s.data(),s.size()).toStdString(); }
+std::wstring wide(std::string_view s){ return QString::fromUtf8(s.data(),s.size()).toStdWString(); }
+#endif
 
 std::string validUtf8(std::string_view text)
 {
@@ -108,7 +121,11 @@ bool equalsNoCase(std::string_view a, std::string_view b)
 std::string randomToken(int bytes)
 {
     std::vector<unsigned char> buffer(static_cast<std::size_t>(bytes));
+#ifdef _WIN32
     ::BCryptGenRandom(nullptr, buffer.data(), static_cast<ULONG>(buffer.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+#else
+    if (RAND_bytes(buffer.data(),bytes)!=1) throw std::runtime_error("Random generator failed");
+#endif
     return hex(buffer.data(), buffer.size());
 }
 
@@ -122,6 +139,7 @@ std::string trimmed(std::string_view text)
     return std::string(text);
 }
 
+#ifdef _WIN32
 Sha256::Sha256()
 {
     ::BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &m_hash, nullptr, 0, nullptr, 0, 0);
@@ -155,6 +173,12 @@ std::string Sha256::finish()
     }
     return hex(digest, sizeof digest);
 }
+#else
+Sha256::Sha256():m_hash(new QCryptographicHash(QCryptographicHash::Sha256)) {}
+Sha256::~Sha256(){ delete m_hash; }
+void Sha256::add(const void* data,std::size_t size){ m_hash->addData(QByteArrayView(static_cast<const char*>(data),size)); }
+std::string Sha256::finish(){ return m_hash->result().toHex().toUpper().toStdString(); }
+#endif
 
 std::string sha256Hex(const void* data, std::size_t size)
 {

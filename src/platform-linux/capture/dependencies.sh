@@ -18,6 +18,11 @@ for pair in liblayershellqtinterface-dev:liblayershellqtinterface6 kwayland-dev:
             libwayland-bin:libwayland-client0 libwayland-dev:libwayland-client0; do
     extract "${pair%:*}" "$(dpkg-query -W -f='${Version}' "${pair#*:}")"
 done
+for pair in libavcodec-dev:libavcodec62 libavformat-dev:libavformat62 libavutil-dev:libavutil60 \
+        libswscale-dev:libswscale9 libswresample-dev:libswresample6 libpipewire-0.3-dev:libpipewire-0.3-0t64 \
+        libspa-0.2-dev:libspa-0.2-modules libsqlite3-dev:libsqlite3-0 libgif-dev:libgif7; do
+    extract "${pair%:*}" "$(dpkg-query -W -f='${Version}' "${pair#*:}")"
+done
 extract wayland-protocols 1.47-1 all
 extract plasma-wayland-protocols 1.20.0-2 all
 

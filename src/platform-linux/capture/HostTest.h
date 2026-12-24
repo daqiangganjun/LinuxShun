@@ -18,6 +18,9 @@ public:
     int registrations = 0;
     int releases = 0;
     int translations = 0;
+    QStringList requests;
+    bool supersede=false;
+    std::function<QString(const QString&)> translator;
     int hidden = 0;
     bool ready = false;
     QByteArray diagnostic;
@@ -77,11 +80,17 @@ public:
                     ++releases;
                 result = {{u"errors"_s, QJsonObject{}}, {u"reasons"_s, QJsonObject{}}};
             } else if (params.value(u"name"_s).toString() == u"translate_text") {
+                requests.append(args.value(u"requestId"_s).toString());
                 if (args.value(u"text"_s).toString().contains(u"2026"))
                     ++translations;
-                result = {{u"state"_s, u"ok"_s}, {u"text"_s, u"宿主翻译"_s}};
+                const auto answer=translator ? translator(args.value(u"text"_s).toString()) : QString{};
+                result = {{u"state"_s, answer.isEmpty() ? u"failed"_s : u"ok"_s}, {u"text"_s, answer}};
             } else if (params.value(u"name"_s).toString() == u"clipboard_add_image") {
                 tools.append(args);
+                if (supersede) {
+                    send({{u"id"_s,message.value(u"id"_s)},{u"error"_s,QJsonObject{{u"message"_s,u"Superseded"_s}}}});
+                    continue;
+                }
             }
             if (process.state() == QProcess::Running)
                 send({{u"id"_s, message.value(u"id"_s)}, {u"result"_s, result}});

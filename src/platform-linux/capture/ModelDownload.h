@@ -1,4 +1,5 @@
 #pragma once
+#include "../translate/Proxy.h"
 
 #include "platform/Http.h"
 #include "Download.h"
@@ -116,20 +117,12 @@ inline bool allowed(const QUrl& url)
     return false;
 }
 
-inline void proxy(QNetworkAccessManager& manager)
-{
-    const QUrl url(qEnvironmentVariable("https_proxy", qEnvironmentVariable("HTTPS_PROXY")));
-    if (url.scheme() == u"http" && !url.host().isEmpty())
-        manager.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, url.host(), url.port(80), url.userName(), url.password()));
-}
-
 inline http::Response transfer(QUrl url, qint64 offset, qint64 limit, const http::Sink& sink, bool loopback = false, const std::atomic_bool* cancel = nullptr)
 {
     QNetworkAccessManager manager;
-    if (!loopback)
-        proxy(manager);
     for (int redirects = 0; redirects < 6 && (loopback ? url.host() == u"127.0.0.1" : allowed(url)); ++redirects) {
         if (cancel && cancel->load()) return {0, {}, 1};
+        manager.setProxy(ws::network::proxy(url));
         QNetworkRequest request(url);
         request.setTransferTimeout(20000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);

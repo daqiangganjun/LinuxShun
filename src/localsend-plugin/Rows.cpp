@@ -52,12 +52,20 @@ std::string excerpt(const std::string& text, std::size_t chars)
         else if (directionMark(c))
             c = L'_';
     }
+#ifdef _WIN32
     if (w.size() <= chars)
         return narrow(w);
     std::wstring t = w.substr(0, chars);
     if (!t.empty() && IS_HIGH_SURROGATE(t.back()))
         t.pop_back();
     return narrow(t + L"…");
+#else
+    auto shortText=QString::fromStdWString(w);
+    if (size_t(shortText.size())<=chars) return shortText.toStdString();
+    shortText.truncate(chars);
+    if (!shortText.isEmpty() && shortText.back().isHighSurrogate()) shortText.chop(1);
+    return (shortText+QChar(0x2026)).toStdString();
+#endif
 }
 
 std::string titled(const std::string& words, const std::string& who)
@@ -67,6 +75,9 @@ std::string titled(const std::string& words, const std::string& who)
 
 bool toastOpens(const std::wstring& folder)
 {
+#ifdef __linux__
+    if (folder.starts_with(L"/") && !folder.starts_with(L"//")) return true;
+#endif
     if (folder.size() < 3 || folder[1] != L':' || (folder[2] != L'\\' && folder[2] != L'/'))
         return false;
     const wchar_t drive = folder[0];
@@ -84,7 +95,11 @@ std::string folderWords(const std::wstring& folder, const std::wstring& download
 {
     const std::wstring f = withoutSlash(folder);
     const std::wstring d = withoutSlash(downloads);
+#ifdef _WIN32
     if (f.empty() || (!d.empty() && ::CompareStringOrdinal(f.c_str(), -1, d.c_str(), -1, TRUE) == CSTR_EQUAL))
+#else
+    if (f.empty() || f==d)
+#endif
         return pick(chinese, "下载", "Downloads");
     if (f.size() <= 3 && f.size() >= 2 && f[1] == L':')
         return narrow(f.substr(0, 2)); // a drive's root: "D:"

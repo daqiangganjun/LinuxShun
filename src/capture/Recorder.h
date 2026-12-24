@@ -101,6 +101,11 @@ public:
     ~Recorder() override;
     void prepare(const QRect& region, HMONITOR monitor, double dpr);
     bool active() const;
+#ifdef Q_OS_LINUX
+    bool visible() const;
+    QString selectedWindow;
+    QString filePath() const { return m_path; }
+#endif
     bool running() const { return m_control != nullptr; }
     Stage stage() const { return m_stage; }
     QString status() const;
@@ -184,7 +189,12 @@ private:
         int askedScale = 1;
         int achievedFps = 0;
     };
+#ifdef Q_OS_WIN
     void completed(const recording::Result& result, Outcome outcome = {});
+#else
+    void completed(const recording::Result& result, Outcome outcome);
+    void completed(const recording::Result& result) { completed(result, Outcome{}); }
+#endif
     void remember();
     void createPanel();
     void keepPanelVisible();

@@ -293,7 +293,11 @@ QString locationText(const QJsonObject& source, const QString& fallback)
 
 QString pathKey(const QString& path)
 {
+#ifdef _WIN32
     return QDir::cleanPath(QDir::fromNativeSeparators(QFileInfo(path).absoluteFilePath())).toCaseFolded();
+#else
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+#endif
 }
 
 bool inside(const QString& path, const QString& folder)

@@ -29,6 +29,7 @@ QImage zeroPicture(QSize size)
 {
     if (size.isEmpty())
         return {};
+#ifdef Q_OS_WIN
     const qsizetype stride = qsizetype(size.width()) * 4;
     void* bits = ::VirtualAlloc(nullptr, SIZE_T(stride) * SIZE_T(size.height()), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!bits) {
@@ -38,6 +39,11 @@ QImage zeroPicture(QSize size)
     }
     return QImage(static_cast<uchar*>(bits), size.width(), size.height(), stride, QImage::Format_ARGB32_Premultiplied,
         [](void* p) { ::VirtualFree(p, 0, MEM_RELEASE); }, bits);
+#else
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    return image;
+#endif
 }
 
 // A tool's remembered style as a change for the panel (AnnotationModel::setPanel).

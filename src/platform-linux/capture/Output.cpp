@@ -250,6 +250,7 @@ void CaptureApp::copyWords(const QString& text, const QString& html, const QStri
         m_protocol.tool(u"clipboard_copy"_s, args, [self = QPointer(this), local, finish, math](const QJsonValue& result, const QString& error) {
             if (!self)
                 return;
+            if (result.toObject().value(u"superseded"_s).toBool() || error.contains(u"superseded"_s, Qt::CaseInsensitive)) return finish(false);
             if (!error.isEmpty() || (math && !result.toObject().value(u"formula"_s).toBool()))
                 local();
             else

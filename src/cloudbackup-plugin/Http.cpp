@@ -2,7 +2,11 @@
 
 #include "winshun.h"
 
+#ifdef _WIN32
 #include <winhttp.h>
+#else
+#include "QtHttp.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -12,6 +16,7 @@
 
 namespace cb {
 
+#ifdef _WIN32
 namespace {
 
 HINTERNET session()
@@ -308,6 +313,9 @@ Response send(const Request& q)
     }
     return r;
 }
+#else
+#include "CloudRequest.inc"
+#endif
 
 std::string networkError(const Response& r, bool chinese)
 {

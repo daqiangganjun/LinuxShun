@@ -7,6 +7,7 @@
 #include <QScopeGuard>
 #include <QTemporaryFile>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <mfapi.h>
 #include <mferror.h>
@@ -14,6 +15,9 @@
 #include <mfreadwrite.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include "Media.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -22,7 +26,9 @@
 #include <limits>
 
 using namespace Qt::StringLiterals;
+#ifdef Q_OS_WIN
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace ws::capture::recording {
 namespace {
@@ -32,6 +38,7 @@ QString message(const char* text)
     return QCoreApplication::translate("GifExport", text);
 }
 
+#ifdef Q_OS_WIN
 // Lock2D returns the displayed top row even when the memory is bottom-up.
 // A contiguous RGB buffer instead needs its negative stride applied first.
 HRESULT imageFromSample(IMFSample* sample, IMFMediaType* type, const QSize& size, QImage& image)
@@ -90,6 +97,7 @@ HRESULT loopForever(IWICBitmapEncoder* encoder)
     value.caub = {ULONG(data.size()), data.data()};
     return metadata->SetMetadataByName(L"/appext/Data", &value);
 }
+#endif
 
 // H.264 decode quantization introduces +/-1..3 luma/chroma jitter on static
 // desktop backgrounds; ignoring micro-noise keeps GIF update rectangles tight
@@ -144,6 +152,7 @@ void commitArea(QImage& committed, const QImage& current, const QRect& area)
     }
 }
 
+#ifdef Q_OS_WIN
 HRESULT setGifFrameMetadata(IWICBitmapFrameEncode* frame, int left, int top, int delay, int transparentIndex)
 {
     ComPtr<IWICMetadataQueryWriter> metadata;
@@ -325,6 +334,7 @@ HRESULT writeFrame(IWICImagingFactory* factory, IWICBitmapEncoder* encoder, cons
         return hr;
     return frame->Commit();
 }
+#endif
 
 } // namespace
 
@@ -354,6 +364,7 @@ Result exportGif(const QString& video, const GifOptions& options, Control& contr
     }
     const QString path = temporary.fileName();
     temporary.close();
+#ifdef Q_OS_WIN
     const auto encode = [&]() -> HRESULT {
         HRESULT hr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         if (FAILED(hr))
@@ -392,7 +403,13 @@ Result exportGif(const QString& video, const GifOptions& options, Control& contr
         if (FAILED(hr) || !width || !height || width > 32768 || height > 32768)
             return E_UNEXPECTED;
         const QSize source {int(width), int(height)};
+#else
+    const auto encode = [&]() -> int {
+        Decoder reader(video);
+        const auto source = reader.size();
+#endif
         const QSize size = gifSize(options.sourceScale == 2 ? source / 2 : source, options.maximumEdge);
+#ifdef Q_OS_WIN
         QSize decodedSize = source;
         QRect display(QPoint(), source);
         qint64 duration = 0;
@@ -423,17 +440,31 @@ Result exportGif(const QString& video, const GifOptions& options, Control& contr
         hr = loopForever(encoder.Get());
         if (FAILED(hr))
             return hr;
+#else
+        const auto duration = reader.duration();
+        GifWriter encoder(path, size);
+        int hr = 0;
+#endif
         const qint64 interval = 10000000 / std::clamp(options.fps, 5, 50);
         QImage pending;
         QImage committed;
         QRect pendingArea;
         qint64 first = -1, pendingTime = 0, next = 0, end = 0, writtenCs = 0;
+#ifdef Q_OS_WIN
         const auto append = [&](qint64 until) -> HRESULT {
+#else
+        const auto append = [&](qint64 until) -> int {
+#endif
             const qint64 targetCs = (until + 50000) / 100000;
             const int delay = int(std::clamp(targetCs - writtenCs, qint64(2), qint64(65535)));
+#ifdef Q_OS_WIN
             const QImage* previous = committed.isNull() ? nullptr : &committed;
             const HRESULT added = writeFrame(factory.Get(), encoder.Get(), pending, previous, pendingArea, delay);
             if (SUCCEEDED(added)) {
+#else
+            const auto added = encoder.write(pending, pendingArea, delay);
+            if (added >= 0) {
+#endif
                 commitArea(committed, pending, pendingArea);
                 writtenCs += delay;
                 ++result.frames;
@@ -446,6 +477,7 @@ Result exportGif(const QString& video, const GifOptions& options, Control& contr
             return added;
         };
         while (!control.discard) {
+#ifdef Q_OS_WIN
             DWORD flags = 0;
             LONGLONG timestamp = 0;
             ComPtr<IMFSample> sample;
@@ -476,24 +508,39 @@ Result exportGif(const QString& video, const GifOptions& options, Control& contr
                     return MF_E_INVALIDMEDIATYPE;
             }
             if (sample) {
+#else
+            qint64 timestamp = 0, sampleDuration = interval;
+            if (!reader.next(timestamp, sampleDuration)) break;
+            {
+#endif
                 if (first < 0)
                     first = timestamp;
                 const qint64 at = std::max(qint64(0), timestamp - first);
+#ifdef Q_OS_WIN
                 LONGLONG sampleDuration = interval;
                 sample->GetSampleDuration(&sampleDuration);
+#endif
                 end = std::max(end, at + sampleDuration);
                 if (pending.isNull() || at >= next) {
+#ifdef Q_OS_WIN
                     QImage current;
                     hr = imageFromSample(sample.Get(), type.Get(), decodedSize, current);
                     if (FAILED(hr))
                         return hr;
                     if (display != current.rect())
                         current = current.copy(display);
+#else
+                    QImage current = reader.image();
+#endif
                     if (current.size() != size)
                         current = current.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
                     if (!pending.isNull()) {
                         hr = append(at);
+#ifdef Q_OS_WIN
                         if (FAILED(hr))
+#else
+                        if (hr < 0)
+#endif
                             return hr;
                     }
                     const QRect area = changedArea(current, committed);
@@ -503,22 +550,51 @@ Result exportGif(const QString& video, const GifOptions& options, Control& contr
                     next = ((at / interval) + 1) * interval;
                 }
             }
+#ifdef Q_OS_WIN
             if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
                 break;
+#endif
         }
         if (control.discard)
+#ifdef Q_OS_WIN
             return E_ABORT;
+#else
+            return -ECANCELED;
+#endif
         if (pending.isNull())
+#ifdef Q_OS_WIN
             return MF_E_END_OF_STREAM;
+#else
+            return -ENODATA;
+#endif
         hr = append(std::max({end, duration, pendingTime + interval}));
+#ifdef Q_OS_WIN
         if (FAILED(hr))
+#else
+        if (hr < 0)
+#endif
             return hr;
+#ifdef Q_OS_WIN
         return encoder->Commit();
+#else
+        return encoder.finish();
+#endif
     };
+#ifdef Q_OS_WIN
     const HRESULT hr = encode(); // release all native file handles before renaming
+#else
+    int hr;
+    try { hr = encode(); }
+    catch (const Failure& error) { hr = error.hr; }
+    catch (...) { hr = -ENOMEM; }
+#endif
     if (control.discard)
         return {};
+#ifdef Q_OS_WIN
     if (FAILED(hr)) {
+#else
+    if (hr < 0) {
+#endif
         result.error = message("无法生成 GIF（错误 %1）。").arg(quint32(hr), 8, 16, QChar(u'0'));
         return result;
     }

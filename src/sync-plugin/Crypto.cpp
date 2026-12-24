@@ -1,9 +1,16 @@
 #include "Crypto.h"
 
+#ifdef _WIN32
 #include <windows.h>
 
 #include <bcrypt.h>
 #include <dpapi.h>
+#else
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <QCryptographicHash>
+#include <QMessageAuthenticationCode>
+#endif
 
 #include <array>
 #include <stdexcept>
@@ -12,6 +19,7 @@ namespace shunsync {
 
 namespace {
 
+#ifdef _WIN32
 bool ok(NTSTATUS status) noexcept { return status >= 0; }
 
 const UCHAR* bytesOf(std::string_view s) noexcept { return reinterpret_cast<const UCHAR*>(s.data()); }
@@ -28,6 +36,7 @@ Bytes hashWith(BCRYPT_ALG_HANDLE algorithm, std::string_view key, std::string_vi
         throw std::runtime_error("BCryptHash failed");
     return out;
 }
+#endif
 
 constexpr char kHexDigits[] = "0123456789abcdef";
 
@@ -73,6 +82,7 @@ std::string encode64(std::string_view bytes, const char* alphabet, bool pad)
 
 } // namespace
 
+#ifdef _WIN32
 Bytes sha256(std::string_view data) { return hashWith(BCRYPT_SHA256_ALG_HANDLE, {}, data); }
 
 Bytes hmacSha256(std::string_view key, std::string_view message)
@@ -81,6 +91,17 @@ Bytes hmacSha256(std::string_view key, std::string_view message)
     // same as one zero byte, which CNG takes (it wants a key).
     return hashWith(BCRYPT_HMAC_SHA256_ALG_HANDLE, key.empty() ? std::string_view("\0", 1) : key, message);
 }
+#else
+Bytes sha256(std::string_view data)
+{
+    return QCryptographicHash::hash(QByteArrayView(data.data(),data.size()),QCryptographicHash::Sha256).toStdString();
+}
+Bytes hmacSha256(std::string_view key,std::string_view message)
+{
+    return QMessageAuthenticationCode::hash(QByteArrayView(message.data(),message.size()),
+        QByteArrayView(key.data(),key.size()),QCryptographicHash::Sha256).toStdString();
+}
+#endif
 
 Bytes hkdfSha256(std::string_view ikm, std::string_view salt, std::string_view info, std::size_t length)
 {
@@ -103,9 +124,14 @@ Bytes hkdfSha256(std::string_view ikm, std::string_view salt, std::string_view i
 Bytes randomBytes(std::size_t size)
 {
     Bytes out(size, '\0');
+#ifdef _WIN32
     if (size > 0
         && !ok(::BCryptGenRandom(nullptr, reinterpret_cast<UCHAR*>(out.data()), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
         throw std::runtime_error("BCryptGenRandom failed");
+#else
+    if (size>INT_MAX || RAND_bytes(reinterpret_cast<unsigned char*>(out.data()),size)!=1)
+        throw std::runtime_error("Random generator failed");
+#endif
     return out;
 }
 
@@ -119,6 +145,7 @@ bool sameBytes(std::string_view a, std::string_view b) noexcept
     return diff == 0;
 }
 
+#ifdef _WIN32
 Sha256Stream::Sha256Stream()
 {
     BCRYPT_HASH_HANDLE hash = nullptr;
@@ -214,6 +241,9 @@ std::optional<Bytes> AesGcm::open(std::string_view nonce, std::string_view aad, 
         return std::nullopt;
     return out;
 }
+#else
+#include "SyncCrypto.inc"
+#endif
 
 std::string hexLower(std::string_view bytes)
 {
@@ -318,6 +348,7 @@ std::string uuidText(std::string_view bytes)
     return h.substr(0, 8) + '-' + h.substr(8, 4) + '-' + h.substr(12, 4) + '-' + h.substr(16, 4) + '-' + h.substr(20);
 }
 
+#ifdef _WIN32
 std::optional<Bytes> protectForUser(std::string_view secret)
 {
     DATA_BLOB in {static_cast<DWORD>(secret.size()), const_cast<BYTE*>(reinterpret_cast<const BYTE*>(secret.data()))};
@@ -340,5 +371,6 @@ std::optional<Bytes> unprotectForUser(std::string_view blob)
     ::LocalFree(out.pbData);
     return secret;
 }
+#endif
 
 } // namespace shunsync

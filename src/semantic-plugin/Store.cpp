@@ -2,7 +2,27 @@
 
 #include "winshun.h"
 
+#ifdef _WIN32
 #include "../core/HeldFile.h"
+#else
+#include <QDir>
+#include <QRegularExpression>
+#include <sys/resource.h>
+#include <sys/mman.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+
+static QFileInfoList segments(const std::wstring& path)
+{
+    auto names=QDir(QString::fromStdWString(path)).entryInfoList(QDir::NoSymLinks|QDir::Files);
+    names.removeIf([](const QFileInfo& f) {
+        static const QRegularExpression pattern(QStringLiteral("^seg-[0-9]{8}[.](bin|tmp)$"));
+        return !pattern.match(f.fileName()).hasMatch();
+    });
+    return names;
+}
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -86,7 +106,11 @@ struct Reader {
 std::wstring segmentName(std::uint32_t number, const wchar_t* extension)
 {
     wchar_t name[32];
+#ifdef _WIN32
     swprintf_s(name, L"seg-%08u.%s", number, extension);
+#else
+    std::swprintf(name,32,L"seg-%08u.%ls",number,extension);
+#endif
     return name;
 }
 
@@ -114,12 +138,17 @@ float quantize(const std::vector<float>& v, std::int8_t* out)
 
 std::size_t memoryLimitMB()
 {
+#ifdef _WIN32
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info {};
     // A null job: the one this process is in.
     if (!::QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &info, sizeof info, nullptr)
         || !(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY))
         return 0;
     return static_cast<std::size_t>(info.ProcessMemoryLimit >> 20);
+#else
+    rlimit limit{};
+    return !getrlimit(RLIMIT_DATA,&limit) && limit.rlim_cur!=RLIM_INFINITY ? limit.rlim_cur>>20:0;
+#endif
 }
 
 std::string outOfMemoryText(std::size_t limitMB, bool chinese)
@@ -135,19 +164,25 @@ std::string outOfMemoryText(std::size_t limitMB, bool chinese)
 struct Store::Segment {
     std::wstring path;
     std::uint32_t number = 0;
+#ifdef _WIN32
     HANDLE file = INVALID_HANDLE_VALUE;
     HANDLE mapping = nullptr;
+#endif
     const std::uint8_t* base = nullptr;
     std::size_t size = 0;
 
     ~Segment()
     {
+#ifdef _WIN32
         if (base)
             ::UnmapViewOfFile(base);
         if (mapping)
             ::CloseHandle(mapping);
         if (file != INVALID_HANDLE_VALUE)
             ::CloseHandle(file);
+#else
+        if (base) ::munmap(const_cast<std::uint8_t*>(base),size);
+#endif
     }
 };
 
@@ -175,13 +210,25 @@ void Store::unmapAll()
 bool Store::open(const std::string& signature)
 {
     const std::unique_lock lock(m_mutex);
+#ifdef _WIN32
     ::CreateDirectoryW(m_folder.c_str(), nullptr);
     if (::GetFileAttributesW(m_folder.c_str()) == INVALID_FILE_ATTRIBUTES)
+#else
+    const auto folder=QString::fromStdWString(m_folder);
+    if (!QDir().mkpath(folder) || QFileInfo(folder).canonicalFilePath()!=folder)
+#endif
         return false;
     m_signature = signature;
+#ifdef _WIN32
     const std::wstring model = m_folder + L"\\model.txt";
     if (ws::fileHeld(model, std::chrono::seconds(3)))
         return false; // not another model's vectors: to be opened another time
+#else
+    const auto model=winshun::utf8(m_folder)+"/model.txt";
+    if (std::filesystem::is_symlink(model)) return false;
+    QFile lease(QString::fromStdString(model));
+    if (lease.exists() && (!lease.open(QIODevice::ReadOnly) || ::flock(lease.handle(),LOCK_SH|LOCK_NB))) return false;
+#endif
     std::string was;
     {
         std::ifstream in(model, std::ios::binary);
@@ -193,6 +240,7 @@ bool Store::open(const std::string& signature)
     if (was != signature) {
         // Vectors of another model (or of another way of asking it) do not
         // compare with this one's.
+#ifdef _WIN32
         WIN32_FIND_DATAW found;
         const HANDLE find = ::FindFirstFileW((m_folder + L"\\seg-*").c_str(), &found);
         if (find != INVALID_HANDLE_VALUE) {
@@ -201,6 +249,9 @@ bool Store::open(const std::string& signature)
             } while (::FindNextFileW(find, &found));
             ::FindClose(find);
         }
+#else
+        for (const auto& f:segments(m_folder)) if (!QFile::remove(f.filePath())) return false;
+#endif
         std::ofstream out(model, std::ios::binary | std::ios::trunc);
         out << signature;
         m_dims = 0;
@@ -214,7 +265,11 @@ void Store::wipe()
     const std::string signature = m_signature;
     {
         const std::unique_lock lock(m_mutex);
+#ifdef _WIN32
         ::DeleteFileW((m_folder + L"\\model.txt").c_str());
+#else
+        ::unlink((winshun::utf8(m_folder)+"/model.txt").c_str());
+#endif
     }
     open(signature);
 }
@@ -224,6 +279,7 @@ bool Store::load()
     unmapAll();
     m_dims = 0;
     std::vector<std::pair<std::uint32_t, std::wstring>> found;
+#ifdef _WIN32
     WIN32_FIND_DATAW data;
     const HANDLE find = ::FindFirstFileW((m_folder + L"\\seg-*").c_str(), &data);
     if (find != INVALID_HANDLE_VALUE) {
@@ -238,6 +294,12 @@ bool Store::load()
         } while (::FindNextFileW(find, &data));
         ::FindClose(find);
     }
+#else
+    for (const auto& f:segments(m_folder)) {
+        if (f.suffix()==u"tmp") QFile::remove(f.filePath());
+        else found.emplace_back(f.fileName().mid(4,8).toUInt(),f.filePath().toStdWString());
+    }
+#endif
     std::sort(found.begin(), found.end());
     for (const auto& [number, path] : found) {
         if (!mapSegment(path))
@@ -255,6 +317,7 @@ try {
     auto segment = std::make_unique<Segment>();
     segment->path = path;
     segment->number = static_cast<std::uint32_t>(std::wcstoul(path.c_str() + path.size() - 12, nullptr, 10));
+#ifdef _WIN32
     segment->file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr);
     if (segment->file == INVALID_HANDLE_VALUE)
@@ -267,6 +330,17 @@ try {
     if (!segment->mapping)
         return false;
     segment->base = static_cast<const std::uint8_t*>(::MapViewOfFile(segment->mapping, FILE_MAP_READ, 0, 0, 0));
+#else
+    int fd=::open(winshun::utf8(path).c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return false;
+    struct stat st{};
+    if (::fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<off_t(kHeader)) { ::close(fd); return false; }
+    segment->size=st.st_size;
+    auto* data=::mmap(nullptr,segment->size,PROT_READ,MAP_PRIVATE,fd,0);
+    ::close(fd);
+    if (data==MAP_FAILED) return false;
+    segment->base=static_cast<const std::uint8_t*>(data);
+#endif
     if (!segment->base)
         return false;
 
@@ -419,8 +493,14 @@ std::uint32_t Store::nextNumber() const
 
 bool Store::writeSegment(const std::vector<std::string_view>& records, std::uint32_t& number, std::uint32_t dims)
 {
+#ifdef _WIN32
     const std::wstring tmp = m_folder + L"\\" + segmentName(number, L"tmp");
     const std::wstring bin = m_folder + L"\\" + segmentName(number, L"bin");
+#else
+    const auto tmp=winshun::utf8(m_folder+L"/"+segmentName(number,L"tmp"));
+    const auto bin=winshun::utf8(m_folder+L"/"+segmentName(number,L"bin"));
+    if (std::filesystem::is_symlink(tmp)) return false;
+#endif
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         std::string header(kMagic, sizeof kMagic);
@@ -432,8 +512,13 @@ bool Store::writeSegment(const std::vector<std::string_view>& records, std::uint
         if (!out.flush())
             return false;
     }
+#ifdef _WIN32
     if (!::MoveFileExW(tmp.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         ::DeleteFileW(tmp.c_str());
+#else
+    if (::rename(tmp.c_str(),bin.c_str())) {
+        ::unlink(tmp.c_str());
+#endif
         return false;
     }
     return true;
@@ -460,7 +545,11 @@ bool Store::flush()
         return false;
     }
     const std::unique_lock lock(m_mutex);
+#ifdef _WIN32
     return mapSegment(m_folder + L"\\" + segmentName(number, L"bin"));
+#else
+    return mapSegment(m_folder+L"/"+segmentName(number,L"bin"));
+#endif
 }
 
 bool Store::compactIfWorth()
@@ -494,7 +583,11 @@ bool Store::compactIfWorth()
     const std::unique_lock lock(m_mutex);
     unmapAll();
     for (const std::wstring& path : old)
+#ifdef _WIN32
         ::DeleteFileW(path.c_str());
+#else
+        ::unlink(winshun::utf8(path).c_str());
+#endif
     return load();
 }
 

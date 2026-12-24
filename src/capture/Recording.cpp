@@ -1,16 +1,22 @@
+#ifdef _WIN32
 // WinRT must precede Qt's signals/slots macros.
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 #include <winrt/Windows.Graphics.DirectX.h>
 #include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
+#endif
 
 #include "Recording.h"
 #include "RecordingAudio.h"
 #include "RecordingPointer.h"
 #include "KeycapRender.h"
 #include "KeyStream.h"
+#ifdef Q_OS_WIN
 #include "Hdr.h"
+#else
+#include "Media.h"
+#endif
 
 #include <QCoreApplication>
 #include <QFile>
@@ -19,6 +25,7 @@
 #include <QScopeGuard>
 #include <QUuid>
 
+#ifdef Q_OS_WIN
 #include <Windows.Graphics.Capture.Interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <audioclient.h>
@@ -34,6 +41,7 @@
 #include <mfreadwrite.h>
 #include <mmdeviceapi.h>
 #include <timeapi.h>
+#endif
 
 #include <algorithm>
 #include <optional>
@@ -49,9 +57,11 @@
 #include <vector>
 
 using namespace Qt::StringLiterals;
+#ifdef Q_OS_WIN
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wdx = winrt::Windows::Graphics::DirectX;
 namespace wd3d = winrt::Windows::Graphics::DirectX::Direct3D11;
+#endif
 
 namespace ws::capture::recording {
 
@@ -170,6 +180,7 @@ constexpr int kChannels = kAudioChannels;
 // which becomes 3840 × 2160.
 constexpr qint64 kSoftwareDoubledPixels = 1920 * 1080;
 
+#ifdef Q_OS_WIN
 // Waits a part of a millisecond exactly. Sleep() ends on the system's timer
 // tick, 15.6 ms apart unless something asked for less: at 60 frames a second
 // (16.7 ms each) one run in four came out with 133 frames of 180, and gaps
@@ -1107,6 +1118,7 @@ std::unique_ptr<Source> openScreen(Graphics& graphics, const Options& options, Q
     screen = unavailable.isEmpty() ? u"GDI"_s : u"GDI (Windows.Graphics.Capture: %1)"_s.arg(unavailable);
     return source;
 }
+#endif
 
 Result run(const Options& options, Control& control, const std::function<void(const Progress&)>& progress, int syntheticMs)
 {
@@ -1123,11 +1135,17 @@ Result run(const Options& options, Control& control, const std::function<void(co
     const QString temporary = options.temporary.isEmpty()
         ? options.path + u"."_s + QUuid::createUuid().toString(QUuid::Id128) + u".partial.mp4"_s : options.temporary;
     QFile reservation(temporary);
+#ifdef Q_OS_WIN
     if (!reservation.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+#else
+    if (!reservation.open(QIODevice::ReadWrite | QIODevice::NewOnly | QIODevice::Unbuffered)) {
+#endif
         result.error = QCoreApplication::translate("Recording", "无法写入录屏文件夹：%1").arg(reservation.errorString());
         return result;
     }
+#ifdef Q_OS_WIN
     reservation.close();
+#endif
     bool finalized = false;
     std::unique_ptr<Encoder> encoder;
     const auto stage = [&](const QString& name) {
@@ -1136,6 +1154,7 @@ Result run(const Options& options, Control& control, const std::function<void(co
     };
     try {
         stage(u"media startup"_s);
+#ifdef Q_OS_WIN
         const HMODULE platform = ::LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         const HMODULE readwrite = ::LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         const auto libraries = qScopeGuard([&] {
@@ -1161,15 +1180,31 @@ Result run(const Options& options, Control& control, const std::function<void(co
         const RECT area {options.region.left(), options.region.top(), options.region.right() + 1, options.region.bottom() + 1};
         stage(u"graphics device"_s);
         Graphics graphics(::MonitorFromRect(&area, MONITOR_DEFAULTTOPRIMARY), !options.noVideoDevice);
+#else
+        const auto shutdown = qScopeGuard([&] {
+            if (encoder && !finalized && result.frames && !control.discard)
+                finalized = encoder->finish() >= 0;
+            encoder.reset();
+        });
+        const bool video = !options.noVideoDevice;
+#endif
         stage(u"encoder startup"_s);
         // The ways to encode, best first: the next one where an encoder
         // refuses. A GPU's encoder may not take the doubled size (older ones
         // stop at 1920 × 1088); the system's software one is too slow for a
         // large one, and without D3D11 video (#214) the CPU makes each frame.
+#ifdef Q_OS_WIN
         const bool doubled = options.scale == 2 && graphics.video;
+#else
+        const bool doubled = options.scale == 2 && video;
+#endif
         const int softwareScale = doubled && qint64(options.region.width()) * options.region.height() <= kSoftwareDoubledPixels ? 2 : 1;
         std::vector<std::pair<bool, int>> ways; // on the GPU, scale
+#ifdef Q_OS_WIN
         if (!options.software && graphics.video) {
+#else
+        if (!options.software && video) {
+#endif
             if (doubled) ways.emplace_back(true, 2);
             ways.emplace_back(true, 1);
         }
@@ -1178,15 +1213,28 @@ Result run(const Options& options, Control& control, const std::function<void(co
         // Opens the first of the ways from `first` on that an encoder takes,
         // and with `frame` writes it: some refuse only then. What refused
         // goes into the log, the last way's refusal to the caller.
+#ifdef Q_OS_WIN
         const auto open = [&](size_t first, ID3D11Texture2D* frame = nullptr, qint64 time = 0, qint64 duration = 0) {
+#else
+        const auto open = [&](size_t first, QImage* frame = nullptr, qint64 time = 0, qint64 duration = 0) {
+#endif
             for (size_t way = first; way < ways.size(); ++way) {
                 const auto [hardware, scale] = ways[way];
                 try {
                     encoder.reset();
+#ifdef Q_OS_WIN
                     encoder = std::make_unique<Encoder>(graphics, options, temporary, hardware, scale);
+#else
+                    encoder = std::make_unique<Encoder>(options, reservation, hardware, scale);
+#endif
                     if (frame) encoder->write(frame, time, duration);
+#ifdef Q_OS_WIN
                     const Writer& writer = encoder->writer();
                     result.encoder = graphics.video ? writer.encoder : writer.encoder + u" (no D3D11 video: NV12 on the CPU)"_s;
+#else
+                    const auto& writer = *encoder;
+                    result.encoder = writer.encoder;
+#endif
                     result.hardware = writer.actualHardware;
                     result.rate = writer.rate;
                     result.scale = scale;
@@ -1211,11 +1259,16 @@ Result run(const Options& options, Control& control, const std::function<void(co
             try {
                 if (options.microphone) audio.push_back(std::make_unique<Audio>(false));
             } catch (const Failure& failure) {
+#ifdef Q_OS_WIN
                 throw Failure {QCoreApplication::translate("Recording", "麦克风不可用，请检查设备与 Windows 麦克风权限，或关闭“麦克风”"), failure.hr};
+#else
+                throw Failure {QCoreApplication::translate("Recording", "麦克风不可用，请检查 PipeWire 输入设备或关闭麦克风"), failure.hr};
+#endif
             }
         }
         std::unique_ptr<Source> source;
         stage(u"screen capture startup"_s);
+#ifdef Q_OS_WIN
         winrt::com_ptr<ID3D11Texture2D> generated;
         if (syntheticMs < 0)
             source = openScreen(graphics, options, result.screen);
@@ -1223,24 +1276,52 @@ Result run(const Options& options, Control& control, const std::function<void(co
             generated = graphics.texture(options.region.size(), DXGI_FORMAT_B8G8R8A8_UNORM);
         const qint64 waiting = nowTicks();
         ID3D11Texture2D* image = generated.get();
+#else
+        std::unique_ptr<QImage> generated;
+        if (syntheticMs < 0) {
+            source = std::make_unique<Source>(options);
+            result.screen = u"KWin PipeWire"_s;
+        } else {
+            generated = std::make_unique<QImage>();
+            result.screen = u"sample"_s;
+        }
+        const qint64 waiting = nowTicks();
+        QImage* image = generated.get();
+#endif
         while (!image && !control.stop) {
             image = source->next();
             if (nowTicks() - waiting > 5 * kSecond)
+#ifdef Q_OS_WIN
                 throw Failure {u"no first screen frame"_s, HRESULT_FROM_WIN32(WAIT_TIMEOUT)};
+#else
+                throw Failure {u"no first PipeWire frame"_s, -ETIMEDOUT};
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         const QImage sampleBase = generated ? sampleBackdrop(options.region.size()) : QImage();
+#ifdef Q_OS_WIN
         std::unique_ptr<PointerOverlay> pointer;
+#else
+        std::unique_ptr<FrameOverlay> pointer;
+#endif
         const bool showKeys = options.keys.mode != keycaps::Mode::Off || options.keys.mouse;
         const bool showTrail = options.cursorTrail && options.cursor;
         if ((options.clickHighlights || showKeys || showTrail) && image && !control.stop)
+#ifdef Q_OS_WIN
             pointer = std::make_unique<PointerOverlay>(graphics.device.get(), graphics.context.get(), options.region.size(), options.pointerScale);
+#else
+            pointer = std::make_unique<FrameOverlay>(options.pointerScale);
+#endif
         std::unique_ptr<PointerTrail> trail;
         if (pointer && showTrail) {
+#ifdef Q_OS_WIN
             trail = std::make_unique<PointerTrail>(options.region, options.pointerScale, source && !source->pointerInFrames, syntheticMs >= 0);
             if (source && source->pointerInFrames) // 1903 and 1909: still a trail, but over the pointer
                 qWarning("Recording: cursor trail over the captured pointer: Windows.Graphics.Capture leaves it out "
                          "only from Windows 10 2004 on (IGraphicsCaptureSession2)");
+#else
+            trail = std::make_unique<PointerTrail>(options.region, options.pointerScale, false, syntheticMs >= 0);
+#endif
         }
         const qint64 start = nowTicks();
         Timeline clock(start);
@@ -1360,7 +1441,11 @@ Result run(const Options& options, Control& control, const std::function<void(co
                     QPainter painter(&picture);
                     painter.fillRect(int((elapsed / 10000) % std::max(1, picture.width() - 80)), picture.height() / 2, 70, 35, QColor(40, 110, 200));
                     painter.end();
+#ifdef Q_OS_WIN
                     graphics.context->UpdateSubresource(generated.get(), 0, nullptr, picture.constBits(), UINT(picture.bytesPerLine()), 0);
+#else
+                    *generated = std::move(picture);
+#endif
                 }
                 // Fixed cadence keeps static recordings and pause/resume
                 // duration exact. Inter-frame compression makes repeats cheap.
@@ -1369,11 +1454,15 @@ Result run(const Options& options, Control& control, const std::function<void(co
                     const auto& rows = keys.rows();
                     if (keyPicture.rows.empty() && !rows.empty() && syntheticMs < 0) {
                         // A new stack: where the user chose, out of the pointer's way.
+#ifdef Q_OS_WIN
                         POINT cursor {};
                         keysAt = ::GetPhysicalCursorPos(&cursor)
                             ? keycaps::clearOf(options.keys.place, QPoint(cursor.x, cursor.y) - options.region.topLeft(),
                                   options.region.size(), keyUnit)
                             : options.keys.place;
+#else
+                        keysAt = keycaps::clearOf(options.keys.place, cursorPosition(), options.region.size(), keyUnit);
+#endif
                     }
                     if (keys.revision() != keysDrawn) {
                         keysDrawn = keys.revision();
@@ -1391,7 +1480,11 @@ Result run(const Options& options, Control& control, const std::function<void(co
                             keycaps::Model::opacity(rows[first + i], elapsed)});
                     }
                 }
+#ifdef Q_OS_WIN
                 ID3D11Texture2D* input = image;
+#else
+                QImage* input = image;
+#endif
                 if (pointer)
                     input = pointer->draw(image, pulses.active(elapsed), elapsed, keyDraws,
                         trail ? trail->line(elapsed) : TrailDraw {}, trail ? trail->pointer(elapsed) : CursorDraw {});
@@ -1443,22 +1536,34 @@ Result run(const Options& options, Control& control, const std::function<void(co
         for (const auto& input : audio) sound += u"; "_s + input->summary();
         audio.clear();
         stage(u"finalize MP4"_s);
+#ifdef Q_OS_WIN
         if (result.frames && !control.discard) check(encoder->writer().finish(), "finalize MP4");
+#else
+        if (result.frames && !control.discard) check(encoder->finish(), "finalize MP4");
+#endif
         finalized = true;
         encoder.reset();
+#ifdef Q_OS_WIN
         graphics.context->ClearState();
         graphics.context->Flush();
         if (const auto dxgi = graphics.device.try_as<IDXGIDevice3>()) dxgi->Trim();
+#endif
     } catch (const Failure& failure) {
         result.error = QCoreApplication::translate("Recording", "录屏失败：%1（0x%2）").arg(failure.stage).arg(quint32(failure.hr), 8, 16, QChar(u'0'));
+#ifdef Q_OS_WIN
     } catch (const winrt::hresult_error& failure) {
         // The system's words alone ("不支持此接口") did not say where it failed.
         result.error = QCoreApplication::translate("Recording", "录屏失败：%1（0x%2，%3）").arg(QString::fromWCharArray(failure.message().c_str()))
             .arg(quint32(failure.code().value), 8, 16, QChar(u'0')).arg(result.stage);
+#endif
     } catch (const std::exception& failure) {
         result.error = QCoreApplication::translate("Recording", "录屏失败：%1").arg(QString::fromUtf8(failure.what()));
     }
     // Nothing pressed lives on past the recording (through a GIF's export):
+#ifdef Q_OS_LINUX
+    if (!finalized && result.frames && !control.discard) recoverFragments(reservation);
+    reservation.close();
+#endif
     // what the hook handed over since the last frame goes, and anything later.
     if (options.keyInput) options.keyInput->discardBefore(std::numeric_limits<qint64>::max());
     encoder.reset();
@@ -1470,6 +1575,10 @@ Result run(const Options& options, Control& control, const std::function<void(co
         result.bytes = QFileInfo(result.path).size();
     } else {
         result.path = temporary;
+#ifdef Q_OS_LINUX
+        if (!result.error.isEmpty())
+            result.error += QCoreApplication::translate("Recording", "\n请检查剩余空间，已录制的分片保留在：%1").arg(temporary);
+#endif
         if (result.error.isEmpty()) result.error = QCoreApplication::translate("Recording", "无法完成保存，录制文件保留在：%1").arg(temporary);
     }
     return result;

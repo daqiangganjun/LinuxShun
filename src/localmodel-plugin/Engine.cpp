@@ -1,4 +1,7 @@
 #include "Engine.h"
+#ifdef __linux__
+#include "LocalPlatform.h"
+#endif
 
 namespace lm {
 
@@ -79,7 +82,11 @@ Target Engine::acquire()
         launch.port = freePort();
         ok = start();
     }
+#ifdef _WIN32
     if (!ok && !m_canceled && launch.gpu && (m_server.timedOut() || m_server.gpuTrouble())) {
+#else
+    if (!ok && !m_canceled && launch.gpu && (launch.program.filename()=="llama-server" || m_server.timedOut() || m_server.gpuTrouble())) {
+#endif
         // The GPU could not (too little video memory, a driver fault), or
         // never finished (a driver that hangs says nothing): the CPU instead,
         // and the card says so.
@@ -103,6 +110,9 @@ Target Engine::acquire()
     {
         const std::lock_guard lock(m_mutex);
         m_loaded = config;
+#ifdef __linux__
+        m_sleepOffset=sleepOffset();
+#endif
     }
     setPhase(Phase::Loaded, {}, config.gpu && !launch.gpu);
     return {launch.port};
@@ -132,10 +142,21 @@ void Engine::tick()
                 m_stopped = true;
                 stopped = true;
             }
+#ifdef _WIN32
         } else if (m_active == 0) {
+#else
+        } else if (m_active==0 || sleepOffset()>m_sleepOffset+1) {
+#endif
             const bool other = !m_loaded.sameModel(m_config) || !m_config.unusable.empty();
             const bool idle = std::chrono::steady_clock::now() - m_lastUse >= std::chrono::seconds(m_config.idleSeconds);
+#ifdef _WIN32
             if (other || idle) {
+#else
+            const auto now=sleepOffset();
+            const auto resumed=now>m_sleepOffset+1;
+            m_sleepOffset=now;
+            if (other || idle || resumed) {
+#endif
                 m_server.stop();
                 m_phase = Phase::Unloaded;
                 stopped = true;

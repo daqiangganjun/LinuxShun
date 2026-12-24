@@ -7,7 +7,12 @@
 #include "Meter.h"
 #include "Overlay.h"
 #include "SessionMonitor.h"
+#ifdef _WIN32
 #include "Manifest.h"
+#else
+#include <QProcess>
+#include <QElapsedTimer>
+#endif
 
 #include <QFile>
 #include <QJsonArray>
@@ -30,6 +35,7 @@ namespace {
 
 class PluginSession {
 public:
+#ifdef _WIN32
     bool start(const wchar_t* exe)
     {
         SECURITY_ATTRIBUTES sa {sizeof sa, nullptr, TRUE};
@@ -91,19 +97,38 @@ public:
         DWORD written = 0;
         ::WriteFile(m_inWrite, bytes.constData(), static_cast<DWORD>(bytes.size()), &written, nullptr);
     }
+#else
+    QProcess child;
+    bool start(const QString& exe) {
+        child.start(exe);
+        return child.waitForStarted();
+    }
+    void send(const QJsonObject& msg) {
+        child.write(QJsonDocument(msg).toJson(QJsonDocument::Compact)+"\n");
+    }
+#endif
 
     QJsonObject request(int id, const QString& method, const QJsonObject& params = {}, int timeoutMs = 4000)
     {
         send({{u"id"_s, id}, {u"method"_s, method}, {u"params"_s, params}});
+#ifdef _WIN32
         const ULONGLONG until = ::GetTickCount64() + static_cast<ULONGLONG>(timeoutMs);
         while (::GetTickCount64() < until) {
+#else
+        QElapsedTimer elapsed;elapsed.start();
+        while (elapsed.elapsed()<timeoutMs) {
+#endif
             QJsonObject msg;
             if (popMessage(msg)) {
                 if (!msg.contains(u"method"_s) && msg.value(u"id"_s).toInt(-1) == id)
                     return msg;
                 handleIncoming(msg);
             } else {
+#ifdef _WIN32
                 ::Sleep(10);
+#else
+                child.waitForReadyRead(15);
+#endif
             }
         }
         return {};
@@ -111,6 +136,7 @@ public:
 
     DWORD waitExit(int timeoutMs = 3000)
     {
+#ifdef _WIN32
         if (!m_pi.hProcess)
             return 0;
         if (::WaitForSingleObject(m_pi.hProcess, static_cast<DWORD>(timeoutMs)) != WAIT_OBJECT_0)
@@ -118,11 +144,16 @@ public:
         DWORD code = 0;
         ::GetExitCodeProcess(m_pi.hProcess, &code);
         return code;
+#else
+        if (!child.waitForFinished(timeoutMs) && child.state()!=QProcess::NotRunning) return 1;
+        return child.exitStatus()==QProcess::NormalExit ? child.exitCode():1;
+#endif
     }
 
     std::vector<QJsonObject> notifications;
 
 private:
+#ifdef _WIN32
     void readLoop()
     {
         std::string buf;
@@ -152,6 +183,13 @@ private:
         return true;
     }
 
+#else
+    bool popMessage(QJsonObject& out) {
+        if (!child.canReadLine()) return false;
+        out=QJsonDocument::fromJson(child.readLine()).object();
+        return true;
+    }
+#endif
     void handleIncoming(const QJsonObject& msg)
     {
         notifications.push_back(msg);
@@ -164,12 +202,14 @@ private:
         }
     }
 
+#ifdef _WIN32
     PROCESS_INFORMATION m_pi {};
     HANDLE m_inWrite = nullptr;
     HANDLE m_outRead = nullptr;
     std::thread m_reader;
     std::mutex m_mutex;
     std::deque<QJsonObject> m_incoming;
+#endif
 };
 
 } // namespace
@@ -403,6 +443,7 @@ private slots:
         const QString path = QString::fromUtf8(WINSHUN_MICFEEDBACK_MANIFEST);
         QVERIFY2(QFile::exists(path), qPrintable(path));
         QString error;
+#ifdef _WIN32
         const std::optional<ws::plugin::Manifest> m = ws::plugin::Manifest::load(path, &error);
         QVERIFY2(m.has_value(), qPrintable(error));
         QCOMPARE(m->id, u"winshun.mic-feedback"_s);
@@ -414,6 +455,15 @@ private slots:
         QVERIFY(!m->permissions.has(ws::plugin::Permission::Processes));
         QVERIFY(!m->commands.isEmpty());
         QCOMPARE(m->commands.first().id, u"mic"_s);
+#else
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto m=QJsonDocument::fromJson(input.readAll()).object();
+        QCOMPARE(m[u"id"_s].toString(),u"winshun.mic-feedback"_s);
+        QCOMPARE(m[u"permissions"_s].toArray(),QJsonArray{u"ui"_s});
+        QCOMPARE(m[u"runtime"_s].toObject()[u"mode"_s].toString(),u"resident"_s);
+        QCOMPARE(m[u"commands"_s].toArray().first().toObject()[u"id"_s].toString(),u"mic"_s);
+#endif
     }
 
     void protocolEndToEnd()
@@ -422,7 +472,11 @@ private slots:
         QVERIFY2(QFile::exists(exe), qPrintable(exe));
 
         PluginSession session;
+#ifdef _WIN32
         QVERIFY(session.start(reinterpret_cast<const wchar_t*>(exe.utf16())));
+#else
+        QVERIFY(session.start(exe));
+#endif
 
         const QJsonObject init = session.request(1, u"initialize"_s,
             {{u"protocolVersion"_s, u"1"_s},

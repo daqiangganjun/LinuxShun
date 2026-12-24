@@ -134,6 +134,9 @@ void Discovery::joinEach(const std::vector<DiscoveryNetwork>& networks, std::vec
     for (const DiscoveryNetwork& n : networks) {
         auto g = std::make_unique<Group>();
         g->network = n;
+#ifdef __linux__
+        if (std::getenv("LINUXSHUN_NO_LAN") || std::getenv("WINSHUN_NESTED")) continue;
+#endif
         g->socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (g->socket == INVALID_SOCKET)
             continue;
@@ -199,14 +202,22 @@ void Discovery::listen(Group* group)
     std::vector<char> buffer(64 * 1024);
     while (group->alive) {
         sockaddr_in from {};
+#ifdef _WIN32
         int size = sizeof from;
+#else
+        socklen_t size=sizeof from;
+#endif
         const int got = ::recvfrom(group->socket, buffer.data(), static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr*>(&from), &size);
         if (!group->alive)
             return;
         if (got <= 0) {
             const int error = ::WSAGetLastError();
             if (error != WSAETIMEDOUT && error != WSAECONNRESET && error != WSAEMSGSIZE)
+#ifdef _WIN32
                 ::Sleep(200); // something else: not a spin
+#else
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+#endif
             continue;
         }
         guarded("an announcement", [&] {

@@ -19,9 +19,7 @@
 #endif
 #include "PictureElements.h"
 #include "PinManager.h"
-#ifdef Q_OS_WIN
 #include "Recorder.h"
-#endif
 #include "SizePresets.h"
 #include "UiaProbe.h"
 #include "WindowSnapshot.h"
@@ -166,8 +164,8 @@ public:
         CaptureSurfaceBridge::CloseFn closeCaptureSurface;
         // How the annotation reads the selection's text and what it hides
         // (SmartRedact.h): 智能打码 and its pre-scan.
-        Recorder::Hooks recording;
 #endif
+        Recorder::Hooks recording;
 #ifdef Q_OS_LINUX
         std::function<void(const QImage&, const QByteArray&)> attachment;
 #endif
@@ -299,6 +297,9 @@ public:
     // the region picked goes straight to the recording bar or starts the long
     // screenshot, as those buttons of the toolbar do.
     void triggerRecord();
+#ifdef Q_OS_LINUX
+    bool recordingPanel() const { return m_recorder && m_recorder->visible(); }
+#endif
     void triggerLong();
     // 截当前窗口, 截当前屏幕: a capture that begins with its selection made,
     // the window in front (as the picture has it) or the monitor the pointer
@@ -422,8 +423,8 @@ private:
     void onSurfaceReady(const std::vector<HWND>& surfaceHwnds);
     void onSurfaceFailed(const QString& reason, unsigned long error);
     void onSurfaceClosedExternally(capsurface::CloseReason reason);
-    Recorder& recorder();
 #endif
+    Recorder& recorder();
     LongCapture& longCapture(); // made the first time
     void tickCountdown();
     void fireCountdown();

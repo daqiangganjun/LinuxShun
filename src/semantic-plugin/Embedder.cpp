@@ -1,7 +1,12 @@
 #include "Embedder.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
+#else
+#include "QtHttp.h"
+#include "Http.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +61,7 @@ void prefixesFor(Provider& p)
     }
 }
 
+#ifdef _WIN32
 struct Url {
     std::wstring host;
     std::wstring path;
@@ -177,6 +183,20 @@ Response send(const Url& url, const std::string* body, const std::string& key, i
     }
     return r;
 }
+#else
+using Url=std::string;
+using Response=tr::Response;
+std::optional<Url> crack(const std::string& text)
+{
+    if (!ws::network::allowed(QUrl(QString::fromStdString(text)))) return {};
+    return text;
+}
+Response send(const Url& url,const std::string* body,const std::string& key,int timeoutMs)
+{
+    return body ? tr::post(url,*body,key.empty()?key:"Bearer "+key,timeoutMs)
+                : tr::get(url,timeoutMs,nullptr,{});
+}
+#endif
 
 std::string networkError(DWORD error, const Provider& p, bool chinese)
 {
@@ -289,6 +309,9 @@ Provider providerFrom(const winshun::Json& settings, bool chinese)
         if (p.key.empty())
             p.key = field("apiKey");
     }
+#ifdef __linux__
+    if (p.local && !loopbackUrl(QUrl(QString::fromStdString(p.endpoint)))) p.endpoint.clear();
+#endif
     p.modelFromService = p.id == "local";
     prefixesFor(p);
     return p;

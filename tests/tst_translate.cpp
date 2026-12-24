@@ -22,7 +22,11 @@
 #include <QTest>
 #include <QTimer>
 
+#ifdef Q_OS_WIN
 #include <winhttp.h>
+#else
+#include "QtHttp.h"
+#endif
 #include <miniz.h>
 
 #include <chrono>
@@ -154,7 +158,11 @@ public:
                     updates.push_back((*message)["params"]["settings"]);
             }
         });
+#ifdef Q_OS_WIN
         process.start(QCoreApplication::applicationDirPath() + QStringLiteral("/WinShunTranslate.exe"));
+#else
+        process.start(QCoreApplication::applicationDirPath() + QStringLiteral("/translate_fixture"));
+#endif
     }
     ~Runner()
     {
@@ -191,6 +199,37 @@ class TestTranslate : public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef __linux__
+    void kdeAndProfileProxy()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto config=qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME",temp.path().toUtf8());
+        auto restore=qScopeGuard([&]{qputenv("XDG_CONFIG_HOME",config);});
+        const QUrl remote(u"https://example.invalid/models"_s);
+        const auto file=temp.filePath(u"WinShun.ini"_s);
+        QSettings ini(file,QSettings::IniFormat);
+        ini.setValue(u"Proxy/Mode"_s,u"manual"_s);
+        ini.setValue(u"Proxy/Address"_s,u"socks5://127.0.0.1:10808"_s);
+        ini.sync();
+        QCOMPARE(ws::network::proxy(remote,file).type(),QNetworkProxy::Socks5Proxy);
+        for (const auto& url:{u"http://localhost:39281"_s,u"http://127.0.0.1"_s,u"http://[::1]"_s})
+            QCOMPARE(ws::network::proxy(QUrl(url),file).type(),QNetworkProxy::NoProxy);
+        ini.setValue(u"Proxy/Mode"_s,u"system"_s);
+        ini.sync();
+        QFile kde(temp.filePath(u"kioslaverc"_s));
+        QVERIFY(kde.open(QIODevice::WriteOnly));
+        kde.write("[Proxy Settings]\nProxyType=1\nhttpsProxy=http://proxy.invalid 8877\nNoProxyFor=skip.invalid\n");
+        kde.close();
+        auto http=ws::network::proxy(remote,file);
+        QCOMPARE(http.type(),QNetworkProxy::HttpProxy);
+        QCOMPARE(http.port(),8877);
+        QCOMPARE(ws::network::proxy(QUrl(u"https://skip.invalid"_s),file).type(),QNetworkProxy::NoProxy);
+        QVERIFY(!ws::network::allowed(QUrl(u"https://a.lcstp.com/"_s)));
+        QVERIFY(!ws::network::allowed(QUrl(u"https://cnb.cool/lcstp/"_s)));
+    }
+#endif
     void protocolKeepsReadingWhileTranslationIsPending()
     {
         QTcpServer server;
@@ -233,7 +272,11 @@ private slots:
                     replies[(*message)["id"].toInt()] = *message;
             }
         });
+#ifdef Q_OS_WIN
         process.start(QCoreApplication::applicationDirPath() + QStringLiteral("/WinShunTranslate.exe"));
+#else
+        process.start(QCoreApplication::applicationDirPath() + QStringLiteral("/translate_fixture"));
+#endif
         QVERIFY(process.waitForStarted());
         const auto send = [&](const char* method, Json params, int id = 0) {
             Json message(Json::Object {{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}});

@@ -37,6 +37,12 @@ private:
 inline constexpr std::array<int, 4> kQualities {70, 80, 90, 100};
 
 struct Options {
+#ifdef Q_OS_LINUX
+    QRect logicalRegion;
+    QString windowId;
+    QString overlayFile;
+    quint32 node = 0;
+#endif
     QRect region; // physical pixels, virtual desktop; wholly on one display
     QString path; // a new MP4 file; never overwrite an existing file
     QString temporary; // supervisor-owned UUID staging path; empty for a direct call

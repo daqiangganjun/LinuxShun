@@ -18,7 +18,11 @@
 
 #include "Cloud.h"
 
+#ifdef _WIN32
 #include <shlobj.h>
+#else
+#include "BackupPlatform.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -78,7 +82,11 @@ std::string readFile(const std::string& path)
 {
     std::string bytes;
     FILE* f = nullptr;
+#ifdef _WIN32
     if (_wfopen_s(&f, winshun::wide(path).c_str(), L"rb") != 0 || !f)
+#else
+    if (!(f=std::fopen(path.c_str(),"rb")))
+#endif
         return bytes;
     char chunk[64 * 1024];
     for (std::size_t got; (got = std::fread(chunk, 1, sizeof chunk, f)) > 0;)
@@ -89,23 +97,36 @@ std::string readFile(const std::string& path)
 
 bool writeFile(const std::string& path, const std::string& bytes)
 {
+#ifdef _WIN32
     FILE* f = nullptr;
     if (_wfopen_s(&f, winshun::wide(path).c_str(), L"wb") != 0 || !f)
         return false;
     const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
     return std::fclose(f) == 0 && ok;
+#else
+    QSaveFile file(QString::fromStdString(path));
+    return file.open(QIODevice::WriteOnly) && file.write(bytes.data(),bytes.size())==qint64(bytes.size()) && file.commit();
+#endif
 }
 
 void removeFile(const std::string& path)
 {
+#ifdef _WIN32
     ::DeleteFileW(winshun::wide(path).c_str());
+#else
+    ::unlink(path.c_str());
+#endif
 }
 
 std::string computerName()
 {
+#ifdef _WIN32
     wchar_t name[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
     return ::GetComputerNameW(name, &size) ? winshun::utf8(std::wstring(name, size)) : std::string();
+#else
+    return QHostInfo::localHostName().toStdString();
+#endif
 }
 
 std::string sizeText(long long bytes)
@@ -121,40 +142,61 @@ std::string sizeText(long long bytes)
 // A time the tests shorten: milliseconds in `variable`, else `usual`.
 Clock::duration testable(const wchar_t* variable, Clock::duration usual)
 {
+#ifdef _WIN32
     wchar_t text[16] {};
     const DWORD length = ::GetEnvironmentVariableW(variable, text, 16);
     const int ms = length > 0 && length < 16 ? _wtoi(text) : 0;
+#else
+    const int ms=qEnvironmentVariableIntValue(winshun::utf8(variable).c_str());
+#endif
     return ms > 0 ? Clock::duration(std::chrono::milliseconds(ms)) : usual;
 }
 
 // tests/tst_cloudbackup: a folder of the test's own, and no File Explorer window.
 std::wstring testDownloads()
 {
+#ifdef _WIN32
     wchar_t folder[MAX_PATH] {};
     const DWORD length = ::GetEnvironmentVariableW(L"WINSHUN_TEST_DOWNLOADS", folder, MAX_PATH);
     return length > 0 && length < MAX_PATH ? std::wstring(folder, length) : std::wstring();
+#else
+    return qEnvironmentVariable("WINSHUN_TEST_DOWNLOADS").toStdWString();
+#endif
 }
 
 std::wstring downloadsFolder()
 {
     if (std::wstring test = testDownloads(); !test.empty())
         return test;
+#ifdef _WIN32
     PWSTR path = nullptr;
     std::wstring folder;
     if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_CREATE, nullptr, &path)))
         folder = path;
     ::CoTaskMemFree(path);
     return folder;
+#else
+    auto folder=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return QDir().mkpath(folder)?folder.toStdWString():std::wstring{};
+#endif
 }
 
 // `name` in `folder`, or "name (2).zip" and on when that is taken.
 std::filesystem::path freePath(const std::filesystem::path& folder, const std::string& name)
 {
+#ifdef _WIN32
     const std::filesystem::path wanted = folder / winshun::wide(name);
+#else
+    const auto wanted=folder/std::filesystem::path(name).filename();
+#endif
     std::error_code error;
     std::filesystem::path path = wanted;
     for (int n = 2; std::filesystem::exists(path, error) && n < 1000; ++n)
+#ifdef _WIN32
         path = folder / (wanted.stem().wstring() + L" (" + std::to_wstring(n) + L")" + wanted.extension().wstring());
+#else
+        path=folder/(wanted.stem().string()+" ("+std::to_string(n)+")"+wanted.extension().string());
+#endif
     return path;
 }
 
@@ -163,10 +205,15 @@ void showInFolder(const std::filesystem::path& file)
 {
     if (!testDownloads().empty())
         return;
+#ifdef _WIN32
     if (PIDLIST_ABSOLUTE item = ::ILCreateFromPathW(file.c_str())) {
         ::SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
         ::ILFree(item);
     }
+#else
+    QDBusInterface files(QStringLiteral("org.freedesktop.FileManager1"),QStringLiteral("/org/freedesktop/FileManager1"),QStringLiteral("org.freedesktop.FileManager1"));
+    files.asyncCall(QStringLiteral("ShowItems"),QStringList{QUrl::fromLocalFile(QString::fromStdString(file.string())).toString()},QString());
+#endif
 }
 
 class CloudBackup : public winshun::Plugin {
@@ -184,6 +231,9 @@ protected:
         {
             const std::lock_guard lock(m_mutex);
             m_config = cb::settingsFrom(settings());
+#ifdef __linux__
+            ws::network::settingsPath(QString::fromStdString(dataDir()));
+#endif
             m_zh = chinese();
             loadState();
             m_nextAuto = Clock::now() + kFirst;
@@ -312,9 +362,21 @@ protected:
     }
 
 private:
+#ifdef _WIN32
     std::string uploadFile() const { return dataDir() + "\\upload.zip"; }
+#else
+    std::string uploadFile() const { return dataDir() + "/upload.zip"; }
+#endif
+#ifdef _WIN32
     std::string restoreFile() const { return dataDir() + "\\restore.zip"; }
+#else
+    std::string restoreFile() const { return dataDir() + "/restore.zip"; }
+#endif
+#ifdef _WIN32
     std::string stateFile() const { return dataDir() + "\\state.json"; }
+#else
+    std::string stateFile() const { return dataDir() + "/state.json"; }
+#endif
 
     void stop()
     {
@@ -451,7 +513,9 @@ private:
     void work()
     {
         // The shell selects a saved backup in File Explorer from here.
+#ifdef _WIN32
         const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+#endif
         std::unique_lock lock(m_mutex);
         for (;;) {
             const auto syncDue = [this] { return syncs() && Clock::now() >= m_nextSync; };
@@ -518,8 +582,10 @@ private:
             lock.lock();
         }
         lock.unlock();
+#ifdef _WIN32
         if (SUCCEEDED(com))
             ::CoUninitialize();
+#endif
     }
 
     std::vector<std::unique_ptr<cb::Target>> targets(const cb::Settings& config, bool zh) const
@@ -655,7 +721,11 @@ private:
             }
             everywhere = hash;
         }
+#ifdef _WIN32
         const std::string up = dataDir() + "\\sync-up.json";
+#else
+        const std::string up = dataDir() + "/sync-up.json";
+#endif
         const auto exported = [&](const std::string& unless) {
             return tool("sync_export", Json::Object {{"file", up}, {"unless", unless}, {"problem", m_sync.problem}}, &m_stop);
         };
@@ -706,7 +776,11 @@ private:
                 const cb::Outcome got = target->download(file, bytes);
                 if (m_stop)
                     return;
+#ifdef _WIN32
                 const std::string path = dataDir() + "\\sync-in-" + std::to_string(files.size()) + ".json";
+#else
+                const std::string path = dataDir() + "/sync-in-" + std::to_string(files.size()) + ".json";
+#endif
                 if (!got.ok())
                     wrong(*target, got.error);
                 else if (writeFile(path, bytes)) {
@@ -824,8 +898,13 @@ private:
             const std::string hash = packed["hash"].toString();
             const std::string bytes = packed["written"].toBool() ? readFile(uploadFile()) : std::string();
             removeFile(uploadFile());
+#ifdef _WIN32
             SYSTEMTIME now {};
             ::GetLocalTime(&now);
+#else
+            auto dateTime=QDateTime::currentDateTime();
+            auto now=systemTime(dateTime);
+#endif
             std::string name = cb::backupName(now, computerName());
             // Two in the same second: the next free one, as Win顺's own folder does.
             const auto taken = [&live](const std::string& wanted) {
@@ -836,12 +915,17 @@ private:
                 return false;
             };
             while (taken(name)) {
+#ifdef _WIN32
                 FILETIME ticks {};
                 ::SystemTimeToFileTime(&now, &ticks);
                 ULARGE_INTEGER t {{ticks.dwLowDateTime, ticks.dwHighDateTime}};
                 t.QuadPart += 10'000'000;
                 ticks = {t.LowPart, t.HighPart};
                 ::FileTimeToSystemTime(&ticks, &now);
+#else
+                dateTime=dateTime.addSecs(1);
+                now=systemTime(dateTime);
+#endif
                 name = cb::backupName(now, computerName());
             }
             for (Live& l : live) {
@@ -963,11 +1047,22 @@ private:
             if (!outcome.ok())
                 return tell(outcome.error);
             const std::wstring downloads = downloadsFolder();
+#ifdef _WIN32
             const std::filesystem::path file = freePath(downloads, wanted.name);
             if (downloads.empty() || !writeFile(winshun::utf8(file.wstring()), bytes))
+#else
+            const auto file=freePath(winshun::utf8(downloads),wanted.name);
+            QFile output(QString::fromStdString(file.string()));
+            if (downloads.empty() || !output.open(QIODevice::WriteOnly|QIODevice::NewOnly) ||
+                output.write(bytes.data(),bytes.size())!=qint64(bytes.size()) || !output.flush())
+#endif
                 return tell(zh ? "写不进「下载」文件夹" : "Downloads could not be written to");
             showInFolder(file);
+#ifdef _WIN32
             notifyUser((zh ? "已存到「下载」：" : "Saved to Downloads: ") + winshun::utf8(file.filename().wstring()));
+#else
+            notifyUser((zh ? "已存到「下载」：" : "Saved to Downloads: ") + file.filename().string());
+#endif
             return;
         }
         tell(zh ? "这个备份所在的地方已经不在设置里了" : "The place of this backup is no longer in the settings");
@@ -1052,7 +1147,15 @@ private:
 
 } // namespace
 
+#ifdef _WIN32
 int main()
+#else
+int main(int argc,char** argv)
+#endif
 {
+#ifdef __linux__
+    QCoreApplication app(argc,argv);
+    std::signal(SIGPIPE,SIG_IGN);
+#endif
     return CloudBackup().serve();
 }

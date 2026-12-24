@@ -55,6 +55,12 @@ public:
             m_socket = INVALID_SOCKET;
             return false;
         }
+#ifdef __linux__
+        if ((std::getenv("LINUXSHUN_NO_LAN") || std::getenv("WINSHUN_NESTED")) && !target.ip.starts_with("127.")) {
+            reply.error="connect blocked outside loopback";
+            return false;
+        }
+#endif
         if (target.interfaceIndex) {
             const DWORD index = htonl(target.interfaceIndex); // IPv4 wants it in network order
             ::setsockopt(m_socket, IPPROTO_IP, IP_UNICAST_IF, reinterpret_cast<const char*>(&index), sizeof index);
@@ -95,14 +101,22 @@ public:
             FD_SET(m_socket, &writable);
             FD_SET(m_socket, &failed);
             timeval slice {0, 100'000};
+#ifdef _WIN32
             const int ready = ::select(0, nullptr, &writable, &failed, &slice);
+#else
+            const int ready=::select(m_socket+1,nullptr,&writable,&failed,&slice);
+#endif
             if (ready < 0) {
                 reply.error = "select " + std::to_string(::WSAGetLastError());
                 return false;
             }
             if (ready > 0) {
                 int problem = 0;
+#ifdef _WIN32
                 int size = sizeof problem;
+#else
+                socklen_t size=sizeof problem;
+#endif
                 ::getsockopt(m_socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&problem), &size);
                 if (FD_ISSET(m_socket, &failed) || problem != 0) {
                     reply.error = "connect " + std::to_string(problem ? problem : WSAECONNREFUSED);
@@ -198,7 +212,9 @@ void Cutter::cut()
     m_cut = true;
     for (const SOCKET s : m_sockets) {
         ::shutdown(s, SD_BOTH);
+#ifdef _WIN32
         ::CancelIoEx(reinterpret_cast<HANDLE>(s), nullptr);
+#endif
     }
 }
 
@@ -243,14 +259,24 @@ Reply Client::upload(const Target& target, const std::string& pathAndQuery, cons
     const std::function<bool(std::uint64_t)>& sent, Cutter* cutter)
 {
     Reply reply;
+#ifdef _WIN32
     const Handle in(::CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     LARGE_INTEGER length {};
     if (!in.valid() || !::GetFileSizeEx(in.get(), &length)) {
         reply.error = "the file could not be read (" + std::to_string(::GetLastError()) + ")";
+#else
+    QFile in(pathOf(file));
+    if (!in.open(QIODevice::ReadOnly)) {
+        reply.error="Cannot read file: "+in.errorString().toStdString();
+#endif
         return reply;
     }
+#ifdef _WIN32
     if (static_cast<std::uint64_t>(length.QuadPart) != size) {
+#else
+    if (std::uint64_t(in.size())!=size) {
+#endif
         reply.error = "the file changed after it was chosen";
         return reply;
     }
@@ -264,9 +290,14 @@ Reply Client::upload(const Target& target, const std::string& pathAndQuery, cons
     std::vector<char> buffer(kChunk);
     std::uint64_t done = 0;
     while (done < size) {
+#ifdef _WIN32
         DWORD got = 0;
         const DWORD want = static_cast<DWORD>(std::min<std::uint64_t>(kChunk, size - done));
         if (!::ReadFile(in.get(), buffer.data(), want, &got, nullptr) || got == 0) {
+#else
+        const auto got=in.read(buffer.data(),std::min<std::uint64_t>(kChunk,size-done));
+        if (got<=0) {
+#endif
             reply.error = "the file could not be read to its end";
             return reply;
         }

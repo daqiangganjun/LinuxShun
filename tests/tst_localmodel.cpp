@@ -21,8 +21,13 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifdef _WIN32
 #include <bcrypt.h>
 #include <winioctl.h>
+#else
+#include <QCryptographicHash>
+#include <sys/file.h>
+#endif
 
 #include <atomic>
 #include <cstring>
@@ -210,16 +215,30 @@ public:
                     const std::lock_guard lock(m_mutex);
                     m_requests.push_back(request);
                 }
+#ifdef _WIN32
                 m_handler(client.s, request);
                 ::shutdown(client.s, SD_SEND);
+#else
+                m_workers.emplace_back([this,fd=std::exchange(client.s,INVALID_SOCKET),request] {
+                    Sock peer(fd);
+                    m_handler(fd,request);
+                    ::shutdown(fd,SD_SEND);
+                });
+#endif
             }
         });
     }
     ~Server()
     {
         m_stop = true;
+#ifdef __linux__
+        ::shutdown(m_listener.s,SHUT_RDWR);
+#endif
         ::closesocket(std::exchange(m_listener.s, INVALID_SOCKET));
         m_thread.join();
+#ifdef __linux__
+        m_workers.clear();
+#endif
     }
     int port() const { return m_port; }
     std::vector<std::string> requests()
@@ -229,6 +248,9 @@ public:
     }
 
 private:
+#ifdef __linux__
+    std::vector<std::jthread> m_workers;
+#endif
     Sock m_listener;
     Handler m_handler;
     int m_port = 0;
@@ -251,6 +273,7 @@ std::string bodyOf(const std::string& response)
 
 std::string sha256Hex(const std::string& data)
 {
+#ifdef _WIN32
     BCRYPT_ALG_HANDLE alg = nullptr;
     ::BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
     unsigned char digest[32] {};
@@ -263,9 +286,16 @@ std::string sha256Hex(const std::string& data)
         hex += kDigits[b & 15];
     }
     return hex;
+#else
+    return QCryptographicHash::hash(QByteArray::fromStdString(data),QCryptographicHash::Sha256).toHex().toStdString();
+#endif
 }
 
+#ifdef _WIN32
 std::filesystem::path pathOf(const QString& s) { return std::filesystem::path(s.toStdWString()); }
+#else
+std::filesystem::path pathOf(const QString& s) { return s.toStdString(); }
+#endif
 
 std::string readFile(const std::filesystem::path& file)
 {
@@ -344,9 +374,13 @@ int fakeLlamaServer(const QStringList& args)
     std::fputs((how == u"stuck-at-start" || how == u"driver-hangs") && gpu ? "llama_server: initializing ...\n" : "load_tensors: loading model tensors\n", stderr);
     std::fflush(stderr);
     if (how == u"never" || ((how.startsWith(u"stuck-") || how == u"driver-hangs") && gpu))
+#ifdef _WIN32
         ::Sleep(INFINITE);
     WSADATA wsa {};
     ::WSAStartup(MAKEWORD(2, 2), &wsa);
+#else
+        for (;;) ::pause();
+#endif
     Sock server(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
     sockaddr_in a {};
     a.sin_family = AF_INET;
@@ -369,6 +403,7 @@ int fakeLlamaServer(const QStringList& args)
 // Freezes a process for a while, as a computer gone to sleep would.
 int freeze(DWORD pid, DWORD afterMs, DWORD forMs)
 {
+#ifdef _WIN32
     using Call = LONG(NTAPI*)(HANDLE);
     const HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
     const auto suspend = reinterpret_cast<Call>(::GetProcAddress(ntdll, "NtSuspendProcess"));
@@ -381,6 +416,13 @@ int freeze(DWORD pid, DWORD afterMs, DWORD forMs)
     ::Sleep(forMs);
     resume(process);
     ::CloseHandle(process);
+#else
+    if (pid!=DWORD(getppid())) return 1;
+    ::usleep(afterMs*1000);
+    const bool frozen=getppid()==int(pid) && ::kill(pid,SIGSTOP)==0;
+    ::usleep(forMs*1000);
+    if (getppid()==int(pid)) ::kill(pid,SIGCONT);
+#endif
     return frozen ? 0 : 1;
 }
 
@@ -404,10 +446,16 @@ class TestLocalModel : public QObject {
 private slots:
     void initTestCase()
     {
+#ifdef _WIN32
         WSADATA wsa {};
         QCOMPARE(::WSAStartup(MAKEWORD(2, 2), &wsa), 0);
+#else
+        std::signal(SIGPIPE,SIG_IGN);
+#endif
     }
+#ifdef _WIN32
     void cleanupTestCase() { ::WSACleanup(); }
+#endif
 
     void chatBesideSelectedModel()
     {
@@ -461,12 +509,18 @@ private slots:
         };
         const Json stale = click(missing["choiceAction"], 2);
         QVERIFY(stale.isArray() && stale.toArray().empty());
+#ifdef _WIN32
         const Json ready = choose("file")["choiceAction"];
         QCOMPARE(ready["key"].toString(), std::string("model"));
         QCOMPARE(ready["title"].toString(), std::string("开始对话"));
         const Json effects = click(ready, 3);
         QCOMPARE(effects.toArray().size(), 1u);
         QCOMPARE(effects.toArray().front()["url"].toString(), "http://127.0.0.1:" + std::to_string(port) + "/");
+#else
+        const Json custom=choose("file");
+        QCOMPARE(custom["actions"].toArray().front()["id"].toString(),std::string("download"));
+        QVERIFY(!custom.has("choiceAction"));
+#endif
 
         // An unwritable download destination: exercise the real worker's delayed reply offline.
         QFile obstruction(dir.filePath(u"models"_s));
@@ -641,6 +695,7 @@ private slots:
         // A .part of 1 GB with nothing in it yet: sparse, as a download leaves it.
         const std::filesystem::path part = folder / L"HY-MT1.5-7B-Q4_K_M.gguf.part";
         {
+#ifdef _WIN32
             const HANDLE file = ::CreateFileW(part.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             QVERIFY(file != INVALID_HANDLE_VALUE);
             DWORD returned = 0;
@@ -649,6 +704,12 @@ private slots:
             size.QuadPart = 1ll << 30;
             QVERIFY(::SetFilePointerEx(file, size, nullptr, FILE_BEGIN) && ::SetEndOfFile(file));
             ::CloseHandle(file);
+#else
+            const int fd=::open(part.c_str(),O_RDWR|O_CREAT|O_EXCL,0600);
+            QVERIFY(fd>=0);
+            QVERIFY(::ftruncate(fd,1ll<<30)==0);
+            ::close(fd);
+#endif
         }
         const std::vector<std::string> inUse {"qwen3.5-2b", "qwen3-embedding-0.6b"};
         const std::vector<lm::Leftover> found = lm::leftovers(folder, inUse);
@@ -670,16 +731,29 @@ private slots:
         write(L"Qwen3.5-9B-Q4_K_M.gguf", 10);
         const std::vector<lm::Leftover> held = lm::leftovers(folder, inUse);
         QCOMPARE(held.size(), std::size_t(1));
+#ifdef _WIN32
         const HANDLE open = ::CreateFileW((folder / L"Qwen3.5-9B-Q4_K_M.gguf").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         QVERIFY(open != INVALID_HANDLE_VALUE);
+#else
+        int fd=::open((folder/"Qwen3.5-9B-Q4_K_M.gguf").c_str(),O_RDONLY);
+        QVERIFY(fd>=0 && ::flock(fd,LOCK_SH|LOCK_NB)==0);
+#endif
         QVERIFY(!lm::removeLeftover(held[0]));
+#ifdef _WIN32
         ::CloseHandle(open);
+#else
+        ::close(fd);
+#endif
         QVERIFY(lm::removeLeftover(held[0]));
     }
 
     void launchArguments()
     {
+#ifdef _WIN32
         lm::Launch launch {L"C:\\Program Files\\x\\llama-server.exe", L"D:\\模型 文件\\m.gguf", "qwen3.5-2b", true, 8192, 40123};
+#else
+        lm::Launch launch {L"C:\\Program Files\\x\\llama-server.exe", "D:\\模型 文件\\m.gguf", "qwen3.5-2b", true, 8192, 40123};
+#endif
         const std::vector<std::wstring> args = lm::arguments(launch);
         const auto after = [&](const wchar_t* name) {
             const auto it = std::ranges::find(args, std::wstring(name));
@@ -864,8 +938,10 @@ private slots:
     {
         // Held by "another program" (exclusively, as the relay holds its own).
         Sock other(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+#ifdef _WIN32
         const BOOL exclusive = TRUE;
         ::setsockopt(other.s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#endif
         sockaddr_in a {};
         a.sin_family = AF_INET;
         a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -1027,7 +1103,11 @@ private slots:
         launch.port = lm::freePort();
         QProcess freezer;
         freezer.start(QCoreApplication::applicationFilePath(),
+#ifdef _WIN32
             {u"--freeze"_s, QString::number(::GetCurrentProcessId()), u"400"_s, u"7000"_s});
+#else
+            {u"--freeze"_s, QString::number(::getpid()), u"400"_s, u"7000"_s});
+#endif
         QVERIFY(freezer.waitForStarted());
 
         lm::LlamaServer server;
@@ -1128,6 +1208,27 @@ private slots:
     }
 
     // Bytes that are not what the SHA-256 says: not kept.
+#ifdef __linux__
+    void idleOnlyReleasesUnusedServers()
+    {
+        QTemporaryDir dir;
+        auto config=fakeModel(dir,"ready");
+        config.idleSeconds=0;
+        lm::Engine engine([]{});
+        engine.configure(config,true);
+        const auto port=engine.acquire().port;
+        QVERIFY(port>0);
+        engine.busy(1);
+        engine.tick();
+        QCOMPARE(engine.state().phase,lm::Engine::Phase::Loaded);
+        engine.busy(-1);
+        engine.tick();
+        QCOMPARE(engine.state().phase,lm::Engine::Phase::Unloaded);
+        QVERIFY(roundTrip(port,"GET /health HTTP/1.0\r\n\r\n").empty());
+        QVERIFY(engine.acquire().port>0);
+        engine.shutdown();
+    }
+#endif
     void downloadFailsTheCheck()
     {
         Pieces pieces;

@@ -1,6 +1,10 @@
 #include "Saver.h"
 
+#ifdef _WIN32
 #include <shlobj.h>
+#else
+#include "LanFiles.h"
+#endif
 
 #include <algorithm>
 #include <cwctype>
@@ -34,6 +38,19 @@ bool reservedDeviceName(std::wstring_view part)
 // At most `limit` characters, the extension kept when it is short.
 std::wstring shortened(const std::wstring& part, std::size_t limit)
 {
+#ifdef __linux__
+    const auto text=pathOf(part);
+    if (text.size()>qsizetype(limit) || text.toUtf8().size()>226) {
+        const auto dot=text.lastIndexOf(u'.');
+        const auto tail=dot>0 && text.size()-dot<=16 ? text.mid(dot):QString();
+        auto stem=text.first(text.size()-tail.size());
+        while (!stem.isEmpty() && (stem.size()+tail.size()>qsizetype(limit) || (stem+tail).toUtf8().size()>226)) {
+            stem.chop(1);
+            if (!stem.isEmpty() && stem.back().isHighSurrogate()) stem.chop(1);
+        }
+        return (stem+tail).toStdWString();
+    }
+#endif
     if (part.size() <= limit)
         return part;
     const std::size_t dot = part.rfind(L'.');
@@ -61,18 +78,27 @@ std::wstring withNumber(const std::wstring& name, int n, bool isFolder)
 
 bool exists(const std::wstring& path)
 {
+#ifdef _WIN32
     return ::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+#else
+    return QFileInfo::exists(pathOf(path)) || QFileInfo(pathOf(path)).isSymLink();
+#endif
 }
 
 std::wstring joined(const std::wstring& folder, const std::wstring& name)
 {
+#ifdef _WIN32
     return !folder.empty() && folder.back() == L'\\' ? folder + name : folder + L'\\' + name;
+#else
+    return folder+(folder.ends_with(L"/") ? L"":L"/")+name;
+#endif
 }
 
 // The mark could not be written: said once per disk (one without named
 // streams, FAT32 or exFAT, never keeps one; every file would say it again).
 void markFailed(const std::wstring& path, DWORD error)
 {
+#ifdef _WIN32
     wchar_t root[MAX_PATH + 1] {};
     if (!::GetVolumePathNameW(path.c_str(), root, MAX_PATH))
         root[0] = L'\0';
@@ -88,10 +114,14 @@ void markFailed(const std::wstring& path, DWORD error)
         && (flags & FILE_NAMED_STREAMS);
     logWarning(streams ? "received files could not be marked as from the internet (" + std::to_string(error) + ")"
                        : std::string("received files on this disk are not marked as from the internet: it has no named streams"));
+#else
+    logWarning("Cannot set XDG origin URL: "+std::to_string(error));
+#endif
 }
 
 void removeEmpty(const std::wstring& folder, int level)
 {
+#ifdef _WIN32
     const DWORD attributes = ::GetFileAttributesW(folder.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
         return; // gone, or a link put there since: not ours to remove
@@ -108,6 +138,12 @@ void removeEmpty(const std::wstring& folder, int level)
         }
     }
     ::RemoveDirectoryW(folder.c_str()); // only when it is empty
+#else
+    if (level>32 || QFileInfo(pathOf(folder)).isSymLink()) return;
+    for (const auto& info:QDir(pathOf(folder)).entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks))
+        removeEmpty(info.filePath().toStdWString(),level+1);
+    ::rmdir(native(folder));
+#endif
 }
 
 } // namespace
@@ -170,7 +206,11 @@ std::optional<std::wstring> safeRelativePath(std::string_view name, std::string*
 
 bool NoCaseLess::operator()(const std::wstring& a, const std::wstring& b) const
 {
+#ifdef _WIN32
     return ::CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_LESS_THAN;
+#else
+    return a<b;
+#endif
 }
 
 bool Placement::taken(const std::wstring& path) const
@@ -180,11 +220,28 @@ bool Placement::taken(const std::wstring& path) const
 
 std::wstring Placement::place(const std::wstring& relative)
 {
+#ifdef _WIN32
     std::wstring rest = relative;
+#else
+    std::wstring rest=relative;
+    std::replace(rest.begin(),rest.end(),wchar_t(92),L'/');
+#endif
     std::wstring base = m_folder;
+#ifdef _WIN32
     if (!base.empty() && base.back() != L'\\')
+#else
+    if (!base.empty() && base.back() != L'/')
+#endif
+#ifdef _WIN32
         base += L'\\';
+#else
+        base += L'/';
+#endif
+#ifdef _WIN32
     if (const std::size_t slash = rest.find(L'\\'); slash != std::wstring::npos) {
+#else
+    if (const std::size_t slash = rest.find(L'/'); slash != std::wstring::npos) {
+#endif
         // A folder sent along: its first level renamed once if it was there.
         const std::wstring top = rest.substr(0, slash);
         auto it = m_tops.find(top);
@@ -200,11 +257,19 @@ std::wstring Placement::place(const std::wstring& relative)
     std::wstring path = base + rest;
     if (path.size() > kMaxPathChars) {
         // Too deep or too long: the file's own name, straight in the folder.
+#ifdef _WIN32
         std::wstring name = rest.substr(rest.rfind(L'\\') == std::wstring::npos ? 0 : rest.rfind(L'\\') + 1);
+#else
+        std::wstring name = rest.substr(rest.rfind(L'/') == std::wstring::npos ? 0 : rest.rfind(L'/') + 1);
+#endif
         name = shortened(name, kMaxPathChars > base.size() + 16 ? kMaxPathChars - base.size() - 8 : 16);
         path = base + name;
     }
+#ifdef _WIN32
     const std::size_t slash = path.rfind(L'\\');
+#else
+    const std::size_t slash = path.rfind(L'/');
+#endif
     const std::wstring dir = path.substr(0, slash + 1);
     const std::wstring name = path.substr(slash + 1);
     std::wstring chosen = path;
@@ -231,7 +296,11 @@ std::unique_ptr<IncomingFile> IncomingFile::create(std::wstring finalPath, std::
     f->m_expectedSha = std::move(sha256);
     if (!f->m_expectedSha.empty())
         f->m_hash = std::make_unique<Sha256>(); // no checksum declared: none worked out either
+#ifdef _WIN32
     const std::size_t slash = f->m_final.rfind(L'\\');
+#else
+    const std::size_t slash = f->m_final.rfind(L'/');
+#endif
     if (slash != std::wstring::npos && !ensureFolder(f->m_final.substr(0, slash))) {
         *error = "the folder could not be made";
         f->m_done = true;
@@ -243,13 +312,22 @@ std::unique_ptr<IncomingFile> IncomingFile::create(std::wstring finalPath, std::
     // sweep of another Win顺 starting meanwhile included).
     for (int n = 0; n < 100 && !f->m_file.valid(); ++n) {
         f->m_temp = stem + (n == 0 ? L"" : L"." + std::to_wstring(n)) + L".wspart";
+#ifdef _WIN32
         f->m_file = Handle(::CreateFileW(f->m_temp.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
             FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         if (!f->m_file.valid() && ::GetLastError() != ERROR_FILE_EXISTS)
+#else
+        f->m_file=Handle(beginPart(f->m_temp));
+        if (!f->m_file.valid() && errno!=EEXIST)
+#endif
             break;
     }
     if (!f->m_file.valid()) {
+#ifdef _WIN32
         *error = "the file could not be made (" + std::to_string(::GetLastError()) + ")";
+#else
+        *error="Cannot create file: "+std::to_string(errno);
+#endif
         f->m_done = true; // nothing to delete
         return nullptr;
     }
@@ -269,9 +347,14 @@ bool IncomingFile::write(const char* data, std::size_t size)
     if (m_hash)
         m_hash->add(data, size);
     while (size > 0) {
+#ifdef _WIN32
         DWORD wrote = 0;
         const DWORD n = static_cast<DWORD>(std::min<std::size_t>(size, 1u << 24));
         if (!::WriteFile(m_file.get(), data, n, &wrote, nullptr) || wrote == 0)
+#else
+        const auto wrote=::write(m_file.get(),data,size);
+        if (wrote<=0)
+#endif
             return false;
         data += wrote;
         size -= wrote;
@@ -295,30 +378,54 @@ std::optional<std::wstring> IncomingFile::finish(const std::string& hostUrl, std
         return fail("it came short", Fault::Sender);
     if (m_hash && !equalsNoCase(m_hash->finish(), m_expectedSha))
         return fail("its checksum does not agree", Fault::Checksum);
+#ifdef _WIN32
     m_file.reset();
+#else
+    if (::fsync(m_file.get())) return fail("Disk write failed",Fault::Disk);
+#endif
     // Shown, then marked, then given its name: the mark is a stream of the
     // file and moves with it, so the file is never there unmarked.
+#ifdef _WIN32
     const bool unhidden = ::SetFileAttributesW(m_temp.c_str(), FILE_ATTRIBUTE_NORMAL) != 0;
+#endif
     DWORD error = 0;
     if (!writeMarkOfTheWeb(m_temp, hostUrl, &error))
         markFailed(m_temp, error);
     std::wstring target = m_final;
+#ifdef _WIN32
     const std::size_t slash = target.rfind(L'\\');
+#else
+    const std::size_t slash = target.rfind(L'/');
+#endif
     bool moved = false;
     for (int n = 1; n < 10'000 && !moved; ++n) {
+#ifdef _WIN32
         moved = ::MoveFileExW(m_temp.c_str(), target.c_str(), 0) != 0;
+#else
+        moved=::renameat2(AT_FDCWD,native(m_temp),AT_FDCWD,native(target),RENAME_NOREPLACE)==0;
+#endif
         if (moved)
             break;
+#ifdef _WIN32
         error = ::GetLastError();
         if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
+#else
+        error=errno;
+        if (error!=EEXIST)
+#endif
             return fail("it could not be renamed (" + std::to_string(error) + ")", Fault::Disk);
         target = m_final.substr(0, slash + 1) + withNumber(m_final.substr(slash + 1), n, false); // taken meanwhile
     }
     if (!moved)
         return fail("no free name for it", Fault::Disk);
     m_done = true;
+#ifdef _WIN32
     if (!unhidden && !::SetFileAttributesW(target.c_str(), FILE_ATTRIBUTE_NORMAL))
         logWarning("a received file stays hidden: its attributes could not be set (" + std::to_string(::GetLastError()) + ")");
+#else
+    ::fremovexattr(m_file.get(),"user.linuxshun.partial");
+    m_file.reset();
+#endif
     return target;
 }
 
@@ -326,12 +433,17 @@ void IncomingFile::abort()
 {
     m_file.reset();
     if (!m_done && !m_temp.empty())
+#ifdef _WIN32
         ::DeleteFileW(m_temp.c_str());
+#else
+        ::unlink(native(m_temp));
+#endif
     m_done = true;
 }
 
 bool writeMarkOfTheWeb(const std::wstring& path, const std::string& hostUrl, DWORD* error)
 {
+#ifdef _WIN32
     const std::string text = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=" + hostUrl + "\r\n";
     const Handle stream(::CreateFileW((path + L":Zone.Identifier").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
         FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -341,35 +453,53 @@ bool writeMarkOfTheWeb(const std::wstring& path, const std::string& hostUrl, DWO
     if (error)
         *error = ::GetLastError();
     return false;
+#else
+    if (!::lsetxattr(native(path),"user.xdg.origin.url",hostUrl.data(),hostUrl.size(),0)) return true;
+    if (error) *error=errno;
+    return false;
+#endif
 }
 
 std::uint64_t freeBytes(const std::wstring& folder)
 {
+#ifdef _WIN32
     ULARGE_INTEGER free {};
     return ::GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) ? free.QuadPart : 0;
+#else
+    return std::max<qint64>(0,QStorageInfo(pathOf(folder)).bytesAvailable());
+#endif
 }
 
 std::wstring downloadsFolder()
 {
+#ifdef _WIN32
     PWSTR path = nullptr;
     std::wstring out;
     if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, nullptr, &path)) && path)
         out = path;
     ::CoTaskMemFree(path);
     return out;
+#else
+    return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation).toStdWString();
+#endif
 }
 
 bool ensureFolder(const std::wstring& folder)
 {
+#ifdef _WIN32
     const DWORD attributes = ::GetFileAttributesW(folder.c_str());
     if (attributes != INVALID_FILE_ATTRIBUTES)
         return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     const int result = ::SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
     return result == ERROR_SUCCESS || result == ERROR_ALREADY_EXISTS;
+#else
+    return createPath(folder,true);
+#endif
 }
 
 bool folderUsable(const std::wstring& folder)
 {
+#ifdef _WIN32
     std::wstring f = folder;
     while (f.size() > 3 && (f.back() == L'\\' || f.back() == L'/'))
         f.pop_back();
@@ -395,12 +525,16 @@ bool folderUsable(const std::wstring& folder)
         f.resize(slash);
     }
     return false;
+#else
+    return createPath(folder,false);
+#endif
 }
 
 std::size_t sweepPartials(const std::wstring& folder)
 {
     if (folder.empty())
         return 0;
+#ifdef _WIN32
     WIN32_FIND_DATAW found {};
     const HANDLE find = ::FindFirstFileExW(joined(folder, L"*.wspart").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch,
         nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -422,6 +556,18 @@ std::size_t sweepPartials(const std::wstring& folder)
     } while (::FindNextFileW(find, &found));
     ::FindClose(find);
     return gone;
+#else
+    size_t gone=0;
+    if (!createPath(folder,false)) return 0;
+    for (const auto& file:QDir(pathOf(folder)).entryInfoList({QStringLiteral("*.wspart")},QDir::Files|QDir::NoSymLinks|QDir::Hidden)) {
+        const auto path=QFile::encodeName(file.filePath());
+        Handle fd(open(path,O_RDONLY|O_NOFOLLOW));
+        char mark=0;
+        if (fd.valid() && !flock(fd.get(),LOCK_EX|LOCK_NB) && fgetxattr(fd.get(),"user.linuxshun.partial",&mark,1)==1
+            && mark=='1' && !::unlink(path)) ++gone;
+    }
+    return gone;
+#endif
 }
 
 void removeEmptyFolders(const std::wstring& folder)

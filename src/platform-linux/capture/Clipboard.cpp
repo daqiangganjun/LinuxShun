@@ -135,6 +135,7 @@ bool offerRich(const QString& text, const QString& extra, bool math)
         return copyText(text);
     return offer(math ? 'M' : 'H', text.toUtf8() + '\0' + extra.toUtf8());
 }
+bool copySync(char type,const QByteArray& bytes) { return offer(type,bytes,type=='S' ? u"sync:secret"_s : u"sync:local"_s); }
 bool copyText(const QString& text) { return offer('T', text.toUtf8()); }
 bool copyImage(const QImage& image, const QString& origin)
 {
@@ -169,7 +170,7 @@ int serveClipboard(const QString& token)
         mime = "text/uri-list";
     } else if (header.startsWith('M') || header.startsWith('H')) {
         mime = header.startsWith('M') ? "application/mathml+xml" : "text/html";
-    } else if (header.startsWith('T')) {
+    } else if (header.startsWith('T') || header.startsWith('S')) {
         mime = "text/plain";
     } else {
         return 2;

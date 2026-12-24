@@ -14,17 +14,20 @@ namespace ws::capture::recording {
 
 namespace {
 
+#ifdef Q_OS_WIN
 // Windows calls a low-level hook on the thread that set it.
 thread_local KeyHook* t_hook = nullptr;
 
 constexpr UINT kFollowMessage = WM_APP; // to the hook thread: in or out again
 // A window event can be missed: the window in front looked at this often too.
 constexpr UINT kFollowMs = 250;
+#endif
 // A key down again after this long was let go unseen (to the secure desktop,
 // an administrator's window, or while the hook was out): a press, not a repeat.
 constexpr DWORD kLostReleaseMs = 1500;
 // Input this long past the hooks' last call: Windows took them out.
 constexpr std::uint32_t kDroppedMs = 500;
+#ifdef Q_OS_WIN
 constexpr int kLoggedRefreshes = 5;
 
 bool held(int vk)
@@ -111,6 +114,7 @@ std::array<char16_t, 2> character(std::uint16_t vk, DWORD scanCode, std::uint8_t
     }
     return text;
 }
+#endif
 
 } // namespace
 
@@ -230,6 +234,7 @@ void KeyBook::settle(Held held)
         m_altGr = false;
 }
 
+#ifdef Q_OS_WIN
 KeyHook::KeyHook(Setup setup)
     : m_setup(std::move(setup))
 {
@@ -535,4 +540,5 @@ void KeyHook::pressButton(std::uint16_t vk, qint64 time, POINT point)
     m_setup.output->push(key);
 }
 
+#endif
 } // namespace ws::capture::recording

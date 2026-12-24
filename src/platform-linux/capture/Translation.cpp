@@ -1,4 +1,5 @@
 #include "Platform.h"
+#include "CaptureOcr.h"
 #include "Protocol.h"
 #include "Jobs.h"
 #include "TranslationService.h"
@@ -10,17 +11,17 @@ using namespace Qt::StringLiterals;
 void CaptureApp::translateTool(const QJsonObject& args, Protocol::Reply reply, bool pinRequest)
 {
     const auto cancel = pinRequest ? m_translateCancel : std::make_shared<std::atomic<bool>>(false);
-    if (cancel->load())
+    if (!pinRequest && m_captureOcr) {
+        auto* reader=m_captureOcr.get();
+        connect(reader,&capture::CaptureOcr::translationChanged,reader,[cancel]{ *cancel=true; },Qt::SingleShotConnection);
+    }
+    if (!cancel || cancel->load())
         return;
     auto checked = [cancel, reply](const QJsonValue& value, const QString& error) {
         if (reply)
             reply(cancel->load() ? QJsonValue() : value, cancel->load() ? u"Cancelled"_s : error);
     };
     if (!standalone) {
-        if (!pinRequest) {
-            m_protocol.tool(u"translate_text"_s, args, std::move(checked));
-            return;
-        }
         auto request = args;
         const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         request.insert(u"requestId"_s, id);
@@ -28,6 +29,7 @@ void CaptureApp::translateTool(const QJsonObject& args, Protocol::Reply reply, b
         connect(watch, &QTimer::timeout, this, [this, watch, id, cancel] {
             if (!cancel->load()) return;
             watch->stop();
+            watch->deleteLater();
             m_protocol.tool(u"translate_text"_s, {{u"cancel"_s, id}});
         });
         watch->start(15);

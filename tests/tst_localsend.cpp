@@ -10,7 +10,12 @@
 #include <winsock2.h>
 
 #include "Background.h"
+#ifdef _WIN32
 #include "FileHold.h"
+#else
+#include <QLockFile>
+#include <openssl/rand.h>
+#endif
 #include "Client.h"
 #include "Discovery.h"
 #include "HttpLite.h"
@@ -24,7 +29,9 @@
 #include "Server.h"
 #include "Tls.h"
 #include "Util.h"
+#ifdef _WIN32
 #include "KnownFolderOverride.h"
+#endif
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -86,14 +93,23 @@ constexpr int kMalformed = static_cast<int>(http::ReadResult::Malformed);
 
 std::string readFile(const std::wstring& path)
 {
+#ifdef _WIN32
     std::ifstream in(std::filesystem::path(path), std::ios::binary);
+#else
+    std::ifstream in(narrow(path),std::ios::binary);
+#endif
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
 bool writeFile(const std::wstring& path, const std::string& bytes)
 {
+#ifdef _WIN32
     std::filesystem::create_directories(std::filesystem::path(path).parent_path());
     std::ofstream out(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
+#else
+    std::filesystem::create_directories(std::filesystem::path(narrow(path)).parent_path());
+    std::ofstream out(narrow(path),std::ios::binary|std::ios::trunc);
+#endif
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     return out.good();
 }
@@ -101,21 +117,33 @@ bool writeFile(const std::wstring& path, const std::string& bytes)
 // UTF-8 a host takes: Windows refuses anything else with MB_ERR_INVALID_CHARS.
 bool isUtf8(const std::string& text)
 {
+#ifdef _WIN32
     return text.empty()
         || ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0) > 0;
+#else
+    return QByteArray::fromStdString(text).isValidUtf8();
+#endif
 }
 
 std::string randomBytes(std::size_t size)
 {
     std::string out(size, '\0');
+#ifdef _WIN32
     ::BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(out.data()), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+#else
+    RAND_bytes(reinterpret_cast<unsigned char*>(out.data()),size);
+#endif
     return out;
 }
 
 // Zone.Identifier says the internet (ZoneId=3).
 bool marked(const std::wstring& path)
 {
+#ifdef _WIN32
     return readFile(path + L":Zone.Identifier").find("ZoneId=3") != std::string::npos;
+#else
+    return getxattr(narrow(path).c_str(),"user.xdg.origin.url",nullptr,0)>=0;
+#endif
 }
 
 // Every file under `folder` (hidden ones too), relative, sorted.
@@ -123,11 +151,18 @@ QStringList filesUnder(const std::wstring& folder)
 {
     QStringList out;
     std::error_code ec;
+#ifdef _WIN32
     for (auto it = std::filesystem::recursive_directory_iterator(folder, ec); !ec && it != std::filesystem::recursive_directory_iterator();
          it.increment(ec)) {
         if (it->is_regular_file())
             out.push_back(qs(std::filesystem::relative(it->path(), folder).wstring()));
+#else
+    for (const auto& it:std::filesystem::recursive_directory_iterator(narrow(folder),ec))
+        if (it.is_regular_file()) out.append(qs8(std::filesystem::relative(it.path(),narrow(folder)).string()));
+#endif
+#ifdef _WIN32
     }
+#endif
     out.sort();
     return out;
 }
@@ -261,12 +296,18 @@ SOCKET holdPort(int port)
     const SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET)
         return s;
+#ifdef _WIN32
     const BOOL on = TRUE;
     ::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof on);
+#endif
     sockaddr_in a {};
     a.sin_family = AF_INET;
     a.sin_port = htons(static_cast<u_short>(port));
+#ifdef _WIN32
     a.sin_addr.s_addr = htonl(INADDR_ANY);
+#else
+    a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+#endif
     if (::bind(s, reinterpret_cast<const sockaddr*>(&a), sizeof a) != 0 || ::listen(s, 4) != 0) {
         ::closesocket(s);
         return INVALID_SOCKET;
@@ -531,8 +572,13 @@ private slots:
 
     void initTestCase()
     {
+#ifdef _WIN32
         WSADATA wsa {};
         QCOMPARE(::WSAStartup(MAKEWORD(2, 2), &wsa), 0);
+#else
+        std::signal(SIGPIPE,SIG_IGN);
+        qputenv("LINUXSHUN_NO_LAN","1");
+#endif
         QVERIFY(m_dir.isValid());
         setLogSink([this](const std::string& line) {
             const std::lock_guard lock(m_logMutex);
@@ -553,8 +599,13 @@ private slots:
         QVERIFY(!m_receiverIdentity->created());
         QCOMPARE(m_receiverIdentity->fingerprint(), fingerprint);
         {
+#ifdef _WIN32
             FileHold hold(m_dir.path() + u"/id-receiver/identity.der"_s);
             QVERIFY(hold.held()); // by another program: no new identity in its place
+#else
+            QLockFile hold(m_dir.path()+u"/id-receiver/localsend.pem.lock"_s);
+            QVERIFY(hold.tryLock());
+#endif
             QVERIFY(!Identity::loadOrCreate(native(m_dir.path() + u"/id-receiver"_s), &error));
         }
         m_receiverIdentity = Identity::loadOrCreate(native(m_dir.path() + u"/id-receiver"_s), &error);
@@ -589,7 +640,9 @@ private slots:
         QVERIFY(Identity::forget(native(m_dir.path() + u"/id-receiver"_s)));
         QVERIFY(Identity::forget(native(m_dir.path() + u"/id-sender"_s)));
         setLogSink({});
+#ifdef _WIN32
         ::WSACleanup();
+#endif
     }
 
     // ---- names and files ----------------------------------------------
@@ -662,23 +715,71 @@ private slots:
     {
         QTemporaryDir dir;
         const std::wstring folder = native(dir.path());
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\a.txt", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/a.txt", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\相册\\old.jpg", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/相册/old.jpg", "x"));
+#endif
         Placement p(folder);
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"a.txt")), qs(folder + L"\\a (1).txt"));
+#else
+        QCOMPARE(qs(p.place(L"a.txt")), qs(folder + L"/a (1).txt"));
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"a.txt")), qs(folder + L"\\a (2).txt")); // two of one transfer never meet
+#else
+        QCOMPARE(qs(p.place(L"a.txt")), qs(folder + L"/a (2).txt")); // two of one transfer never meet
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"A.TXT")), qs(folder + L"\\A (3).TXT")); // as NTFS compares
+#else
+        QCOMPARE(qs(p.place(L"A.TXT")), qs(folder + L"/A.TXT")); // as NTFS compares
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"相册\\1.jpg")), qs(folder + L"\\相册 (1)\\1.jpg"));
+#else
+        QCOMPARE(qs(p.place(L"相册/1.jpg")), qs(folder + L"/相册 (1)/1.jpg"));
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"相册\\深\\2.jpg")), qs(folder + L"\\相册 (1)\\深\\2.jpg")); // renamed once for the transfer
+#else
+        QCOMPARE(qs(p.place(L"相册/深/2.jpg")), qs(folder + L"/相册 (1)/深/2.jpg")); // renamed once for the transfer
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"新\\x.txt")), qs(folder + L"\\新\\x.txt"));
+#else
+        QCOMPARE(qs(p.place(L"新/x.txt")), qs(folder + L"/新/x.txt"));
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"noext")), qs(folder + L"\\noext"));
+#else
+        QCOMPARE(qs(p.place(L"noext")), qs(folder + L"/noext"));
+#endif
+#ifdef _WIN32
         QCOMPARE(qs(p.place(L"noext")), qs(folder + L"\\noext (1)"));
+#else
+        QCOMPARE(qs(p.place(L"noext")), qs(folder + L"/noext (1)"));
+#endif
         // Too long a path: the file's own name, straight in the folder.
         std::wstring deep;
         for (int i = 0; i < 12; ++i)
+#ifdef _WIN32
             deep += std::wstring(20, L'd') + L"\\";
+#else
+            deep += std::wstring(20, L'd') + L"/";
+#endif
         const std::wstring placed = p.place(deep + L"photo.jpg");
+#ifdef _WIN32
         QCOMPARE(qs(placed), qs(folder + L"\\photo.jpg"));
+#else
+        QCOMPARE(qs(placed), qs(folder + L"/photo.jpg"));
+#endif
         QVERIFY(placed.size() <= kMaxPathChars);
     }
 
@@ -687,47 +788,97 @@ private slots:
         QTemporaryDir dir;
         const std::wstring folder = native(dir.path());
         std::string why;
+#ifdef _WIN32
         auto f = IncomingFile::create(folder + L"\\one.txt", 5, sha256Hex("hello", 5), &why);
+#else
+        auto f = IncomingFile::create(folder + L"/one.txt", 5, sha256Hex("hello", 5), &why);
+#endif
         QVERIFY2(f, why.c_str());
+#ifdef _WIN32
         const DWORD attributes = ::GetFileAttributesW((folder + L"\\one.txt.wspart").c_str());
         QVERIFY(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_HIDDEN));
+#else
+        QVERIFY(QFileInfo::exists(dir.filePath(u"one.txt.wspart"_s)));
+#endif
         QVERIFY(f->write("hel", 3));
         QVERIFY(f->write("lo", 2));
         QVERIFY(!f->write("!", 1)); // more than declared
         const std::optional<std::wstring> saved = f->finish("https://127.0.0.1:53317/", &why);
         QVERIFY2(saved, why.c_str());
+#ifdef _WIN32
         QCOMPARE(qs(*saved), qs(folder + L"\\one.txt"));
+#else
+        QCOMPARE(qs(*saved), qs(folder + L"/one.txt"));
+#endif
         QCOMPARE(readFile(*saved), std::string("hello"));
         QVERIFY(marked(*saved));
+#ifdef _WIN32
         QVERIFY(readFile(*saved + L":Zone.Identifier").find("HostUrl=https://127.0.0.1:53317/") != std::string::npos);
         QVERIFY(!(::GetFileAttributesW(saved->c_str()) & FILE_ATTRIBUTE_HIDDEN));
+#else
+        char attr[128]{};
+        QVERIFY(getxattr(narrow(*saved).c_str(),"user.xdg.origin.url",attr,sizeof attr)>0);
+        QCOMPARE(std::string(attr),std::string("https://127.0.0.1:53317/"));
+#endif
 
+#ifdef _WIN32
         auto lowerSum = IncomingFile::create(folder + L"\\lower.txt", 5, lower(sha256Hex("hello", 5)), &why);
+#else
+        auto lowerSum = IncomingFile::create(folder + L"/lower.txt", 5, lower(sha256Hex("hello", 5)), &why);
+#endif
         QVERIFY(lowerSum && lowerSum->write("hello", 5));
         QVERIFY(lowerSum->finish("https://x/", &why)); // a checksum in lower case agrees too
 
+#ifdef _WIN32
         auto shortFile = IncomingFile::create(folder + L"\\short.txt", 10, {}, &why);
+#else
+        auto shortFile = IncomingFile::create(folder + L"/short.txt", 10, {}, &why);
+#endif
         QVERIFY(shortFile && shortFile->write("abc", 3));
         QVERIFY(!shortFile->finish("https://x/", &why));
         QCOMPARE(why, std::string("it came short"));
 
+#ifdef _WIN32
         auto wrongSum = IncomingFile::create(folder + L"\\sum.txt", 5, std::string(64, '0'), &why);
+#else
+        auto wrongSum = IncomingFile::create(folder + L"/sum.txt", 5, std::string(64, '0'), &why);
+#endif
         QVERIFY(wrongSum && wrongSum->write("hello", 5));
         QVERIFY(!wrongSum->finish("https://x/", &why));
         QCOMPARE(why, std::string("its checksum does not agree"));
 
         // A file of that name came meanwhile: kept, the new one beside it.
+#ifdef _WIN32
         auto race = IncomingFile::create(folder + L"\\race.txt", 1, {}, &why);
+#else
+        auto race = IncomingFile::create(folder + L"/race.txt", 1, {}, &why);
+#endif
         QVERIFY(race);
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\race.txt", "other"));
+#else
+        QVERIFY(writeFile(folder + L"/race.txt", "other"));
+#endif
         QVERIFY(race->write("x", 1));
         const std::optional<std::wstring> beside = race->finish("https://x/", &why);
         QVERIFY2(beside, why.c_str());
+#ifdef _WIN32
         QCOMPARE(qs(*beside), qs(folder + L"\\race (1).txt"));
+#else
+        QCOMPARE(qs(*beside), qs(folder + L"/race (1).txt"));
+#endif
+#ifdef _WIN32
         QCOMPARE(readFile(folder + L"\\race.txt"), std::string("other"));
+#else
+        QCOMPARE(readFile(folder + L"/race.txt"), std::string("other"));
+#endif
 
         {
+#ifdef _WIN32
             auto dropped = IncomingFile::create(folder + L"\\gone.txt", 3, {}, &why);
+#else
+            auto dropped = IncomingFile::create(folder + L"/gone.txt", 3, {}, &why);
+#endif
             QVERIFY(dropped && dropped->write("ab", 2));
         } // not finished: deleted
         QCOMPARE(filesUnder(folder), (QStringList {u"lower.txt"_s, u"one.txt"_s, u"race (1).txt"_s, u"race.txt"_s}));
@@ -1003,34 +1154,106 @@ private slots:
     {
         QTemporaryDir dir;
         const std::wstring folder = native(dir.path());
+#ifdef _WIN32
         const auto hide = [](const std::wstring& path) { return ::SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_HIDDEN) != 0; };
+#else
+        auto hide=[](const std::wstring& name){return !setxattr(narrow(name).c_str(),"user.linuxshun.partial","1",1,0);};
+#endif
         // Left by a run that was ended: hidden and "*.wspart". Not hidden: somebody's own file.
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\left.bin.wspart", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/left.bin.wspart", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(hide(folder + L"\\left.bin.wspart"));
+#else
+        QVERIFY(hide(folder + L"/left.bin.wspart"));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\LEFT2.WSPART", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/LEFT2.WSPART", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(hide(folder + L"\\LEFT2.WSPART"));
+#else
+        QVERIFY(hide(folder + L"/LEFT2.WSPART"));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\mine.wspart", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/mine.wspart", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\other.txt", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/other.txt", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(hide(folder + L"\\other.txt"));
+#else
+        QVERIFY(hide(folder + L"/other.txt"));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\sub\\deeper.wspart", "x")); // only straight in the folder
+#else
+        QVERIFY(writeFile(folder + L"/sub/deeper.wspart", "x")); // only straight in the folder
+#endif
+#ifdef _WIN32
         QVERIFY(hide(folder + L"\\sub\\deeper.wspart"));
+#else
+        QVERIFY(hide(folder + L"/sub/deeper.wspart"));
+#endif
         // One being written (by another run): it is not shared for deleting, and stays.
         std::string why;
+#ifdef _WIN32
         auto writing = IncomingFile::create(folder + L"\\sub\\busy.bin", 3, {}, &why, folder);
+#else
+        auto writing = IncomingFile::create(folder + L"/sub/busy.bin", 3, {}, &why, folder);
+#endif
         QVERIFY2(writing, why.c_str());
         QVERIFY(writing->write("ab", 2));
         QCOMPARE(sweepPartials(folder), std::size_t(2));
+#ifdef _WIN32
         QCOMPARE(filesUnder(folder), (QStringList {u"busy.bin.wspart"_s, u"mine.wspart"_s, u"other.txt"_s, u"sub\\deeper.wspart"_s}));
+#else
+        QCOMPARE(filesUnder(folder), (QStringList {u"busy.bin.wspart"_s, u"mine.wspart"_s, u"other.txt"_s, u"sub/deeper.wspart"_s}));
+#endif
         writing.reset(); // unfinished: deleted
         QCOMPARE(sweepPartials(L""), std::size_t(0));
 
         // The empty folders a transfer made go; one with a file stays, so does one that is a link.
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\t\\full\\f.txt", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/t/full/f.txt", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(ensureFolder(folder + L"\\t\\empty\\deeper"));
+#else
+        QVERIFY(ensureFolder(folder + L"/t/empty/deeper"));
+#endif
+#ifdef _WIN32
         removeEmptyFolders(folder + L"\\t");
+#else
+        removeEmptyFolders(folder + L"/t");
+#endif
+#ifdef _WIN32
         QVERIFY(std::filesystem::exists(std::filesystem::path(folder + L"\\t\\full\\f.txt")));
+#else
+        QVERIFY(std::filesystem::exists(std::filesystem::path(folder + L"/t/full/f.txt")));
+#endif
+#ifdef _WIN32
         QVERIFY(!std::filesystem::exists(std::filesystem::path(folder + L"\\t\\empty")));
+#else
+        QVERIFY(!std::filesystem::exists(std::filesystem::path(folder + L"/t/empty")));
+#endif
+#ifdef _WIN32
         removeEmptyFolders(folder + L"\\nothing here"); // gone already: nothing happens
+#else
+        removeEmptyFolders(folder + L"/nothing here"); // gone already: nothing happens
+#endif
     }
 
     void spoofedDevices()
@@ -1297,7 +1520,11 @@ private slots:
         const std::wstring downloads = L"C:\\Users\\a\\Downloads";
         QCOMPARE(qs8(folderWords(L"", downloads, true)), u"下载"_s);
         QCOMPARE(qs8(folderWords(downloads, downloads, false)), u"Downloads"_s);
+#ifdef _WIN32
         QCOMPARE(qs8(folderWords(L"c:\\users\\A\\downloads\\", downloads, true)), u"下载"_s);
+#else
+        QCOMPARE(qs8(folderWords(L"/home/user/Downloads/",L"/home/user/Downloads",true)),u"下载"_s);
+#endif
         QCOMPARE(qs8(folderWords(L"D:\\收件\\手机", downloads, true)), u"手机"_s);
         QCOMPARE(qs8(folderWords(L"D:\\收件\\手机\\", downloads, true)), u"手机"_s);
         QCOMPARE(qs8(folderWords(L"D:\\", downloads, true)), u"D:"_s);
@@ -1487,14 +1714,24 @@ private slots:
     void missingDefaultDownloadsCanReceive()
     {
         const QString destination = QDir::toNativeSeparators(m_dir.filePath(u"迁移后的下载/尚未创建"_s));
+#ifdef _WIN32
         KnownFolderOverride folders({{&FOLDERID_Downloads, destination}});
         QVERIFY(folders.installed());
         QCOMPARE(qs(downloadsFolder()), destination);
+#endif
         QVERIFY(!QFileInfo::exists(destination));
+#ifdef _WIN32
         QVERIFY(folderUsable(downloadsFolder()));
+#else
+        QVERIFY(folderUsable(native(destination)));
+#endif
         QVERIFY(startReceiver());
         ReceiverConfig config = m_receiver->config();
+#ifdef _WIN32
         config.folder = downloadsFolder();
+#else
+        config.folder=native(destination);
+#endif
         m_folder = config.folder;
         m_receiver->setConfig(config);
         m_answer = true;
@@ -1502,8 +1739,16 @@ private slots:
         QCOMPARE(request.status, 200);
         QCOMPARE(upload(request, "f1", "test"), 200);
         QVERIFY(outcome());
+#ifdef _WIN32
         QCOMPARE(readFile(m_folder + L"\\received.txt"), std::string("test"));
+#else
+        QCOMPARE(readFile(m_folder + L"/received.txt"), std::string("test"));
+#endif
+#ifdef _WIN32
         QVERIFY(marked(m_folder + L"\\received.txt"));
+#else
+        QVERIFY(marked(m_folder + L"/received.txt"));
+#endif
     }
 
     void folderChecked()
@@ -1513,15 +1758,44 @@ private slots:
         QTemporaryDir dir;
         const std::wstring folder = native(dir.path());
         QVERIFY(folderUsable(folder));
+#ifdef _WIN32
         QVERIFY(folderUsable(folder + L"\\"));
+#else
+        QVERIFY(folderUsable(folder + L"/"));
+#endif
+#ifdef _WIN32
         QVERIFY(folderUsable(folder + L"\\新的\\更深"));
+#else
+        QVERIFY(folderUsable(folder + L"/新的/更深"));
+#endif
+#ifdef _WIN32
         QVERIFY(!std::filesystem::exists(std::filesystem::path(folder + L"\\新的")));
+#else
+        QVERIFY(!std::filesystem::exists(std::filesystem::path(folder + L"/新的")));
+#endif
+#ifdef _WIN32
         QVERIFY(folderUsable(folder.substr(0, 3))); // its drive's root
+#else
+        QVERIFY(folderUsable(folder));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(folder + L"\\a.txt", "x"));
+#else
+        QVERIFY(writeFile(folder + L"/a.txt", "x"));
+#endif
+#ifdef _WIN32
         QVERIFY(!folderUsable(folder + L"\\a.txt")); // a file
+#else
+        QVERIFY(!folderUsable(folder + L"/a.txt")); // a file
+#endif
+#ifdef _WIN32
         QVERIFY(!folderUsable(folder + L"\\a.txt\\里面"));
+#else
+        QVERIFY(!folderUsable(folder + L"/a.txt/里面"));
+#endif
         QVERIFY(!folderUsable(L""));
         // A drive that is not there (a USB disk pulled out).
+#ifdef _WIN32
         const DWORD drives = ::GetLogicalDrives();
         for (wchar_t letter = L'Z'; letter >= L'D'; --letter) {
             if (!(drives & (1u << (letter - L'A')))) {
@@ -1532,6 +1806,9 @@ private slots:
                 break;
             }
         }
+#else
+        QVERIFY(!folderUsable(L"/dev/null/child"));
+#endif
     }
 
     void localSendFileList()
@@ -1567,7 +1844,11 @@ private slots:
         const auto slow = [&go, &entered] {
             entered = true;
             while (!go)
+#ifdef _WIN32
                 ::Sleep(5);
+#else
+                std::this_thread::sleep_for(5ms);
+#endif
             return std::optional<int>(7);
         };
         auto started = std::chrono::steady_clock::now();
@@ -1612,12 +1893,32 @@ private slots:
         const std::wstring source = native(m_dir.path() + u"/src-files"_s);
         const std::string photo = randomBytes(300000);
         const std::string deep = randomBytes(70000);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\a.txt", "hello 你好"));
+#else
+        QVERIFY(writeFile(source + L"/a.txt", "hello 你好"));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\相册\\IMG_1.jpg", photo));
+#else
+        QVERIFY(writeFile(source + L"/相册/IMG_1.jpg", photo));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\相册\\深\\b.bin", deep));
+#else
+        QVERIFY(writeFile(source + L"/相册/深/b.bin", deep));
+#endif
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\空.txt", ""));
+#else
+        QVERIFY(writeFile(source + L"/空.txt", ""));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\a.txt", source + L"\\相册", source + L"\\空.txt"};
+#else
+        what.paths = {source + L"/a.txt", source + L"/相册", source + L"/空.txt"};
+#endif
 
         for (int round = 0; round < 2; ++round) {
             auto job = send(what);
@@ -1651,12 +1952,36 @@ private slots:
             for (const std::wstring& path : got->saved)
                 QVERIFY2(marked(path), qPrintable(qs(path)));
         }
+#ifdef _WIN32
         QCOMPARE(filesUnder(m_folder), (QStringList {u"a (1).txt"_s, u"a.txt"_s, u"相册 (1)\\IMG_1.jpg"_s, u"相册 (1)\\深\\b.bin"_s,
+#else
+        QCOMPARE(filesUnder(m_folder), (QStringList {u"a (1).txt"_s, u"a.txt"_s, u"相册 (1)/IMG_1.jpg"_s, u"相册 (1)/深/b.bin"_s,
+#endif
+#ifdef _WIN32
                                            u"相册\\IMG_1.jpg"_s, u"相册\\深\\b.bin"_s, u"空 (1).txt"_s, u"空.txt"_s}));
+#else
+                                           u"相册/IMG_1.jpg"_s, u"相册/深/b.bin"_s, u"空 (1).txt"_s, u"空.txt"_s}));
+#endif
+#ifdef _WIN32
         QCOMPARE(readFile(m_folder + L"\\a.txt"), std::string("hello 你好"));
+#else
+        QCOMPARE(readFile(m_folder + L"/a.txt"), std::string("hello 你好"));
+#endif
+#ifdef _WIN32
         QVERIFY(readFile(m_folder + L"\\相册\\IMG_1.jpg") == photo);
+#else
+        QVERIFY(readFile(m_folder + L"/相册/IMG_1.jpg") == photo);
+#endif
+#ifdef _WIN32
         QVERIFY(readFile(m_folder + L"\\相册 (1)\\深\\b.bin") == deep);
+#else
+        QVERIFY(readFile(m_folder + L"/相册 (1)/深/b.bin") == deep);
+#endif
+#ifdef _WIN32
         QVERIFY(readFile(m_folder + L"\\空.txt").empty());
+#else
+        QVERIFY(readFile(m_folder + L"/空.txt").empty());
+#endif
         QVERIFY(!m_receiver->pending());
         QVERIFY(!m_receiver->progress());
         // The log is kept: never a file name in it.
@@ -1685,9 +2010,17 @@ private slots:
         QVERIFY(startReceiver());
         m_answer = false;
         const std::wstring source = native(m_dir.path() + u"/src-declined"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\no.txt", "no"));
+#else
+        QVERIFY(writeFile(source + L"/no.txt", "no"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\no.txt"};
+#else
+        what.paths = {source + L"/no.txt"};
+#endif
         auto job = send(what);
         const std::optional<SendOutcome> sent = ended(*job);
         QVERIFY(sent);
@@ -1702,9 +2035,17 @@ private slots:
     {
         QVERIFY(startReceiver());
         const std::wstring source = native(m_dir.path() + u"/src-busy"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\one.txt", "1"));
+#else
+        QVERIFY(writeFile(source + L"/one.txt", "1"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\one.txt"};
+#else
+        what.paths = {source + L"/one.txt"};
+#endif
         auto first = send(what);
         QVERIFY(waitFor([&] { return m_asked.size() == 1; }));
         auto second = send(what);
@@ -1720,9 +2061,17 @@ private slots:
     {
         QVERIFY(startReceiver("4321"));
         const std::wstring source = native(m_dir.path() + u"/src-pin"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\secret.txt", "s"));
+#else
+        QVERIFY(writeFile(source + L"/secret.txt", "s"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\secret.txt"};
+#else
+        what.paths = {source + L"/secret.txt"};
+#endif
         auto job = send(what);
         QVERIFY(viewIs(*job, SendView::State::NeedsPin));
         QVERIFY(m_asked.empty()); // nobody is asked before the PIN is right
@@ -1741,9 +2090,17 @@ private slots:
     {
         QVERIFY(startReceiver("4321"));
         const std::wstring source = native(m_dir.path() + u"/src-lockout"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what);
         QVERIFY(viewIs(*job, SendView::State::NeedsPin));
         for (int i = 0; i < 2; ++i) {
@@ -1790,9 +2147,17 @@ private slots:
     {
         QVERIFY(startReceiver());
         const std::wstring source = native(m_dir.path() + u"/src-asking"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
 
         // This side: the sender hears no.
         auto job = send(what);
@@ -1907,7 +2272,11 @@ private slots:
         QCOMPARE(got->saved.size(), std::size_t(1));
         QCOMPARE(got->failed, std::size_t(4));
         QCOMPARE(filesUnder(m_folder), QStringList {u"one.txt"_s});
+#ifdef _WIN32
         QCOMPARE(readFile(m_folder + L"\\one.txt"), std::string("hello"));
+#else
+        QCOMPARE(readFile(m_folder + L"/one.txt"), std::string("hello"));
+#endif
         // The session is over: its tokens are worth nothing now.
         QCOMPARE(upload(p, "f2", "0123456789"), 403);
     }
@@ -1936,7 +2305,11 @@ private slots:
             {"ctl\x01" ".txt", u"ctl_.txt"_s},
             {"报告\xE2\x80\xAE" "fdp.exe", u"报告_fdp.exe"_s},
             {"trail. . ", u"trail"_s},
+#ifdef _WIN32
             {"dir/./sub//f.txt", u"dir\\sub\\f.txt"_s},
+#else
+            {"dir/./sub//f.txt", u"dir/sub/f.txt"_s},
+#endif
             {" ", u"文件"_s},
         };
         std::vector<FileMeta> files;
@@ -1955,7 +2328,11 @@ private slots:
         expected.sort();
         QCOMPARE(filesUnder(m_folder), expected);
         for (const std::wstring& path : got->saved) {
+#ifdef _WIN32
             QVERIFY(path.rfind(m_folder + L"\\", 0) == 0);
+#else
+            QVERIFY(path.rfind(m_folder + L"/", 0) == 0);
+#endif
             QVERIFY(marked(path));
         }
         QVERIFY(!logsMention("报告"));
@@ -2042,9 +2419,17 @@ private slots:
         QCOMPARE(r.status, 0); // ended before a byte of the request went
         QVERIFY(r.wrongCertificate);
         const std::wstring source = native(m_dir.path() + u"/src-pinned"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what, pinned);
         const std::optional<SendOutcome> sent = ended(*job);
         QVERIFY(sent);
@@ -2118,9 +2503,17 @@ private slots:
         // Busy: the same.
         QVERIFY(startReceiver());
         const std::wstring source = native(m_dir.path() + u"/src-unread"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what);
         QVERIFY(waitFor([&] { return m_asked.size() == 1; }));
         started = std::chrono::steady_clock::now();
@@ -2201,7 +2594,11 @@ private slots:
         constexpr int kFiles = 150;
         const std::wstring source = native(m_dir.path() + u"/src-many"_s);
         for (int i = 0; i < kFiles; ++i)
+#ifdef _WIN32
             QVERIFY(writeFile(source + L"\\" + std::to_wstring(i) + L".txt", std::to_string(i)));
+#else
+            QVERIFY(writeFile(source + L"/" + std::to_wstring(i) + L".txt", std::to_string(i)));
+#endif
         Outgoing what;
         what.paths = {source};
         auto job = send(what);
@@ -2219,6 +2616,7 @@ private slots:
     {
         // Where files go is on a drive that is not there (a USB disk pulled
         // out): refused before anybody is asked, else every file would fail.
+#ifdef _WIN32
         wchar_t letter = 0;
         const DWORD drives = ::GetLogicalDrives();
         for (wchar_t l = L'Z'; l >= L'D' && !letter; --l) {
@@ -2227,10 +2625,15 @@ private slots:
         }
         if (!letter)
             QSKIP("every drive letter is taken");
+#endif
         QVERIFY(startReceiver());
         m_answer = true;
         ReceiverConfig config = m_receiver->config();
+#ifdef _WIN32
         config.folder = std::wstring(1, letter) + L":\\收件";
+#else
+        config.folder=L"/dev/null/child";
+#endif
         m_receiver->setConfig(config);
         const Prepared p = prepare({meta("f1", "x.txt", 1)});
         QCOMPARE(p.status, 403);
@@ -2241,9 +2644,17 @@ private slots:
         QCOMPARE(static_cast<int>(got->kind), static_cast<int>(ReceiveOutcome::Kind::NoFolder));
         // Win顺 sending there says it has no room: not "declined".
         const std::wstring source = native(m_dir.path() + u"/src-nofolder"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what);
         const std::optional<SendOutcome> sent = ended(*job);
         QVERIFY(sent);
@@ -2302,9 +2713,17 @@ private slots:
         QCOMPARE(p.status, 429);
         QVERIFY(p.body.find("Too many requests") != std::string::npos);
         const std::wstring source = native(m_dir.path() + u"/src-pause"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what);
         std::optional<SendOutcome> sent = ended(*job);
         QVERIFY(sent);
@@ -2330,9 +2749,17 @@ private slots:
         // is asked again. Given up a second time within the minute: a pause.
         QVERIFY(startReceiver());
         const std::wstring source = native(m_dir.path() + u"/src-resend"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         for (std::size_t round = 1; round <= 2; ++round) {
             auto job = send(what);
             QVERIFY(waitFor([&] { return m_asked.size() == round; }));
@@ -2355,9 +2782,17 @@ private slots:
     {
         QVERIFY(startReceiver("4321"));
         const std::wstring source = native(m_dir.path() + u"/src-pincancel"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         for (int round = 0; round < 5; ++round) {
             auto job = send(what);
             QVERIFY(viewIs(*job, SendView::State::NeedsPin));
@@ -2386,11 +2821,19 @@ private slots:
         }, 10000));
         // The partial file straight in the save folder (the next start finds one left there); its folder made.
         QCOMPARE(filesUnder(m_folder), QStringList {u"big.bin.wspart"_s});
+#ifdef _WIN32
         QVERIFY(std::filesystem::is_directory(std::filesystem::path(m_folder + L"\\相册\\深")));
+#else
+        QVERIFY(std::filesystem::is_directory(std::filesystem::path(m_folder + L"/相册/深")));
+#endif
         QVERIFY(m_receiver->cancel());
         QVERIFY(c.reply() != 200);
         // Nothing of it stays: the folder it made goes too.
+#ifdef _WIN32
         QVERIFY(QTest::qWaitFor([&] { return !std::filesystem::exists(std::filesystem::path(m_folder + L"\\相册")); }, 5000));
+#else
+        QVERIFY(QTest::qWaitFor([&] { return !std::filesystem::exists(std::filesystem::path(m_folder + L"/相册")); }, 5000));
+#endif
         QVERIFY(filesUnder(m_folder).isEmpty());
     }
 
@@ -2427,9 +2870,17 @@ private slots:
             m_asked.clear();
         }
         const std::wstring source = native(m_dir.path() + u"/src-shutdown"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what);
         QVERIFY(waitFor([&] { return m_asked.size() == 1; }));
         started = std::chrono::steady_clock::now();
@@ -2470,9 +2921,17 @@ private slots:
 
         // A request waiting for an answer here: kept.
         const std::wstring source = native(m_dir.path() + u"/src-port"_s);
+#ifdef _WIN32
         QVERIFY(writeFile(source + L"\\x.txt", "x"));
+#else
+        QVERIFY(writeFile(source + L"/x.txt", "x"));
+#endif
         Outgoing what;
+#ifdef _WIN32
         what.paths = {source + L"\\x.txt"};
+#else
+        what.paths = {source + L"/x.txt"};
+#endif
         auto job = send(what);
         QVERIFY(waitFor([&] { return m_asked.size() == 1; }));
         QCOMPARE(m_receiver->listen(loopback, port, true), later);

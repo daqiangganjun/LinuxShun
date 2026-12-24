@@ -1,16 +1,26 @@
+#ifdef _WIN32
 // WinRT precedes Qt's signals/slots macros.
 #include <winrt/base.h>
+#else
+#include <chrono>
+#endif
 
 #include "RecordingPointer.h"
 
+#ifdef Q_OS_WIN
 #include "CursorArt.h"
+#else
+#include "Media.h"
+#endif
 
 #include <QImage>
 
+#ifdef Q_OS_WIN
 #include <d2d1_1.h>
 #include <d2d1_1helper.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#endif
 
 #include <algorithm>
 #include <cfloat>
@@ -20,17 +30,25 @@ namespace ws::capture::recording {
 
 qint64 monotonicTime()
 {
+#ifdef Q_OS_WIN
     static const qint64 frequency = [] { LARGE_INTEGER value {}; ::QueryPerformanceFrequency(&value); return value.QuadPart; }();
     LARGE_INTEGER value {};
     ::QueryPerformanceCounter(&value);
     return qint64(static_cast<long double>(value.QuadPart) * 10'000'000 / frequency);
+#else
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 100;
+#endif
 }
 
 ClickStream::ClickStream(QRect region, quintptr excludedWindow) : m_region(region), m_excludedWindow(excludedWindow) { }
 
 void ClickStream::pushInput(QPoint physical, bool secondary, quint32 messageTime)
 {
+#ifdef Q_OS_WIN
     const DWORD delay = ::GetTickCount() - messageTime; // shared WM_INPUT clock, including wraparound
+#else
+    const quint32 delay = quint32(monotonicTime() / 10000) - messageTime;
+#endif
     if (delay > 1000) return;
     push(physical, secondary, monotonicTime() - qint64(delay) * 10000);
 }
@@ -38,12 +56,14 @@ void ClickStream::pushInput(QPoint physical, bool secondary, quint32 messageTime
 void ClickStream::push(QPoint physical, bool secondary, qint64 time)
 {
     if (!m_region.contains(physical)) return;
+#ifdef Q_OS_WIN
     if (m_excludedWindow) {
         const HWND ignored = reinterpret_cast<HWND>(m_excludedWindow);
         RECT rect {};
         const POINT point {physical.x(), physical.y()};
         if (::IsWindowVisible(ignored) && ::GetWindowRect(ignored, &rect) && ::PtInRect(&rect, point)) return;
     }
+#endif
     if (!time) time = monotonicTime();
     const std::lock_guard lock(m_mutex);
     if (time < m_after) return;
@@ -86,6 +106,7 @@ std::span<const Click> ClickPulses::active(qint64 time)
     return {m_clicks.data(), m_count};
 }
 
+#ifdef Q_OS_WIN
 struct PointerOverlay::Impl {
     winrt::com_ptr<ID3D11DeviceContext> graphics;
     winrt::com_ptr<ID3D11Texture2D> texture;
@@ -294,19 +315,31 @@ ID3D11Texture2D* PointerOverlay::draw(ID3D11Texture2D* source, std::span<const C
     return draw.texture.get();
 }
 
+#else
+class CursorShapes {};
+#endif
 PointerTrail::PointerTrail(QRect region, double scale, bool drawPointer, bool synthetic)
+#ifdef Q_OS_WIN
     : m_region(region), m_drawPointer(drawPointer && !synthetic), m_synthetic(synthetic),
       m_shapes(std::make_unique<CursorShapes>(scale))
+#else
+    : m_region(region), m_drawPointer(false), m_synthetic(synthetic)
+#endif
 {
     if (synthetic) {
         m_colors = {qRgb(220, 40, 220)}; // apart from the sample's inks and blocks
         m_width = 10;
         return;
     }
+#ifdef Q_OS_WIN
     const CursorPicture* arrow = m_shapes->arrow();
     m_colors = arrow ? trailColors(arrow->image) : neutralTrailColors();
     // 6 px for Windows' usual 32 px pointer; a larger pointer, a wider line.
     m_width = std::max(2.0f, float(m_shapes->systemSize()) * 6 / 32);
+#else
+    m_colors = neutralTrailColors();
+    m_width = float(6 * scale);
+#endif
 }
 
 PointerTrail::~PointerTrail() = default;
@@ -319,6 +352,7 @@ void PointerTrail::look(qint64 time)
         const double f = double(std::min(time, moving)) / moving;
         at = QPointF(m_region.width() * (0.2 + 0.6 * f), m_region.height() * (0.25 + 0.08 * std::sin(f * 2 * 3.141592653589793)));
     } else {
+#ifdef Q_OS_WIN
         CURSORINFO info {};
         info.cbSize = sizeof info;
         POINT physical {};
@@ -330,6 +364,10 @@ void PointerTrail::look(qint64 time)
         }
         m_cursor = info.hCursor;
         at = QPointF(physical.x - m_region.x(), physical.y - m_region.y());
+#else
+        at = cursorPosition();
+        if (at.x() < 0) return;
+#endif
     }
     m_at = QPoint(int(std::lround(at.x())), int(std::lround(at.y())));
     m_trail.move(at, time);
@@ -349,6 +387,7 @@ TrailDraw PointerTrail::line(qint64 time)
 
 CursorDraw PointerTrail::pointer(qint64 time)
 {
+#ifdef Q_OS_WIN
     if (!m_drawPointer || !m_cursor)
         return {};
     const CursorPicture* picture = m_shapes->picture(m_cursor, time);
@@ -357,6 +396,9 @@ CursorDraw PointerTrail::pointer(qint64 time)
         qWarning("Recording: pointer %p could not be read (GetIconInfo); it is left out of the frames while it shows", m_cursor);
     }
     return {picture, m_at};
+#else
+    return {};
+#endif
 }
 
 } // namespace ws::capture::recording

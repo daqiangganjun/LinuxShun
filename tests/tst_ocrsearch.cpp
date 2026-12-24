@@ -2,11 +2,17 @@
 #include "OcrStore.h"
 #include "OcrWorker.h"
 #include "PictureFile.h"
+#ifdef _WIN32
 #include "Host.h"
 #include "Install.h"
+#endif
 #include "ContentIndex.h"
 #include "platform/OcrFiles.h"
+#ifdef _WIN32
 #include "Version.h"
+#else
+#include <sys/file.h>
+#endif
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -40,6 +46,9 @@ namespace {
 // the build: tests/CMakeLists.txt); the plugin's own files stay in the build folder.
 QString workerAppDir()
 {
+#ifdef __linux__
+    if (!qEnvironmentVariableIsEmpty("WS_COMPONENTS_DIR")) ws::ocr::setComponentsRoot(qEnvironmentVariable("WS_COMPONENTS_DIR"));
+#endif
     return QString::fromUtf8(WINSHUN_OCR_APP_DIR);
 }
 void write(const QString& path, const QByteArray& bytes)
@@ -224,7 +233,12 @@ private slots:
         QVERIFY(!containsTerm(u"ba4 123"_s, u"12"_s));
         QVERIFY(containsTerm(u"ba4 123"_s, u"a4 1"_s));
         QVERIFY(containsTerm(u"invoice"_s, u"voi"_s));
+#ifdef _WIN32
         QVERIFY(inside(u"C:/Work/a.pdf"_s, u"c:/work"_s));
+#else
+        QVERIFY(!inside(u"/Work/a.pdf"_s,u"/work"_s));
+        QVERIFY(inside(u"/Work/a.pdf"_s,u"/Work"_s));
+#endif
         QVERIFY(!inside(u"C:/Work-other/a.pdf"_s, u"C:/Work"_s));
     }
     void shortWordsAndTraditionalCharacters()
@@ -963,9 +977,15 @@ private slots:
             QCOMPARE(store.statistics().value(u"failed"_s).toInt(), 3);
         }
         // Listing `locked` is now refused (like System Volume Information).
+#ifdef _WIN32
         const QString everyone = u"*S-1-1-0"_s;
         QCOMPARE(icacls({QDir::toNativeSeparators(locked), u"/deny"_s, everyone + u":(RX)"_s}), 0);
         const auto unlock = qScopeGuard([&] { icacls({QDir::toNativeSeparators(locked), u"/remove:d"_s, everyone}); });
+#else
+        const auto mode=QFile::permissions(locked);
+        QVERIFY(QFile::setPermissions(locked,{}));
+        auto unlock=qScopeGuard([&]{QFile::setPermissions(locked,mode);});
+#endif
         QVERIFY(QDir(locked).entryList(QDir::Files).isEmpty());
         write(temp.filePath(u"root/open/new.png"_s), "broken");
         write(temp.filePath(u"root/z.png"_s), "broken");
@@ -998,10 +1018,16 @@ private slots:
             first = store.errorText();
         }
         // A read now fails differently (sharing violation): a redo would show.
+#ifdef _WIN32
         const HANDLE exclusive = ::CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(bad).utf16()),
             GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         QVERIFY(exclusive != INVALID_HANDLE_VALUE);
         const auto close = qScopeGuard([exclusive] { ::CloseHandle(exclusive); });
+#else
+        QFile exclusive(bad);
+        QVERIFY(exclusive.open(QIODevice::ReadOnly));
+        QVERIFY(::flock(exclusive.handle(),LOCK_EX|LOCK_NB)==0);
+#endif
         scanHere(index, {root});
         {
             Store store(index, 0);
@@ -1044,20 +1070,30 @@ private slots:
         const QString appDir = workerAppDir();
         if (!ws::PaddleOcr::installed(appDir))
             QSKIP("Enhanced OCR component is not installed in this test runtime");
+#ifdef _WIN32
         QVERIFY2(QFileInfo::exists(QDir(appDir).filePath(u"pdfium.dll"_s)), qPrintable(appDir));
+#endif
         QTemporaryDir temp;
         const QDir installed(temp.filePath(u"plugins/winshun.ocr-search"_s));
         QVERIFY(installed.mkpath(u"."_s));
+#ifdef _WIN32
         const QDir build(QCoreApplication::applicationDirPath());
         for (const QString& name : {u"WinShunOcrSearch.exe"_s, u"WinShunOcrSearchApp.dll"_s})
             QVERIFY(QFile::copy(build.filePath(name), installed.filePath(name)));
         QVERIFY(!installed.exists(u"pdfium.dll"_s));
+#else
+        QVERIFY(QFile::copy(QString::fromUtf8(OCR_SEARCH_BIN),installed.filePath(u"WinShunOcrSearch"_s)));
+#endif
         const QString path = temp.filePath(u"mixed.pdf"_s), data = temp.filePath(u"data"_s);
         pdf(path, imageBytes());
         {
             Store store(data);
         }
+#ifdef _WIN32
         Worker worker(installed.filePath(u"WinShunOcrSearch.exe"_s), appDir, data, u"test"_s);
+#else
+        Worker worker(installed.filePath(u"WinShunOcrSearch"_s),appDir,data,u"test"_s);
+#endif
         QJsonObject result;
         try {
             result = worker.read(path, [] { return false; });
@@ -1100,11 +1136,13 @@ private slots:
         const QString path = temp.filePath(u"bomb.png"_s);
         write(path, bomb);
         {
+#ifdef _WIN32
             const bool com = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_MULTITHREADED));
             const auto uninitialize = qScopeGuard([com] {
                 if (com)
                     ::CoUninitialize();
             });
+#endif
             QSize original;
             QVERIFY(ws::decodePictureData(bomb, 4096, &original, 0, nullptr, 100'000'000).isNull());
             QCOMPARE(original, QSize(12000, 10000));
@@ -1151,17 +1189,26 @@ private slots:
             return QString();
         };
         const QString heic = errorOf(u"photo.heic"_s);
+#ifdef _WIN32
         QVERIFY2(heic.contains(u"“HEIF 图像扩展”和“HEVC 视频扩展”"_s), qPrintable(heic));
         QVERIFY(errorOf(u"photo.heif"_s).contains(u"HEIF 图像扩展"_s));
         QVERIFY(errorOf(u"photo.avif"_s).contains(u"“AV1 视频扩展”"_s));
         QVERIFY(errorOf(u"photo.webp"_s).contains(u"“WebP 图像扩展”"_s));
+#else
+        for (const auto& ext:{u"heic"_s,u"heif"_s,u"avif"_s,u"webp"_s})
+            QVERIFY(errorOf(u"photo."_s+ext).contains(ext.toUpper()));
+#endif
         const QString png = errorOf(u"photo.png"_s);
         QVERIFY2(!png.isEmpty() && !png.contains(u"Microsoft Store"_s), qPrintable(png));
     }
 
     void realOcrIndexSearchUpdateAndResume()
     {
+#ifdef _WIN32
         const QString appDir = QCoreApplication::applicationDirPath();
+#else
+        const auto appDir=workerAppDir();
+#endif
         if (!ws::PaddleOcr::installed(appDir))
             QSKIP("Enhanced OCR component is not installed in this test runtime");
         QTemporaryDir temp;
@@ -1218,7 +1265,11 @@ private slots:
     // stored recognition and are not read with OCR again.
     void upgradeReadsAgainOnlyWhatWasLeftOut()
     {
+#ifdef _WIN32
         const QString appDir = QCoreApplication::applicationDirPath();
+#else
+        const auto appDir=workerAppDir();
+#endif
         if (!ws::PaddleOcr::installed(appDir))
             QSKIP("Enhanced OCR component is not installed in this test runtime");
         QTemporaryDir temp;
@@ -1304,8 +1355,12 @@ private slots:
         const QString appDir = workerAppDir();
         if (!ws::PaddleOcr::installed(appDir))
             QSKIP("Enhanced OCR component is not installed in this test runtime");
+#ifdef _WIN32
         QVERIFY2(QFileInfo::exists(QDir(appDir).filePath(u"Qt6Core.dll"_s)),
             qPrintable(u"No deployed Win顺 folder for the worker: "_s + appDir));
+#else
+        QVERIFY(QFileInfo(QString::fromUtf8(OCR_SEARCH_BIN)).isExecutable());
+#endif
         QTemporaryDir temp;
         const QString image = temp.filePath(u"invoice.png"_s), broken = temp.filePath(u"broken.pdf"_s);
         write(image, imageBytes());
@@ -1314,7 +1369,11 @@ private slots:
         {
             Store store(data);
         }
+#ifdef _WIN32
         const QString program = QDir(QCoreApplication::applicationDirPath()).filePath(u"WinShunOcrSearch.exe"_s);
+#else
+        const auto program=QString::fromUtf8(OCR_SEARCH_BIN);
+#endif
         Worker worker(program, appDir, data, u"test"_s);
         const auto read = [&](const Cancel& cancel, QString* error) {
             try {
@@ -1368,7 +1427,11 @@ private slots:
         {
             Store store(data);
         }
+#ifdef _WIN32
         const QString program = QDir(QCoreApplication::applicationDirPath()).filePath(u"WinShunOcrSearch.exe"_s);
+#else
+        const auto program=QString::fromUtf8(OCR_SEARCH_BIN);
+#endif
         Worker worker(program, appDir, data, u"test"_s);
         int read = 0;
         for (const QString& name : {u"ocr-sample.heic"_s, u"ocr-sample.avif"_s}) {
@@ -1393,6 +1456,7 @@ private slots:
             QSKIP("Windows has neither the HEIF nor the AV1 extension on this PC");
     }
 
+#ifdef _WIN32
     void installedPluginRunsInRealHostAndOpensItsWindow()
     {
         const QString appDir = workerAppDir(), buildDir = QCoreApplication::applicationDirPath();
@@ -1498,6 +1562,7 @@ private slots:
             ::CloseHandle(process);
         }
     }
+#endif
 };
 
 QTEST_MAIN(TestOcrSearch)

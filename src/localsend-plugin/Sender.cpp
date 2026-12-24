@@ -31,6 +31,7 @@ std::wstring nameOf(const std::wstring& path)
     return slash == std::wstring::npos ? p : p.substr(slash + 1);
 }
 
+#ifdef _WIN32
 bool isFolder(DWORD attributes)
 {
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
@@ -60,6 +61,15 @@ bool look(const std::wstring& path, bool& folder, std::uint64_t& size)
     size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
     return folder || !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || linkedSize(path, size);
 }
+#else
+bool look(const std::wstring& path,bool& folder,std::uint64_t& size)
+{
+    QFileInfo info(pathOf(path));
+    folder=info.isDir() && !info.isSymLink();
+    size=info.size();
+    return folder || info.isFile();
+}
+#endif
 
 using Visit = std::function<bool(const std::wstring& path, const std::string& name, std::uint64_t size)>;
 
@@ -74,6 +84,7 @@ bool walk(const std::wstring& folder, const std::string& prefix, int level, cons
         return true;
     if (goOn && !goOn())
         return false;
+#ifdef _WIN32
     WIN32_FIND_DATAW found {};
     const HANDLE find = ::FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr,
         FIND_FIRST_EX_LARGE_FETCH);
@@ -99,6 +110,16 @@ bool walk(const std::wstring& folder, const std::string& prefix, int level, cons
     } while (more && ::FindNextFileW(find, &found));
     ::FindClose(find);
     return more;
+#else
+    for (const auto& f:QDir(pathOf(folder)).entryInfoList(QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden)) {
+        if (goOn && !goOn()) return false;
+        auto path=f.filePath().toStdWString();
+        auto name=prefix+"/"+f.fileName().toStdString();
+        if (f.isDir() && !f.isSymLink() && !walk(path,name,level+1,visit,goOn)) return false;
+        if (f.isFile() && !visit(path,name,f.size())) return false;
+    }
+    return true;
+#endif
 }
 
 } // namespace
@@ -137,10 +158,17 @@ bool onNetwork(const std::wstring& path)
         p = p.substr(4); // "\\?\C:\…": a drive's
     if (p.size() >= 2 && (p[0] == L'\\' || p[0] == L'/') && (p[1] == L'\\' || p[1] == L'/'))
         return true; // \\server\share
+#ifdef _WIN32
     if (p.size() >= 2 && p[1] == L':') {
         const wchar_t root[] = {p[0], L':', L'\\', L'\0'};
         return ::GetDriveTypeW(root) == DRIVE_REMOTE;
     }
+#else
+    if (p.starts_with(L"/")) {
+        auto type=QStorageInfo(pathOf(p)).fileSystemType();
+        return type.startsWith("nfs") || type=="cifs" || type.startsWith("fuse.");
+    }
+#endif
     return false;
 }
 

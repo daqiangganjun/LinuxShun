@@ -218,7 +218,11 @@ struct Process {
                     replies[(*message)["id"].toInt()] = *message;
             }
         });
+#ifdef _WIN32
         process.start(QCoreApplication::applicationDirPath() + u"/WinShunCloudBackup.exe"_s);
+#else
+        process.start(QString::fromUtf8(CLOUD_PLUGIN));
+#endif
         if (!process.waitForStarted())
             return false;
         const long long id = request("initialize", Json::Object {{"locale", "zh"}, {"dataDir", QDir::toNativeSeparators(dataDir).toStdString()},

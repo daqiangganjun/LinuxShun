@@ -94,7 +94,11 @@ public:
     std::uint64_t memory() const;
 
 private:
+#ifdef _WIN32
     void readOutput(HANDLE pipe, std::filesystem::path log);
+#else
+    void readOutput(int pipe, std::filesystem::path log);
+#endif
     std::vector<std::string> lastLines() const;
     // Fills m_report and stops the process (its figures are read first).
     void giveUp(const std::string& why, long long seconds, long long frozenSeconds, int health);
@@ -102,7 +106,12 @@ private:
     Launch m_launch;
     bool m_timedOut = false;
     std::string m_report;
+#ifdef _WIN32
     HANDLE m_process = nullptr;
+#else
+    int m_process = 0;
+    std::thread m_owner;
+#endif
     std::thread m_reader;
     mutable std::mutex m_mutex;
     LogFacts m_facts;

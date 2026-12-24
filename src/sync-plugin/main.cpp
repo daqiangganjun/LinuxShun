@@ -29,8 +29,14 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <objbase.h>
 #include <shlobj.h>
+#else
+#include "Clipboard.h"
+#include <QDBusInterface>
+#include <QUrl>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -58,19 +64,27 @@ constexpr std::int64_t kConfirmRemoveMs = 10'000;
 
 std::string computerName()
 {
+#ifdef _WIN32
     wchar_t name[256] {};
     DWORD size = 256;
     if (::GetComputerNameExW(ComputerNamePhysicalDnsHostname, name, &size) && size > 0)
         return localsend::narrow(std::wstring(name, size));
     return "Windows";
+#else
+    return QHostInfo::localHostName().toStdString();
+#endif
 }
 
 std::wstring exePath()
 {
+#ifdef _WIN32
     std::wstring path(32768, L'\0');
     const DWORD n = ::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
     path.resize(n);
     return path;
+#else
+    return QCoreApplication::applicationFilePath().toStdWString();
+#endif
 }
 
 bool boolSetting(const Json& value, bool fallback)
@@ -199,6 +213,9 @@ private:
 Options SyncPlugin::optionsOf(const Json& s) const
 {
     Options o;
+#ifdef __linux__
+    o.platform="linux";
+#endif
     o.deviceName = shown(localsend::trimmed(s["name"].toString()), 64);
     if (o.deviceName.empty())
         o.deviceName = computerName();
@@ -221,8 +238,13 @@ void SyncPlugin::start()
     m_exe = exePath();
     m_dataFolder = localsend::wide(dataDir());
     if (m_dataFolder.empty())
+#ifdef _WIN32
         m_dataFolder = m_exe.substr(0, m_exe.find_last_of(L'\\'));
     ::CreateDirectoryW(m_dataFolder.c_str(), nullptr);
+#else
+        m_dataFolder=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation).toStdWString();
+    localsend::ensureFolder(m_dataFolder);
+#endif
     const Options options = optionsOf(settings());
     Events events;
     events.changed = [this] { refresh(); };
@@ -281,7 +303,9 @@ void SyncPlugin::stop()
 
 void SyncPlugin::firewallLoop()
 {
+#ifdef _WIN32
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     std::unique_lock lock(m_firewallMutex);
     while (!m_firewallStop) {
         lock.unlock();
@@ -299,8 +323,10 @@ void SyncPlugin::firewallLoop()
         m_firewallWake.wait_for(lock, std::chrono::seconds(60), [this] { return m_firewallStop; });
     }
     lock.unlock();
+#ifdef _WIN32
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#endif
 }
 
 void SyncPlugin::settingsChanged(const Json& values)
@@ -377,7 +403,11 @@ std::string SyncPlugin::filesProblem(const std::string& code) const
 
 std::wstring SyncPlugin::sharedFolder(const std::string& transferId) const
 {
+#ifdef _WIN32
     return m_dataFolder + L"\\SharedFiles\\" + localsend::wide(transferId);
+#else
+    return m_dataFolder+L"/SharedFiles/"+localsend::wide(transferId);
+#endif
 }
 
 bool SyncPlugin::saving(const std::string& transferId) const
@@ -391,7 +421,9 @@ bool SyncPlugin::saving(const std::string& transferId) const
 // selected in a File Explorer window.
 void SyncPlugin::saveLoop()
 {
+#ifdef _WIN32
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+#endif
     std::unique_lock lock(m_saveMutex);
     while (!m_saveStop) {
         if (m_saving.empty() || !m_engine) {
@@ -418,8 +450,10 @@ void SyncPlugin::saveLoop()
         m_saveWake.wait_for(lock, std::chrono::milliseconds(300), [this] { return m_saveStop; });
     }
     lock.unlock();
+#ifdef _WIN32
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#endif
 }
 
 void SyncPlugin::saveToDownloads(const std::string& transferId)
@@ -430,10 +464,19 @@ void SyncPlugin::saveToDownloads(const std::string& transferId)
     std::error_code error;
     if (!downloads.empty() && localsend::ensureFolder(downloads)) {
         localsend::Placement placement(downloads);
+#ifdef _WIN32
         for (const auto& entry : fs::directory_iterator(sharedFolder(transferId), error)) {
             const std::wstring target = placement.place(entry.path().filename().wstring());
+#else
+        for (const auto& entry:fs::directory_iterator(localsend::narrow(sharedFolder(transferId)),error)) {
+            const auto target=placement.place(localsend::wide(entry.path().filename().string()));
+#endif
             std::error_code copied;
+#ifdef _WIN32
             fs::copy(entry.path(), target, fs::copy_options::recursive, copied);
+#else
+            fs::copy(entry.path(),localsend::narrow(target),fs::copy_options::recursive|fs::copy_options::skip_symlinks,copied);
+#endif
             if (!copied)
                 saved.push_back(target);
         }
@@ -445,6 +488,7 @@ void SyncPlugin::saveToDownloads(const std::string& transferId)
         return;
     }
     // Selected in File Explorer (the shell does it: no program started here).
+#ifdef _WIN32
     if (PIDLIST_ABSOLUTE folder = ::ILCreateFromPathW(downloads.c_str())) {
         std::vector<PIDLIST_ABSOLUTE> items;
         std::vector<PCUITEMID_CHILD> children;
@@ -461,6 +505,13 @@ void SyncPlugin::saveToDownloads(const std::string& transferId)
         ::ILFree(folder);
     }
     const std::string first = localsend::narrow(fs::path(saved.front()).filename().wstring());
+#else
+    QStringList urls;
+    for (auto& path:saved) urls.append(QUrl::fromLocalFile(localsend::pathOf(path)).toString());
+    QDBusInterface files(QStringLiteral("org.freedesktop.FileManager1"),QStringLiteral("/org/freedesktop/FileManager1"),QStringLiteral("org.freedesktop.FileManager1"));
+    files.asyncCall(QStringLiteral("ShowItems"),urls,QString());
+    const auto first=fs::path(localsend::narrow(saved.front())).filename().string();
+#endif
     const std::string what = saved.size() == 1 ? "「" + first + "」"
                                                : (chinese() ? "「" + first + "」等 " + std::to_string(saved.size()) + " 项"
                                                             : first + " and " + std::to_string(saved.size() - 1) + " more");
@@ -473,6 +524,9 @@ Items SyncPlugin::rows(const std::string& rawWords)
     if (!m_engine || !m_startProblem.empty()) {
         const std::string why = m_startProblem == "bind" || m_startProblem == "listen"
             ? t("端口打不开", "no port could be opened")
+#ifdef __linux__
+            : m_startProblem=="KWallet" ? t("请在系统设置中启用并解锁 KDE 钱包，再重启同步插件","Enable and unlock KWallet in System Settings, then restart Clipboard sync")
+#endif
             : m_startProblem == "clipboard" ? t("剪贴板监听没能打开", "the clipboard could not be watched") : m_startProblem;
         out.push_back(Item("problem", t("剪贴板同步没能启动", "Clipboard sync could not start"), why)
                 .withIcon("ph:warning-circle")
@@ -703,12 +757,18 @@ Items SyncPlugin::rows(const std::string& rawWords)
     }
 
     // Windows Firewall keeping the other devices out.
+#ifdef _WIN32
     if (firewall.known && firewall.on && (firewall.blocked || (!firewall.allowed && online == 0))) {
         out.push_back(Item("firewall",
             firewall.blocked ? t("Windows 防火墙挡住了别的设备连进来", "Windows Firewall keeps other devices from connecting")
                              : t("别的设备可能连不进来：Windows 防火墙还没放行", "Other devices may not get in: Windows Firewall has not allowed it"),
             t("Windows 问的时候选「允许」；已经点了「取消」的话，到「允许应用通过 Windows 防火墙」里给 WinShunSync 勾上「专用」。这台电脑主动去连别的设备不受影响",
                 "Choose Allow when Windows asks; if you chose Cancel, tick Private for WinShunSync under Allow an app through Windows Firewall. Connecting from this PC to others is not affected"))
+#else
+    if (!online && !firewall.known) {
+        out.push_back(Item("firewall",t("其他设备无法连接时请检查防火墙","Check your firewall if peers cannot connect"),
+            t("仅对可信网络放行同步端口","Allow sync ports on trusted networks only"))
+#endif
                 .withIcon("ph:shield-warning")
                 .invalid());
     }
@@ -885,9 +945,26 @@ Effects SyncPlugin::action(const winshun::ActionRequest& a)
 
 } // namespace
 
+#ifdef _WIN32
 int main()
 {
     // Nothing but JSON-RPC goes to stdout.
     SyncPlugin plugin;
     return plugin.serve();
 }
+#else
+int main(int argc,char** argv)
+{
+    std::signal(SIGPIPE,SIG_IGN);
+    QCoreApplication app(argc,argv);
+    if (argc==3 && app.arguments()[1]==QStringLiteral("--clipboard-owner")) return ws::capture::serveClipboard(app.arguments()[2]);
+    ws::capture::observeClipboard();
+    std::thread worker([&]{
+        const auto code=SyncPlugin().serve();
+        QMetaObject::invokeMethod(&app,[code]{ QCoreApplication::exit(code); });
+    });
+    const int code=app.exec();
+    worker.join();
+    return code;
+}
+#endif

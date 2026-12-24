@@ -284,9 +284,7 @@ private:
     std::unique_ptr<capture::Capture> m_capture;
     std::unique_ptr<capture::PinManager> m_pins;
     std::unique_ptr<capture::CaptureEditor> m_editor;
-#ifdef Q_OS_WIN
     std::unique_ptr<PresenterHost> m_presenter;
-#endif
     std::unique_ptr<LineHost> m_line;
     std::unique_ptr<WindowFrame> m_editFrame;
     QPointer<QQuickWindow> m_editWindow;

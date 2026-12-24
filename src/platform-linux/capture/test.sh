@@ -3,9 +3,17 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$root"
 out=${1:-"$root/build/native-port"}
+if [[ -z ${2:-} && ${LINUXSHUN_CAPTURE_TESTS:-} == services ]]; then
+    # 第一阶段的聚合入口。后续测试分别在自己的隔离会话中运行。
+    set -- "$out" "recovery,hostAndLatency,singleInstance,slowClipboard,storage,plugin"
+fi
 work=$(mktemp -d "$root/build/cw.XXXXXX")
 mkdir -p "$work/home/.config/menus" "$work/home/.local/share/applications" "$out/capture/screens"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
+# 虚拟会话使用私有测试门户。禁止自动激活桌面门户和文档挂载。
+services="$work/home/.local/share/dbus-1/services"
+mkdir -p "$services"
+printf '[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=/usr/bin/false\n' >"$services/org.freedesktop.portal.Desktop.service"
 entry=org.linuxshun.capture.desktop
 cp "$out/share/applications/$entry" "$work/home/.local/share/applications/"
 sed '/^X-KDE-Wayland-Interfaces=/s/$/,org_kde_kwin_fake_input/;s@/WinShunCapture"@/capture_flow"@' "$out/share/applications/$entry" > "$work/home/.local/share/applications/org.linuxshun.capture.flow.desktop"
@@ -35,6 +43,9 @@ bash src/platform-linux/nested-session.sh "$work" bash -euc '
         exit 1
     fi
     grep -q NoAuthorized "$WORK/denied.log" && test ! -e "$WORK/denied.png" || exit 1
+    if [[ $4 == offline || $4 == cpu ]]; then
+        exec python3 src/platform-linux/localmodel/offline.py "$1" "$4"
+    fi
     "$1/bin/capture_flow" "$1/capture/screens"
 ' capture "$out" "${CAPTURE_RENDERER:-default}" "${LANG:-C.UTF-8}" "${2:-}" "${https_proxy:-}"
 

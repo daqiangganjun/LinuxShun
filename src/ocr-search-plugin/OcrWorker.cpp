@@ -5,7 +5,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "winshun.h"
+#include <sys/resource.h>
+#endif
 #include <algorithm>
 #include <stdexcept>
 
@@ -65,6 +70,7 @@ QByteArray encoded(const QImage& image, const char* format, int quality)
 // up first when other programs need memory.
 bool enterBackground()
 {
+#ifdef _WIN32
     const HANDLE process = ::GetCurrentProcess();
     SIZE_T minimum = 0;
     SIZE_T maximum = 0;
@@ -74,6 +80,9 @@ bool enterBackground()
         return false;
     if (!known || !::SetProcessWorkingSetSizeEx(process, minimum, maximum, flags))
         qWarning("Cannot lift the background working-set cap: %lu", ::GetLastError());
+#else
+    if (::setpriority(PRIO_PROCESS,0,10)) qWarning("Cannot lower worker priority");
+#endif
     return true;
 }
 } // namespace

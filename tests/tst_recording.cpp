@@ -20,12 +20,16 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#ifdef Q_OS_WIN
 #include <d3d11.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include "MediaCheck.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -38,7 +42,9 @@
 
 using namespace Qt::StringLiterals;
 using namespace ws::capture::recording;
+#ifdef Q_OS_WIN
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace {
 
@@ -93,6 +99,7 @@ int largestStep(const std::vector<int>& samples, qint64 from)
 
 // Every frame of an MP4 as 32-bit BGRX, top row first, with its time. On
 // the caller's thread, which has COM.
+#ifdef Q_OS_WIN
 HRESULT forEachFrame(const QString& path, const std::function<void(qint64 ms, const unsigned char* top, LONG pitch)>& frame)
 {
     HRESULT hr = ::MFStartup(MF_VERSION);
@@ -250,6 +257,7 @@ double brightnessCloseness(const QString& path, const QImage& backdrop)
     }
     return decibels(squares, count);
 }
+#endif
 
 } // namespace
 
@@ -275,9 +283,11 @@ private slots:
             HRESULT decoded = E_FAIL;
             int frames = 0;
             std::jthread reader([&] {
+#ifdef Q_OS_WIN
                 const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
                 if (FAILED(com)) return;
                 const auto uninit = qScopeGuard([] { ::CoUninitialize(); });
+#endif
                 decoded = forEachFrame(result.path, [&](qint64, const unsigned char*, LONG) { ++frames; });
             });
             reader.join();
@@ -302,6 +312,10 @@ private slots:
         options.path = temporary.filePath(u"fallback.mp4"_s);
         options.region = QRect(0, 0, 320, 180);
         Control control;
+#ifdef Q_OS_LINUX
+        qputenv("TEST_ENCODER_ATTEMPT", temporary.filePath(u"attempt"_s).toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("TEST_ENCODER_ATTEMPT"); });
+#endif
         const WorkerProgram program {QCoreApplication::applicationFilePath(), {u"--test-fail-hardware"_s}};
         const auto result = recordIsolated(program, options, control, {}, 400);
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
@@ -576,8 +590,12 @@ private slots:
             QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
             asked[i] = videoBitrate(options.region.size(), options.fps, options.quality) / 1000;
             // Mode 1: eAVEncCommonRateControlMode_PeakConstrainedVBR.
+#ifdef Q_OS_WIN
             QVERIFY2(result.rate.startsWith(u"bitrate %1 kbps, peak %2 (encoder holds: mode 1, "_s.arg(asked[i]).arg(asked[i] / 2 * 3)),
                 qPrintable(result.rate));
+#else
+            QCOMPARE(result.rate, u"bitrate %1 kbps"_s.arg(asked[i]));
+#endif
             QVERIFY(!lastFrame(result.path, options.region.size(), 1).isNull());
         }
         QVERIFY2(asked[1] >= asked[0] * 6, qPrintable(u"%1, %2"_s.arg(asked[0]).arg(asked[1])));
@@ -705,6 +723,7 @@ private slots:
             Control cancel;
             cancelled = exportGif(source.path, {temporary.filePath(u"cancelled.gif"_s), 10, 320}, cancel,
                 [&](const Progress&) { cancel.discard = true; });
+#ifdef Q_OS_WIN
             decoded = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             if (FAILED(decoded)) return;
             const auto uninit = qScopeGuard([] { ::CoUninitialize(); });
@@ -752,6 +771,29 @@ private slots:
                     if (FAILED(decoded)) return;
                 }
             }
+#else
+            auto* file=DGifOpenFileName(QFile::encodeName(gif.path).constData(), nullptr);
+            if (!file) return;
+            auto close=qScopeGuard([&]{DGifCloseFile(file,nullptr);});
+            if (DGifSlurp(file)!=GIF_OK) return;
+            width=file->SWidth;
+            height=file->SHeight;
+            count=file->ImageCount;
+            for (int i=0;i<file->ImageCount;++i) {
+                const auto& frame=file->SavedImages[i];
+                if (frame.ImageDesc.Width < int(width) || frame.ImageDesc.Height < int(height)) ++subFrames;
+                GraphicsControlBlock control{};
+                if (DGifSavedExtensionToGCB(file,i,&control)!=GIF_OK) return;
+                totalDelay+=control.DelayTime*10;
+            }
+            QFile bytes(gif.path);
+            if (!bytes.open(QIODevice::ReadOnly)) return;
+            const auto wire=bytes.readAll();
+            loopData=wire.mid(wire.indexOf("NETSCAPE2.0")+11,4);
+            const auto image=QImage(gif.path).convertToFormat(QImage::Format_RGB32);
+            firstPixels=QByteArray(reinterpret_cast<const char*>(image.constBits()),image.sizeInBytes());
+            decoded=0;
+#endif
         });
         worker.join();
         QVERIFY2(source.error.isEmpty(), qPrintable(source.error));
@@ -838,6 +880,7 @@ private slots:
         std::jthread worker([&] {
             result = sample(options, 600);
             if (!result.error.isEmpty()) return;
+#ifdef Q_OS_WIN
             const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             if (FAILED(com)) { decoded = com; return; }
             const auto uninit = qScopeGuard([] { ::CoUninitialize(); });
@@ -939,6 +982,29 @@ private slots:
                     buffer->Unlock();
                 }
             }
+#else
+            auto metadata=probe(result.path);
+            duration=qRound64(metadata.value(u"format"_s).toObject().value(u"duration"_s).toString().toDouble()*1000);
+            for (const auto stream: metadata.value(u"streams"_s).toArray()) {
+                const auto object=stream.toObject();
+                if (object.value(u"codec_name"_s)==u"aac"_s) {
+                    hasAudio=true;
+                    audioPeak=peakPcm(result.path);
+                    audioDecoded=audioPeak>0 ? 0 : -1;
+                } else if (object.value(u"codec_name"_s)==u"h264"_s) {
+                    const auto rate=object.value(u"r_frame_rate"_s).toString().split(u'/');
+                    actualFps=rate.value(0).toUInt();
+                    fpsDenominator=rate.value(1).toUInt();
+                    actual={object.value(u"width"_s).toInt(),object.value(u"height"_s).toInt()};
+                }
+            }
+            decoded=forEachFrame(result.path,[&](qint64,const uchar* data,LONG pitch) {
+                lastPixels.clear();
+                for (int y=0;y<actual.height();++y)
+                    lastPixels.append(reinterpret_cast<const char*>(data+y*pitch),actual.width()*4);
+                if (pixels.isEmpty()) pixels=lastPixels;
+            });
+#endif
         });
         worker.join();
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
@@ -966,7 +1032,11 @@ private slots:
             qPrintable(u"decoded block BGR: %1 %2 %3"_s.arg(block[0]).arg(block[1]).arg(block[2])));
         if (noVideoDevice) {
             QVERIFY(!result.hardware);
+#ifdef Q_OS_WIN
             QVERIFY2(result.encoder.contains(u"NV12 on the CPU"_s), qPrintable(result.encoder));
+#else
+            QCOMPARE(result.encoder,u"libx264"_s);
+#endif
         }
         QVERIFY(result.bytes < 500'000);
         if (clickHighlights) {
@@ -974,7 +1044,12 @@ private slots:
                 int count = 0;
                 for (qsizetype i = 0; i + 3 < data.size(); i += 4) {
                     const auto* rgb = reinterpret_cast<const unsigned char*>(data.constData() + i);
+#ifdef Q_OS_WIN
                     if (rgb[2] > 210 && rgb[1] > 110 && rgb[1] < 230 && rgb[0] < 170 && rgb[2] - rgb[0] > 70) ++count;
+#else
+                    // 字体边缘的浅红色也满足原阈值，橙色的绿分量高于蓝分量。
+                    if (rgb[2] > 210 && rgb[1] > 110 && rgb[1] < 230 && rgb[0] < 170 && rgb[2] - rgb[0] > 70 && rgb[1] > rgb[0]+20) ++count;
+#endif
                 }
                 return count;
             };
@@ -1035,6 +1110,7 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
     const auto args = app.arguments();
     if (args.contains(u"--recording-worker"_s)) {
+#ifdef Q_OS_WIN
         if (args.contains(u"--test-stall-worker"_s)) { ::Sleep(30'000); return 9; }
         if (args.contains(u"--test-fail-hardware"_s)) {
             QByteArray bytes(65536, '\0');
@@ -1049,6 +1125,13 @@ int main(int argc, char** argv)
             const auto json = QJsonDocument::fromJson(bytes.first(qsizetype(count)).split('\n').first()).object();
             if (!json.value(u"software"_s).toBool()) return 7;
         }
+#else
+        if (args.contains(u"--test-stall-worker"_s)) { std::this_thread::sleep_for(std::chrono::seconds(10)); return 9; }
+        if (args.contains(u"--test-fail-hardware"_s)) {
+            QFile marker(qEnvironmentVariable("TEST_ENCODER_ATTEMPT"));
+            if (marker.open(QIODevice::WriteOnly|QIODevice::NewOnly)) return 7;
+        }
+#endif
         return recordingWorkerMain();
     }
     TestRecording test;

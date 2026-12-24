@@ -1,9 +1,9 @@
 #include "../app/UiLanguage.h"
 #include "CaptureApp.h"
 
-#ifdef Q_OS_WIN
 #include "PresenterHost.h"
-#else
+#ifdef Q_OS_LINUX
+#include "RecordingInput.h"
 #include "Platform.h"
 #include "Jobs.h"
 #include "Clipboard.h"
@@ -802,10 +802,8 @@ void CaptureApp::shutdown()
 #endif
     if (m_hostHotkeys)
         m_protocol.tool(u"register_hotkeys"_s, {{u"keys"_s, QJsonArray()}});
-#ifdef Q_OS_WIN
     if (m_presenter)
         m_presenter->presenter().close();
-#endif
     m_line.reset();
 #ifdef Q_OS_WIN
     for (int id = CaptureKey; id <= LastRegisteredKey; ++id)
@@ -994,7 +992,6 @@ void CaptureApp::apply()
         };
         callbacks.keyHintsKept = [this](bool on) { m_settings.setCaptureKeyHints(on); }; // the panel's 不再显示 / 一直显示
         callbacks.windowsOnlyChanged = [this](bool on) { m_settings.setCaptureWindowsOnly(on); }; // Tab (#360): kept for the next capture
-#ifdef Q_OS_WIN
         callbacks.recording.preferences = [this] {
             const CaptureOptions& p = m_settings.options();
             return capture::Recorder::Preferences {p.recordingFolder, p.recordingSystemAudio, p.recordingMicrophone,
@@ -1021,10 +1018,13 @@ void CaptureApp::apply()
                 next.recordingCursorTrail = prefs.cursorTrail;
             });
         };
+#ifdef Q_OS_WIN
         callbacks.recording.finished = [this] { m_idleTrim->poke(); };
+#endif
         // Drawing while recording is the presenter's: its strokes are pixels on the screen, so they are in the video.
         callbacks.recording.draw = [this] { togglePresenter(); };
         callbacks.recording.clicks = [this](std::shared_ptr<capture::recording::ClickStream> input) {
+#ifdef Q_OS_WIN
             m_clicks.reset();
             if (!input)
                 return true;
@@ -1032,6 +1032,9 @@ void CaptureApp::apply()
             if (!m_clicks->active())
                 m_clicks.reset();
             return m_clicks != nullptr;
+#else
+            return capture::recording::watchClicks(this, std::move(input));
+#endif
         };
         // The screenshot's hotkey and PrtScn (taken over) end a recording
         // (Capture::trigger): their keys are not shown in it (GitHub #98).
@@ -1045,7 +1048,6 @@ void CaptureApp::apply()
                 keys.push_back({0, VK_SNAPSHOT});
             return keys;
         };
-#endif
         callbacks.accent = [this] {
             ensureTheme();
             return SystemTheme::nativeColor("accentFill", SystemTheme::accentColor());
@@ -1335,10 +1337,8 @@ void CaptureApp::applyHotkeys()
         problems.pinCaptureHotkey = registerOrClash(PinCaptureKey, o.pinCaptureHotkey, m_settings.pinCaptureHotkeyClash());
         problems.pinGroupHotkey = registerOrClash(PinGroupKey, o.pinGroupHotkey, m_settings.pinGroupHotkeyClash());
         problems.copyCaptureHotkey = registerOrClash(CopyCaptureKey, o.copyCaptureHotkey, m_settings.copyCaptureHotkeyClash());
-#ifdef Q_OS_WIN
         if (m_presenter)
             m_presenter->setHotkeyText(o.presentHotkey);
-#endif
         m_settings.setProblems(problems); // shown next to each shortcut
     }
 #ifdef Q_OS_WIN
@@ -2865,18 +2865,19 @@ void CaptureApp::applyPinKeep()
 }
 
 // The presenter (#189, PresenterHost): made the first time it is asked for.
-#ifdef Q_OS_WIN
 PresenterHost& CaptureApp::presenter()
 {
     ensureUiFonts();
     if (!m_presenter) {
         m_presenter = std::make_unique<PresenterHost>(m_qml, m_dataDir + u"/presenter.ini"_s);
         m_presenter->setHotkeyText(m_settings.options().presentHotkey);
+#ifdef Q_OS_WIN
         m_presenter->setOnGraphicsReleased([this] { reclaimMemory(); });
         connect(m_presenter.get(), &PresenterHost::closed, this, [this] {
             if (m_idleTrim)
                 m_idleTrim->poke();
         });
+#endif
     }
     return *m_presenter;
 }
@@ -2886,7 +2887,6 @@ bool CaptureApp::presenterOpen() const
     return m_presenter && m_presenter->isOpen();
 }
 
-#endif
 bool CaptureApp::lineOn() const
 {
     return m_line && m_line->on();
@@ -3046,7 +3046,6 @@ void CaptureApp::applyLine()
     m_line->setOptions(o.line, o.lineEdge, o.linePeek, o.lineCount);
 }
 
-#ifdef Q_OS_WIN
 void CaptureApp::togglePresenter()
 {
     if (presenterOpen())
@@ -3055,7 +3054,6 @@ void CaptureApp::togglePresenter()
         presenter().presenter().open();
 }
 
-#endif
 capture::CaptureEditor* CaptureApp::editor()
 {
     ensureUiFonts();
@@ -4309,7 +4307,11 @@ void CaptureApp::transferImage(const QImage& image, const QByteArray& project, b
 #ifdef Q_OS_WIN
             self->m_protocol.tool(u"clipboard_add_image"_s, arguments, [self, fallback](const QJsonValue&, const QString& error) {
 #else
-            self->m_protocol.tool(u"clipboard_add_image"_s, arguments, [self, fallback, done](const QJsonValue&, const QString& error) {
+            self->m_protocol.tool(u"clipboard_add_image"_s, arguments, [self, fallback, done](const QJsonValue& answer, const QString& error) {
+                if (answer.toObject().value(u"superseded"_s).toBool() || error.contains(u"superseded"_s,Qt::CaseInsensitive) || error.contains(u"已被取代"_s)) {
+                    if (done) done(false);
+                    return;
+                }
 #endif
                 if (!error.isEmpty())
                     fallback();
@@ -4469,11 +4471,7 @@ void CaptureApp::hotkey(int id, bool listened)
         pinCurrentImage();
         break;
     case PresentKey: // never held back in full screen: a slide show is what it is for
-#ifdef Q_OS_WIN
         presenter().hotkey();
-#else
-        togglePresenter();
-#endif
         break;
     case PinsKey:
         if (m_pins)

@@ -24,9 +24,13 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <subauth.h>
 #include <security.h>
 #include <schannel.h>
+#else
+#include <openssl/ssl.h>
+#endif
 
 #include <memory>
 #include <string>
@@ -43,13 +47,21 @@ public:
     Credentials(const Credentials&) = delete;
     Credentials& operator=(const Credentials&) = delete;
 
+#ifdef _WIN32
     CredHandle* handle() noexcept { return &m_handle; }
+#else
+    SSL_CTX* handle() const { return m_handle; }
+#endif
     Role role() const noexcept { return m_role; }
     bool legacy() const noexcept { return m_legacy; } // SCHANNEL_CRED: TLS 1.2 only
 
 private:
     Credentials() = default;
+#ifdef _WIN32
     CredHandle m_handle {};
+#else
+    SSL_CTX* m_handle=nullptr;
+#endif
     Role m_role = Role::Server;
     bool m_legacy = false;
 };
@@ -79,11 +91,17 @@ private:
 
     SOCKET m_socket;
     Credentials& m_credentials;
+#ifdef _WIN32
     CtxtHandle m_context {};
+#else
+    SSL* m_context=nullptr;
+#endif
     bool m_haveContext = false;
     bool m_ready = false;
     bool m_closed = false;
+#ifdef _WIN32
     SecPkgContext_StreamSizes m_sizes {};
+#endif
     std::string m_in; // encrypted bytes not used yet
     std::string m_plain; // decrypted bytes not read yet
     std::size_t m_plainAt = 0;

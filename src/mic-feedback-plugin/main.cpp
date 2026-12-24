@@ -10,6 +10,11 @@
 #include "AudioInput.h"
 #include "Meter.h"
 #include "Overlay.h"
+#ifdef __linux__
+#include <QGuiApplication>
+#include <QTimer>
+#include <csignal>
+#endif
 
 #include <atomic>
 #include <cstdio>
@@ -126,8 +131,16 @@ protected:
         case micfeedback::AudioStatus::Muted:
             title = zh ? "本机麦克风已静音" : "Local microphone is muted";
             subtitle = (dev.empty() ? "" : dev + " · ")
+#ifdef _WIN32
                 + (zh ? "系统端已静音，请在 Windows 声音设置或硬件开关中取消静音"
+#else
+                + (zh ? "系统端已静音，请在 KDE 音频设置或硬件开关中取消静音"
+#endif
+#ifdef _WIN32
                       : "Muted at the Windows endpoint; unmute in Windows Sound settings or on the mic");
+#else
+                      : "Muted at the PipeWire endpoint; unmute in KDE Audio settings or on the mic");
+#endif
             icon = kMicOffIcon;
             break;
         case micfeedback::AudioStatus::Paused:
@@ -138,8 +151,16 @@ protected:
             break;
         case micfeedback::AudioStatus::NoDevice:
             title = zh ? "未检测到可用的本机麦克风" : "No local microphone detected";
+#ifdef _WIN32
             subtitle = zh ? "请检查麦克风是否插好、蓝牙是否连接，或在 Windows 声音设置中启用输入设备"
+#else
+            subtitle = zh ? "请检查麦克风是否插好、蓝牙是否连接，或在 KDE 音频设置中启用输入设备"
+#endif
+#ifdef _WIN32
                           : "Check your microphone connection or enable an input device in Windows Sound settings";
+#else
+                          : "Check your microphone connection or enable an input device in KDE Audio settings";
+#endif
             icon = kProblemIcon;
             break;
         case micfeedback::AudioStatus::SelectedMissing:
@@ -150,16 +171,32 @@ protected:
             icon = kProblemIcon;
             break;
         case micfeedback::AudioStatus::AccessDenied:
+#ifdef _WIN32
             title = zh ? "系统阻止了麦克风访问（无权限）" : "Microphone access denied by Windows";
+#else
+            title = zh ? "系统阻止了麦克风访问（无权限）" : "Microphone access denied by PipeWire";
+#endif
+#ifdef _WIN32
             subtitle = zh ? "请到 Windows 设置 › 隐私和安全性 › 麦克风 中允许桌面应用访问麦克风"
+#else
+            subtitle = zh ? "请到 KDE 系统设置 › 应用程序权限 中允许桌面应用访问麦克风"
+#endif
+#ifdef _WIN32
                           : "Enable desktop app microphone access in Windows Settings › Privacy & security › Microphone";
+#else
+                          : "Enable desktop app microphone access in KDE System Settings › Application Permissions";
+#endif
             icon = kProblemIcon;
             break;
         case micfeedback::AudioStatus::InUse:
             title = zh ? "本机麦克风被其他程序独占占用" : "Local microphone is held in exclusive mode";
             subtitle = (dev.empty() ? "" : dev + " · ")
                 + (zh ? "请关闭独占麦克风的程序，或在系统声音属性中取消独占模式"
+#ifdef _WIN32
                       : "Close the app using exclusive mode or disable exclusive mode in Windows Sound properties");
+#else
+                      : "Close the app using exclusive mode or disable exclusive mode in KDE Audio properties");
+#endif
             icon = kProblemIcon;
             break;
         case micfeedback::AudioStatus::Starting:
@@ -418,7 +455,11 @@ private:
         Item autoRow("pick-auto",
             zh ? "跟随系统默认麦克风（推荐）" : "Follow system default microphone (recommended)",
             m_deviceId.empty() ? (zh ? "当前使用 · 插拔耳机后自动切换" : "Currently active · auto-switches on plug/unplug")
+#ifdef _WIN32
                                : (zh ? "按设置里的默认/通信角色自动跟随" : "Follow Windows default / communications role automatically"));
+#else
+                               : (zh ? "按设置里的默认/通信角色自动跟随" : "Follow PipeWire default / communications role automatically"));
+#endif
         autoRow.icon = kMicIcon;
         items.push_back(autoRow);
 
@@ -445,7 +486,11 @@ private:
         }
         if (devices.empty()) {
             Item none("no-devs", zh ? "未找到活动的本机录音设备" : "No active local capture devices found",
+#ifdef _WIN32
                 zh ? "请检查麦克风连接或 Windows 声音设置" : "Check microphone connections or Windows Sound settings");
+#else
+                zh ? "请检查麦克风连接或 KDE 音频设置" : "Check microphone connections or KDE Audio settings");
+#endif
             none.icon = kProblemIcon;
             none.valid = false;
             items.push_back(none);
@@ -563,8 +608,16 @@ private:
             buttons = {{"use-default", zh ? "改用默认" : "Use default"}, {"preview", zh ? "预览波形" : "Preview"}};
             break;
         case micfeedback::AudioStatus::AccessDenied:
+#ifdef _WIN32
             text = zh ? "无麦克风访问权限：请在 Windows 隐私设置中允许桌面应用使用麦克风"
+#else
+            text = zh ? "无麦克风访问权限：请在 KDE 应用程序权限中允许桌面应用使用麦克风"
+#endif
+#ifdef _WIN32
                       : "Microphone access denied: allow desktop apps in Windows Privacy settings";
+#else
+                      : "Microphone access denied: allow desktop apps in PipeWire Privacy settings";
+#endif
             tone = "error";
             buttons = {{"preview", zh ? "预览波形" : "Preview"}};
             break;
@@ -601,9 +654,30 @@ private:
 
 } // namespace
 
+#ifdef _WIN32
 int main()
+#else
+int main(int argc,char** argv)
+#endif
 {
+#ifdef _WIN32
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#else
+    std::signal(SIGPIPE,SIG_IGN);
+    QGuiApplication app(argc,argv);
+    app.setQuitOnLastWindowClosed(false);
+    std::thread thread([&]{
+    auto run=[] {
+#endif
     MicFeedbackPlugin plugin;
     return plugin.serve();
+#ifdef __linux__
+    };
+    const auto code=run();
+    QMetaObject::invokeMethod(&app,[code]{QCoreApplication::exit(code);});
+    });
+    const auto code=app.exec();
+    thread.join();
+    return code;
+#endif
 }

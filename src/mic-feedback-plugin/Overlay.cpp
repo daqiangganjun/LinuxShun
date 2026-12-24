@@ -1,8 +1,23 @@
 #include "Overlay.h"
 
+#ifdef _WIN32
 #include <d2d1.h>
 #include <dwrite_2.h>
 #include <shellscalingapi.h>
+#else
+#include <QGuiApplication>
+#include <QScreen>
+#include <QCursor>
+#include <QTimer>
+#include <QFontInfo>
+#include <QFontMetricsF>
+#include <QPainter>
+#include <QIcon>
+#include <QPaintEvent>
+#include <QRasterWindow>
+#include <LayerShellQt/Window>
+using ULONGLONG=uint64_t;
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -47,9 +62,11 @@ POINT overlayPosition(const RECT& work, SIZE pill, int bottomMarginLogical, floa
 
 namespace {
 
+#ifdef _WIN32
 constexpr wchar_t kClass[] = L"WinShunMicFeedbackOverlay";
 constexpr UINT kWake = WM_APP + 1;
 constexpr UINT_PTR kTimer = 1;
+#endif
 constexpr UINT kFrameMs = 16; // ~60 fps while visible; killed completely while hidden
 constexpr float kFadeInRate = 0.22f;
 constexpr float kFadeOutRate = 0.085f;
@@ -66,6 +83,7 @@ constexpr float kBarGap = 2.5f;
 constexpr float kBarMinHeight = 3.f;
 constexpr float kBarMaxHeight = 17.f;
 constexpr float kFontSize = 12.f; // integer px at 100% (12), 125% (15), 150% (18), 175% (21)
+#ifdef _WIN32
 constexpr DWRITE_FONT_WEIGHT kFontWeight = DWRITE_FONT_WEIGHT_NORMAL;
 
 template <class T>
@@ -86,6 +104,7 @@ D2D1_COLOR_F colorOf(std::uint32_t argb, float alphaMul = 1.f) noexcept
 
 // Keeps the floating pill surface opaque so underlying document text never
 // bleeds through behind the label or waveform bars.
+#endif
 std::uint32_t solidSurface(std::uint32_t bg, bool dark) noexcept
 {
     if (bg == 0)
@@ -93,6 +112,7 @@ std::uint32_t solidSurface(std::uint32_t bg, bool dark) noexcept
     return bg | 0xFF000000u;
 }
 
+#ifdef _WIN32
 struct MonitorInfo {
     RECT work {};
     float scale = 1.f;
@@ -124,6 +144,7 @@ MonitorInfo pickMonitor(MonitorMode mode) noexcept
     return out;
 }
 
+#endif
 std::wstring labelFor(const MeterSnapshot& snap, const Look& look)
 {
     if (snap.preview)
@@ -154,6 +175,7 @@ const wchar_t* dwriteLocale(bool chinese) noexcept
     return chinese ? L"zh-cn" : L"en-us";
 }
 
+#ifdef _WIN32
 // Verifies that `family` exists in Windows' DirectWrite system font collection
 // and natively covers every non-whitespace glyph in `sample`. This prevents
 // requesting an uninstalled app-bundled font (such as Alibaba PuHuiTi 3.0) or
@@ -364,6 +386,7 @@ std::vector<FontRunInfo> inspectFontRuns(IDWriteFactory* write, const std::wstri
     return runs;
 }
 
+#endif
 struct PreparedLayout {
     bool problem = false;
     bool drawLabel = false;
@@ -371,8 +394,13 @@ struct PreparedLayout {
     std::wstring labelText;
     std::wstring fontFamily;
     std::wstring locale;
+#ifdef _WIN32
     IDWriteTextFormat* format = nullptr;
     IDWriteTextLayout* layout = nullptr;
+#else
+    bool layout=false;
+    QFont font;
+#endif
     float fontSizePx = 0.f;
     float padX = 0.f;
     float indicatorW = 0.f;
@@ -390,14 +418,20 @@ struct PreparedLayout {
     int height = 0;
     bool clipped = false;
 
+#ifdef _WIN32
     void release() noexcept
     {
         releaseCom(layout);
         releaseCom(format);
     }
+#endif
 };
 
+#ifdef _WIN32
 PreparedLayout prepareLayout(IDWriteFactory* write, const Look& look, const Config& cfg, const MeterSnapshot& snap,
+#else
+PreparedLayout prepareLayout(bool write,const Look& look,const Config& cfg,const MeterSnapshot& snap,
+#endif
     const ConsumerSummary& consumers, float scale)
 {
     PreparedLayout p;
@@ -415,9 +449,17 @@ PreparedLayout prepareLayout(IDWriteFactory* write, const Look& look, const Conf
 
     if (p.drawLabel && write) {
         p.labelText = labelFor(snap, look);
+#ifdef _WIN32
         p.fontFamily = resolveUiFontFamily(write, look, p.labelText);
+#else
+        p.font=QFont(QString::fromStdWString(look.fontFamily));
+        p.font.setPixelSize(px(kFontSize));
+        if (look.chinese && !QFontMetricsF(p.font).inFont(QChar(0x98CE))) p.font.setFamily(QStringLiteral("Noto Sans CJK SC"));
+        p.fontFamily=QFontInfo(p.font).family().toStdWString();
+#endif
         p.locale = dwriteLocale(look.chinese);
         p.fontSizePx = px(kFontSize);
+#ifdef _WIN32
         if (SUCCEEDED(write->CreateTextFormat(p.fontFamily.c_str(), nullptr, kFontWeight, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL, p.fontSizePx, p.locale.c_str(), &p.format))
             && p.format) {
@@ -439,6 +481,13 @@ PreparedLayout prepareLayout(IDWriteFactory* write, const Look& look, const Conf
                 }
             }
         }
+#else
+        QFontMetricsF metrics(p.font);
+        p.textHeight=metrics.height();
+        p.labelWidth=std::ceil(metrics.horizontalAdvance(QString::fromStdWString(p.labelText)))+2;
+        p.clipped=p.labelWidth>px(360) || p.textHeight>p.height;
+        p.layout=true;
+#endif
     }
 
     p.padX = px(kPadX);
@@ -458,6 +507,7 @@ PreparedLayout prepareLayout(IDWriteFactory* write, const Look& look, const Conf
     return p;
 }
 
+#ifdef _WIN32
 void drawBadgeGlyph(IDWriteFactory* write, ID2D1DCRenderTarget* target, ID2D1SolidColorBrush* brush, const std::wstring& text,
     D2D1_RECT_F rect, float fontPx, std::uint32_t textColor, bool bold)
 {
@@ -477,10 +527,15 @@ void drawBadgeGlyph(IDWriteFactory* write, ID2D1DCRenderTarget* target, ID2D1Sol
 }
 
 bool paintPrepared(ID2D1Factory* d2d, IDWriteFactory* write, ID2D1DCRenderTarget* target, const PreparedLayout& p, const Look& look,
+#else
+bool paintPrepared(QImage& image,const PreparedLayout& p,const Look& look,
+#endif
     const Config& cfg, const MeterSnapshot& snap, const ConsumerSummary& consumers, float scale)
 {
+#ifdef _WIN32
     if (!target)
         return false;
+#endif
     const float s = scale > 0.f ? scale : 1.f;
     const auto px = [s](float logical) { return std::round(logical * s); };
 
@@ -492,6 +547,7 @@ bool paintPrepared(ID2D1Factory* d2d, IDWriteFactory* write, ID2D1DCRenderTarget
     const std::uint32_t ink = look.text ? look.text : (look.dark ? 0xFFF3F3F5u : 0xFF1B1B1Fu);
     const std::uint32_t sub = look.subtext ? look.subtext : (look.dark ? 0xB8E2E2E8u : 0xB84A4A52u);
 
+#ifdef _WIN32
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0, 0, 0));
     target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -660,12 +716,16 @@ bool paintPrepared(ID2D1Factory* d2d, IDWriteFactory* write, ID2D1DCRenderTarget
     }
     return SUCCEEDED(target->EndDraw());
 }
+#else
+#include "MicPaint.inc"
+#endif
 
 } // namespace
 
 bool inspectOverlayRender(const Look& look, const Config& config, const MeterSnapshot& snap, float scale,
     LabelMetrics& outMetrics, std::vector<std::uint8_t>* outBgra, const ConsumerSummary* consumers)
 {
+#ifdef _WIN32
     outMetrics = {};
     const ConsumerSummary emptyConsumers {};
     const ConsumerSummary& activeConsumers = consumers ? *consumers : emptyConsumers;
@@ -734,9 +794,22 @@ bool inspectOverlayRender(const Look& look, const Config& config, const MeterSna
     releaseCom(d2d);
     return ok;
 }
+#else
+    const auto& seen=consumers?*consumers:ConsumerSummary{};
+    auto p=prepareLayout(true,look,config,snap,seen,scale);
+    outMetrics={p.fontFamily,p.locale,p.fontSizePx,p.labelWidth,p.textHeight,p.width,p.height,p.clipped,{}};
+    if (p.drawLabel) outMetrics.runs.push_back({p.labelText,p.fontFamily,int(p.font.weight())});
+    QImage image(p.width,p.height,QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    if (image.isNull() || !paintPrepared(image,p,look,config,snap,seen,scale)) return false;
+    if (outBgra) outBgra->assign(image.constBits(),image.constBits()+image.sizeInBytes());
+    return true;
+}
+#endif
 
 class Overlay::Impl {
 public:
+#ifdef _WIN32
     Impl()
     {
         std::promise<void> ready;
@@ -751,6 +824,17 @@ public:
         if (m_thread.joinable())
             m_thread.join();
     }
+#else
+    Impl()
+    {
+        QMetaObject::invokeMethod(qApp,[this] {
+            pill=new Pill;
+            timer=new QTimer(pill);
+            QObject::connect(timer,&QTimer::timeout,pill,[this]{step(nullptr);});
+        },Qt::BlockingQueuedConnection);
+    }
+    ~Impl(){ QMetaObject::invokeMethod(qApp,[this]{delete pill;},Qt::BlockingQueuedConnection); }
+#endif
 
     void setLook(const Look& look)
     {
@@ -835,6 +919,7 @@ public:
     }
 
 private:
+#ifdef _WIN32
     void wake() noexcept
     {
         if (m_window)
@@ -963,6 +1048,9 @@ private:
         return true;
     }
 
+#else
+#include "MicWindow.inc"
+#endif
     void step(HWND hwnd)
     {
         const ULONGLONG now = ::GetTickCount64();
@@ -992,6 +1080,7 @@ private:
         }
 
         if (m_alpha <= 0.001f && !snap.visible) {
+#ifdef _WIN32
             if (m_visibleWindow) {
                 ::ShowWindow(hwnd, SW_HIDE);
                 m_visibleWindow = false;
@@ -1001,11 +1090,20 @@ private:
                 ::KillTimer(hwnd, kTimer);
                 m_timerRunning = false;
             }
+#else
+            timer->stop();
+            pill->hide();
+            m_timerRunning=false;
+#endif
             return;
         }
 
         if (!m_timerRunning) {
+#ifdef _WIN32
             ::SetTimer(hwnd, kTimer, kFrameMs, nullptr);
+#else
+            timer->start(kFrameMs);
+#endif
             m_timerRunning = true;
         }
 
@@ -1014,6 +1112,7 @@ private:
 
     void drawFrame(HWND hwnd, const Look& look, const Config& cfg, const MeterSnapshot& snap, const ConsumerSummary& consumers, float alpha)
     {
+#ifdef _WIN32
         const MonitorInfo mon = pickMonitor(cfg.monitor);
         PreparedLayout p = prepareLayout(m_write, look, cfg, snap, consumers, mon.scale);
         if (!ensureSurface(p.width, p.height)) {
@@ -1041,6 +1140,34 @@ private:
 
     std::thread m_thread;
     HWND m_window = nullptr;
+#else
+        using Layer=LayerShellQt::Window;
+        auto screen=cfg.monitor==MonitorMode::Active ? QGuiApplication::screenAt(QCursor::pos()):nullptr;
+        if (!screen) screen=QGuiApplication::primaryScreen();
+        if (!screen) return;
+        if (pill->screen()!=screen) {pill->hide();pill->destroy();pill->setScreen(screen);}
+        float scale=screen->devicePixelRatio();
+        auto p=prepareLayout(true,look,cfg,snap,consumers,scale);
+        QImage image(p.width,p.height,QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        paintPrepared(image,p,look,cfg,snap,consumers,scale);
+        image.setDevicePixelRatio(scale);
+        pill->bitmap=image;
+        pill->opacity=alpha;
+        pill->resize(image.deviceIndependentSize().toSize());
+        auto* layer=Layer::get(pill);
+        if (!pill->isVisible()) {
+            layer->setScope(QStringLiteral("linuxshun-mic"));
+            layer->setLayer(Layer::LayerOverlay);
+            layer->setAnchors(Layer::AnchorBottom);
+            layer->setExclusiveZone(0);
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        }
+        layer->setMargins({0,0,0,std::clamp(cfg.bottomMargin,4,120)});
+        pill->show();
+        pill->update();
+    }
+#endif
 
     mutable std::mutex m_mutex;
     Look m_look {};
@@ -1050,6 +1177,7 @@ private:
     float m_shownAlpha = 0.f;
 
     // Owned by the GUI thread.
+#ifdef _WIN32
     ID2D1Factory* m_d2d = nullptr;
     IDWriteFactory* m_write = nullptr;
     ID2D1DCRenderTarget* m_target = nullptr;
@@ -1060,6 +1188,10 @@ private:
     float m_alpha = 0.f;
     bool m_visibleWindow = false;
     bool m_timerRunning = false;
+#else
+    float m_alpha=0;
+    std::atomic_bool m_timerRunning=false;
+#endif
 };
 
 Overlay::Overlay()

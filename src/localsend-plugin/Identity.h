@@ -12,7 +12,11 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <wincrypt.h>
+#else
+#include <openssl/types.h>
+#endif
 
 #include <memory>
 #include <string>
@@ -31,13 +35,23 @@ public:
     Identity(const Identity&) = delete;
     Identity& operator=(const Identity&) = delete;
 
+#ifdef _WIN32
     PCCERT_CONTEXT certificate() const noexcept { return m_cert; }
+#else
+    X509* certificate() const { return m_cert; }
+    EVP_PKEY* key() const { return m_key; }
+#endif
     const std::string& fingerprint() const noexcept { return m_fingerprint; }
     bool created() const noexcept { return m_created; } // made just now (not loaded)
 
 private:
     Identity() = default;
+#ifdef _WIN32
     PCCERT_CONTEXT m_cert = nullptr;
+#else
+    X509* m_cert=nullptr;
+    EVP_PKEY* m_key=nullptr;
+#endif
     std::string m_fingerprint;
     bool m_created = false;
 };

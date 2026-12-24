@@ -4,10 +4,20 @@
 
 #include "winshun.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
 #include <winhttp.h>
 #include <winioctl.h>
+#else
+#include "LocalPlatform.h"
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QTimer>
+#include <QEventLoop>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -24,6 +34,7 @@ namespace lm {
 
 namespace {
 
+#ifdef _WIN32
 struct InternetHandle {
     HINTERNET handle = nullptr;
     InternetHandle() = default;
@@ -60,9 +71,11 @@ HINTERNET session()
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     return s;
 }
+#endif
 
 enum class Step { Done, Again, Failed, Canceled, NoRanges };
 
+#ifdef _WIN32
 std::string networkText(DWORD error, bool chinese)
 {
     switch (error) {
@@ -80,6 +93,7 @@ std::string networkText(DWORD error, bool chinese)
 }
 
 // "bytes 100-199/200" → 100.
+#endif
 std::uint64_t rangeStart(const std::wstring& contentRange)
 {
     const std::size_t space = contentRange.find(L' ');
@@ -92,6 +106,7 @@ std::uint64_t rangeStart(const std::wstring& contentRange)
     }
 }
 
+#ifdef _WIN32
 std::wstring header(HINTERNET request, DWORD which)
 {
     DWORD bytes = 0;
@@ -198,6 +213,9 @@ Step fetch(const std::wstring& url, HANDLE file, std::uint64_t from, std::uint64
     error = chinese ? "下载断了：再点“下载”会接着下" : "The download broke off: Download again goes on from there";
     return Step::Again;
 }
+#else
+#include "Download.inc"
+#endif
 
 std::string hex(const unsigned char* bytes, std::size_t size)
 {
@@ -234,6 +252,7 @@ std::optional<PartMap> readMap(const std::filesystem::path& file)
 
 bool writeMap(const std::filesystem::path& file, const PartMap& map)
 {
+#ifdef _WIN32
     std::filesystem::path temp = file;
     temp += L".tmp";
     {
@@ -243,12 +262,18 @@ bool writeMap(const std::filesystem::path& file, const PartMap& map)
             return false;
     }
     return ::MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    QSaveFile out(QString::fromStdString(file.string()));
+    const auto text=QByteArray::fromStdString("winshun-part-1 "+std::to_string(map.size)+" "+std::to_string(map.piece)+"\n"+map.done+"\n");
+    return out.open(QIODevice::WriteOnly) && out.write(text)==text.size() && out.commit();
+#endif
 }
 
 } // namespace
 
 std::string sha256Of(const std::filesystem::path& path, const std::atomic_bool& cancel, const std::function<void(std::uint64_t)>& progress)
 {
+#ifdef _WIN32
     FileHandle file(::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (!file.valid())
         return {};
@@ -260,29 +285,48 @@ std::string sha256Of(const std::filesystem::path& path, const std::atomic_bool& 
     if (!BCRYPT_SUCCESS(::BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0)))
         return {};
     const std::unique_ptr<void, void (*)(void*)> hashOwner(hash, [](void* h) { ::BCryptDestroyHash(h); });
+#else
+    FileHandle file(open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK));
+    struct stat st{};
+    if (!file.valid() || fstat(file.handle,&st) || !S_ISREG(st.st_mode)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+#endif
     std::vector<unsigned char> buffer(4 << 20);
     std::uint64_t done = 0;
     auto told = std::chrono::steady_clock::now();
     for (;;) {
         if (cancel.load())
             return {};
+#ifdef _WIN32
         DWORD read = 0;
         if (!::ReadFile(file.handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr))
             return {};
+#else
+        auto read=::read(file.handle,buffer.data(),buffer.size());
+        if (read<0) return {};
+#endif
         if (read == 0)
             break;
+#ifdef _WIN32
         if (!BCRYPT_SUCCESS(::BCryptHashData(hash, buffer.data(), read, 0)))
             return {};
+#else
+        hash.addData(QByteArrayView(reinterpret_cast<const char*>(buffer.data()),read));
+#endif
         done += read;
         if (progress && std::chrono::steady_clock::now() - told >= std::chrono::milliseconds(250)) {
             told = std::chrono::steady_clock::now();
             progress(done);
         }
     }
+#ifdef _WIN32
     std::array<unsigned char, 32> digest {};
     if (!BCRYPT_SUCCESS(::BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0)))
         return {};
     return hex(digest.data(), digest.size());
+#else
+    return hash.result().toHex().toStdString();
+#endif
 }
 
 DownloadResult download(const std::string& url, const std::filesystem::path& target, std::uint64_t size, std::string_view sha256,
@@ -295,6 +339,15 @@ DownloadResult download(const std::string& url, const std::filesystem::path& tar
     part += L".part";
     std::filesystem::path mapFile = part;
     mapFile += L".map";
+#ifdef __linux__
+    struct stat st{};
+    if (ec || target.empty() || !target.is_absolute() || std::filesystem::canonical(target.parent_path(),ec)!=target.parent_path().lexically_normal())
+        return {false,false,chinese?"模型目录不可写或为链接":"Model folder unavailable or linked"};
+    for (const auto& name:{part,mapFile,target}) {
+        if (!lstat(name.c_str(),&st) && (!S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1))
+            return {false,false,chinese?"请检查模型目录中的链接或文件权限":"Check model file links and permissions"};
+    }
+#endif
     const std::uint64_t piece = std::max<std::uint64_t>(tuning.pieceBytes, 64 << 10);
     const std::size_t pieces = static_cast<std::size_t>((size + piece - 1) / piece);
     const auto pieceStart = [&](std::size_t i) { return static_cast<std::uint64_t>(i) * piece; };
@@ -316,26 +369,44 @@ DownloadResult download(const std::string& url, const std::filesystem::path& tar
         have += map.done[i] == '1' ? pieceEnd(i) - pieceStart(i) + 1 : 0;
 
     // Room for the rest, and a little more (the .part is sparse: only what came takes room).
+#ifdef _WIN32
     ULARGE_INTEGER free {};
     if (::GetDiskFreeSpaceExW(target.parent_path().c_str(), &free, nullptr, nullptr) && free.QuadPart < size - have + (64ull << 20)) {
+#else
+    struct { std::uint64_t QuadPart; } free{std::filesystem::space(target.parent_path(),ec).available};
+    if (!ec && free.QuadPart<size-have+(64ull<<20)) {
+#endif
         result.error = chinese ? "磁盘空间不够：还要 " + sizeText(size - have) + "，只剩 " + sizeText(free.QuadPart)
                                : "Not enough disk space: " + sizeText(size - have) + " needed, " + sizeText(free.QuadPart) + " free";
         return result;
     }
+#ifdef _WIN32
     FileHandle file(::CreateFileW(part.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+#else
+    FileHandle file(::open(part.c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600));
+#endif
     if (!file.valid()) {
+#ifdef _WIN32
         result.error = chinese ? "下载的文件写不进去（" + std::to_string(::GetLastError()) + "）"
                                : "Cannot write the download (" + std::to_string(::GetLastError()) + ")";
+#else
+        result.error=chinese?"下载文件不可写":"Cannot write the download";
+#endif
         return result;
     }
     // Sparse, then its full size: a piece far into the file is written
     // without the disk first filling all before it with zeros.
+#ifdef _WIN32
     DWORD returned = 0;
     ::DeviceIoControl(file.handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr);
     FILE_END_OF_FILE_INFO end {};
     end.EndOfFile.QuadPart = static_cast<LONGLONG>(size);
     if (!::SetFileInformationByHandle(file.handle, FileEndOfFileInfo, &end, sizeof end)) {
         result.error = networkText(::GetLastError(), chinese);
+#else
+    if (::ftruncate(file.handle,size)) {
+        result.error=chinese?"无法分配模型文件空间":"Cannot size model file";
+#endif
         return result;
     }
     if (!writeMap(mapFile, map)) {
@@ -443,12 +514,21 @@ DownloadResult download(const std::string& url, const std::filesystem::path& tar
         for (int attempt = 1;; ++attempt) {
             std::string error;
             Step step = Step::Again;
+#ifdef _WIN32
             std::thread whole([&] { step = fetch(wideUrl, file.handle, 0, size - 1, true, cancel, flight[0], error, chinese); });
             while (::WaitForSingleObject(whole.native_handle(), 250) == WAIT_TIMEOUT) {
+#else
+            auto whole=std::async(std::launch::async,[&] { step=fetch(wideUrl,file.handle,0,size-1,true,cancel,flight[0],error,chinese); });
+            while (whole.wait_for(std::chrono::milliseconds(250))!=std::future_status::ready) {
+#endif
                 if (progress)
                     progress(std::min(size, flight[0].load()), size, false);
             }
+#ifdef _WIN32
             whole.join();
+#else
+            whole.get();
+#endif
             flight[0] = 0;
             if (step == Step::Done)
                 break;
@@ -470,6 +550,9 @@ DownloadResult download(const std::string& url, const std::filesystem::path& tar
         result.error = lastError.empty() ? (chinese ? "下载没有完成" : "The download did not finish") : lastError;
         return result;
     }
+#ifdef __linux__
+    if (fsync(file.handle)) return {false,false,chinese?"下载写盘失败":"Could not flush download"};
+#endif
     file.close();
 
     if (progress)
@@ -490,9 +573,14 @@ DownloadResult download(const std::string& url, const std::filesystem::path& tar
         result.error = chinese ? "下载的文件校验不对，已删掉，请重新下载" : "The download did not pass the check and was deleted: download it again";
         return result;
     }
+#ifdef _WIN32
     if (!::MoveFileExW(part.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         result.error = chinese ? "下好的模型放不进模型文件夹（" + std::to_string(::GetLastError()) + "）"
                                : "The model could not be moved into place (" + std::to_string(::GetLastError()) + ")";
+#else
+    if (::rename(part.c_str(),target.c_str())) {
+        result.error=chinese?"无法发布下载的模型":"Could not publish model";
+#endif
         return result;
     }
     result.ok = true;
