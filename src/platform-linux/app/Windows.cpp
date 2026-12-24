@@ -357,7 +357,17 @@ bool FileDropTarget::linksSupported() const { return false; }
 bool FileDropTarget::nativeEventFilter(const QByteArray&, void*, qintptr*) { unsupported("FileDropTarget::nativeEventFilter"); return false; }
 
 namespace win {
-void setCloaked(QWindow*, bool) { unsupported("win::setCloaked"); }
+// Wayland 窗口提交第一帧后才出现，没有系统边框，也不允许抢焦点。这几项天然满足。
+void setCloaked(QWindow*, bool) {}
+void setDarkFrame(QWindow*, bool) {}
+void keepDarkFrameOnShow(QWindow*) {}
+void expectActivation(QWindow*) {}
+void showInItsState(QWindow* window) { window->show(); }
+Front bringToFront(QWindow* window, ShellFlyout)
+{
+    window->requestActivate();
+    return Front::Direct;
+}
 bool nativeWindowCorners() { return false; }
 bool setRoundedCorners(bool on) { if (on) unsupported("win::setRoundedCorners"); return false; }
 bool roundedCorners() { return false; }
@@ -366,7 +376,6 @@ bool backdropSupported() { return false; }
 bool materialsEnabled() { return false; }
 bool energySaverOn() { unsupported("win::energySaverOn"); return false; }
 void setBackdropMaterial(BackdropMaterial) { unsupported("win::setBackdropMaterial"); }
-void setDarkFrame(QWindow*, bool) { unsupported("win::setDarkFrame"); }
 void styleFramelessWindow(QWindow* window, bool) { window->setFlag(Qt::FramelessWindowHint); }
 }
 

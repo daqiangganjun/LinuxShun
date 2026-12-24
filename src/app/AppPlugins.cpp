@@ -111,6 +111,8 @@
 #include "McpTools.h"
 #include "WebShortcut.h"
 #include "platform/PluginHotkeys.h"
+#include "PluginCommands.h"
+#include "Version.h"
 #include <QClipboard>
 #include <QFile>
 #endif
@@ -1127,6 +1129,7 @@ void App::setUpAppTools()
                 m_captureSurface->close();
             done({QJsonObject {{u"ok"_s, true}}});
         }});
+#endif
     // Host-rendered native UI windows (`ui_open`, `ui_update`, `ui_close`):
     // plugins in any language get WinShun's real QML controls and all 4 themes
     // with zero GUI SDK dependencies while staying out-of-process.
@@ -1160,7 +1163,6 @@ void App::setUpAppTools()
             const QJsonObject result = m_pluginUi->closeWindow(pluginId, arguments, &error);
             done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
         }});
-#endif
 #ifdef __linux__
     if (isolatedTest() && qgetenv("WINSHUN_APP_TEST")=="tools") {
         extern void observeAppTools(const std::vector<plugin::Host::AppTool>&);
@@ -1206,6 +1208,7 @@ void App::createPluginHost()
         QTimer::singleShot(0, this, [] { showDesktopError(tr("插件已停用，请检查配置目录的权限和符号链接。")); });
         return;
     }
+    options.userPluginDir = options.dataRoot; // 第三方插件，只在沙箱里运行
 #endif
     options.maxResident = m_settings.pluginMaxResident; // the user's cap on resident plugins, 0 for none (GitHub #252)
 #ifdef _WIN32
@@ -1228,12 +1231,12 @@ void App::createPluginHost()
     options.launcherVisible = [this] { return m_window && m_window->isVisible() && !m_prewarming.load(); };
     // What an earlier run kept aside for a plugin that was running, and what an
     // interrupted swap left: before the host can start anything.
-#ifdef _WIN32
     const QList<plugin::updates::Applied> applied
         = PluginUpdates::prepare(dataDir, options.userPluginDir, QStringLiteral(WINSHUN_VERSION), [this](const QString& id) {
               const PluginConfig* c = m_settings.plugin(id);
               return std::pair<bool, QStringList>(c && c->enabled, c ? c->confirmed : QStringList());
           });
+#ifdef _WIN32
     m_pluginsUpdatedAtStart = static_cast<int>(
         std::ranges::count_if(applied, [](const plugin::updates::Applied& a) { return !a.dropped && a.error.isEmpty(); }));
 #endif
@@ -1251,7 +1254,6 @@ void App::createPluginHost()
         QTimer::singleShot(350, this, &App::prefetchTrayMenus);
 #endif
     });
-#ifdef _WIN32
     {
         PluginUpdates::Options updateOptions;
         updateOptions.dataDir = dataDir;
@@ -1259,7 +1261,11 @@ void App::createPluginHost()
         updateOptions.bundledDir = options.bundledPluginDir;
         updateOptions.source = PluginUpdates::defaultSource();
         m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
+#ifdef _WIN32
         m_pluginUpdates->setBusy([this] { return m_pluginRecoveryBusy || (m_updater && !m_updater->installStage().isEmpty()); });
+#else
+        connect(m_pluginUpdates.get(), &PluginUpdates::changed, this, &App::refreshTrayBadge, Qt::QueuedConnection);
+#endif
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
         m_pluginUpdates->setChecks(m_settings.autoUpdate);
         m_pluginUpdates->setAutomatic(m_settings.pluginAutoUpdate);
@@ -1318,7 +1324,11 @@ void App::createPluginHost()
         };
         environment.librarySource = PluginUpdates::defaultSource();
         environment.web = m_pluginUpdates->web();
+#ifdef _WIN32
         environment.keptList = dataDir + u"\\plugin-index.json"_s;
+#else
+        environment.keptList = dataDir + u"/plugin-index.json"_s;
+#endif
         m_pluginCommands = std::make_unique<PluginCommands>(std::move(environment));
     }
     connect(&m_pluginHost->catalog(), &plugin::Catalog::changed, this, &App::pluginsChanged);
@@ -1374,12 +1384,13 @@ void App::createPluginHost()
             return m_pluginUi && m_pluginUi->hasVisibleWindow(id);
         });
     }
-#else
+#ifdef __linux__
     m_pluginKeyRelay->setDesktop(m_desktop.get());
     const QSet<QString> defaults = {u"winshun.capture"_s, u"winshun.gestures"_s, u"winshun.translate"_s, u"winshun.web"_s};
     bool changed = false;
     for (const auto& entry : m_pluginHost->catalog().entries()) {
-        if (!entry.manifest || m_settings.plugin(entry.id)) continue;
+        // 第三方插件从停用、未同意任何权限开始。
+        if (!entry.manifest || entry.source != plugin::Entry::Source::Bundled || m_settings.plugin(entry.id)) continue;
         auto& config = m_settings.pluginConfig(entry.id);
         config.enabled = defaults.contains(entry.id);
         config.confirmed = entry.manifest->permissions.names();
@@ -1412,10 +1423,8 @@ void App::createPluginHost()
             if (id == kScreenshotPlugin) m_desktop->cancelTranslations();
 #endif
             setPluginHotkeyErrors(id, {});
-#ifdef _WIN32
             if (m_pluginUi)
                 m_pluginUi->closePluginWindows(id);
-#endif
         }
         // A deferred install completed later from the regular plugin page.
 #ifdef _WIN32
@@ -1468,8 +1477,10 @@ void App::createPluginHost()
         setPluginHotkeyErrors(id, {});
 #ifdef _WIN32
         m_pluginTapActions.erase(id);
+#endif
         if (m_pluginUi)
             m_pluginUi->closePluginWindows(id);
+#ifdef _WIN32
         if (id == kScreenshotPlugin && m_captureSurface)
             m_captureSurface->close();
         updateDoubleTapActions();
@@ -1557,10 +1568,8 @@ void App::createPluginHost()
     };
     bridge.known = [this](const QString& tool) { return pluginTools().host().known(tool); };
     m_pluginHost->setToolBridge(std::move(bridge));
-#ifdef _WIN32
     pluginsChanged();
     m_pluginHost->catalog().setWatching(true); // a folder put into plugins\ is a plugin at once
-#endif
 #ifdef __linux__
     connect(m_launcher.get(),&Launcher::pluginPasteRequested,this,[this](const QString& text,const QString& exclude) {
         const auto target=m_launcherTarget;
@@ -1593,10 +1602,8 @@ void App::createPluginHost()
     // then too): they are the seconds the index needs to be saved.
 #endif
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
-#ifdef _WIN32
         if (m_pluginUi)
             m_pluginUi->closeAll();
-#endif
         if (m_pluginHost)
 #ifdef _WIN32
             m_pluginHost->shutdown(::GetSystemMetrics(SM_SHUTTINGDOWN) == 0);
@@ -1780,7 +1787,6 @@ void App::applyOwnPlaces()
     m_places->setOwnPlaces(std::move(own));
 }
 
-#ifdef _WIN32
 void App::pluginsChanged()
 {
     applyOwnPlaces();
@@ -1796,13 +1802,16 @@ void App::pluginsChanged()
     const bool update = localSendNeedsUpdate(m_pluginHost->catalog());
     if (m_clipboard)
         m_clipboard->setLanSendAvailable(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update, update);
+#ifdef _WIN32
     shellmenu::applyLanSend(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update);
+#endif
     applyScreenshots();
+#ifdef _WIN32
     if (!m_pluginRecoveryBusy && moved::missing(m_pluginHost->catalog(), m_settings.plugins).isEmpty())
         setPluginRecoveryState({});
+#endif
 }
 
-#endif
 void App::setPluginSwitch(const QString& id, bool on)
 {
     PluginConfig& config = m_settings.pluginConfig(id);
@@ -1826,14 +1835,10 @@ void App::applyPlugins()
 {
     if (!m_pluginHost)
         return;
-#ifdef _WIN32
     m_pluginHost->setDeveloperMode(m_settings.pluginDeveloperMode);
-#endif
     m_pluginHost->setMaxResident(m_settings.pluginMaxResident);
-#ifdef _WIN32
     if (m_pluginUpdates)
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
-#endif
     if (m_pluginTools)
         m_pluginTools->setPolicy(mcpPolicy());
     plugin::Catalog& catalog = m_pluginHost->catalog();
@@ -1842,7 +1847,7 @@ void App::applyPlugins()
     for (const PluginConfig& c : m_settings.plugins) {
 #ifdef __linux__
         const auto* entry = catalog.find(c.id);
-        if (!entry || !entry->manifest || entry->source != plugin::Entry::Source::Bundled) continue;
+        if (!entry || !entry->manifest) continue;
         const auto data = m_pluginHost->options().dataRoot + u'/' + c.id + u".data"_s;
         if (QFileInfo(data).isSymLink() || (QFileInfo::exists(data) && !profile::ownedDirectory(data))
             || (c.id == kScreenshotPlugin && !profile::safeFile(data + u"/capture.ini"_s))) {

@@ -17,10 +17,12 @@
 #include <QFileInfo>
 #include <QElapsedTimer>
 #include <QPointer>
+#include <QWindow>
 #include <linux/input-event-codes.h>
 
 using namespace Qt::StringLiterals;
 namespace ws { void showDesktopError(const QString&); }
+namespace ws::win { void setOnTop(QWindow*, bool); }
 namespace ws::paste {
 using namespace KWayland::Client;
 namespace {
@@ -160,6 +162,25 @@ std::wstring programNameOf(HWND target)
     if (auto* window = lookup(target)) return window->appId().toStdWString();
     return {};
 }
+// 只处理本程序自己的窗口，按标题对应。
+void keepAbove(QWindow* window, bool on)
+{
+    if (!manager) return unsupported("Keep above: check X-KDE-Wayland-Interfaces");
+    const auto apply = [window = QPointer(window), on](PlasmaWindow* shown) {
+        if (!window || shown->pid() != QCoreApplication::applicationPid() || shown->title() != window->title()) return false;
+        if (shown->isKeepAbove() != on) shown->requestToggleKeepAbove();
+        return true;
+    };
+    if (std::ranges::any_of(manager->windows(), apply)) return;
+    auto* later = new QObject(window); // 还没映射，出现后再设
+    const auto once = [apply, later](PlasmaWindow* shown) {
+        if (apply(shown)) later->deleteLater();
+    };
+    QObject::connect(manager, &PlasmaWindowManagement::windowCreated, later, [once, later](PlasmaWindow* shown) {
+        QObject::connect(shown, &PlasmaWindow::titleChanged, later, [once, shown] { once(shown); });
+        once(shown);
+    });
+}
 HWND usableTarget(HWND target) { return lookup(target) ? target : nullptr; }
 bool isForeground(HWND target) { return target && target == foreground() && !QGuiApplication::focusWindow(); }
 void activate(HWND target)
@@ -215,3 +236,4 @@ Activation activate(const SearchResult& row)
 }
 
 #include "../../integration/Focus.inc"
+void ws::win::setOnTop(QWindow* window, bool on) { ws::paste::keepAbove(window, on); }

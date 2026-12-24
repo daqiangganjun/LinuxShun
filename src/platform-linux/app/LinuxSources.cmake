@@ -76,7 +76,6 @@ adapt("通知区域和任务栏搜索框里的图标。单色随任务栏的浅�
 adapt("在“全部”里列出 Windows 设置页、控制面板和系统开关（如“关蓝牙”“音量 30”）；关掉后只找文件和内容" "在“全部”里列出 KDE 系统设置页，关掉后只找文件和内容")
 
 
-adapt("id: pluginDevSection\n" "id: pluginDevSection\n                enabled: false\n                note: qsTr(\"仅支持随包插件，第三方插件尚未提供完整隔离。\")\n")
 adapt([=[title: qsTr("备份插件的密码和密钥")]=] [=[title: window.backup.walletProblem.length ? qsTr("本次会话只备份普通设置") : qsTr("备份插件的密码和密钥")]=])
 adapt("description: window.backup.sealing" "description: window.backup.walletProblem.length ? window.backup.walletProblem : window.backup.sealing")
 adapt("checked: window.backup.sealing || sealRow.editing" "checked: window.backup.walletProblem.length ? window.backup.ordinaryOnly : window.backup.sealing || sealRow.editing")
@@ -90,14 +89,12 @@ adapt("登录 Windows 后在后台运行" "登录桌面后在后台运行")
 adapt("检查更新和匿名统计都不发送文件、剪贴板或任何个人信息。" "仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")
 adapt([=[note: qsTr("仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")]=]
     [=[note: window.linuxWriteError || qsTr("仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")]=])
-adapt("检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。" "向 GitHub 查询 LinuxShun 的最新版本。此版本不自动下载或安装。")
+adapt("检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。" "向 GitHub 查询 LinuxShun 的最新版本和插件库列表，不发送本机信息。")
 adapt("每天最多一次，只发送电脑标识的单向哈希（不能还原）、版本号和 Windows 版本。" "Linux 版暂不发送统计。")
 adapt("每天最多一次告诉 lcstp.com 这台电脑在用 Win顺，用来统计用户数" "Linux 版暂不发送统计。")
 adapt("checked: window.editor.usageReport" "checked: false")
 adapt("onToggled: (on) => window.editor.usageReport = on" "enabled: false\n                        objectName: \"linuxStatistics\"")
-adapt("checked: window.editor.pluginAutoUpdate" "checked: false")
-adapt("onToggled: (on) => window.editor.pluginAutoUpdate = on" "enabled: false")
-adapt("不要新权限的插件更新自动装上，Win顺 更新时一起更新；正在用的插件，等你离开电脑时再换" "官方插件随 LinuxShun 安装包一起更新，不能单独更新。")
+adapt("不要新权限的插件更新自动装上，Win顺 更新时一起更新；正在用的插件，等你离开电脑时再换" "不要新权限的第三方插件自动更新，正在用的等你离开电脑时再换。官方插件随 LinuxShun 安装包更新。")
 adapt([=[: window.updater.available ? qsTr("有新版本 %1").arg(window.updater.availableVersion)
                                : window.updater.problem.length > 0 ? window.updater.problem]=]
     [=[: window.updater.problem.length > 0 ? window.updater.problem
@@ -205,27 +202,46 @@ adapt("section.favorites.remove(removed)" "section.favorites.removeStable(favRow
 save_qml()
 copy_source(qml/PluginGallerySection.qml)
 adapt("delegate: PluginGalleryEntry {" "delegate: PluginGalleryEntry {\n                            bundledSettings: gallerySection.plugins")
+# 分类后面多一个开关：藏起 Windows 程序。
+adapt([=[model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories)]=]
+    [=[model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories, [{ key: "linux", label: qsTr("能在 Linux 上用的") }])]=])
+adapt("isAll: modelData.key.length === 0\n                        checkable: false\n                        checked: modelData.key === gallerySection.gallery.category"
+    "readonly property bool runnable: modelData.key === \"linux\"\n                        isAll: modelData.key.length === 0\n                        checkable: false\n                        checked: runnable ? gallerySection.gallery.runnableOnly : modelData.key === gallerySection.gallery.category")
+adapt("Accessible.role: Accessible.RadioButton" "Accessible.role: runnable ? Accessible.CheckBox : Accessible.RadioButton")
+adapt("onClicked: gallerySection.gallery.category = modelData.key" "onClicked: if (runnable) gallerySection.gallery.runnableOnly = !gallerySection.gallery.runnableOnly\n                                   else gallerySection.gallery.category = modelData.key")
 save_qml()
 copy_source(qml/PluginGalleryEntry.qml)
-adapt("id: entry\n" "id: entry\n    required property PluginSettings bundledSettings\n")
+adapt("id: entry\n" "id: entry\n    required property PluginSettings bundledSettings\n    required property bool runnable\n    required property string supportNote\n")
+adapt("        Text { // not reviewed, or its interpreter is not installed here" "        Text { // 能不能在 Linux 上用
+            objectName: \"pluginSupport-\" + entry.pluginId
+            width: parent.width
+            visible: text.length > 0
+            text: entry.supportNote
+            textFormat: Text.PlainText
+            color: entry.runnable ? Theme.faint : Theme.caution
+            font.pixelSize: Theme.fontCaption
+            elide: Text.ElideRight
+        }
+
+        Text { // not reviewed, or its interpreter is not installed here")
 adapt("bool hasPrimaryAction: busy" "bool hasPrimaryAction: stage === \"bundled\" || busy")
 adapt("text: entry.busy ? qsTr(\"取消\")" "text: entry.stage === \"bundled\" ? (entry.pluginEnabled ? qsTr(\"停用\") : qsTr(\"启用\")) : entry.busy ? qsTr(\"取消\")")
 adapt("enabled: entry.busy ||" "enabled: entry.stage === \"bundled\" || entry.busy ||")
 adapt("if (entry.busy)\n                        entry.gallery.cancel" "if (entry.stage === \"bundled\") entry.bundledSettings.setEnabled(entry.pluginId, !entry.pluginEnabled)\n                    else if (entry.busy)\n                        entry.gallery.cancel")
 save_qml()
 copy_source(qml/PluginsSection.qml)
-adapt("id: addButton\n" "id: addButton\n            enabled: false\n")
-adapt("id: dropArea\n" "id: dropArea\n                    enabled: false\n")
 adapt("资源管理器" "文件管理器")
 foreach(tile IN ITEMS paste folderMenu dialogBar explorerTyping opusTyping oneCommanderTyping arkeTyping)
     adapt("visible: builtinRow.kept(builtinRow.${tile}Found)" "visible: builtinRow.kept(builtinRow.${tile}Found)\n                enabled: false\n                opacity: 0.5")
 endforeach()
 adapt("用到哪个开哪个" "可启用收藏圆盘。其他卡片依赖 Windows 外壳或跨窗口键盘监听。")
 adapt("按住文件时按数字 1 左边那个键或点鼠标中键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个" "选中文件后用快捷键打开圆盘，选择要放入的文件夹。")
-adapt("title: qsTr(\"开发者模式\")" "enabled: false\n        linuxUnavailable: true\n        linuxReason: qsTr(\"仅支持随包插件，第三方插件尚未提供完整隔离。\")\n        title: qsTr(\"开发者模式\")")
-adapt("description: pluginsSection.plugins.count > 0" "description: qsTr(\"仅支持随包插件，第三方插件尚未提供完整隔离。\") + (pluginsSection.plugins.count > 0")
-adapt("还没有插件：点“添加插件”，或把插件文件夹、.zip / .wsplugin 拖到这里\")" "未找到随包插件。\"))")
-adapt("把插件文件夹或 .zip / .wsplugin 拖到这一页也能安装。" "仅支持随包插件，第三方插件尚未提供完整隔离。")
+save_qml()
+copy_source(qml/PluginDevSection.qml)
+adapt([=[["powershell", "python", "python-resident", "python-ui", "cpp", "zero"]]=] [=[["python", "python-resident", "python-ui", "zero"]]=])
+adapt([=[[qsTr("PowerShell 常驻"), qsTr("Python 一次性"), qsTr("Python 常驻"), qsTr("Python 界面"), qsTr("C++ 常驻"), qsTr("零代码")]]=]
+    [=[[qsTr("Python 一次性"), qsTr("Python 常驻"), qsTr("Python 界面"), qsTr("零代码")]]=])
+adapt("按模板在插件文件夹里建一个，SDK 文件一起放进去：PowerShell、Python、Python 主程序界面、C++ 常驻，Python 一次性，或零代码" "按模板在插件文件夹里建一个，SDK 文件一起放进去：Python 一次性、Python 常驻、Python 界面或零代码。")
 save_qml()
 copy_source(qml/SettingRow.qml)
 adapt("    id: row\n" "    id: row\n    property bool linuxUnavailable: false\n    property string linuxReason: \"\"\n")
@@ -238,6 +254,18 @@ adapt("text: section.note" [=[text: section.linuxUnavailable ? section.linuxReas
 save_qml()
 copy_source(qml/PluginCard.qml)
 adapt("id: settingControl\n" "id: settingControl\n                            objectName: \"pluginControl-\" + card.pluginId + \"/\" + settingRow.modelData.key\n                            enabled: !settingRow.modelData.disabled\n")
+# 收回已经开放的文件夹。
+adapt("                                                                                : card.plugins.pickFileSetting(card.pluginId, settingRow.modelData.key)\n                                    }\n"
+    "                                                                                : card.plugins.pickFileSetting(card.pluginId, settingRow.modelData.key)
+                                    }
+                                    FlatButton {
+                                        dpr: card.dpr
+                                        implicitHeight: 32
+                                        flat: true
+                                        visible: String(settingRow.modelData.value ?? \"\").length > 0
+                                        text: qsTr(\"清除\")
+                                        onClicked: card.plugins.setSettingValue(card.pluginId, settingRow.modelData.key, \"\")
+                                    }\n")
 save_qml()
 copy_source(qml/PreviewWindow.qml)
 adapt("property QuickLook quickLook: null" "property var quickLook: null")
@@ -266,12 +294,12 @@ function(translation context zh en ru)
 endfunction()
 translation(ws::SettingsEditor "请选择有执行权限的程序文件" "Select an executable file" "Выберите исполняемый файл")
 translation(ws::PluginSettings "以当前用户身份运行，不提升权限。" "Runs as the current user without elevation." "Работает от имени текущего пользователя без повышения прав.")
+include("${port}/sandbox/Translations.cmake")
 translation(ws::PluginSettings "在隔离环境中以普通用户身份运行，仅插件数据目录可写。" "Runs in a sandbox. Only the plugin data directory is writable." "В изолированной среде запись доступна только в каталог данных плагина.")
 translation(ws::PluginSettings "从搜索框执行电源操作时需要确认，锁屏除外。" "Power actions from search require confirmation, except locking the screen." "Действия с питанием из поиска, кроме блокировки экрана, требуют подтверждения.")
 translation(ws::FilePreview "未安装 LibreOffice，仅显示文字" "LibreOffice is not installed. Showing text only." "LibreOffice не установлен. Доступен только текст.")
 translation(ws::FilePreview "无法安全转换文档，仅显示文字。请检查 LibreOffice 和 bubblewrap。" "Only text is available. Check LibreOffice and bubblewrap for secure conversion." "Доступен только текст. Для безопасного преобразования проверьте LibreOffice и bubblewrap.")
 translation(ws::PluginCommands "此插件已随包安装，使用 ws plugin enable 启用。" "This plugin is bundled. Enable it with ws plugin enable." "Плагин входит в комплект. Включите его командой ws plugin enable.")
-translation(ws::PluginCommands "Linux 版仅支持随包插件，无法安装外部插件。" "Only bundled plugins are supported on Linux. External packages cannot be installed." "В Linux поддерживаются только встроенные плагины. Установка внешних пакетов недоступна.")
 translation(GuidePage "在 Dolphin 中预览文件" "Preview files in Dolphin" "Просмотр файлов в Dolphin")
 translation(GuidePage "选中文件后按 Ctrl+Alt+Space，或右键选择预览。" "Press Ctrl+Alt+Space or select Preview in the context menu." "Нажмите Ctrl+Alt+Пробел или выберите просмотр в контекстном меню.")
 translation(Shortcuts "在 Dolphin 中预览选中的文件" "Preview the selected file in Dolphin" "Просмотр выбранного файла в Dolphin")
@@ -308,18 +336,13 @@ translation(ws::ResultModel "KDE 系统设置" "KDE System Settings" "Парам
 translation(SettingsWindow "索引选中的磁盘，按下方选项包含移动盘" "Index selected drives, including removable media if selected below" "Индексировать выбранные диски, включая отмеченные ниже съёмные носители")
 translation(SettingsWindow "自动模式默认索引主目录，可在下方增减文件夹" "Automatic mode indexes only the folders listed below on selected drives" "Автоматически индексировать только папки из списка ниже на выбранных дисках")
 translation(SettingsWindow "在“全部”里列出 KDE 系统设置页，关掉后只找文件和内容" "Include KDE System Settings pages in All" "Показывать параметры системы KDE во вкладке «Все»")
-foreach(context IN ITEMS SettingsWindow PluginsSection ws::PluginSettings)
-    translation(${context} "仅支持随包插件，第三方插件尚未提供完整隔离。" "Only bundled plugins are available. Full isolation for third-party plugins is not yet supported." "Доступны только встроенные плагины. Полной изоляции сторонних плагинов пока нет.")
-endforeach()
 foreach(context IN ITEMS ws::FavoritesSettings ws::Launcher)
     translation(${context} "收藏夹未能保存，请检查磁盘空间和写入权限。" "Cannot save favorites. Check free space and write permissions." "Не удалось сохранить избранное. Проверьте место на диске и права на запись.")
 endforeach()
 translation(SettingsWindow "本次会话只备份普通设置" "Back up ordinary settings only for this session" "В этом сеансе сохранять только обычные настройки")
 translation(SettingsWindow "登录桌面后在后台运行" "Run in the background at login" "Запускать в фоновом режиме при входе")
 translation(SettingsWindow "仅检查 LinuxShun 的 GitHub Release，不发送本机信息。" "Only LinuxShun releases on GitHub are checked. No device information is sent." "Проверяются только выпуски LinuxShun на GitHub. Данные устройства не отправляются.")
-translation(SettingsWindow "向 GitHub 查询 LinuxShun 的最新版本。此版本不自动下载或安装。" "Checks GitHub for LinuxShun releases. No automatic downloads or installation." "Проверка выпусков LinuxShun на GitHub без автоматической загрузки и установки.")
 translation(SettingsWindow "Linux 版暂不发送统计。" "Statistics are currently disabled on Linux." "В Linux отправка статистики пока отключена.")
-translation(SettingsWindow "官方插件随 LinuxShun 安装包一起更新，不能单独更新。" "Bundled plugins are updated with LinuxShun, never separately." "Встроенные плагины обновляются только вместе с LinuxShun.")
 translation(SettingsWindow "由 KDE 全局快捷键服务处理。" "Handled by KDE global shortcuts." "Используются глобальные сочетания клавиш KDE.")
 translation(ws::Launcher "文件索引暂不可用" "File index unavailable" "Индекс файлов недоступен")
 translation(ws::App "文件索引暂不可用" "File index unavailable" "Индекс файлов недоступен")

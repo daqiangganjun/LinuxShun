@@ -5,8 +5,17 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include <memory>
+#include <openssl/core_names.h>
+#include <openssl/ec.h>
+#include <openssl/ecdsa.h>
+#include <openssl/evp.h>
+#include <openssl/param_build.h>
+#endif
 
 #include <string_view>
 
@@ -26,6 +35,7 @@ constexpr struct {
 
 constexpr qsizetype kCoordinateBytes = 32;
 
+#ifdef _WIN32
 bool succeeded(NTSTATUS status) { return status == 0; } // STATUS_SUCCESS
 
 // The key as CNG takes it, in `key`; close the algorithm with `alg`.
@@ -46,6 +56,31 @@ bool importKey(const QByteArray& xy, BCRYPT_ALG_HANDLE* alg, BCRYPT_KEY_HANDLE* 
     ::BCryptCloseAlgorithmProvider(*alg, 0);
     return false;
 }
+#else
+template <auto release>
+struct Release {
+    template <typename T> void operator()(T* value) const { release(value); }
+};
+using Key = std::unique_ptr<EVP_PKEY, Release<EVP_PKEY_free>>;
+
+Key importKey(const QByteArray& xy)
+{
+    if (xy.size() != 2 * kCoordinateBytes) return {};
+    QByteArray point = '\x04' + xy;
+    char group[] = "prime256v1";
+    const OSSL_PARAM parts[] {OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, group, 0),
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, point.data(), std::size_t(point.size())), OSSL_PARAM_construct_end()};
+    using Context = std::unique_ptr<EVP_PKEY_CTX, Release<EVP_PKEY_CTX_free>>;
+    const Context maker(EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr));
+    EVP_PKEY* made = nullptr;
+    if (!maker || EVP_PKEY_fromdata_init(maker.get()) != 1
+        || EVP_PKEY_fromdata(maker.get(), &made, EVP_PKEY_PUBLIC_KEY, const_cast<OSSL_PARAM*>(parts)) != 1)
+        return {};
+    Key key(made);
+    const Context checker(EVP_PKEY_CTX_new_from_pkey(nullptr, key.get(), nullptr));
+    return checker && EVP_PKEY_public_check(checker.get()) == 1 ? std::move(key) : Key();
+}
+#endif
 
 } // namespace
 
@@ -63,6 +98,9 @@ const QList<PublicKey>& indexKeys()
 
 bool importable(const QByteArray& xy)
 {
+#ifdef __linux__
+    return bool(importKey(xy));
+#else
     BCRYPT_ALG_HANDLE alg = nullptr;
     BCRYPT_KEY_HANDLE key = nullptr;
     if (!importKey(xy, &alg, &key))
@@ -70,6 +108,7 @@ bool importable(const QByteArray& xy)
     ::BCryptDestroyKey(key);
     ::BCryptCloseAlgorithmProvider(alg, 0);
     return true;
+#endif
 }
 
 std::optional<QList<Signature>> parseFile(const QByteArray& sigFile, QString* error)
@@ -113,6 +152,25 @@ bool verifyP256(const QByteArray& data, const QByteArray& rs, const QByteArray& 
 {
     if (rs.size() != 2 * kCoordinateBytes)
         return false;
+#ifdef __linux__
+    const Key key = importKey(xy);
+    const auto* bytes = reinterpret_cast<const unsigned char*>(rs.constData());
+    const std::unique_ptr<ECDSA_SIG, Release<ECDSA_SIG_free>> pair(ECDSA_SIG_new());
+    BIGNUM* r = BN_bin2bn(bytes, int(kCoordinateBytes), nullptr);
+    BIGNUM* s = BN_bin2bn(bytes + kCoordinateBytes, int(kCoordinateBytes), nullptr);
+    if (!pair || !r || !s || ECDSA_SIG_set0(pair.get(), r, s) != 1) {
+        BN_free(r);
+        BN_free(s);
+        return false;
+    }
+    unsigned char* der = nullptr;
+    const int length = i2d_ECDSA_SIG(pair.get(), &der);
+    const std::unique_ptr<EVP_MD_CTX, Release<EVP_MD_CTX_free>> hash(EVP_MD_CTX_new());
+    const bool ok = key && length > 0 && hash && EVP_DigestVerifyInit(hash.get(), nullptr, EVP_sha256(), nullptr, key.get()) == 1
+        && EVP_DigestVerify(hash.get(), der, std::size_t(length), reinterpret_cast<const unsigned char*>(data.constData()), std::size_t(data.size())) == 1;
+    OPENSSL_free(der);
+    return ok;
+#else
     BCRYPT_ALG_HANDLE alg = nullptr;
     BCRYPT_KEY_HANDLE key = nullptr;
     if (!importKey(xy, &alg, &key))
@@ -125,6 +183,7 @@ bool verifyP256(const QByteArray& data, const QByteArray& rs, const QByteArray& 
     ::BCryptDestroyKey(key);
     ::BCryptCloseAlgorithmProvider(alg, 0);
     return ok;
+#endif
 }
 
 Verdict verify(const QByteArray& index, const QByteArray& sigFile, const QList<PublicKey>& keys)

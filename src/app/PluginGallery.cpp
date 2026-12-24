@@ -2,7 +2,8 @@
 #include "BundledGallery.h"
 #endif
 #ifdef __linux__
-#include "Unsupported.h"
+#include "PluginNetwork.h"
+#include "../sandbox/Backends.h"
 #endif
 #include "PluginGallery.h"
 
@@ -58,10 +59,7 @@ gallery::Fetcher webFetcher(int timeoutMs)
         return gallery::Fetched {r.status, std::move(r.body), r.error};
     };
 #else
-    return [](const QString&, qint64, const gallery::Progress&) {
-        unsupported("PluginGallery::fetch");
-        return gallery::Fetched{0, {}, ENOTSUP};
-    };
+    return pluginFetcher(timeoutMs);
 #endif
 }
 
@@ -133,6 +131,10 @@ QVariant PluginGalleryModel::data(const QModelIndex& index, int role) const
     case InstallsRole: return r.installs;
     case InstallCountRole: return r.installCount;
     case OfficialRole: return plugin::officialPluginId(r.id);
+#ifdef __linux__
+    case RunnableRole: return r.runnable;
+    case SupportNoteRole: return r.supportNote;
+#endif
     }
     return {};
 }
@@ -147,6 +149,9 @@ QHash<int, QByteArray> PluginGalleryModel::roleNames() const
         {MorePermissionsRole, "morePermissions"}, {HasReadmeRole, "hasReadme"}, {ReadmeBusyRole, "readmeBusy"}, {HasNotesRole, "hasNotes"},
         {InstalledRole, "installed"}, {PluginEnabledRole, "pluginEnabled"}, {SettingsWindowRole, "settingsWindow"},
         {ReviewLabelRole, "reviewLabel"}, {UnreviewedRole, "unreviewed"}, {HiddenRole, "hidden"}, {InstallsRole, "installs"}, {InstallCountRole, "installCount"},
+#ifdef __linux__
+        {RunnableRole, "runnable"}, {SupportNoteRole, "supportNote"},
+#endif
         {OfficialRole, "official"}};
 }
 
@@ -200,6 +205,10 @@ void PluginGalleryModel::setRows(std::vector<Row> rows)
         differs(old.installs != now.installs, InstallsRole);
         differs(old.installCount != now.installCount, InstallCountRole);
         differs(plugin::officialPluginId(old.id) != plugin::officialPluginId(now.id), OfficialRole);
+#ifdef __linux__
+        differs(old.runnable != now.runnable, RunnableRole);
+        differs(old.supportNote != now.supportNote, SupportNoteRole);
+#endif
         old = std::move(now);
         const QModelIndex at = index(static_cast<int>(i));
         if (!roles.isEmpty())
@@ -351,6 +360,17 @@ void PluginGallery::setHiddenOnly(bool on)
     rebuild();
 }
 
+#ifdef __linux__
+void PluginGallery::setRunnableOnly(bool on)
+{
+    if (m_runnableOnly == on)
+        return;
+    m_runnableOnly = on;
+    emit runnableOnlyChanged();
+    rebuild();
+}
+
+#endif
 void PluginGallery::setHidden(const QString& id, bool hidden)
 {
     QStringList ids = m_settings->galleryHidden();
@@ -422,11 +442,7 @@ QString PluginGallery::status() const
     if (!m_hasIndex)
         return {}; // `problem` says why
     if (m_offlineList)
-#ifdef _WIN32
         return tr("%n 个插件；没连上插件库，这是安装包自带的列表", "", n);
-#else
-        return tr("%n 个插件", "", n);
-#endif
     if (m_fetchedThisRun.isValid() || !m_listTime.isValid())
         return tr("%n 个插件", "", n);
     const QLocale locale(m_settings->m_locale);
@@ -436,7 +452,13 @@ QString PluginGallery::status() const
 void PluginGallery::readCache()
 {
     m_cacheRead = true;
-#ifdef _WIN32
+#ifdef __linux__
+    if (!keeping() || !QFileInfo::exists(cachePath())) { // 还没取过列表：先列出随包的，不算联过网
+        useOfflineList();
+        m_fetchedThisRun.invalidate();
+        return;
+    }
+#endif
     if (!keeping() || m_hasIndex)
         return;
     QFile file(cachePath());
@@ -453,16 +475,12 @@ void PluginGallery::readCache()
         m_updates->setList(body); // hints, as after a fetch: 只看可更新 and the badge then agree
     rebuild();
     emit stateChanged();
-#else
-    useOfflineList();
-#endif
 }
 
 void PluginGallery::refresh()
 {
     if (m_preview || m_fetching)
         return;
-#ifdef _WIN32
     m_fetching = true;
     m_problem.clear();
     m_problemIsConnection = false;
@@ -476,9 +494,6 @@ void PluginGallery::refresh()
                 self->finishFetch(from, fetched);
         }, Qt::QueuedConnection);
     });
-#else
-    useOfflineList();
-#endif
 }
 
 void PluginGallery::finishFetch(const QString& from, const gallery::Fetched& fetched)
@@ -613,6 +628,17 @@ void PluginGallery::rebuild()
             case gallery::State::Bundled: r.stage = u"bundled"_s; break;
             case gallery::State::NeedsNewerApp: r.stage = u"app"_s; break;
             }
+#ifdef __linux__
+            // 装之前就说清楚：随包的已在这里，Windows 程序不提供安装按钮。
+            const plugin::sandbox::Support support = plugin::sandbox::supportOf(item.program, item.programFile);
+            const bool here = local.bundled || item.bundled;
+            r.runnable = here || support != plugin::sandbox::Support::Unsupported;
+            if (!r.runnable && (r.stage == u"install"_s || r.stage == u"update"_s || r.stage == u"app"_s))
+                r.stage = u"unsupported"_s;
+            r.supportNote = here ? QString()
+                : !r.runnable ? tr("Windows 程序，暂不支持")
+                : support == plugin::sandbox::Support::Declarative ? tr("不运行程序，可在 Linux 上尝试") : tr("可在 Linux 上尝试，作者未必测试过");
+#endif
             r.updatable = r.updatable && (r.stage == u"update"_s || r.stage == u"app"_s);
             const plugin::Entry* installed = host ? host->catalog().find(item.id) : nullptr;
             if (installed && plugin::updates::developerCopy(installed->dir)) // the author's to move (as the badge leaves it out)
@@ -651,7 +677,11 @@ void PluginGallery::rebuild()
                 case plugin::Program::Python: r.needs = tr("需要 Python 3"); break;
                 case plugin::Program::Pwsh: r.needs = tr("需要 PowerShell 7"); break;
                 case plugin::Program::Node: r.needs = tr("需要 Node.js"); break;
+#ifdef __linux__
+                case plugin::Program::PowerShell: break;
+#else
                 case plugin::Program::PowerShell: // comes with Windows
+#endif
                 case plugin::Program::Exe: break; // its own program, in the package
                 }
                 r.needsMissing = !r.needs.isEmpty() && plugin::programs::find(*item.program).isEmpty();
@@ -688,6 +718,9 @@ void PluginGallery::rebuild()
     std::ranges::stable_sort(rows, [order](const PluginGalleryModel::Row& a, const PluginGalleryModel::Row& b) {
         return gallery::before(a.rank, b.rank, order);
     });
+#ifdef __linux__
+    std::ranges::stable_partition(rows, &PluginGalleryModel::Row::runnable); // 用不了的排在最后
+#endif
     // The kinds to filter by: those the plugins are of, then 其他 for those
     // of none; none at all from a list that names no kinds.
     QVariantList kinds;
@@ -721,6 +754,9 @@ void PluginGallery::rebuild()
     for (PluginGalleryModel::Row& r : rows) {
         r.shown = gallery::fitsFilter(r.words, m_filter) && gallery::inCategory(r.categories, m_category)
             && (!m_updatesOnly || (m_preview ? r.updatable : r.needsYou)) && gallery::listsHidden(r.hidden, m_hiddenOnly, filtering);
+#ifdef __linux__
+        r.shown = r.shown && (!m_runnableOnly || r.runnable);
+#endif
     }
     m_list.setRows(std::move(rows));
     emit listChanged();
@@ -859,6 +895,10 @@ void PluginGallery::startFor(const QString& id)
         return settle({PluginInstalled::Step::Done, id, row->installedVersion, tr("%1 已经是最新版（%2）").arg(name, row->installedVersion)});
     if (row->stage == u"bundled")
         return failed(tr("%1 随 Win顺 自带，不用安装").arg(name));
+#ifdef __linux__
+    if (row->stage == u"unsupported")
+        return failed(tr("%1 是 Windows 程序，Linux 版暂不支持").arg(name));
+#endif
     if (row->stage == u"app")
         return failed(tr("%1 %2 要 Win顺 %3 或更新的版本，先更新 Win顺").arg(name, item->version, item->minWinShun));
     beginInstall(id, false);
@@ -940,6 +980,12 @@ void PluginGallery::finishDownload(const QString& id, const Download& d)
     const gallery::Item* item = m_index.find(id);
     PluginInstalled outcome = m_settings->installFrom(d.path, id, item ? item->name.pick(m_settings->m_locale) : id, d.enableAfterInstall, d.unreviewed);
     QFile::remove(d.path);
+#ifdef __linux__
+    if (outcome.step == PluginInstalled::Step::Failed && !outcome.message.isEmpty()) { // 滚下去以后看不到顶上那一行
+        m_problems.insert(id, outcome.message);
+        rebuild();
+    }
+#endif
     if (id == m_installFor)
         settle(std::move(outcome));
 }

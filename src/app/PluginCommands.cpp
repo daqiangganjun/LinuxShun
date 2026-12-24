@@ -1,5 +1,7 @@
 #ifdef __linux__
 #include "BundledGallery.h"
+#include "../sandbox/Backends.h"
+#include "../sandbox/Packages.h"
 #endif
 #include "PluginCommands.h"
 
@@ -162,6 +164,10 @@ bool PluginCommands::needsConsent(const plugin::Entry& entry, const QList<Plugin
         return false;
     const PluginConfig* config = configOf(configs, entry.id);
     const QStringList confirmed = config ? config->confirmed : QStringList();
+#ifdef __linux__
+    if (plugin::sandbox::packages::missing(m_env.host->options().dataRoot, entry))
+        return true;
+#endif
     return confirmed.isEmpty() || !install::unconfirmed(*entry.manifest, confirmed).isEmpty();
 }
 
@@ -209,19 +215,23 @@ void PluginCommands::list(Done done) const
 void PluginCommands::search(const QJsonObject& arguments, Done done)
 {
     const QString filter = arguments.value(u"query"_s).toString().trimmed();
-#ifdef _WIN32
     QThreadPool::globalInstance()->start(
         [self = QPointer(this), filter, source = m_env.librarySource, web = m_env.web, kept = m_env.keptList, done = std::move(done)]() mutable {
             Listed listed = fetchList(source, web, kept);
+#ifdef __linux__
+            QMetaObject::invokeMethod(qApp, [self, filter, listed = std::move(listed), done = std::move(done)]() mutable {
+#else
             QMetaObject::invokeMethod(qApp, [self, filter, listed = std::move(listed), done = std::move(done)] {
+#endif
                 if (!self)
                     return; // Win顺 is leaving
+#ifdef __linux__
+                const bool only = !listed.index;
+                if (only)
+                    listed.index = plugin::bundled::galleryIndex(self->m_env.host->catalog());
+#endif
                 if (!listed.index)
                     return done(failed(tr("拿不到插件库的列表：连不上 GitHub。检查网络，或在 Win顺 的设置里搜“网络代理”，给它配一个")));
-#else
-                const auto self=this;
-                const Listed listed{plugin::bundled::galleryIndex(m_env.host->catalog()),{}};
-#endif
                 plugin::Host* host = self->m_env.host;
                 const QString locale = self->m_env.locale();
                 QJsonArray plugins;
@@ -236,31 +246,37 @@ void PluginCommands::search(const QJsonObject& arguments, Done done)
                         {u"permissions"_s, QJsonArray::fromStringList(item.permissions)},
                         // install | update | installed | bundled | needs-newer-winshun
                         {u"state"_s, stateName(gallery::stateOf(item, local, host->options().version))}};
+#ifdef __linux__
+                    if (!local.bundled && !item.bundled
+                        && plugin::sandbox::supportOf(item.program, item.programFile) == plugin::sandbox::Support::Unsupported)
+                        o.insert(u"state"_s, u"unsupported"_s);
+#endif
                     if (!local.userVersion.isEmpty())
                         o.insert(u"installed"_s, local.userVersion);
                     if (!item.minWinShun.isEmpty())
                         o.insert(u"min_winshun"_s, item.minWinShun);
                     plugins.push_back(o);
                 }
+#ifdef __linux__
+                if (only)
+                    return done(finished(tr("连不上插件库，只列出随包插件"), {{u"plugins"_s, plugins}}));
+#endif
                 const QLocale shown(locale);
                 done(finished(listed.keptAt.isValid()
                         ? tr("连不上插件库，这是 %1 存下的列表").arg(shown.toString(listed.keptAt, QLocale::ShortFormat))
                         : QString(),
                     {{u"plugins"_s, plugins}}));
-#ifdef _WIN32
             }, Qt::QueuedConnection);
         });
-#endif
 }
 
 void PluginCommands::install(const QJsonObject& arguments, Done done)
 {
 #ifdef __linux__
-    const auto bundled=describe(arguments.value(u"id"_s).toString().trimmed());
-    if (!bundled.isEmpty())
-        return done(finished(tr("此插件已随包安装，使用 ws plugin enable 启用。"), {{u"plugin"_s,bundled}}));
-    return done(failed(tr("Linux 版仅支持随包插件，无法安装外部插件。")));
-#else
+    if (const auto* own = m_env.host->catalog().find(arguments.value(u"id"_s).toString().trimmed());
+        own && own->source == plugin::Entry::Source::Bundled)
+        return done(finished(tr("此插件已随包安装，使用 ws plugin enable 启用。"), {{u"plugin"_s, describe(own->id)}}));
+#endif
     const QString path = arguments.value(u"path"_s).toString();
     const QString id = arguments.value(u"id"_s).toString().trimmed();
     if (!path.isEmpty())
@@ -268,10 +284,8 @@ void PluginCommands::install(const QJsonObject& arguments, Done done)
     if (!id.isEmpty())
         return installListed(id, std::move(done));
     done(failed(tr("要装哪个插件：给一个插件包、插件文件夹，或插件库里的 id")));
-#endif
 }
 
-#ifdef _WIN32
 // A package or a folder of the user's own (one they made, or downloaded):
 // in place at once, as the page's 从压缩包安装 puts it, minus the question
 // about the version already there, which running the command answered.
@@ -361,7 +375,6 @@ void PluginCommands::installListed(const QString& id, Done done)
     });
 }
 
-#endif
 void PluginCommands::setSwitch(const QJsonObject& arguments, Done done)
 {
     const QString id = arguments.value(u"id"_s).toString().trimmed();

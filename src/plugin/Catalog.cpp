@@ -1,5 +1,6 @@
 #ifdef __linux__
 #include "BundledPlugins.h"
+#include "../sandbox/Backends.h"
 #endif
 #include "Catalog.h"
 
@@ -43,12 +44,16 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
     if (folder.isEmpty())
         return;
     const QDir dir(folder);
+#ifdef __linux__
+    const bool packaged = source == Entry::Source::Bundled && folder == bundled::root();
+#endif
     for (const QFileInfo& info : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
         const QString manifestPath = info.filePath() + u"/plugin.json"_s;
 #ifdef __linux__
-        if (source == Entry::Source::Bundled && m_userDir.isEmpty() &&
-            !bundled::file(manifestPath))
+        if (packaged && !bundled::file(manifestPath))
             continue;
+        if (source == Entry::Source::User && officialPluginId(info.fileName()))
+            continue; // 官方标识只属于随包插件，同名的文件夹盖不住它
 #endif
         if (!QFileInfo::exists(manifestPath))
             continue;
@@ -64,7 +69,11 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
             entry.manifest.reset();
         }
 #ifdef __linux__
-        if (source == Entry::Source::Bundled && m_userDir.isEmpty() && entry.manifest && entry.manifest->runtime && bundled::executable(entry).isEmpty()) {
+        if (const QString why = source == Entry::Source::User && entry.manifest ? sandbox::refusal(*entry.manifest) : QString(); !why.isEmpty()) {
+            entry.error = why;
+            entry.manifest.reset();
+        }
+        if (packaged && entry.manifest && entry.manifest->runtime && bundled::executable(entry).isEmpty()) {
             entry.error = u"随包插件的程序缺失或安装路径无效，请重新安装。"_s;
             entry.manifest.reset();
         }
@@ -124,7 +133,11 @@ void Catalog::onFsChanges(const std::vector<QString>& paths)
             continue;
         }
         const QString relative = native.mid(m_userDir.size() + 1);
+#ifdef __linux__
+        const qsizetype slash = relative.indexOf(u'/');
+#else
         const qsizetype slash = relative.indexOf(u'\\');
+#endif
         const QString id = slash < 0 ? relative : relative.left(slash);
         const QString file = slash < 0 ? QString() : relative.mid(slash + 1);
         // A folder appearing or going, or a manifest: the entries change.

@@ -15,6 +15,8 @@
 #include "platform/Http.h"
 #include "platform/HotkeyText.h"
 #include "PluginSettings.h"
+#include "PluginUiManager.h"
+#include "PluginUpdates.h"
 #include "FavoritesSettings.h"
 #include "UserAppsSettings.h"
 #include <QStyleHints>

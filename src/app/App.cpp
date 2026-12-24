@@ -3008,7 +3008,6 @@ void App::applySettings(bool initial)
     m_updater->setNotify(m_settings.updateNotify);
     m_updater->setAutomatic(m_settings.autoUpdate);
     m_updater->setReporting(m_settings.usageReport);
-#ifdef _WIN32
     if (m_pluginUpdates
         && (pluginsListChanged
             || changed([](const Settings& s) { return std::tie(s.autoUpdate, s.pluginAutoUpdate, s.pluginDeveloperMode); }))) {
@@ -3016,7 +3015,6 @@ void App::applySettings(bool initial)
         m_pluginUpdates->setAutomatic(m_settings.pluginAutoUpdate);
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }
-#endif
     if (changed([](const Settings& s) { return std::tie(s.backupKeep, s.backupFolder); })) {
         m_backup->setKeep(m_settings.backupKeep);
         m_backup->setFolder(m_settings.backupFolder);
@@ -3226,7 +3224,7 @@ void App::applySettings(bool initial)
 #ifdef _WIN32
     if (pluginsChanged)
 #else
-    if (initial || mcpChanged || appearanceChanged || changed([](const Settings& s) { return std::tie(s.captureKeyword,s.pluginMaxResident,s.webShortcuts,s.webBrowser,s.webFallback,s.webSuggestions); }))
+    if (initial || mcpChanged || appearanceChanged || changed([](const Settings& s) { return std::tie(s.captureKeyword,s.pluginDeveloperMode,s.pluginMaxResident,s.webShortcuts,s.webBrowser,s.webFallback,s.webSuggestions); }))
 #endif
         applyPlugins();
     if (!initial) {

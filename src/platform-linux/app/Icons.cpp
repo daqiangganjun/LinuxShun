@@ -5,6 +5,13 @@
 #include "FileIconProvider.h"
 #include "UiFont.h"
 #include "Phosphor.h"
+#include "Items.h"
+#include "SiteIconImage.h"
+#include "SystemTheme.h"
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QImageReader>
+#include <QMutex>
 #include <QPainter>
 #include "Unsupported.h"
 
@@ -95,6 +102,55 @@ QString iconName(const QString& path)
 }
 }
 
+namespace {
+#include "iconCodes.inc"
+#include "pluginGlyphs.inc"
+
+// 第三方插件给的图片只按文档写明的三种格式读，不交给系统装的其他解码器。
+QImage plainPicture(QIODevice* device)
+{
+    const auto head = device->peek(8);
+    const char* format = head.startsWith("\x89PNG") ? "png" : head.startsWith("\xff\xd8\xff") ? "jpeg"
+        : head.startsWith(QByteArray("\0\0\1\0", 4)) ? "ico" : nullptr;
+    if (!format) return {};
+    QImageReader reader(device, format);
+    const auto size = reader.size();
+    return size.width() > 4096 || size.height() > 4096 ? QImage() : reader.read();
+}
+
+QImage pluginPicture(const QStringList& parts, int px)
+{
+    const bool dark = parts.last() == u"dark";
+    if (parts[0] == u"glyph") return glyphIcon(decode(parts.value(1)), px, dark);
+    if (parts[0] == u"ph") return phosphorImage(decode(parts.value(1)), px, dark);
+    if (parts[0] == u"color") return colorIcon(decode(parts.value(1)), px, dark);
+    QImage image;
+    bool variant = false;
+    if (parts[0] == u"pdata") {
+        QMutexLocker lock(&g_pluginMutex);
+        QBuffer bytes(&g_pluginData[parts.value(1)]);
+        if (bytes.open(QIODevice::ReadOnly)) image = plainPicture(&bytes);
+    } else {
+        QMutexLocker lock(&g_pluginMutex);
+        const auto folder = g_pluginFolders.value(decode(parts.value(1)));
+        lock.unlock();
+        const auto name = QDir::fromNativeSeparators(decode(parts.value(2)));
+        if (folder.isEmpty() || !plugin::insideFolder(name)) return {};
+        QFileInfo file(folder + u'/' + name);
+        const QFileInfo night(file.path() + u'/' + file.completeBaseName() + u".dark."_s + file.suffix());
+        variant = dark && night.isFile();
+        QFile bytes(variant ? night.filePath() : file.filePath());
+        if (bytes.size() <= 4 << 20 && bytes.open(QIODevice::ReadOnly)) image = plainPicture(&bytes);
+    }
+    if (image.isNull()) return {};
+    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return !variant && siteicon::fadesInto(image, dark) ? siteicon::drawn(image, px, dark)
+        : image.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+}
+
+#include "pluginIcons.inc"
+
 FileIconProvider::FileIconProvider() = default;
 QString FileIconProvider::iconUrl(const QString& path, bool dir)
 {
@@ -104,20 +160,11 @@ QString FileIconProvider::iconUrl(const QString& path, bool dir)
 QImage FileIconProvider::image(const QString& name, const QSize& size)
 {
     const int px = qBound(16, qMax(size.width(), size.height()), 256);
-    if (name.startsWith(u"phosphor-")) {
-        bool ok=false;
-        const auto code=name.section(u'-',1,1).toUShort(&ok,16);
-        if (auto glyph=ok ? phosphor::forSegoe(QString(QChar(code))) : std::nullopt) {
-            QImage icon(px,px,QImage::Format_ARGB32_Premultiplied);
-            icon.fill(Qt::transparent);
-            QPainter painter(&icon);
-            QFont font(glyph->family);
-            font.setPixelSize(px);
-            painter.setFont(font);
-            painter.setPen(name.endsWith(u"-dark") ? Qt::white : Qt::black);
-            painter.drawText(icon.rect(),Qt::AlignCenter,glyph->text);
-            return icon;
-        }
+    if (name.startsWith(u"ext/")) return image(iconName(u"x."_s + decode(QStringView(name).mid(4))), size);
+    for (const auto kind : {u"glyph/"_s, u"ph/"_s, u"color/"_s, u"pdata/"_s, u"plugin/"_s}) {
+        if (!name.startsWith(kind)) continue;
+        const auto picture = pluginPicture(name.split(u'/'), px);
+        return picture.isNull() ? glyphIcon(u"U+EA86"_s, px, name.endsWith(u"/dark")) : picture;
     }
     if (name.startsWith(u'/')) return QIcon(name).pixmap(px).toImage();
     auto icon = QIcon::fromTheme(name, QIcon::fromTheme(u"text-x-generic"_s));
@@ -141,12 +188,6 @@ QString FileIconProvider::appIconUrl(const QString& id, bool, bool) { return u"i
 QString FileIconProvider::placeIconUrl(const QString& name, bool)
 {
     return u"image://fileicon/"_s + (name.isEmpty() ? u"preferences-system"_s : name);
-}
-QString FileIconProvider::pluginIconUrl(const QString&, const QString& icon, bool dark)
-{
-    if (icon.startsWith(u"glyph:U+"))
-        return u"image://fileicon/phosphor-"_s + icon.mid(8) + (dark ? u"-dark"_s : u"-light"_s);
-    return u"image://fileicon/application-x-addon"_s;
 }
 QString FileIconProvider::webIconUrl(const QString&, bool) { return u"image://fileicon/internet-web-browser"_s; }
 

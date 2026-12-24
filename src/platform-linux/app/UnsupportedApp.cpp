@@ -7,7 +7,6 @@
 #include "FilePreview.h"
 #include "HealthMonitor.h"
 #include "McpClients.h"
-#include "PluginUpdates.h"
 #include "SoundClip.h"
 #include "ThumbnailProvider.h"
 #include "Updater.h"
@@ -18,50 +17,6 @@ namespace ws {
 void diagnostics::watchHighlightFont(const QFont &)
 {
     unsupported("diagnostics::watchHighlightFont");
-}
-
-void PluginUpdates::setList(const QByteArray &)
-{
-    unsupported("PluginUpdates::setList");
-}
-
-auto PluginUpdates::count() const -> int
-{
-    unsupported("PluginUpdates::count");
-    return {};
-}
-
-auto PluginUpdates::stagedVersion(const QString &) const -> QString
-{
-    unsupported("PluginUpdates::stagedVersion");
-    return {};
-}
-
-auto PluginUpdates::claim(const QString &) -> bool
-{
-    unsupported("PluginUpdates::claim");
-    return false;
-}
-
-void PluginUpdates::release(const QString &)
-{
-    unsupported("PluginUpdates::release");
-}
-
-void PluginUpdates::forget(const QString &)
-{
-    unsupported("PluginUpdates::forget");
-}
-
-void PluginUpdates::dismiss(const QString &, const QString &)
-{
-    unsupported("PluginUpdates::dismiss");
-}
-
-auto PluginUpdates::applyNow(const QString &) -> QString
-{
-    unsupported("PluginUpdates::applyNow");
-    return QStringLiteral("Unsupported on Linux");
 }
 
 void SoundClip::setSource(const QString &)

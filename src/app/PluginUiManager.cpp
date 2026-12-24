@@ -6,7 +6,9 @@
 #include "WindowFrame.h"
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
+#ifdef _WIN32
 #include "platform/WindowGraphics.h"
+#endif
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -147,8 +149,12 @@ std::vector<std::pair<QString, QString>> fileFiltersFor(const QStringList& exten
 
 void setNativeTopmost(QWindow* window, bool enabled)
 {
+#ifdef __linux__
+    win::setOnTop(window, enabled);
+#else
     ::SetWindowPos(reinterpret_cast<HWND>(window->winId()), enabled ? HWND_TOPMOST : HWND_NOTOPMOST,
         0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#endif
 }
 
 } // namespace
@@ -695,8 +701,10 @@ QJsonObject PluginUiManager::openWindow(const QString& pluginId, const QString& 
     window->setMinimumSize(QSize(minW, minH));
     window->resize(initW, initH);
 
+#ifdef _WIN32
     if (!m_options.offscreen)
         win::keepAlpha(window, true);
+#endif
     window->create();
     frame->setWindow(window);
     connect(frame, &WindowFrame::doubleClicked, controller, [controller] {

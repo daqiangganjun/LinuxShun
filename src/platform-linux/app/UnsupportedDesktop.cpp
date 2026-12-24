@@ -64,12 +64,6 @@ auto taskbar::buttonPinned(const std::wstring &) -> bool
     return false;
 }
 
-auto http::proxyServer() -> QString
-{
-    unsupported("http::proxyServer");
-    return {};
-}
-
 auto http::proxyFacts() -> QJsonObject
 {
     unsupported("http::proxyFacts");

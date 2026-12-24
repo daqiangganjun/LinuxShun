@@ -27,6 +27,9 @@
 namespace ws::pipe {
 class LineChannel;
 }
+#ifdef __linux__
+namespace ws::plugin::sandbox { struct Policy; }
+#endif
 
 namespace ws::plugin {
 
@@ -58,6 +61,7 @@ public:
         bool ui = false;
 #ifdef __linux__
         bool network = false;
+        std::shared_ptr<sandbox::Policy> policy; // 第三方插件必有，runner 据此建立沙箱
 #endif
         bool strict = false; // low integrity, restricted token
         bool oem = false; // its stdout is in the OEM code page

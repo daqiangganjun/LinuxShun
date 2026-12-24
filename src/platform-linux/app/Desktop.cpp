@@ -369,7 +369,7 @@ void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem
 void App::refreshTrayBadge()
 {
     if (!m_desktop->tray) return;
-    const bool badge = m_updater->badge();
+    const bool badge = m_updater->badge() || (m_pluginUpdates && m_pluginUpdates->count() > 0);
     const auto color=qApp->palette().color(QPalette::WindowText);
     auto pixmap=m_settings.taskbarIcon==u"mono" ? QPixmap::fromImage(monologo::image(64,color))
                                               : qApp->windowIcon().pixmap(64,64);
@@ -381,7 +381,7 @@ void App::refreshTrayBadge()
         painter.drawEllipse(QRect(42, 2, 20, 20));
     }
     m_desktop->tray->setIconByPixmap(QIcon(pixmap));
-    m_desktop->tray->setToolTipTitle(tr("Win顺") + (badge ? u" "_s + m_updater->availableVersion() : QString()));
+    m_desktop->tray->setToolTipTitle(tr("Win顺") + (m_updater->badge() ? u" "_s + m_updater->availableVersion() : QString()));
     showTrayMenu();
 }
 

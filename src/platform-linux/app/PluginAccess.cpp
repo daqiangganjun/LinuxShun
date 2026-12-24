@@ -1,0 +1,147 @@
+#include "PluginSettings.h"
+#include "../sandbox/Access.h"
+#include "../sandbox/Backends.h"
+#include "../sandbox/Packages.h"
+#include "Host.h"
+#include "Install.h"
+#include "Settings.h"
+#include "SettingsEditor.h"
+#include <QDir>
+#include <QFileInfo>
+
+using namespace Qt::StringLiterals;
+namespace ws {
+namespace sandbox = plugin::sandbox;
+
+// 第三方插件的权限说明。每一行写的都是沙箱实际做到的。
+QVariantList PluginSettings::isolatedRows(const plugin::Manifest& m) const
+{
+    using P = plugin::Permission;
+    QVariantList rows;
+    const auto row = [&](const char* name, const QString& text, bool enforced, const QString& note = {}) {
+        rows.push_back(QVariantMap {{u"name"_s, QString::fromLatin1(name)}, {u"text"_s, text}, {u"enforced"_s, enforced}, {u"note"_s, note}});
+    };
+    const auto& p = m.permissions;
+    const auto* entry = m_host ? m_host->catalog().find(m.id) : nullptr;
+    if (!m.runtime) {
+        row("", tr("不运行自己的程序，只按清单打开网址、文件夹或搜索。"), true);
+        if (p.has(P::Processes)) row("processes", permissionText(P::Processes), true, tr("清单里写明的程序会在沙箱外启动"));
+        return rows;
+    }
+    const bool here = entry && entry->source == plugin::Entry::Source::User;
+    const auto traces = here ? sandbox::windowsTraces(entry->dir) : QStringList();
+    row("", tr("在沙箱里运行：看不到你的主目录、其他程序和桌面会话，只能写自己的数据文件夹。下面没列出的都不允许。内存上限 %1 MB。").arg(m.runtime->memoryMB), true,
+        traces.isEmpty() ? QString() : tr("代码里用到沙箱里没有的接口 %1，部分或全部功能可能用不了").arg(traces.join(u"、"_s)));
+    if (here) {
+        const auto wanted = m.runtime->program == plugin::Program::Python ? sandbox::packages::wanted(entry->dir, nullptr) : std::nullopt;
+        if (wanted && !wanted->isEmpty())
+            row("", tr("从 pypi.org 下载 Python 包：%1").arg(wanted->join(u"、"_s)), true, tr("只装进它自己的文件夹，安装时也在沙箱里"));
+    }
+    if (p.has(P::Network)) row("network", permissionText(P::Network), true, tr("联网后也能访问本机和局域网里的服务"));
+    if (p.has(P::NetworkListen)) {
+        row("network:listen", p.listens.isEmpty() ? permissionText(P::NetworkListen) : tr("在局域网上开端口，让别的设备连进来：%1").arg(p.listens.join(u"、"_s)),
+            !p.listens.isEmpty(), tr("TCP 只能用声明的端口，UDP 端口不受限制"));
+    }
+    if (p.has(P::FilesRead) || p.has(P::FilesWrite)) {
+        const auto access = sandbox::accessFor(m, m_editor ? plainSettings(m.id) : QJsonObject(), m_dataRoot);
+        QStringList open;
+        for (const auto& grant : access.grants) open.append(grant.write ? tr("%1（可读写）").arg(grant.path) : tr("%1（只读）").arg(grant.path));
+        for (const auto& [path, why] : access.refused) open.append(tr("%1 没有开放：%2").arg(path, why));
+        const auto note = open.isEmpty() ? tr("在插件卡片上选文件夹后，只开放选中的位置") : open.join(u"；"_s);
+        row(p.has(P::FilesWrite) ? "files:write" : "files:read", permissionText(p.has(P::FilesWrite) ? P::FilesWrite : P::FilesRead), true, note);
+    }
+    if (p.has(P::Ui)) row("ui", tr("打开自己的窗口"), true, tr("窗口由 LinuxShun 代为绘制。插件自己画的窗口显示不出来，也看不到其他窗口"));
+    if (p.has(P::ClipboardRead)) row("clipboard:read", permissionText(P::ClipboardRead), true, tr("只能向 LinuxShun 要剪贴板历史，不能自己监听"));
+    if (p.has(P::ClipboardWrite)) row("clipboard:write", permissionText(P::ClipboardWrite), true, tr("由 LinuxShun 代写"));
+    if (p.has(P::Processes)) row("processes", permissionText(P::Processes), true, tr("它的子进程也在沙箱里。还可以让 LinuxShun 打开系统里安装的程序"));
+    for (const auto what : {P::WinshunSearch, P::WinshunOpen, P::WinshunHistory, P::WinshunContent, P::WinshunBackup, P::SelectionRead, P::SystemPower})
+        if (p.has(what)) row(plugin::permissionName(what).toLatin1().constData(), permissionText(what), true);
+    if (p.has(P::Notifications)) row("notifications", permissionText(P::Notifications), true, tr("经 Win顺 弹出，每 2 秒最多一条"));
+    if (p.has(P::SystemSettings)) row("system:settings", permissionText(P::SystemSettings), true, tr("沙箱里没有系统设置接口，这项用不了"));
+    return rows;
+}
+
+// 用户设过的值，不含清单的默认值。
+QJsonObject PluginSettings::plainSettings(const QString& id) const
+{
+    QJsonObject values;
+    if (const auto* config = m_editor->m_settings.plugin(id))
+        for (const auto& [key, value] : config->settings) values.insert(key, value);
+    return values;
+}
+
+bool PluginSettings::packagesMissing(const plugin::Entry& entry) const
+{
+    return entry.source == plugin::Entry::Source::User && sandbox::packages::missing(m_dataRoot, entry);
+}
+
+void PluginSettings::askToEnable(const plugin::Entry& entry)
+{
+    const auto* config = m_editor->m_settings.plugin(entry.id);
+    const auto confirmed = config ? config->confirmed : QStringList();
+    emit confirmationNeeded({{u"id"_s, entry.id}, {u"name"_s, entry.manifest->name.pick(m_locale)}, {u"version"_s, entry.manifest->version},
+        {u"author"_s, entry.manifest->author}, {u"homepage"_s, entry.manifest->homepage}, {u"source"_s, tr("你的插件文件夹")},
+        {u"permissions"_s, permissionRows(entry.id)}, {u"more"_s, false},
+        {u"newNames"_s, plugin::install::unconfirmed(*entry.manifest, confirmed)}});
+}
+
+// 缺 Python 包时先装，装好再回来打开开关。
+bool PluginSettings::installPackages(const plugin::Entry& entry)
+{
+    if (!packagesMissing(entry)) return false;
+    const auto id = entry.id;
+    if (m_packagesFor.contains(id)) return true;
+    const auto name = entry.manifest->name.pick(m_locale);
+    QString error;
+    const auto wanted = sandbox::packages::wanted(entry.dir, &error);
+    if (!wanted) {
+        setMessage(tr("%1 没有启用：%2").arg(name, error));
+        return true;
+    }
+    m_packagesFor.insert(id);
+    setMessage(tr("正在为 %1 安装 Python 包…").arg(name));
+    sandbox::packages::install(m_dataRoot, id, entry.dir, *wanted, this, [this, id, name](const QString& why) {
+        m_packagesFor.remove(id);
+        if (!why.isEmpty()) return setMessage(tr("%1 没有启用：%2").arg(name, why));
+        setMessage(tr("%1 需要的 Python 包已装好").arg(name));
+        confirmEnable(id);
+    });
+    return true;
+}
+
+// 在界面上选的文件夹和文件才会开放给插件。
+void PluginSettings::rememberAccess(const plugin::Manifest& m, const QString& key, const QString& value)
+{
+    if (plugin::officialPluginId(m.id)) return;
+    const auto setting = std::ranges::find(m.settings, key, &plugin::Setting::key);
+    if (setting == m.settings.end() || (setting->type != u"folder" && setting->type != u"file")) return;
+    sandbox::rememberChoice(m_dataRoot, m.id, key, value);
+    if (value.isEmpty()) return;
+    const auto access = sandbox::accessFor(m, {{key, value}}, m_dataRoot);
+    if (!access.refused.isEmpty()) setMessage(tr("%1 没有开放给插件：%2").arg(access.refused.first().first, access.refused.first().second));
+}
+
+QVariantMap PluginSettings::folderRow(const plugin::Manifest& m) const
+{
+    if (!sandbox::needsExtraFolder(m)) return {};
+    return {{u"key"_s, sandbox::kExtraFolder.toString()}, {u"type"_s, u"folder"_s}, {u"title"_s, tr("允许它访问的文件夹")},
+        {u"hint"_s, tr("沙箱默认挡住所有个人文件，只开放这里选的文件夹")}, {u"disabled"_s, false}, {u"value"_s, sandbox::extraFolder(m_dataRoot, m.id)}};
+}
+
+void PluginSettings::shareFolder(const plugin::Manifest& m, const QString& folder)
+{
+    if (!sandbox::needsExtraFolder(m) || folder == sandbox::extraFolder(m_dataRoot, m.id)) return;
+    const auto why = folder.isEmpty() ? QString() : sandbox::grantProblem(folder, QFileInfo(m_dataRoot).absolutePath());
+    if (!why.isEmpty()) return setMessage(tr("%1 没有开放给插件：%2").arg(folder, why));
+    sandbox::rememberChoice(m_dataRoot, m.id, sandbox::kExtraFolder.toString(), folder);
+    const auto id = m.id;
+    if (m_host->state(id).pid) m_host->reload(id); // 挂载在启动时定下
+    rebuild();
+}
+
+void PluginSettings::forgetIsolation(const QString& id)
+{
+    sandbox::packages::remove(m_dataRoot, id);
+    sandbox::forgetChoices(m_dataRoot, id);
+}
+}

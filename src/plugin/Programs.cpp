@@ -62,7 +62,11 @@ bool inWindowsApps(const QString& path)
 QStringList onPaths(const QString& name)
 {
     QStringList paths;
+#ifdef __linux__
+    for (QString folder : qEnvironmentVariable("PATH").split(u':', Qt::SkipEmptyParts)) {
+#else
     for (QString folder : qEnvironmentVariable("PATH").split(u';', Qt::SkipEmptyParts)) {
+#endif
         folder.remove(u'"');
         if (folder.trimmed().isEmpty() || inWindowsApps(folder + u'\\'))
             continue;
@@ -82,6 +86,7 @@ QString onPath(const QString& name)
 // running it. Discovery must never install Python or launch a child process.
 QString pythonLauncherDescription(const QString& exe)
 {
+#ifdef _WIN32
     const auto* path = reinterpret_cast<LPCWSTR>(exe.utf16());
     DWORD ignored = 0;
     const DWORD size = ::GetFileVersionInfoSizeW(path, &ignored);
@@ -110,8 +115,13 @@ QString pythonLauncherDescription(const QString& exe)
         }
     }
     return {};
+#else
+    Q_UNUSED(exe)
+    return {};
+#endif
 }
 
+#ifdef _WIN32
 // A registry key opened only to read. (QSettings opens the keys it reads
 // with RegCreateKeyEx: it would add the ones that are missing, under other
 // programs' keys, and in HKLM when run elevated.)
@@ -167,6 +177,7 @@ public:
 private:
     HKEY m_key = nullptr;
 };
+#endif
 
 // The first run of digits and dots: "3.12.14", "3.13t", "3.11-32", "CPython3.12.14".
 QVersionNumber versionIn(const QString& text)
@@ -240,6 +251,17 @@ Found lookUpPython(const QString& chosen)
             found.hint = why.isEmpty() ? u"找不到 %1"_s.arg(native(chosen)) : why;
         return found;
     }
+#ifdef __linux__
+    // 系统自带的优先：它在 /usr 里，沙箱不用另外放开目录。
+    if (take(u"/usr/bin/python3"_s))
+        return found;
+    for (const QString& path : onPaths(u"python3"_s)) {
+        if (take(path))
+            return found;
+    }
+    found.hint = u"需要 Python 3，请安装 python3 软件包"_s;
+    return found;
+#endif
     for (const RegisteredPython& r : ranked(registered())) {
         if (take(r.exe))
             return found;
@@ -261,6 +283,26 @@ Found lookUp(Program program, const QString& chosen)
         found.exe = chosen;
         return found;
     }
+#ifdef __linux__
+    if (program == Program::Node) {
+        found.exe = onPath(u"node"_s);
+        // 桌面会话的 PATH 里常常没有 nvm 装的版本。
+        const QDir versions(QDir::homePath() + u"/.nvm/versions/node"_s);
+        QVersionNumber newest;
+        for (const QString& name : found.exe.isEmpty() ? versions.entryList(QDir::Dirs | QDir::NoDotAndDotDot) : QStringList()) {
+            const QString path = versions.filePath(name + u"/bin/node"_s);
+            const QVersionNumber version = versionIn(name);
+            if (QFileInfo(path).isExecutable() && version > newest) {
+                newest = version;
+                found.exe = path;
+            }
+        }
+        found.hint = u"需要 Node.js，请安装 nodejs 软件包"_s;
+    } else {
+        found.hint = u"PowerShell 是 Windows 程序，Linux 版暂不支持"_s;
+    }
+    return found;
+#endif
     switch (program) {
     // .exe names: a .cmd or .bat runs in cmd.exe, which starts the program
     // as a child.
@@ -346,6 +388,9 @@ QString hostQtProblem(const Runtime& runtime, const QString& appDir)
 {
     if (runtime.hostQtVersion.isEmpty())
         return {};
+#ifdef __linux__
+    return u"共享 Qt 只提供给 Windows 插件"_s;
+#endif
     const auto required = QVersionNumber::fromString(runtime.hostQtVersion);
     const auto available = QVersionNumber::fromString(QString::fromLatin1(qVersion()));
     if (required.majorVersion() != available.majorVersion() || required.minorVersion() != available.minorVersion()
@@ -429,6 +474,13 @@ std::optional<Python> resolvePython(const QString& path, QString* why)
         return std::nullopt;
     };
     Python python;
+#ifdef __linux__
+    const QFileInfo linuxPython(path);
+    if (!linuxPython.isFile() || !linuxPython.isExecutable())
+        return fail(u"%1 不存在或不能执行"_s.arg(path));
+    python.exe = linuxPython.canonicalFilePath();
+    return python;
+#endif
     QString exe = native(path);
     for (int hop = 0; hop < kMaxHops; ++hop) {
         const QFileInfo info(exe);
@@ -520,6 +572,7 @@ QString venvHome(QByteArrayView cfg)
 
 std::optional<UvTrampoline> uvTrampoline(const QString& exe)
 {
+#ifdef _WIN32
     // Mapped as data (and as an image, for the resources): no code of it
     // runs, its imports are not loaded.
     const std::wstring path = native(exe).toStdWString();
@@ -543,6 +596,7 @@ std::optional<UvTrampoline> uvTrampoline(const QString& exe)
             return UvTrampoline {known ? byte : UvTrampoline::Kind::Unknown, QString::fromUtf8(target)};
         }
     }
+#endif
     // uv up to 0.9.0 appended the path to the file instead.
     QFile file(exe);
     if (!file.open(QIODevice::ReadOnly))
@@ -574,6 +628,7 @@ std::optional<UvTrampoline> uvTrampolineTail(QByteArrayView tail)
 QList<RegisteredPython> registeredPythons(const QString& root, RegistryView view)
 {
     QList<RegisteredPython> found;
+#ifdef _WIN32
     HKEY hive = nullptr;
     QString path;
     for (const auto& [name, key] : {std::pair {u"HKEY_CURRENT_USER\\"_s, HKEY_CURRENT_USER}, std::pair {u"HKEY_LOCAL_MACHINE\\"_s, HKEY_LOCAL_MACHINE}}) {
@@ -614,6 +669,10 @@ QList<RegisteredPython> registeredPythons(const QString& root, RegistryView view
             found.push_back(std::move(r));
         }
     }
+#else
+    Q_UNUSED(root)
+    Q_UNUSED(view)
+#endif
     return found;
 }
 

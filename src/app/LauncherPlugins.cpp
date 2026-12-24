@@ -839,6 +839,12 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
             // plugin off: nothing, the launcher stays open to say so).
             if (!pluginOpenAllowed(p.pluginId))
                 return;
+#ifdef __linux__
+            if (const QString why = m_plugins ? m_plugins->openProblem(p.pluginId, p.openTarget, p.openArgs, p.openCwd) : QString(); !why.isEmpty()) {
+                flash(why);
+                return;
+            }
+#endif
 #ifdef _WIN32
             if (p.openArgs.isEmpty() && p.openCwd.isEmpty())
                 shell::open(p.openTarget, false, reportFailure(result.name));
@@ -1022,6 +1028,8 @@ void Launcher::applyEffects(const QString& pluginId, const QList<ws::plugin::Eff
                 else
                     shell::startUnelevated(e.open.target.toStdWString(), e.open.args.toStdWString(), e.open.cwd.toStdWString());
 #else
+                else if (const QString why = m_plugins ? m_plugins->openProblem(pluginId, e.open.target, e.open.args, e.open.cwd) : QString(); !why.isEmpty())
+                    flash(why);
                 else openPluginTarget(e.open.target,e.open.args,e.open.cwd,reportFailure(e.open.target));
 #endif
             }

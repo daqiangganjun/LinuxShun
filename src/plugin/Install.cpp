@@ -11,6 +11,10 @@
 
 #include <miniz.h>
 
+#ifdef __linux__
+#include "../sandbox/Backends.h"
+#include <QStringDecoder>
+#endif
 #include <windows.h>
 
 #include <cstring>
@@ -35,9 +39,20 @@ QString entryName(const mz_zip_archive_file_stat& stat)
     const std::size_t length = std::strlen(stat.m_filename);
     if (stat.m_bit_flag & (1u << 11))
         return QString::fromUtf8(stat.m_filename, static_cast<qsizetype>(length));
+#ifdef __linux__
+    // 没标编码的名字：先按 UTF-8，不成再按简体中文 Windows 的代码页。
+    for (const char* name : {"UTF-8", "GB18030"}) {
+        QStringDecoder decoder(name, QStringDecoder::Flag::Stateless);
+        const QString text = decoder.isValid() ? decoder.decode(QByteArrayView(stat.m_filename, static_cast<qsizetype>(length))) : QString();
+        if (decoder.isValid() && !decoder.hasError())
+            return text;
+    }
+    return QString::fromLatin1(stat.m_filename, static_cast<qsizetype>(length));
+#else
     std::wstring wide(length + 1, L'\0');
     const int n = ::MultiByteToWideChar(CP_OEMCP, 0, stat.m_filename, static_cast<int>(length), wide.data(), static_cast<int>(wide.size()));
     return n > 0 ? QString::fromWCharArray(wide.data(), n) : QString::fromLatin1(stat.m_filename, static_cast<qsizetype>(length));
+#endif
 }
 
 } // namespace
@@ -178,6 +193,11 @@ QString copyTree(const QString& from, const QString& to)
     while (it.hasNext()) {
         const QFileInfo info(it.next());
         const QString relative = QDir(from).relativeFilePath(info.filePath());
+#ifdef __linux__
+        // 跟着链接复制会把别处的文件带进插件目录，再被它读走。
+        if (info.isSymLink())
+            return u"插件里有符号链接，不能安装：%1"_s.arg(relative);
+#endif
         const QString target = to + u'/' + relative;
         if (info.isDir()) {
             if (!QDir().mkpath(target))
@@ -187,7 +207,11 @@ QString copyTree(const QString& from, const QString& to)
         QDir().mkpath(QFileInfo(target).path());
         if (!QFile::copy(info.filePath(), target))
             return u"复制不了 %1"_s.arg(QDir::toNativeSeparators(info.filePath()));
+#ifdef _WIN32
         ::SetFileAttributesW(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(target).utf16()), FILE_ATTRIBUTE_NORMAL);
+#else
+        QFile::setPermissions(target, QFile::permissions(target) | QFile::ReadOwner | QFile::WriteOwner);
+#endif
     }
     return {};
 }
@@ -215,6 +239,13 @@ void readManifest(Candidate& c)
         c.error = error;
         discard(c);
     }
+#ifdef __linux__
+    if (const QString why = c.manifest ? sandbox::refusal(*c.manifest) : QString(); !why.isEmpty()) {
+        c.error = why;
+        c.manifest.reset();
+        discard(c);
+    }
+#endif
 }
 
 } // namespace

@@ -36,6 +36,9 @@ struct PluginConfig;
 
 namespace plugin {
 class Host;
+#ifdef __linux__
+struct Entry;
+#endif
 }
 
 // The cards, one per plugin found.
@@ -343,6 +346,9 @@ public:
     Q_INVOKABLE void copyDevelopmentPrompt();
     static QStringList templateKinds()
     {
+#ifdef __linux__
+        return {QStringLiteral("python"), QStringLiteral("python-resident"), QStringLiteral("python-ui"), QStringLiteral("zero")};
+#endif
         return {QStringLiteral("powershell"), QStringLiteral("python"), QStringLiteral("python-resident"),
             QStringLiteral("python-ui"), QStringLiteral("cpp"), QStringLiteral("zero")};
     }
@@ -408,6 +414,18 @@ private:
     QVariantList permissionRows(const QString& id) const; // [{name, text, enforced, note}]
     QVariantList permissionRows(const plugin::Manifest& manifest) const;
     void applyPluginSettings(const QString& id); // the host hears the values (secrets included)
+#ifdef __linux__
+    QVariantList isolatedRows(const plugin::Manifest& manifest) const;
+    QJsonObject plainSettings(const QString& id) const;
+    bool packagesMissing(const plugin::Entry& entry) const;
+    void askToEnable(const plugin::Entry& entry);
+    bool installPackages(const plugin::Entry& entry);
+    QVariantMap folderRow(const plugin::Manifest& manifest) const;
+    void shareFolder(const plugin::Manifest& manifest, const QString& folder);
+    void rememberAccess(const plugin::Manifest& manifest, const QString& key, const QString& value);
+    void forgetIsolation(const QString& id);
+    QSet<QString> m_packagesFor; // 正在安装 Python 包的插件
+#endif
 
     SettingsEditor* m_editor;
     QPointer<plugin::Host> m_host;

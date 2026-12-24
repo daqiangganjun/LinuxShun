@@ -60,7 +60,7 @@ cat >profile/WinShun/WinShun.ini <<INI
 ExplorerMenu=false
 UriProtocol=false
 [Appearance]
-Language=zh
+Language=${LINUXSHUN_LANGUAGE:-zh}
 [Index]
 Scope=folders
 Folders=$work/owned
@@ -80,12 +80,24 @@ printf '[Capture]\nHotkey=Ctrl+Alt+A\nOcrHotkey=Ctrl+Alt+J\nPinKeep=false\nHisto
 if [[ $mode == installed-commands ]]; then
     printf 'Line=true\n' >>profile/plugins/winshun.capture.data/capture.ini
 fi
+if [[ $mode == installed-library ]]; then
+    python3 "$port/../../tests/linux-plugins/library.py" "$port/../plugins-sdk/winshun.py" library
+fi
+if [[ $mode == installed-community ]]; then
+    # 真实的社区插件要联网，不进 CTest。LINUXSHUN_COMMUNITY 指向 tests/linux-plugins/community.py 备好的文件夹。
+    cp -a "$LINUXSHUN_COMMUNITY" library
+    mkdir -p owned/vault/.obsidian owned/shots
+    for i in 1 2; do cp "$out/../thirdparty-screens/0$i"-*.png "owned/shots/shot$i.png"; done
+    printf '# Orbit\n- [ ] old task\n' >owned/vault/Tasks.md
+    PATH=$PATH:${LINUXSHUN_NODE:-/usr/bin}
+fi
 status=0
 NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --height 900" "$port/nested-session.sh" "$work" bash -euc '
     export LANG="$1" LC_ALL="$1" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
     export LINUXSHUN_NO_LAN=1
     export PATH="$WORK/tools:$PATH" INPUT_TOOL="$WORK/tools/nested_input" WINSHUN_APP_TEST="$2"
     export WINSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
+    if [[ $2 == installed-library || $2 == installed-community ]]; then export WINSHUN_PLUGIN_INDEX="$WORK/library/index.json"; fi
     if [[ $2 == installed-pack-* ]]; then
         exec bash "$3/tests/linux-host/Session.sh" "$3" "$2"
     fi
@@ -141,6 +153,13 @@ if [[ $mode == installed-pack-* ]]; then
     if [[ ${LANG:-C} == C* ]]; then target="$target/en"; fi
     mkdir -p "$target"
     if compgen -G "screens/*.png" >/dev/null; then cp screens/*.png "$target/"; fi
+fi
+if [[ $mode == installed-library || $mode == installed-community ]]; then
+    target=$port/../../build/thirdparty-screens
+    if [[ $mode == installed-community ]]; then target+=/community; elif [[ ${LANG:-C} == C* ]]; then target+=/c-locale; fi
+    mkdir -p "$target"
+    if compgen -G "screens/*.png" >/dev/null; then mv screens/*.png "$target/"; fi
+    if [[ -f community.jsonl ]]; then cp community.jsonl "$target/"; fi
 fi
 if [[ -f profile/plugins.log ]]; then tail -24 profile/plugins.log; fi
 if [[ $mode == installed-commands ]]; then
