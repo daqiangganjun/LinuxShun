@@ -262,8 +262,12 @@ public:
         Clock::duration readAgain = ShareContent::kReadAgain;
     };
 
+#ifdef Q_OS_WIN
+    Indexer(Source source, Callbacks callbacks, Times times = {});
+#else
     static Times defaultTimes() { return {}; }
     Indexer(Source source, Callbacks callbacks, Times times = defaultTimes());
+#endif
     ~Indexer(); // stop()
     Indexer(const Indexer&) = delete;
     Indexer& operator=(const Indexer&) = delete;

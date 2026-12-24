@@ -1,7 +1,7 @@
-#ifdef __linux__
-#include "Unsupported.h"
-#endif
 #include "Clipboard.h"
+#ifdef Q_OS_LINUX
+#include "LinuxFiles.h"
+#endif
 
 #include "SecretText.h"
 
@@ -88,10 +88,12 @@ qint64 now()
     return QDateTime::currentMSecsSinceEpoch();
 }
 
+#ifdef Q_OS_WIN
 bool isLocal(const QString& path)
 {
     return path.size() >= 3 && path[1] == u':' && path[0].isLetter();
 }
+#endif
 
 } // namespace
 
@@ -1355,7 +1357,9 @@ void Clipboard::setShiftInsertApps(const QStringList& apps)
 
 void Clipboard::failPaste(const QString& message)
 {
+#ifdef Q_OS_WIN
     qInfo().noquote() << "Clipboard: paste not done:" << message; // what the user is told, nothing of what was copied
+#endif
     m_keysTimer.stop();
     m_focusTimer.stop();
     m_typeCancel.store(true, std::memory_order_relaxed);
@@ -1652,9 +1656,9 @@ ClipWrite Clipboard::writeFor(
     return write;
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touched, QString done)
 {
-#ifdef Q_OS_WIN
     // A paste of its own while the hotkey is held (a double click, a row's
     // button, Ctrl+C): letting go has nothing left to paste (finishSteps
     // ends the hold before it pastes).
@@ -1674,12 +1678,8 @@ void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touch
     m_doneMessage = std::move(done);
     m_pasteClock.start();
     m_keysTimer.start();
-#else
-    unsupported("Clipboard::startPaste");
-#endif
 }
 
-#ifdef Q_OS_WIN
 void Clipboard::onWritten(std::optional<DWORD> sequence)
 {
     if (std::exchange(m_writeAnnounced, false))
@@ -1797,7 +1797,6 @@ void Clipboard::onWritten(std::optional<DWORD> sequence)
     m_frontClock.invalidate();
     m_focusTimer.start();
 }
-#endif
 
 void Clipboard::reactivateTarget()
 {
@@ -1813,6 +1812,7 @@ void Clipboard::reactivateTarget()
         qInfo("Clipboard: could not make the target read the clipboard again (the front was refused)");
     }
 }
+#endif
 
 void Clipboard::returnToField(QString text)
 {
@@ -1860,9 +1860,9 @@ void Clipboard::fillField()
     textfield::type(item, text);
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::aimAtFrontProgram()
 {
-#ifdef Q_OS_WIN
     // Pinned, clicked without the keys: into the program in front now, which
     // kept the focus. (Its own window in front: where it was before.)
     if (!m_pinned || m_keysRouted)
@@ -1872,10 +1872,8 @@ void Clipboard::aimAtFrontProgram()
     ::GetWindowThreadProcessId(foreground, &process);
     if (foreground && process != ::GetCurrentProcessId())
         m_target = foreground;
-#else
-    unsupported("Clipboard::aimAtFrontProgram");
-#endif
 }
+#endif
 
 bool Clipboard::pastesPlain(const std::vector<const Clip*>& clips, bool usuallyPlain, bool other)
 {
@@ -1975,9 +1973,9 @@ void Clipboard::typeEntry(int row)
     startTypeText(std::move(write.text), std::move(touched));
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
 {
-#ifdef Q_OS_WIN
     m_pasteWindow = paste::usableTarget(m_target);
     if (!m_pasteWindow) {
         flash(tr("没有找到要输入文字的窗口"));
@@ -2012,10 +2010,8 @@ void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
     paste::activate(m_pasteWindow);
     m_frontClock.invalidate();
     m_focusTimer.start();
-#else
-    unsupported("Clipboard::startTypeText");
-#endif
 }
+#endif
 
 void Clipboard::pasteText(const QString& text)
 {
@@ -2082,9 +2078,12 @@ Clipboard::~Clipboard()
     m_sendWorker.reset();
     m_saveWorker.reset();
     m_filePasteWorker.reset();
+#ifdef Q_OS_WIN
     QDir(m_dragFolder).removeRecursively();
+#endif
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::dragOut(int row)
 {
     if (m_pasting || m_dragging || !m_window || !m_model.at(row))
@@ -2344,6 +2343,7 @@ void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot,
             Qt::QueuedConnection);
     });
 }
+#endif
 
 void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QByteArray& hash, QSize size, bool remember,
     bool screenshot, const QByteArray& project, bool toClipboard, std::uint64_t generation, const QString& imageOrigin,
@@ -2396,6 +2396,7 @@ void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QBy
     startPaste(std::move(write), Into::Clipboard, {}, screenshot ? tr("已复制截图") : tr("已复制图片"));
 }
 
+#ifdef Q_OS_WIN
 void Clipboard::pasteDirect(qint64 id, HWND target)
 {
     if (m_pasting)
@@ -2493,6 +2494,7 @@ bool Clipboard::pasteEntry(qint64 id, HWND target)
     startPaste(std::move(write), Into::Program, {}, {});
     return true;
 }
+#endif
 
 void Clipboard::removeEntries(const std::vector<qint64>& ids)
 {
@@ -2727,11 +2729,13 @@ void Clipboard::dismiss()
         returnToField({});
         return;
     }
+#ifdef Q_OS_WIN
     const HWND back = m_targetLeft && !m_pasting ? paste::usableTarget(m_target) : nullptr;
     emit dismissRequested();
-#ifdef Q_OS_WIN
     if (back && (::IsIconic(back) || !paste::isForeground(back)))
         paste::activate(back); // the game that left full screen for it: in front again
+#else
+    emit dismissRequested();
 #endif
 }
 
@@ -2828,7 +2832,11 @@ QVariantMap Clipboard::preview(int row) const
         for (const QString& path : paths.mid(0, kPreviewFiles)) {
             const QFileInfo info(path);
             const bool local = isLocal(path);
+#ifdef Q_OS_WIN
             const bool exists = !local || info.exists();
+#else
+            const bool exists = !local || !linuxFiles::probe(path).gone;
+#endif
             files.append(QVariantMap {
                 {u"name"_s, info.fileName().isEmpty() ? path : info.fileName()},
                 {u"folder"_s, QDir::toNativeSeparators(info.path())},

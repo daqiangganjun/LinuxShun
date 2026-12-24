@@ -1,4 +1,7 @@
 #include "Switches.h"
+#ifdef Q_OS_LINUX
+#include "Unsupported.h"
+#endif
 
 #include <QDebug>
 #include <QPointer>
@@ -262,10 +265,15 @@ void Switches::requestRead(Entry& e)
         });
         return;
     }
+#ifdef Q_OS_WIN
     m_worker->post([this, backend = e.backend, id = e.id] {
         const SwitchState now = backend->read(id);
         QMetaObject::invokeMethod(this, [this, id, now] { readDone(id, now); }, Qt::QueuedConnection);
     });
+#else
+    unsupported("Switches::requestRead");
+    readDone(e.id, {.availability = SwitchState::Availability::Unsupported});
+#endif
 }
 
 void Switches::readDone(const QString& id, const SwitchState& now)
@@ -310,11 +318,16 @@ void Switches::startWrite(Entry& e, SwitchIntent intent)
         });
         return;
     }
+#ifdef Q_OS_WIN
     m_worker->post([this, backend = e.backend, id = e.id, serial = e.writingSerial, intent] {
         const SwitchWrite result = backend->write(id, intent);
         QMetaObject::invokeMethod(this, [this, id, serial, result] { writeDone(id, serial, result); },
             Qt::QueuedConnection);
     });
+#else
+    unsupported("Switches::startWrite");
+    writeDone(e.id, e.writingSerial, {.error = tr("Linux 版暂不支持此开关")});
+#endif
 }
 
 void Switches::writeDone(const QString& id, std::uint64_t serial, const SwitchWrite& result)

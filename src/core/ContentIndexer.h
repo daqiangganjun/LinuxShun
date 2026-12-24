@@ -153,8 +153,12 @@ public:
         std::chrono::milliseconds idleCheck {std::chrono::seconds(30)};
     };
 
+#ifdef Q_OS_WIN
+    ContentIndexer(std::shared_ptr<ContentIndex> content, Source source, Options options, Timing timing = {});
+#else
     static Timing defaultTiming() { return {}; }
     ContentIndexer(std::shared_ptr<ContentIndex> content, Source source, Options options, Timing timing = defaultTiming());
+#endif
     ~ContentIndexer();
     ContentIndexer(const ContentIndexer&) = delete;
     ContentIndexer& operator=(const ContentIndexer&) = delete;
@@ -299,9 +303,15 @@ public:
         bool remote = false;
     };
     // A document (isDocumentPath) goes to `documents`; without it, it is skipped.
+#ifdef Q_OS_LINUX
     static HardDisk defaultDisk() { return {}; }
+#endif
     static FileText readFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled,
+#ifdef Q_OS_WIN
+        DocExtractor* documents = nullptr, HardDisk disk = {});
+#else
         DocExtractor* documents = nullptr, HardDisk disk = defaultDisk());
+#endif
     // readFile()'s last step for a document: its text from the file open in
     // `file` (`size` bytes), through `documents`. The stamp, size and time
     // are left to the caller, which opened it (RemoteContent: on a thread

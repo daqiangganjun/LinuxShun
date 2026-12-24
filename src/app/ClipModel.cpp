@@ -1,4 +1,7 @@
 #include "ClipModel.h"
+#ifdef Q_OS_LINUX
+#include "LinuxFiles.h"
+#endif
 
 #include "SecretText.h"
 
@@ -10,7 +13,6 @@
 #include "Query.h"
 
 #include <QDateTime>
-#include <QFileInfo>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QSet>
@@ -94,15 +96,6 @@ bool localSystemTime(qint64 epochMs, SYSTEMTIME* out)
     SYSTEMTIME utc {};
     return ::FileTimeToSystemTime(&ft, &utc) && ::SystemTimeToTzSpecificLocalTime(nullptr, &utc, out);
 }
-#else
-using WORD = int;
-struct SYSTEMTIME { int wYear, wMonth, wDay, wHour, wMinute; };
-bool localSystemTime(qint64 epochMs, SYSTEMTIME* out)
-{
-    const auto time = QDateTime::fromMSecsSinceEpoch(epochMs);
-    *out = {time.date().year(), time.date().month(), time.date().day(), time.time().hour(), time.time().minute()};
-    return time.isValid();
-}
 #endif
 
 QString formatHm(WORD hour, WORD minute)
@@ -175,10 +168,12 @@ QString oneLine(QStringView text)
     return line;
 }
 
+#ifdef Q_OS_WIN
 bool isLocal(const QString& path)
 {
     return path.size() >= 3 && path[1] == u':' && path[0].isLetter();
 }
+#endif
 
 // A formula 公式识别 copied, with the look it drew (GitHub #514): listed
 // drawn, as the document will show it; its letters are code few can read.
@@ -225,10 +220,10 @@ const ClipModel::FileProbe& ClipModel::probeLocalFile(const QString& path) const
         probe.modifiedMs = static_cast<qint64>(ticks / 10000ULL) - kWinEpochDiffMs;
     }
 #else
-    QFileInfo file(path);
-    probe.exists = file.exists();
-    probe.isDir = file.isDir();
-    probe.modifiedMs = file.lastModified().toMSecsSinceEpoch();
+    const auto info = linuxFiles::probe(path);
+    probe.exists = !info.gone;
+    probe.isDir = info.isDir;
+    probe.modifiedMs = info.writtenTicks ? qint64(info.writtenTicks / 10000) - kWinEpochDiffMs : 0;
 #endif
     return m_fileProbes.insert(path, probe).value();
 }

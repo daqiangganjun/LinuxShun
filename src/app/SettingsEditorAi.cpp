@@ -178,11 +178,13 @@ void SettingsEditor::connectMcpClient(const QString& id)
     });
 }
 
+#ifdef Q_OS_WIN
 void SettingsEditor::copyMcpSnippet(const QString& id)
 {
     shell::copyText(mcpclients::snippet(id));
     setMcpMessage(id == u"claude-code" ? tr("已复制命令，在终端里运行它就行") : tr("已复制，粘贴到那个客户端的 MCP 配置文件里"));
 }
+#endif
 
 void SettingsEditor::installMcpSkill(const QString& id)
 {

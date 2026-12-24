@@ -13,7 +13,10 @@
 #include <chrono>
 
 namespace ws {
-WindowFrame::WindowFrame(bool own, QObject* parent) : QObject(parent), m_ownFrame(own) {}
+WindowFrame::WindowFrame(bool own, QObject* parent) : QObject(parent), m_ownFrame(own)
+{
+    setProperty("dragAvailable", false);
+}
 WindowFrame::~WindowFrame() = default;
 
 void WindowFrame::setWindow(QWindow* window)
@@ -34,10 +37,10 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
     return QObject::eventFilter(watched, event);
 }
 
-void WindowFrame::addDragArea(QQuickItem* item) { m_dragAreas.append(item); }
+void WindowFrame::addDragArea(QQuickItem*) { unsupported("WindowFrame::addDragArea"); }
 void WindowFrame::addControl(QQuickItem* item) { m_controls.append(item); }
 void WindowFrame::addPopup(QQuickItem* item) { m_popups.append(item); }
-void WindowFrame::addHandle(QQuickItem* item) { m_handles.append(item); }
+void WindowFrame::addHandle(QQuickItem*) { unsupported("WindowFrame::addHandle"); }
 qreal WindowFrame::resizeMargin(qreal scale) const { return m_resizable ? 6 / scale : 0; }
 QRect WindowFrame::availableArea(QQuickItem* item) const
 {
@@ -55,15 +58,14 @@ void WindowFrame::afterNextFrame()
 
 void WindowFrame::setBrowserNavigation(bool on)
 {
-    if (m_browserNavigation != on) {
-        m_browserNavigation = on;
-        emit browserNavigationChanged();
-    }
+    if (on) unsupported("WindowFrame::setBrowserNavigation");
 }
 
 Placement::Placement(QString state, QString group, QObject* parent)
     : QObject(parent), m_stateFile(std::move(state)), m_group(std::move(group)), m_anchor(0.5, 0.2)
 {
+    setProperty("persistenceAvailable", false);
+    if (!m_stateFile.isEmpty()) unsupported("Placement::persistGeometry");
     m_room = QGuiApplication::primaryScreen()->availableGeometry().height();
 }
 Placement::~Placement() = default;
@@ -110,7 +112,7 @@ void Placement::restoreDraggedPosition() { unsupported("Placement::restoreDragge
 PopupReveal::PopupReveal(QObject* parent) : QObject(parent) {}
 PopupReveal::~PopupReveal() = default;
 void PopupReveal::show() { if (m_window) m_window->show(); }
-void PopupReveal::prewarm() { if (m_window) m_window->create(); }
+void PopupReveal::prewarm() { unsupported("PopupReveal::prewarm"); }
 
 OpeningKeys::OpeningKeys(QObject* parent) : QObject(parent) { unsupported("OpeningKeys::OpeningKeys"); }
 OpeningKeys::~OpeningKeys() = default;
@@ -183,10 +185,7 @@ void FileDropTarget::setWindow(QWindow* value)
 
 void FileDropTarget::setAcceptsLinks(bool value)
 {
-    if (m_acceptsLinks == value)
-        return;
-    m_acceptsLinks = value;
-    emit acceptsLinksChanged();
+    if (value) unsupported("FileDropTarget::setAcceptsLinks");
 }
 
 void OpeningKeys::setWindow(QWindow* value)
@@ -199,10 +198,7 @@ void OpeningKeys::setWindow(QWindow* value)
 
 void OpeningKeys::setActive(bool value)
 {
-    if (m_active == value)
-        return;
-    m_active = value;
-    emit activeChanged();
+    if (value) unsupported("OpeningKeys::setActive");
 }
 
 void OpeningKeys::setTrigger(int value)

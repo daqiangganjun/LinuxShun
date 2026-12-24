@@ -616,6 +616,7 @@ void ContentPane::schedule()
     if (m_busy && readable) m_debounce.start(); // waiting: update() comes again with the answer
     emit changed();
 }
+#ifdef Q_OS_WIN
 void ContentPane::load()
 {
     const auto state = m_detailState;
@@ -657,6 +658,7 @@ void ContentPane::load()
         }, Qt::QueuedConnection);
     });
 }
+#endif
 void ContentPane::showRows()
 {
     const auto refinements = m_filter.enabled ? m_rows.refinements : nullptr;
@@ -804,12 +806,15 @@ void ContentPane::openCurrent()
 }
 void ContentPane::refresh()
 {
+#ifdef Q_OS_WIN
     const auto state = m_detailState;
     if (m_detailWorker) m_detailWorker->post([state] { state->cache.clear(); state->lastKey.clear(); state->last = {}; });
+#endif
     closePreview();
     schedule();
     startPreview();
 }
+#ifdef Q_OS_WIN
 void ContentPane::copyOut(const QString& text)
 {
     if (m_copier) m_copier(text);
@@ -887,6 +892,7 @@ void ContentPane::copyTableColumn(int col, bool textView)
     copyOut(values);
     flashCopyFeedback(tr("已复制 %1 列 · %2 项").arg(model.columnLetterAt(col)).arg(count));
 }
+#endif
 void ContentPane::setTableHeaderRow(int sheetIndex, int rowNumber)
 {
     if (sheetIndex < 0 || !hasTable()) return;
@@ -943,6 +949,7 @@ void ContentPane::setReportOptions(int scope, bool includeFiles, bool includeMat
     m_reportStatus.clear();
     emit reportChanged();
 }
+#ifdef Q_OS_WIN
 void ContentPane::prepareReport(bool selectedOnly, bool allFiles, bool includeFiles, bool includeMatches, bool context)
 {
     if (m_reporting || (!includeFiles && !includeMatches)) return;
@@ -993,6 +1000,7 @@ void ContentPane::prepareReport(bool selectedOnly, bool allFiles, bool includeFi
         buildReport(std::move(files), false, selectedOnly || m_snapshotComplete, includeFiles, includeMatches, context);
     }
 }
+#endif
 void ContentPane::cancelReport()
 {
     ++m_reportState->generation;
@@ -1004,6 +1012,7 @@ void ContentPane::cancelReport()
         emit reportChanged();
     }
 }
+#ifdef Q_OS_WIN
 void ContentPane::buildReport(SearchResults files, bool full, bool complete, bool includeFiles, bool includeMatches, bool context)
 {
     m_reporting = true;
@@ -1185,6 +1194,7 @@ void ContentPane::printReport()
         }, Qt::QueuedConnection);
     });
 }
+#endif
 
 void ContentPane::setPreviewArea(QQuickItem* area, bool dark)
 {

@@ -9,21 +9,18 @@
 #include "VideoView.h"
 #include "platform/ComWorker.h"
 #include "platform/IniStore.h"
-#include "platform/NumberKeys.h"
 #include "platform/ShortcutCapture.h"
-#include "platform/TextRecognizer.h"
 #include "Unsupported.h"
 
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QQuickWindow>
-#include <QThreadPool>
 #include <map>
 
 using namespace Qt::StringLiterals;
 namespace ws {
 
-bool SettingsEditor::searchBoxSupported() const { return false; }
 
 QVariantList SettingsEditor::drives() const
 {
@@ -58,6 +55,13 @@ bool flush(const QString& file, std::chrono::milliseconds)
     return settings.status() == QSettings::NoError;
 }
 
+bool writeAndWait(const QString& file, std::function<void(QSettings&)> change, std::chrono::milliseconds)
+{
+    bool ok = false;
+    write(file, std::move(change), [&](QSettings::Status status) { ok = status == QSettings::NoError; });
+    return ok;
+}
+
 Store::Store(QString file) : m_file(std::move(file)) {}
 Store& Store::of(const QString& file)
 {
@@ -84,14 +88,19 @@ QString copyq::dataFolder()
     unsupported("copyq::dataFolder");
     return {};
 }
-clipimport::Source clipimport::sourceOf(const QString& path)
+namespace copyq {
+namespace {
+#include "copyqTabs.inc"
+}
+#include "copyqFile.inc"
+}
+namespace clipimport {
+#include "importSource.inc"
+Report importFile(const QString&, const Options&, const Hooks&)
 {
-    if (QFileInfo(path).suffix().compare(u"csv", Qt::CaseInsensitive) == 0)
-        return Source::Csv;
-    QFile file(path);
-    if (file.open(QIODevice::ReadOnly) && file.read(15) == "SQLite format 3")
-        return Source::Ditto;
-    return Source::Text;
+    unsupported("clipimport::importFile");
+    return {.failed = 1, .error = Error::Unreadable};
+}
 }
 
 ComWorker::ComWorker(Apartment mode, std::function<void()> last) : m_apartment(mode), m_last(std::move(last))
@@ -99,27 +108,7 @@ ComWorker::ComWorker(Apartment mode, std::function<void()> last) : m_apartment(m
     unsupported("ComWorker::ComWorker");
 }
 ComWorker::~ComWorker() = default;
-void ComWorker::post(std::function<void()>) { unsupported("ComWorker::post"); }
 ShortcutCapture::~ShortcutCapture() = default;
-std::vector<int> numberkeys::heldAsHotkeys(Modifier)
-{
-    unsupported("numberkeys::heldAsHotkeys");
-    return {};
-}
-
-TextRecognizer::TextRecognizer(QObject* parent) : QObject(parent), m_paddle(false)
-{
-    unsupported("TextRecognizer::TextRecognizer");
-}
-TextRecognizer::~TextRecognizer() = default;
-void TextRecognizer::setGuardFile(const QString& file) { m_guardFile = file; }
-QString TextRecognizer::engine() const { unsupported("TextRecognizer::engine"); return {}; }
-void TextRecognizer::read(qint64 id, const QString&, bool)
-{
-    unsupported("TextRecognizer::read");
-    emit done(id, {}, false);
-}
-bool TextRecognizer::refreshEngine() { unsupported("TextRecognizer::refreshEngine"); return false; }
 
 Updater::Updater(QObject* parent) : QObject(parent) { unsupported("Updater::Updater"); }
 Updater::~Updater() = default;

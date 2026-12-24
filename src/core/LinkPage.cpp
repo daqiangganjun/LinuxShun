@@ -6,6 +6,9 @@
 #include <QUrl>
 
 #include <windows.h>
+#ifdef Q_OS_LINUX
+#include "WebCodec.h"
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -32,9 +35,7 @@ QString fromCodePage(QByteArrayView bytes, UINT codePage)
     ::MultiByteToWideChar(codePage, 0, bytes.data(), size, reinterpret_cast<wchar_t*>(text.data()), length);
     return text;
 #else
-    const QByteArray codec = codePage == 54936 ? "GB18030" : "CP" + QByteArray::number(codePage);
-    QStringDecoder decoder(codec.constData());
-    return decoder.isValid() ? QString(decoder(bytes)) : QString();
+    return webcodec::decode(bytes, codePage).value_or(QString());
 #endif
 }
 

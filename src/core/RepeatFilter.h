@@ -48,8 +48,12 @@ public:
         std::vector<Repeat> repeats; // ...after these counts, whose windows are over
     };
 
+#ifdef Q_OS_WIN
+    explicit RepeatFilter(Limits limits = {})
+#else
     RepeatFilter() : RepeatFilter(Limits {}) {}
     explicit RepeatFilter(Limits limits)
+#endif
         : m_limits(limits)
     {
     }

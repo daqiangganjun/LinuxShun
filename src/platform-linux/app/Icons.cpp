@@ -5,6 +5,7 @@
 #include "Unsupported.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -50,14 +51,20 @@ void uifont::apply(const QString& family)
     QGuiApplication::setFont(font);
 }
 
-FileFacts::FileFacts(QObject* parent) : QObject(parent) {}
-FileFacts::~FileFacts() = default;
-void FileFacts::ask(const QString& path)
+namespace {
+bool onNetworkDrive(const QString& path)
+{
+    return !path.startsWith(u'/') || path.startsWith(u"/run/user/") || path.startsWith(u"/mnt/");
+}
+
+QString createdOf(const QString& path)
 {
     const auto date = QFileInfo(path).birthTime();
-    if (date.isValid())
-        emit created(path, date.toString(u"yyyy-MM-dd HH:mm"_s));
+    return date.isValid() ? date.toString(u"yyyy-MM-dd HH:mm"_s) : QString();
 }
+}
+
+#include "fileFacts.inc"
 
 namespace {
 class IconResponse final : public QQuickImageResponse {

@@ -20,9 +20,7 @@
 #include "ExplorerLanguage.h"
 #include "Mojibake.h"
 #else
-#include "UiLanguage.h"
-#include <unistd.h>
-namespace ws { static QString ungarbledPath(const QString& path) { return path; } }
+#include "SettingsPaths.h"
 #endif
 
 #include <QCoreApplication>
@@ -203,6 +201,7 @@ std::wstring normalizeName(const QString& name)
     return QDir::toNativeSeparators(name.trimmed()).toStdWString();
 }
 
+#ifdef Q_OS_WIN
 // A share's place, not one of this PC's disks: "\\host\..." or a drive letter
 // mapped to one. By the letter's type as the process's drive map has it, and
 // as Windows remembers it for the user (an elevated Win顺 does not see the
@@ -211,21 +210,16 @@ bool onNetwork(std::wstring_view p)
 {
     if (unc::isUnc(p))
         return true;
-#ifdef Q_OS_WIN
     if (p.size() < 2 || p[1] != L':' || !std::iswalpha(p[0]))
         return false;
     const wchar_t root[] {p[0], L':', L'\\', L'\0'};
     const UINT type = ::GetDriveTypeW(root);
     return type == DRIVE_REMOTE || (type == DRIVE_NO_ROOT_DIR && !unc::fromMappedDrive(std::wstring_view(root, 2)).empty());
-#else
-    return false;
-#endif
 }
 
 std::wstring normalizePath(const QString& path)
 {
     std::wstring p = win32::expandEnvironment(QDir::toNativeSeparators(path.trimmed()).toStdWString());
-#ifdef Q_OS_WIN
     while (p.size() > 3 && p.back() == L'\\')
         p.pop_back();
     // %TEMP% can be an 8.3 short path (C:\Users\JOHNDO~1\...); the crawler sees long names.
@@ -240,11 +234,9 @@ std::wstring normalizePath(const QString& path)
     }
     if (p.size() == 3 && p[1] == L':' && p[2] == L'\\')
         p.pop_back(); // "C:\" -> "C:"
-#else
-    p = QDir::cleanPath(QString::fromStdWString(p)).toStdWString();
-#endif
     return p;
 }
+#endif
 
 // A folder left out of the search, as the index names it. One on a mapped
 // drive ("Z:\rushes") is the share's ("\\nas\video\rushes"): network places
@@ -687,9 +679,9 @@ bool Settings::isNetworkPath(const QString& path)
     return onNetwork(win32::expandEnvironment(QDir::toNativeSeparators(path.trimmed()).toStdWString()));
 }
 
+#ifdef Q_OS_WIN
 std::vector<Settings::KnownFolder> Settings::knownFolders()
 {
-#ifdef Q_OS_WIN
     struct Known {
         const KNOWNFOLDERID* id;
         const char* name;
@@ -733,17 +725,9 @@ std::vector<Settings::KnownFolder> Settings::knownFolders()
             add(QDir(QDir::fromNativeSeparators(path)).dirName(), path);
         }
     }
-#else
-    std::vector<KnownFolder> known;
-    for (auto id : {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation,
-                    QStandardPaths::PicturesLocation, QStandardPaths::MoviesLocation, QStandardPaths::MusicLocation}) {
-        const auto path = QStandardPaths::writableLocation(id);
-        if (QFileInfo(path).isDir())
-            known.push_back({QStandardPaths::displayName(id), path, false});
-    }
-#endif
     return known;
 }
+#endif
 
 QStringList Settings::defaultIndexFolders()
 {
@@ -793,9 +777,9 @@ QString Settings::resolveRenderer(const QString& renderer)
     return defaultRenderer();
 }
 
+#ifdef Q_OS_WIN
 QString Settings::defaultRenderer()
 {
-#ifdef Q_OS_WIN
     // Only machines with little memory save the ~50 MB that D3D11 costs. The
     // RAM fitted, not what Windows has left of it: an 8 GB PC reports ~7.8 GB.
     ULONGLONG installedKB = 0;
@@ -805,20 +789,14 @@ QString Settings::defaultRenderer()
             installedKB = (status.ullTotalPhys >> 10) + (512ull << 10); // round up what the firmware keeps
     }
     return installedKB >= 8ull << 20 ? u"d3d11"_s : u"software"_s;
-#else
-    return u"software"_s;
-#endif
 }
 
 bool Settings::lowMemory()
 {
-#ifdef Q_OS_WIN
     MEMORYSTATUSEX status {sizeof(status)};
     return ::GlobalMemoryStatusEx(&status) && status.ullTotalPhys <= 16ull << 30;
-#else
-    return sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE) <= (16LL << 30);
-#endif
 }
+#endif
 
 void Settings::useProfile(const QString& folder)
 {
@@ -833,20 +811,18 @@ QString Settings::profile()
     return g_profile;
 }
 
+#ifdef Q_OS_WIN
 QString Settings::portableFolder()
 {
-#ifdef Q_OS_WIN
     wchar_t exe[MAX_PATH * 2] = {};
     const DWORD length = ::GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     if (length == 0 || length >= std::size(exe))
         return {};
     const QString folder = QFileInfo(QString::fromWCharArray(exe, static_cast<qsizetype>(length))).absolutePath()
         + u"/data"_s;
-#else
-    const QString folder = QCoreApplication::applicationDirPath() + u"/data"_s;
-#endif
     return QFileInfo(folder).isDir() ? QDir::toNativeSeparators(folder) : QString();
 }
+#endif
 
 bool Settings::isPortableProfile(const QString& profile, const QString& portableFolder)
 {
@@ -884,20 +860,18 @@ QString Settings::indexDir() const
     return QDir::toNativeSeparators(QDir::cleanPath(QString::fromStdWString(expanded)));
 }
 
+#ifdef Q_OS_WIN
 QString Settings::resolveLanguage(const QString& language)
 {
     if (language == u"zh" || language == u"en" || language == u"ru")
         return language;
     // The language Windows itself is shown in (core/ExplorerLanguage.h).
-#ifdef Q_OS_WIN
     const auto system = explorerlang::system();
     if (system == explorerlang::Language::Chinese)
         return u"zh"_s;
     return system == explorerlang::Language::Russian ? u"ru"_s : u"en"_s;
-#else
-    return uiLanguage::code(QLocale::system().language());
-#endif
 }
+#endif
 
 QString Settings::quickFilterProblem(const QString& query)
 {
@@ -1110,19 +1084,17 @@ bool Settings::hasClipboardSettings()
     return s.contains(u"Clipboard/Enabled"_s);
 }
 
+#ifdef Q_OS_WIN
 bool Settings::windowsClipboardHistory()
 {
-#ifdef Q_OS_WIN
     DWORD on = 0;
     DWORD size = sizeof on;
     return ::RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Clipboard", L"EnableClipboardHistory",
                RRF_RT_REG_DWORD, nullptr, &on, &size)
             == ERROR_SUCCESS
         && on != 0;
-#else
-    return false; // Linux 无 Windows 剪贴板历史
-#endif
 }
+#endif
 
 bool Settings::exists()
 {

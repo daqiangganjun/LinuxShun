@@ -1,0 +1,6 @@
+target_sources(WinShun PRIVATE Preview.cpp PreviewSearch.cpp Session.cpp)
+foreach(view IN ITEMS settings clipboard search actions)
+    add_test(NAME preview_${view} COMMAND bash "${port}/run-preview.sh" --build-dir "${generated}" ${view})
+endforeach()
+add_test(NAME fresh_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/session-test.sh" "$<TARGET_FILE:WinShun>" "${generated}")
+add_test(NAME wayland_window COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/wayland-test.sh" "${port}" "${generated}")

@@ -76,14 +76,10 @@ struct Result {
 };
 #ifdef _WIN32
 using InputSender = decltype(&::SendInput);
-constexpr InputSender defaultSender = &::SendInput;
-#else
-using InputSender = UINT (*)(UINT, INPUT*, int);
-constexpr InputSender defaultSender = nullptr;
-#endif
-Result sendPasteKeys(HWND target, Guard* guard = nullptr, InputSender send = defaultSender,
+Result sendPasteKeys(HWND target, Guard* guard = nullptr, InputSender send = &::SendInput,
     std::optional<DWORD> expectedClipboard = std::nullopt,
     std::span<const std::wstring> shiftInsertApps = {});
+#endif
 
 // Hard cap on simulated keyboard typing so accidentally triggering it on a huge
 // log or document never locks up input delivery.
@@ -105,7 +101,9 @@ struct TypeResult {
 // Types `text` into `target` via SendInput in small batches so remote desktops,
 // VMs, and paste-disabled fields accept the characters reliably. Stops at once
 // if `cancelled` becomes true, Escape is pressed, or focus leaves `target`.
+#ifdef _WIN32
 TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
-    InputSender send = defaultSender, int batchChars = 12, int batchDelayMs = 10);
+    InputSender send = &::SendInput, int batchChars = 12, int batchDelayMs = 10);
+#endif
 
 } // namespace ws::paste

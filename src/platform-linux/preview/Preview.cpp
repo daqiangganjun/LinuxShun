@@ -3,6 +3,8 @@
 #include "FileIconProvider.h"
 #include "History.h"
 #include "Launcher.h"
+#include "Session.h"
+#include "PreviewSearch.h"
 #include "NameSearch.h"
 #include "Phosphor.h"
 #include "Placement.h"
@@ -55,9 +57,21 @@ int render(const QString& type, const QString& file, const QVariantMap& inputs, 
     }
     window->show();
     QTimer::singleShot(1200, window, [&] {
+        if (!window->isExposed() || !window->winId()) {
+            qCritical("Preview window was not exposed");
+            QCoreApplication::exit(17);
+            return;
+        }
+        qInfo() << "Exposed window" << window->winId();
         const auto image = window->grabWindow();
-        if (image.isNull() || !image.save(file)) {
-            qCritical("Could not save offscreen window");
+        const auto small = image.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        bool content = false;
+        for (int y = 0; y < small.height() && !content; ++y)
+            for (int x = 0; x < small.width(); ++x)
+                if (small.pixel(x, y) != small.pixel(0, 0))
+                    content = true;
+        if (!content || image.width() < 300 || image.height() < 200 || QFileInfo(file).isSymLink() || !image.save(file)) {
+            qCritical("Could not save preview window");
             QCoreApplication::exit(3);
             return;
         }
@@ -73,6 +87,7 @@ int settings(const QString& file)
     prefs.explorerMenu = false;
     prefs.uriProtocol = false;
     SettingsEditor editor(prefs, u"software"_s);
+    if (!prefs.saveChecked()) return 30;
     const int original = editor.maxRows();
     editor.setMaxRows(original == 7 ? 8 : 7);
     QSettings saved(Settings::filePath(), QSettings::IniFormat);
@@ -104,6 +119,50 @@ int list(const QString& file, bool clips)
     Placement placement(Settings::filePath(), clips ? u"Clipboard"_s : u"Launcher"_s);
     QVariantMap props {{u"frame"_s, QVariant::fromValue(&frame)}, {u"placement"_s, QVariant::fromValue(&placement)},
                        {u"clipboard"_s, QVariant::fromValue(&clipboard)}};
+    if (file.isEmpty()) {
+        Settings prefs;
+        prefs.explorerMenu = false;
+        prefs.uriProtocol = false;
+        SettingsEditor editor(prefs, u"software"_s);
+        const auto key = editor.clipboardDoubleTap();
+        if (editor.recordClipboardDoubleTap(Qt::Key_F8, 0).isEmpty() || editor.clipboardDoubleTap() != key)
+            return 24;
+        const QString filePath = Settings::profile() + u"/copyq_tab_YQ==.dat"_s;
+        QFile tab(filePath);
+        if (!tab.open(QIODevice::NewOnly | QIODevice::WriteOnly)) return 25;
+        tab.close();
+        if (clipimport::sourceOf(Settings::profile()) != clipimport::Source::CopyQ
+            || clipimport::sourceOf(filePath) != clipimport::Source::CopyQ || editor.clipboardImportAsksSplit(filePath))
+            return 26;
+        editor.importClipboard(filePath, 0);
+        if (editor.clipboardImporting() || editor.clipboardImportMessage().isEmpty()) return 27;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            editor.installMcpSkill(u"claude-code"_s);
+            if (editor.mcpSkillBusy() || editor.mcpMessage().isEmpty()) return 28;
+        }
+        Updater updater;
+        updater.check(true);
+        if (updater.checking() || updater.problem().isEmpty()) return 29;
+        clipboard.setState(true, false, {});
+        int starts = 0, failures = 0, successes = 0;
+        QObject::connect(&clipboard, &Clipboard::clipboardWriteStarted, [&] { ++starts; });
+        QObject::connect(&clipboard, &Clipboard::clipboardWritten, [&](qint64 seq) { seq ? ++successes : ++failures; });
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        for (int i = 1; i <= 2; ++i) {
+            clipboard.copyImage(image, true, true);
+            if (starts != i || failures != i || successes)
+                return 20;
+            clipboard.copyText(u"must not be recorded"_s, true);
+            if (clipboard.items()->count() != 7 || !clipboard.flashing())
+                return 21;
+        }
+        clipboard.recordImage(image, {});
+        if (clipboard.items()->count() != 8 || starts != 2 || failures != 2)
+            return 22;
+        qInfo("Two failed image writes paired, text rejected, record-only preserved");
+        return PreviewSearch().verify(true) ? 0 : 23;
+    }
     if (clips) {
         clipboard.setActive(true);
         clipboard.setQuery(u"会议"_s);
@@ -115,48 +174,32 @@ int list(const QString& file, bool clips)
             return 9;
         return render(u"ClipboardWindow"_s, file, props, frame);
     }
-    History history(Settings::profile() + u"/recent.json"_s);
-    Launcher launcher(nullptr, nullptr, nullptr, nullptr, &history);
-    FileIndex index(0); // 强制映射存储，连同中文文件名匹配一起验证
-    const auto root = index.addRoot("/home/demo/文档");
-    for (auto name : {"项目计划", "季度项目总结.pdf", "项目进度表.xlsx", "项目管理手册.docx", "项目会议纪要.txt", "预算表.xlsx"})
-        index.add(root, name, std::string_view(name) == "项目计划" ? EntryFlag::Directory : 0);
-    WorkerPool workers(2);
-    const auto match = [&](const QString& query) {
-        const auto lock = index.readLock();
-        const auto parsed = parseQuery(query);
-        return searchNames(index, NameMatcher(parsed), {}, workers, [] { return false; });
-    };
-    const auto found = match(u"项目"_s);
-    const auto pinyin = match(u"xiangmu"_s);
-    const auto memory = index.memoryUse();
-    qInfo() << "Search hits, pinyin hits, mapped bytes" << found.totalMatches << pinyin.totalMatches << memory.mappedFiles;
-    if (found.totalMatches != 5 || pinyin.totalMatches != 5 || memory.mappingFailures || !memory.mappedFiles)
-        return 12;
-    SearchResults rows;
-    for (const auto& hit : found.hits) {
-        const QString name = wtf8::toQString(index.name(hit.id));
-        rows.append({.name = name, .path = u"/home/demo/文档/"_s + name, .isDir = index.scan(hit.id).isDir(),
-                     .modified = static_cast<std::uint32_t>(now / 1000 - 86400 * rows.size())});
-    }
-    launcher.results()->assign(std::move(rows), {u"项目"_s});
-    qInfo() << "Launcher result rows" << launcher.results()->count();
-    if (launcher.results()->count() != 5)
+    PreviewSearch sample;
+    if (!sample.verify())
         return 10;
-    props.insert(u"launcher"_s, QVariant::fromValue(&launcher));
+    props.insert(u"launcher"_s, QVariant::fromValue(&sample.launcher));
     return render(u"Main"_s, file, props, frame);
 }
 }
 
 int main(int argc, char** argv)
 {
-    if (qgetenv("QT_QPA_PLATFORM") != "offscreen" || argc != 5 || QByteArray(argv[3]) != "--profile"
-        || QByteArray(argv[4]) != qgetenv("HOME") || !QFileInfo::exists(QString::fromLocal8Bit(argv[4]) + u"/.preview")) {
-        qCritical("Use run-preview.sh with an isolated offscreen profile");
+    if (argc != 5 || !QByteArray(argv[1]).startsWith("--preview-") || !QByteArray(argv[2]).startsWith('/'))
+        return 1;
+    const auto platform = qgetenv("QT_QPA_PLATFORM");
+    const bool nested = platform == "wayland" && qgetenv("WINSHUN_NESTED") == "1"
+        && qgetenv("WAYLAND_DISPLAY") == "wayland-nested"
+        && qgetenv("XDG_RUNTIME_DIR") == qgetenv("WORK") + "/run";
+    if (argc != 5 || QByteArray(argv[3]) != "--profile" || (!nested && platform != "offscreen")
+        || !preview::prepareSession(QFile::decodeName(argv[4]))) {
+        qCritical("Refusing preview profile: require a fresh private directory with no symlinks");
         return 1;
     }
     qmlruntime::prepare();
     QGuiApplication app(argc, argv);
+    if (app.platformName().toLatin1() != platform)
+        return 16;
+    qInfo() << "QPA" << app.platformName();
     app.setApplicationName(u"WinShun"_s);
     app.setApplicationDisplayName(u"Win顺"_s);
     app.setQuitOnLastWindowClosed(false);
@@ -175,6 +218,10 @@ int main(int argc, char** argv)
     WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
     const auto option = app.arguments().at(1);
     const QDir output(app.arguments().at(2));
+    if (output.canonicalPath() != output.absolutePath())
+        return 18;
+    if (option == u"--preview-actions")
+        return list({}, true);
     if (option == u"--preview-settings")
         return settings(output.filePath(u"settings.png"_s));
     if (option == u"--preview-clipboard" || option == u"--preview-search")

@@ -23,6 +23,7 @@ QString FolderSizes::estimateText(std::uint64_t bytes)
     return tr("≈ %1").arg(sizeText(bytes));
 }
 
+#ifdef Q_OS_WIN
 QString FolderSizes::text(const QString& path)
 {
     if (const auto value = m_values.constFind(path); value != m_values.cend()) return *value;
@@ -50,6 +51,7 @@ QString FolderSizes::text(const QString& path)
     });
     return m_values.value(path);
 }
+#endif
 
 } // namespace ws
 

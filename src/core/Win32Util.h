@@ -101,7 +101,6 @@ inline bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept
     return ::CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE)
         == CSTR_EQUAL;
 }
-
 #else
 class UniqueHandle {
 public:

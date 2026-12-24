@@ -25,8 +25,12 @@ public:
         QString name;
         QByteArray bytes;
     };
+#ifdef Q_OS_WIN
+    explicit Log(QString folder, Limits limits = {});
+#else
     explicit Log(QString folder) : Log(std::move(folder), Limits {}) {}
     explicit Log(QString folder, Limits limits);
+#endif
     // On disk before it returns. The program's own events go through record().
     bool append(const QString& event, QJsonObject details = {});
     QByteArray line(const QString& event, QJsonObject details) const; // append()'s two halves

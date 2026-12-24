@@ -602,7 +602,11 @@ QString ResultModel::iconFor(const SearchResult& r)
 
 const QDateTime& ResultModel::cachedNow() const
 {
+#ifdef Q_OS_WIN
+    const std::uint64_t tick = ::GetTickCount64();
+#else
     const std::uint64_t tick = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
     if (!m_cachedNow.isValid() || tick - m_cachedNowTick >= 1000) {
         m_cachedNow = QDateTime::currentDateTime();
         m_cachedNowTick = tick;
@@ -1026,7 +1030,11 @@ void ResultModel::assign(SearchResults items, QStringList highlights, QStringLis
 {
     if (m_folderSizes && !m_sizesKept) m_folderSizes->reset();
     m_cachedNow = QDateTime::currentDateTime();
+#ifdef Q_OS_WIN
+    m_cachedNowTick = ::GetTickCount64();
+#else
     m_cachedNowTick = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
     const int oldCount = count();
     const int newCount = static_cast<int>(items.size());
     const int common = std::min(oldCount, newCount);

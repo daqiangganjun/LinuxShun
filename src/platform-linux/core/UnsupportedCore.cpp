@@ -1,22 +1,48 @@
 #include "Unsupported.h"
-#include "../core/AppCatalog.h"
-#include "../core/CommandLaunch.h"
-#include "../core/ContentScanner.h"
-#include "../core/Crawler.h"
-#include "../core/DocExtractor.h"
-#include "../core/FileText.h"
-#include "../core/IndexService.h"
-#include "../core/ScoopInstall.h"
-#include "../core/SearchEngine.h"
-#include "../core/ShareIndexer.h"
-#include "../core/ShareLister.h"
-#include "../core/ShareReach.h"
-#include "../core/SystemCatalog.h"
-#include "../core/TrayPrograms.h"
-#include "../core/WebDav.h"
-#include "../core/Wsl.h"
+#include "AppCatalog.h"
+#include "CommandLaunch.h"
+#include "ContentScanner.h"
+#include "Crawler.h"
+#include "DocExtractor.h"
+#include "FileText.h"
+#include "IndexService.h"
+#include "ScoopInstall.h"
+#include "SearchEngine.h"
+#include "ShellDisplayName.h"
+#include "ShareIndexer.h"
+#include "ShareLister.h"
+#include "ShareReach.h"
+#include "SystemCatalog.h"
+#include "TrayPrograms.h"
+#include "WebDav.h"
+#include "Wsl.h"
 
 namespace ws {
+
+commandlaunch::Kind commandlaunch::kindOf(const QString&)
+{
+    unsupported("commandlaunch::kindOf");
+    return Kind::Other;
+}
+
+QString commandlaunch::resolveProgram(const QString&, const QString&)
+{
+    unsupported("commandlaunch::resolveProgram");
+    return {};
+}
+
+bool commandlaunch::safeForCmd(const QString&)
+{
+    unsupported("commandlaunch::safeForCmd");
+    return false;
+}
+
+shellname::Resolver::~Resolver() = default;
+shellname::FolderInfoQ shellname::Resolver::resolveFolderInfoQ(const QString&, const QString&)
+{
+    unsupported("shellname::Resolver::resolveFolderInfoQ");
+    return {};
+}
 
 auto findApp(const AppList &, QStringView) -> const AppInfo *
 {
@@ -52,17 +78,6 @@ auto frequentApps(const AppList &, const History &, const std::vector<AppUse> &,
 {
     unsupported("frequentApps");
     return {};
-}
-
-auto AppCatalog::isLoaded() const -> bool
-{
-    unsupported("AppCatalog::isLoaded");
-    return false;
-}
-
-void AppCatalog::checkPrograms()
-{
-    unsupported("AppCatalog::checkPrograms");
 }
 
 auto userIsAdministrator() -> bool
@@ -137,17 +152,6 @@ auto rankedBefore(const SearchResult &, const SearchResult &, RankBy) noexcept -
     return false;
 }
 
-auto SearchEngine::submit(Request) -> quint64
-{
-    unsupported("SearchEngine::submit");
-    return {};
-}
-
-void SearchEngine::cancel()
-{
-    unsupported("SearchEngine::cancel");
-}
-
 auto appResult(const AppInfo &, bool, int) -> SearchResult
 {
     unsupported("appResult");
@@ -199,7 +203,7 @@ auto tray::showHiddenWindow(const QStringList &, const QString &) -> bool
 auto share::reach(ReachSteps, std::chrono::milliseconds) -> Reach
 {
     unsupported("share::reach");
-    return Reach::Unreachable;
+    return Reach::NoService;
 }
 
 auto share::actionSteps(const std::wstring &, std::chrono::milliseconds, ReachProbes) -> ReachSteps
@@ -217,7 +221,7 @@ auto share::checkFiles(const std::vector<std::wstring> &, std::chrono::milliseco
 auto share::classify(unsigned long, bool) noexcept -> Problem
 {
     unsupported("share::classify");
-    return Problem::Offline;
+    return Problem::Other;
 }
 
 auto share::davRefusal(std::wstring_view, Problem, unsigned long) noexcept -> DavRefusal
@@ -262,9 +266,11 @@ auto share::lastHeard(std::wstring_view, std::chrono::milliseconds, std::optiona
     return {};
 }
 
-auto share::listShares(std::wstring_view, unsigned long *) -> std::vector<std::wstring>
+auto share::listShares(std::wstring_view, unsigned long *error) -> std::vector<std::wstring>
 {
     unsupported("share::listShares");
+    if (error)
+        *error = ERROR_NOT_SUPPORTED;
     return {};
 }
 
@@ -304,18 +310,6 @@ auto ContentScanner::decodeText(std::string_view) -> QString
 auto DocExtractor::extractTableFile(std::wstring_view, std::int64_t, const std::function<bool ()> &) -> TableResult
 {
     unsupported("DocExtractor::extractTableFile");
-    return {};
-}
-
-auto IndexService::itemCount() const -> std::size_t
-{
-    unsupported("IndexService::itemCount");
-    return {};
-}
-
-auto IndexService::readingVolumes() const -> std::vector<Reading>
-{
-    unsupported("IndexService::readingVolumes");
     return {};
 }
 

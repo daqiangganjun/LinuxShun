@@ -24,8 +24,6 @@
 #include <windows.h>
 #else
 #include <QTemporaryFile>
-#include <sys/mman.h>
-#include <unistd.h>
 #endif
 
 namespace ws {
@@ -258,19 +256,16 @@ struct FileIndex::Storage {
     }
 };
 
+#ifdef Q_OS_WIN
 std::size_t FileIndex::defaultPrivateBudget() noexcept
 {
-#ifdef Q_OS_WIN
     MEMORYSTATUSEX memory {sizeof memory};
     constexpr std::size_t mb = 1u << 20;
     return ::GlobalMemoryStatusEx(&memory)
         ? static_cast<std::size_t>(std::clamp<std::uint64_t>(memory.ullAvailPhys / 32, 16 * mb, 128 * mb))
         : 64 * mb;
-#else
-    const auto pages = sysconf(_SC_AVPHYS_PAGES);
-    return pages > 0 ? std::clamp<std::size_t>(pages * sysconf(_SC_PAGESIZE) / 32, 16u << 20, 128u << 20) : 64u << 20;
-#endif
 }
+#endif
 
 FileIndex::FileIndex(std::size_t privateBudget) : m_storage(std::make_unique<Storage>(privateBudget)) {}
 FileIndex::~FileIndex() = default;
@@ -334,9 +329,9 @@ std::vector<std::pair<const void*, std::size_t>> FileIndex::searchBlocks() const
     return blocks;
 }
 
+#ifdef Q_OS_WIN
 std::size_t FileIndex::prefetchSearch() const noexcept
 {
-#ifdef Q_OS_WIN
     std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
     std::size_t bytes = 0;
     try {
@@ -353,20 +348,8 @@ std::size_t FileIndex::prefetchSearch() const noexcept
     if (ranges.empty() || !::GlobalMemoryStatusEx(&memory) || bytes > memory.ullAvailPhys / 4)
         return 0;
     return ::PrefetchVirtualMemory(::GetCurrentProcess(), ranges.size(), ranges.data(), 0) ? bytes : 0;
-#else
-    std::size_t bytes = 0;
-    const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
-    try {
-        for (auto [address, size] : searchBlocks()) {
-            auto base = reinterpret_cast<std::uintptr_t>(address);
-            const auto offset = base % page;
-            if (madvise(reinterpret_cast<void*>(base - offset), size + offset, MADV_WILLNEED) == 0)
-                bytes += size;
-        }
-    } catch (const std::bad_alloc&) {}
-    return bytes;
-#endif
 }
+#endif
 
 void FileIndex::warm() const noexcept
 {

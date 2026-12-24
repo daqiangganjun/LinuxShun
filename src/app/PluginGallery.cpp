@@ -26,11 +26,7 @@
 #include <QThreadPool>
 
 #include <windows.h>
-#ifdef Q_OS_WIN
 #include <winhttp.h>
-#else
-constexpr auto ERROR_WINHTTP_NAME_NOT_RESOLVED = 12007, ERROR_WINHTTP_TIMEOUT = 12002;
-#endif
 
 #include <algorithm>
 #include <climits>

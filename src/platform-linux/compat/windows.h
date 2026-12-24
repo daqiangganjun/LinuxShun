@@ -10,10 +10,10 @@ using HICON = struct HICON__*;
 using WPARAM = std::uintptr_t;
 using LPARAM = std::intptr_t;
 using LRESULT = std::intptr_t;
-struct GUID;
+#include "objbase.h"
 struct FILETIME { DWORD dwLowDateTime, dwHighDateTime; };
-struct POINT { int x, y; };
-struct RECT { int left, top, right, bottom; };
+struct POINT { long x, y; };
+struct RECT { long left, top, right, bottom; };
 using HKEY = struct HKEY__*;
 using HDC = struct HDC__*;
 using HRGN = struct HRGN__*;
@@ -35,5 +35,7 @@ using HKL = struct HKL__*;
 struct KBDLLHOOKSTRUCT;
 constexpr int SW_SHOWNORMAL = 1;
 constexpr UINT WM_APP = 0x8000, VK_F24 = 135;
-using LONG = std::int32_t;
+using LONG = long;
+using COLORREF = DWORD;
+#define RGB(red, green, blue) (COLORREF(red) | (COLORREF(green) << 8) | (COLORREF(blue) << 16))
 constexpr DWORD ERROR_NOT_FOUND = 1168, ERROR_UNSUPPORTED_TYPE = 1630, ERROR_BUSY = 170, ERROR_MORE_DATA = 234;

@@ -1,23 +1,54 @@
 #include "Unsupported.h"
-#include "../app/platform/ClipboardWatcher.h"
-#include "../app/platform/ContentOpen.h"
-#include "../app/platform/ContentReportPrint.h"
-#include "../app/platform/DragOut.h"
-#include "../app/platform/FileManagers.h"
-#include "../app/platform/Http.h"
-#include "../app/platform/Integrity.h"
-#include "../app/platform/PaddleOcr.h"
-#include "../app/platform/Paster.h"
-#include "../app/platform/Power.h"
-#include "../app/platform/SettingBroadcast.h"
-#include "../app/platform/Shell.h"
-#include "../app/platform/ShellContextMenu.h"
-#include "../app/platform/ShortcutCapture.h"
-#include "../app/platform/TaskbarSearch.h"
-#include "../app/platform/TextRecognizer.h"
-#include "../app/platform/WindowSearch.h"
+#include "McpClients.h"
+#include <QThreadPool>
+#include "platform/ClipboardWatcher.h"
+#include "platform/ContentOpen.h"
+#include "platform/ContentReportPrint.h"
+#include "platform/DragOut.h"
+#include "platform/FileManagers.h"
+#include "platform/Http.h"
+#include "platform/Integrity.h"
+#include "platform/PaddleOcr.h"
+#include "platform/Paster.h"
+#include "platform/Power.h"
+#include "platform/SettingBroadcast.h"
+#include "platform/Shell.h"
+#include "platform/ShellContextMenu.h"
+#include "platform/ShortcutCapture.h"
+#include "platform/TaskbarSearch.h"
+#include "platform/TextRecognizer.h"
+#include "platform/WindowSearch.h"
 
 namespace ws {
+namespace {
+void failOnWorker(std::function<void(bool)> done)
+{
+    if (done)
+        QThreadPool::globalInstance()->start([done = std::move(done)] { done(false); });
+}
+}
+
+void mcpclients::connect(const QString& id, QObject* context, std::function<void(Result)> done)
+{
+    unsupported("mcpclients::connect");
+    if (!done) return;
+    auto fail = [done = std::move(done)] { done({.message = QStringLiteral("not implemented on Linux: mcpclients::connect")}); };
+    if (id == QStringLiteral("claude-code") && context)
+        QMetaObject::invokeMethod(context, std::move(fail), Qt::QueuedConnection);
+    else
+        fail();
+}
+
+void mcpclients::installSkill(const QString&, QObject* context, std::function<void(Result)> done)
+{
+    unsupported("mcpclients::installSkill");
+    if (!done) return;
+    auto fail = [done = std::move(done)] { done({.message = QStringLiteral("not implemented on Linux: mcpclients::installSkill")}); };
+    if (context && context->thread() != QThread::currentThread())
+        QMetaObject::invokeMethod(context, std::move(fail), Qt::QueuedConnection);
+    else
+        fail();
+}
 
 void ClipboardWatcher::recordHeldNow()
 {
@@ -30,11 +61,6 @@ auto paste::usableTarget(HWND) -> HWND
     return {};
 }
 
-auto takeCrashedReading(const QString &, const QString &) -> CrashedReading
-{
-    unsupported("takeCrashedReading");
-    return {};
-}
 
 auto taskbar::isWindows11() -> bool
 {
@@ -102,9 +128,10 @@ auto http::stream(const QString &, const QList<std::pair<QString, QString>> &, i
     return {.error = ERROR_NOT_SUPPORTED};
 }
 
-void contentopen::open(const QString &, int, std::function<void (bool)>)
+void contentopen::open(const QString &, int, std::function<void (bool)> done)
 {
     unsupported("contentopen::open");
+    failOnWorker(std::move(done));
 }
 
 auto reportprint::print(const contentreport::Report &, const std::function<bool ()> &, HWND) -> Result
@@ -191,11 +218,6 @@ auto integrity::processElevated() -> bool
     return false;
 }
 
-auto PaddleOcr::tryReadingModel(const QString &, const QString &, const QString &, QString *) -> bool
-{
-    unsupported("PaddleOcr::tryReadingModel");
-    return false;
-}
 
 auto power::parseAction(const QString &) -> std::optional<Action>
 {
@@ -203,9 +225,10 @@ auto power::parseAction(const QString &) -> std::optional<Action>
     return {};
 }
 
-void power::execute(Action, std::function<void (QString)>)
+void power::execute(Action, std::function<void (QString)> done)
 {
     unsupported("power::execute");
+    if (done) done(QStringLiteral("not implemented on Linux: power::execute"));
 }
 
 void settingbroadcast::send(Area)
@@ -213,9 +236,10 @@ void settingbroadcast::send(Area)
     unsupported("settingbroadcast::send");
 }
 
-void shell::open(const QString &, bool, std::function<void (bool)>)
+void shell::open(const QString &, bool, std::function<void (bool)> done)
 {
     unsupported("shell::open");
+    failOnWorker(std::move(done));
 }
 
 void shell::reveal(const QString &)
@@ -233,9 +257,10 @@ void shell::revealInExplorer(const QString &)
     unsupported("shell::revealInExplorer");
 }
 
-auto shell::startUnelevated(const std::wstring &, const std::wstring &, const std::wstring &, StartFailure *) -> win32::UniqueHandle
+auto shell::startUnelevated(const std::wstring &, const std::wstring &, const std::wstring &, StartFailure *failure) -> win32::UniqueHandle
 {
     unsupported("shell::startUnelevated");
+    if (failure) *failure = {"not implemented on Linux", ERROR_NOT_SUPPORTED};
     return {};
 }
 
@@ -255,9 +280,10 @@ void shell::openUrlWith(const QString &, const QString &)
     unsupported("shell::openUrlWith");
 }
 
-void shell::openWith(const QString &, const QString &, std::function<void (bool)>)
+void shell::openWith(const QString &, const QString &, std::function<void (bool)> done)
 {
     unsupported("shell::openWith");
+    failOnWorker(std::move(done));
 }
 
 auto shell::installedBrowsers() -> std::vector<InstalledBrowser>
@@ -272,40 +298,49 @@ auto shell::installedTerminals() -> std::vector<TerminalChoice>
     return {};
 }
 
-void shell::openTerminalIn(const QString &, const QString &, const QString &, std::function<void (bool)>, bool)
+void shell::openTerminalIn(const QString &, const QString &, const QString &, std::function<void (bool)> done, bool)
 {
     unsupported("shell::openTerminalIn");
+    failOnWorker(std::move(done));
 }
 
-auto shell::openTerminalProgram(const QString &, const QString &, const QString &, std::function<void (bool)>, bool) -> bool
+auto shell::openTerminalProgram(const QString &, const QString &, const QString &, std::function<void (bool)> done, bool) -> bool
 {
     unsupported("shell::openTerminalProgram");
+    failOnWorker(std::move(done));
     return false;
 }
 
-void shell::run(const QString &, std::function<void (bool)>)
+void shell::run(const QString &, std::function<void (bool)> done)
 {
     unsupported("shell::run");
+    failOnWorker(std::move(done));
 }
 
-void shell::emptyRecycleBin(std::function<void (const QString &)>)
+void shell::emptyRecycleBin(std::function<void (const QString &)> done)
 {
     unsupported("shell::emptyRecycleBin");
+    if (done) QThreadPool::globalInstance()->start([done = std::move(done)] {
+        done(QStringLiteral("not implemented on Linux: shell::emptyRecycleBin"));
+    });
 }
 
-void shell::runCustom(const QString &, const QString &, const QString &, std::function<void (bool)>, CommandOptions)
+void shell::runCustom(const QString &, const QString &, const QString &, std::function<void (bool)> done, CommandOptions)
 {
     unsupported("shell::runCustom");
+    failOnWorker(std::move(done));
 }
 
-void shell::runLine(const QString &, bool, std::function<void (bool)>, const QString &)
+void shell::runLine(const QString &, bool, std::function<void (bool)> done, const QString &)
 {
     unsupported("shell::runLine");
+    failOnWorker(std::move(done));
 }
 
-void shell::launchApp(const QString &, bool, std::function<void (bool)>)
+void shell::launchApp(const QString &, bool, std::function<void (bool)> done)
 {
     unsupported("shell::launchApp");
+    failOnWorker(std::move(done));
 }
 
 auto shell::prepareRecyclePaths(const QStringList &) -> QStringList
@@ -314,14 +349,16 @@ auto shell::prepareRecyclePaths(const QStringList &) -> QStringList
     return {};
 }
 
-void shell::recycle(const QStringList &, HWND, std::function<void (bool)>)
+void shell::recycle(const QStringList &, HWND, std::function<void (bool)> done)
 {
     unsupported("shell::recycle");
+    failOnWorker(std::move(done));
 }
 
-void shell::rename(const QString &, const QString &, HWND, std::function<void (bool)>)
+void shell::rename(const QString &, const QString &, HWND, std::function<void (bool)> done)
 {
     unsupported("shell::rename");
+    failOnWorker(std::move(done));
 }
 
 void shell::copyText(const QString &)

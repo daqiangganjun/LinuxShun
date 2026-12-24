@@ -172,6 +172,9 @@ public:
 
     struct Options {
         CrawlRules rules;
+#ifdef Q_OS_LINUX
+        std::shared_ptr<FileIndex> initialIndex;
+#endif
         bool includeRemovable = false;
         std::optional<std::vector<std::wstring>> selectedDrives; // unset: all; empty: no local disks
         bool rescanOnStartup = true; // walked volumes only: NTFS always catches up

@@ -730,10 +730,6 @@ QString Launcher::statusText() const
 
 void Launcher::refreshStatus()
 {
-#ifdef Q_OS_LINUX
-    if (!m_index)
-        return;
-#endif
     // Only what is worth reading: the left of the footer is the order's
     // switch, and how far a content scan is shows on the divider above
     // (progress()). Not the figures of a search that went as it should.

@@ -1,10 +1,10 @@
 #include "Unsupported.h"
-#include "../plugin/Details.h"
-#include "../plugin/Host.h"
-#include "../plugin/Install.h"
-#include "../plugin/Programs.h"
-#include "../plugin/Secrets.h"
-#include "../plugin/ZeroCode.h"
+#include "Details.h"
+#include "Host.h"
+#include "Install.h"
+#include "Programs.h"
+#include "Secrets.h"
+#include "ZeroCode.h"
 
 namespace ws {
 
@@ -43,21 +43,46 @@ auto plugin::install::remove(const QString &, const QString &, const QString &, 
     return QStringLiteral("Unsupported on Linux");
 }
 
-auto plugin::install::unconfirmed(const Manifest &, const QStringList &) -> QStringList
-{
-    unsupported("plugin::install::unconfirmed");
-    return {};
+namespace plugin::install::upstream {
+#include "unconfirmed.inc"
 }
 
-auto plugin::Host::request(const QString &, const QString &, const QJsonObject &, Reply, bool) -> bool
+QStringList plugin::install::unconfirmed(const Manifest& candidate, const QStringList& approved)
+{
+    std::uint32_t known = 0;
+    for (const auto& name : candidate.permissions.names()) {
+        if (const auto permission = permissionFromName(name))
+            known |= static_cast<std::uint32_t>(*permission);
+    }
+    if (known != candidate.permissions.flags) {
+        unsupported("plugin::install::unconfirmed");
+        return {QStringLiteral("未知权限，需确认")};
+    }
+    return upstream::unconfirmed(candidate, approved);
+}
+
+namespace pipe { class LineChannel {}; }
+struct plugin::Host::Plugin {};
+struct plugin::Host::CommandCall {};
+plugin::Runner::~Runner() = default;
+plugin::Host::Host(Options options, QObject* parent)
+    : QObject(parent), m_options(std::move(options)), m_catalog(m_options.userPluginDir, m_options.bundledPluginDir)
+{
+    unsupported("plugin::Host::Host");
+}
+plugin::Host::~Host() = default;
+
+auto plugin::Host::request(const QString &, const QString &, const QJsonObject &, Reply reply, bool) -> bool
 {
     unsupported("plugin::Host::request");
+    if (reply) reply(false, QJsonValue(QJsonValue::Undefined));
     return false;
 }
 
-auto plugin::Host::requestSettings(const QString &, SettingsReply) -> bool
+auto plugin::Host::requestSettings(const QString &, SettingsReply reply) -> bool
 {
     unsupported("plugin::Host::requestSettings");
+    if (reply) reply(false, QStringLiteral("not implemented on Linux: plugin::Host::requestSettings"));
     return false;
 }
 
@@ -89,9 +114,10 @@ void plugin::Host::cancelAll()
     unsupported("plugin::Host::cancelAll");
 }
 
-void plugin::Host::action(std::uint64_t, const QString &, const QString &, const QString &, const QJsonObject &, const QString &, const QStringList &)
+void plugin::Host::action(std::uint64_t requestId, const QString &id, const QString &, const QString &, const QJsonObject &, const QString &, const QStringList &)
 {
     unsupported("plugin::Host::action");
+    emit actionDone(requestId, id, {}, false, QStringLiteral("not implemented on Linux: plugin::Host::action"));
 }
 
 void plugin::Host::stop(const QString &)
@@ -107,7 +133,7 @@ void plugin::Host::reload(const QString &)
 auto plugin::Host::state(const QString &) const -> State
 {
     unsupported("plugin::Host::state");
-    return {};
+    return {.status = State::Status::Unusable, .error = QStringLiteral("not implemented on Linux: plugin::Host")};
 }
 
 void plugin::Host::statusAction(const QString &, const QString &)

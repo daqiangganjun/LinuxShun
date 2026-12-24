@@ -1,17 +1,17 @@
 #include "Unsupported.h"
-#include "../app/BackupSecrets.h"
-#include "../app/ClipFiles.h"
-#include "../app/ClipThumbnailProvider.h"
-#include "../app/CommandLine.h"
-#include "../app/DisplayDiagnostics.h"
-#include "../app/FilePreview.h"
-#include "../app/HealthMonitor.h"
-#include "../app/McpClients.h"
-#include "../app/PluginUpdates.h"
-#include "../app/SoundClip.h"
-#include "../app/ThumbnailProvider.h"
-#include "../app/Updater.h"
-#include "../app/VideoView.h"
+#include "BackupSecrets.h"
+#include "ClipFiles.h"
+#include "ClipThumbnailProvider.h"
+#include "CommandLine.h"
+#include "DisplayDiagnostics.h"
+#include "FilePreview.h"
+#include "HealthMonitor.h"
+#include "McpClients.h"
+#include "PluginUpdates.h"
+#include "SoundClip.h"
+#include "ThumbnailProvider.h"
+#include "Updater.h"
+#include "VideoView.h"
 
 namespace ws {
 
@@ -358,10 +358,6 @@ auto mcpclients::toVariant(const std::vector<Client> &) -> QVariantList
     return {};
 }
 
-void mcpclients::connect(const QString &, QObject *, std::function<void (Result)>)
-{
-    unsupported("mcpclients::connect");
-}
 
 auto mcpclients::snippet(const QString &) -> QString
 {
@@ -375,10 +371,6 @@ auto mcpclients::skillPath() -> QString
     return {};
 }
 
-void mcpclients::installSkill(const QString &, QObject *, std::function<void (Result)>)
-{
-    unsupported("mcpclients::installSkill");
-}
 
 void PluginUpdates::setList(const QByteArray &)
 {
@@ -507,6 +499,9 @@ auto Updater::installProgress() const -> double
 void Updater::check(bool)
 {
     unsupported("Updater::check");
+    m_checking = false;
+    m_problem = QStringLiteral("Linux 版暂不支持自动更新");
+    emit changed();
 }
 
 void Updater::openDownloadPage()

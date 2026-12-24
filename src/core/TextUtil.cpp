@@ -2,11 +2,10 @@
 
 #include <emmintrin.h> // SSE2: always available on x64
 #include <immintrin.h> // AVX2: dispatched at runtime after CPUID + XGETBV
-#ifdef _MSC_VER
+#ifdef _WIN32
 #include <intrin.h>
-#define WS_AVX2 __declspec(noinline)
 #else
-#define WS_AVX2 __attribute__((noinline, target("avx2")))
+#define __declspec(attribute) __attribute__((noinline, target("avx2")))
 #endif
 
 #include <algorithm>
@@ -19,7 +18,7 @@ namespace {
 
 bool detectAvx2() noexcept
 {
-#ifdef _MSC_VER
+#ifdef _WIN32
     int info[4] {};
     __cpuid(info, 0);
     if (info[0] < 7)
@@ -52,7 +51,7 @@ inline bool verifyInner(const char* p, std::size_t pos, std::string_view needle)
     return j + 1 >= m;
 }
 
-WS_AVX2 std::size_t findFoldedPaddedAvx2(std::string_view hay, std::string_view needle) noexcept
+__declspec(noinline) std::size_t findFoldedPaddedAvx2(std::string_view hay, std::string_view needle) noexcept
 {
     const std::size_t n = hay.size();
     const std::size_t m = needle.size();
@@ -142,7 +141,7 @@ std::size_t findFoldedPaddedSse2(std::string_view hay, std::string_view needle) 
     return npos;
 }
 
-WS_AVX2 std::size_t findFoldedSimdAvx2(std::string_view hay, std::string_view needle) noexcept
+__declspec(noinline) std::size_t findFoldedSimdAvx2(std::string_view hay, std::string_view needle) noexcept
 {
     const std::size_t n = hay.size();
     const std::size_t m = needle.size();
@@ -224,7 +223,7 @@ std::size_t findFoldedSimdSse2(std::string_view hay, std::string_view needle) no
     return findFolded(hay, needle, i);
 }
 
-WS_AVX2 void scanFoldedPaddedChunkAvx2(
+__declspec(noinline) void scanFoldedPaddedChunkAvx2(
     const char* p, std::size_t size, std::string_view needle, bool (*onHit)(std::uint32_t, void*), void* ctx) noexcept
 {
     const std::size_t m = needle.size();
@@ -316,7 +315,7 @@ void scanFoldedPaddedChunkSse2(
     }
 }
 
-WS_AVX2 std::size_t findFirstNonAsciiAvx2(const char* p, std::size_t size) noexcept
+__declspec(noinline) std::size_t findFirstNonAsciiAvx2(const char* p, std::size_t size) noexcept
 {
     std::size_t i = 0;
     for (; i + 32 <= size; i += 32) {

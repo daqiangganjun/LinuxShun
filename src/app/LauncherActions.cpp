@@ -1,5 +1,5 @@
 #ifdef __linux__
-#include "Unsupported.h"
+#include "ClipboardActions.h"
 #endif
 // Launcher's rows opened: by Enter, a click, a number or an action; several at once; what comes of it.
 #include "Launcher.h"
@@ -476,6 +476,9 @@ bool Launcher::canCutRow(int row) const
 
 void Launcher::perform(const SearchResult& result, Action action, bool fileChecked, OpenSource source, QString program)
 {
+#ifdef Q_OS_LINUX
+    if (rejectCopy(action, *this)) return;
+#endif
     const SearchResult r = result; // the model may change underneath us
     const bool fromSearch = source == OpenSource::Search;
     m_adminNote.reset(); // set below for the row being run, taken by remember()
@@ -1198,6 +1201,9 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
 // (running a folder as administrator, recycling an app) are left out.
 void Launcher::performMany(const SearchResults& items, Action action, const ServerFound* found)
 {
+#ifdef Q_OS_LINUX
+    if (rejectCopy(action, *this)) return;
+#endif
     if (!found)
         dropServerWait(); // a server still being waited for no longer matters
     if (action == Alternate)
