@@ -1488,7 +1488,11 @@ void Settings::load()
     for (int i = 0; i < programCount; ++i) {
         s.setArrayIndex(i);
         const QString path = s.value(u"Path"_s).toString();
+#ifdef _WIN32
         if (QDir::isAbsolutePath(path) && path.endsWith(u".exe", Qt::CaseInsensitive))
+#else
+        if (path.startsWith(u'/') && !path.contains(QChar::Null))
+#endif
             resultPrograms.append({path, fileKey(u"Hotkey"_s)});
     }
     s.endArray();

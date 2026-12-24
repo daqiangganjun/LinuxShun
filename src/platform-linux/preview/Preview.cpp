@@ -1,5 +1,6 @@
 #include "Backup.h"
 #include "Clipboard.h"
+#include "ClipImportJob.h"
 #include "FileIconProvider.h"
 #include "History.h"
 #include "Launcher.h"
@@ -22,11 +23,28 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QTimer>
+#include <QThread>
 
 using namespace Qt::StringLiterals;
 using namespace ws;
 
 namespace {
+int failure(int code, const char* reason)
+{
+    qCritical("Preview failed (%d): %s", code, reason);
+    return code;
+}
+
+bool completed(auto pending)
+{
+    QDeadlineTimer limit(3000);
+    while (pending() && !limit.hasExpired()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        if (pending()) QThread::msleep(2);
+    }
+    return !pending();
+}
+
 int render(const QString& type, const QString& file, const QVariantMap& inputs, WindowFrame& frame)
 {
     bool warnings = false;
@@ -37,7 +55,7 @@ int render(const QString& type, const QString& file, const QVariantMap& inputs, 
     engine.loadFromModule(u"WinShun"_s, type);
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
     if (!window)
-        return 2;
+        return failure(2, "QML root window was not created");
     frame.setWindow(window);
     if (auto* p = inputs.value(u"placement"_s).value<Placement*>())
         p->setWindow(window);
@@ -45,11 +63,11 @@ int render(const QString& type, const QString& file, const QVariantMap& inputs, 
         e->setWindow(window);
         if (!QMetaObject::invokeMethod(window, "showClipboardPage")
             || window->property("currentPage") != window->property("clipboardPage"))
-            return 13;
+            return failure(13, "Failed to open clipboard preferences");
         qInfo("SettingsWindow switched to clipboard preferences");
         if (!QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, u"general"_s), Q_ARG(QVariant, QVariant()))
             || window->property("currentPage") != window->property("generalPage"))
-            return 14;
+            return failure(14, "Failed to open general preferences");
     }
     if (auto* l = inputs.value(u"launcher"_s).value<Launcher*>()) {
         l->setWindow(window);
@@ -87,12 +105,12 @@ int settings(const QString& file)
     prefs.explorerMenu = false;
     prefs.uriProtocol = false;
     SettingsEditor editor(prefs, u"software"_s);
-    if (!prefs.saveChecked()) return 30;
+    if (!prefs.saveChecked()) return failure(30, "Cannot save isolated settings");
     const int original = editor.maxRows();
     editor.setMaxRows(original == 7 ? 8 : 7);
     QSettings saved(Settings::filePath(), QSettings::IniFormat);
     if (saved.value(u"Appearance/MaxRows"_s).toInt() != editor.maxRows())
-        return 5;
+        return failure(5, "MaxRows did not persist");
     qInfo() << "SettingsEditor persisted MaxRows" << editor.maxRows();
     editor.setMaxRows(original);
     WindowFrame frame(true);
@@ -108,12 +126,12 @@ int list(const QString& file, bool clips)
     const auto now = QDateTime::currentMSecsSinceEpoch();
     ClipStore store(Settings::profile() + u"/history"_s);
     if (!store.open(now))
-        return 6;
+        return failure(6, "Cannot open the preview history");
     int age = 12;
     for (auto line : {u"周五前确认评审时间，整理反馈意见", u"会议纪要  |  产品设计与研发", u"git status --short",
                       u"设计规范与组件库", u"#3875D7", u"明天下午三点，在二楼会议室讨论原型。", u"项目资料整理完成"})
         if (store.add({.text = QString(line)}, now - 60000 * age--) <= 0)
-            return 7;
+            return failure(7, "Cannot insert a sample clipboard entry");
     Clipboard clipboard(&store, nullptr);
     WindowFrame frame(false);
     Placement placement(Settings::filePath(), clips ? u"Clipboard"_s : u"Launcher"_s);
@@ -126,23 +144,53 @@ int list(const QString& file, bool clips)
         SettingsEditor editor(prefs, u"software"_s);
         const auto key = editor.clipboardDoubleTap();
         if (editor.recordClipboardDoubleTap(Qt::Key_F8, 0).isEmpty() || editor.clipboardDoubleTap() != key)
-            return 24;
+            return failure(24, "Unsupported double-tap key changed the shortcut or returned no error");
         const QString filePath = Settings::profile() + u"/copyq_tab_YQ==.dat"_s;
         QFile tab(filePath);
-        if (!tab.open(QIODevice::NewOnly | QIODevice::WriteOnly)) return 25;
+        if (!tab.open(QIODevice::NewOnly | QIODevice::WriteOnly)) return failure(25, "Cannot create the CopyQ tab fixture");
         tab.close();
         if (clipimport::sourceOf(Settings::profile()) != clipimport::Source::CopyQ
             || clipimport::sourceOf(filePath) != clipimport::Source::CopyQ || editor.clipboardImportAsksSplit(filePath))
-            return 26;
+            return failure(26, "CopyQ source or split detection failed");
+        int finished = 0;
+        bool unread = false;
+        ClipImportJob job(&store);
+        QObject::connect(&editor, &SettingsEditor::clipboardImportRequested, &job, [&](const QString& path, int) {
+            job.start(path, clipimport::Split::Lines);
+        });
+        QObject::connect(&job, &ClipImportJob::finished, &editor, [&](const clipimport::Report& report, const QString& group) {
+            ++finished;
+            unread = report.added == 0 && !report.unread.isEmpty();
+            editor.setClipboardImportDone(report, group);
+        });
         editor.importClipboard(filePath, 0);
-        if (editor.clipboardImporting() || editor.clipboardImportMessage().isEmpty()) return 27;
+        if (!completed([&] { return editor.clipboardImporting(); }))
+            return failure(27, "CopyQ import did not finish");
+        if (finished != 1 || !unread || editor.clipboardImportMessage().isEmpty())
+            return failure(27, "Expected one unread CopyQ tab and a completion message");
+        qInfo("CopyQ import reported an unread tab");
+
+        const auto client = Settings::profile() + u"/claude"_s;
+        QFile blocker(client);
+        if (!blocker.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return failure(28, "Cannot create the private skill installation fixture");
+        blocker.close();
         for (int attempt = 0; attempt < 2; ++attempt) {
             editor.installMcpSkill(u"claude-code"_s);
-            if (editor.mcpSkillBusy() || editor.mcpMessage().isEmpty()) return 28;
+            if (!editor.mcpSkillBusy())
+                return failure(28, "Skill installer did not start, check the bundled ws executable");
+            if (!completed([&] { return editor.mcpSkillBusy(); }))
+                return failure(28, "Timed out waiting for the ws skill callback");
+            const auto target = client + u"/skills/winshun/SKILL.md"_s;
+            if (editor.mcpMessage().isEmpty() || (QFileInfo(target).size() > 0) != (attempt == 1))
+                return failure(28, "Unexpected skill installation result or missing status message");
+            if (!attempt && !blocker.remove())
+                return failure(28, "Cannot clear the private installation blocker");
         }
+        qInfo("Verified failed skill installation and successful retry in the preview profile");
         Updater updater;
         updater.check(true);
-        if (updater.checking() || updater.problem().isEmpty()) return 29;
+        if (updater.checking() || updater.problem().isEmpty()) return failure(29, "Preview update check was not rejected locally");
         clipboard.setState(true, false, {});
         int starts = 0, failures = 0, successes = 0;
         QObject::connect(&clipboard, &Clipboard::clipboardWriteStarted, [&] { ++starts; });
@@ -152,34 +200,32 @@ int list(const QString& file, bool clips)
         for (int i = 1; i <= 2; ++i) {
             clipboard.copyImage(image, true, true);
             if (starts != i || failures != i || successes)
-                return 20;
+                return failure(20, "Image write did not produce one start and one failure");
             clipboard.copyText(u"must not be recorded"_s, true);
             if (clipboard.items()->count() != 7 || !clipboard.flashing())
-                return 21;
+                return failure(21, "Failed text copy changed history or returned no feedback");
         }
         clipboard.recordImage(image, {});
-        QDeadlineTimer pending(3000);
-        while (clipboard.items()->count() == 7 && !pending.hasExpired())
-            QCoreApplication::processEvents(QEventLoop::AllEvents, QDeadlineTimer(20));
-        if (clipboard.items()->count() != 8 || starts != 2 || failures != 2)
-            return 22;
+        if (!completed([&] { return clipboard.items()->count() == 7; })
+            || clipboard.items()->count() != 8 || starts != 2 || failures != 2)
+            return failure(22, "Record-only image did not add exactly one item without writing the clipboard");
         qInfo("Two failed image writes paired, text rejected, record-only preserved");
-        return PreviewSearch().verify(true) ? 0 : 23;
+        return PreviewSearch().verify(true) ? 0 : failure(23, "Search results or copy action status did not match");
     }
     if (clips) {
         clipboard.setActive(true);
         clipboard.setQuery(u"会议"_s);
         if (clipboard.items()->count() != 2)
-            return 8;
+            return failure(8, "Wrong number of filtered clipboard entries");
         clipboard.setQuery({});
         qInfo() << "Clipboard rows" << clipboard.items()->count();
         if (clipboard.items()->count() != 7)
-            return 9;
+            return failure(9, "Wrong number of clipboard entries");
         return render(u"ClipboardWindow"_s, file, props, frame);
     }
     PreviewSearch sample;
     if (!sample.verify())
-        return 10;
+        return failure(10, "Search verification failed");
     props.insert(u"launcher"_s, QVariant::fromValue(&sample.launcher));
     return render(u"Main"_s, file, props, frame);
 }
@@ -188,7 +234,7 @@ int list(const QString& file, bool clips)
 int main(int argc, char** argv)
 {
     if (argc != 5 || !QByteArray(argv[1]).startsWith("--preview-") || !QByteArray(argv[2]).startsWith('/'))
-        return 1;
+        return failure(1, "Expected a preview command, absolute output path and profile");
     const auto platform = qgetenv("QT_QPA_PLATFORM");
     const bool nested = platform == "wayland" && qgetenv("WINSHUN_NESTED") == "1"
         && qgetenv("WAYLAND_DISPLAY") == "wayland-nested"
@@ -201,7 +247,7 @@ int main(int argc, char** argv)
     qmlruntime::prepare();
     QGuiApplication app(argc, argv);
     if (app.platformName().toLatin1() != platform)
-        return 16;
+        return failure(16, "Unexpected Qt platform");
     qInfo() << "QPA" << app.platformName();
     app.setApplicationName(u"WinShun"_s);
     app.setApplicationDisplayName(u"Win顺"_s);
@@ -210,19 +256,19 @@ int main(int argc, char** argv)
     Settings::useProfile(app.arguments().at(4));
     const std::wstring sample = L"项目\U00020000";
     if (wtf8::wview(wtf8::view(sample)) != sample)
-        return 11;
+        return failure(11, "UTF-16 path round trip failed");
     QIcon::setThemeSearchPaths({u"/usr/share/icons"_s});
     QIcon::setThemeName(u"breeze"_s);
     const auto font = uifont::initialize();
     qInfo() << "UI font" << font.value(u"family"_s).toString();
     if (font.value(u"family"_s).toString().isEmpty())
-        return 15;
+        return failure(15, "Cannot load the bundled interface font");
     phosphor::loadFonts();
     WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
     const auto option = app.arguments().at(1);
     const QDir output(app.arguments().at(2));
     if (output.canonicalPath() != output.absolutePath())
-        return 18;
+        return failure(18, "Output directory does not match its canonical path");
     if (option == u"--preview-actions")
         return list({}, true);
     if (option == u"--preview-settings")

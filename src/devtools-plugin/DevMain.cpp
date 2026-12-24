@@ -155,7 +155,7 @@ int main(int count, char** args)
     const QString appDir = qEnvironmentVariable("WS_APP_DIR");
     qInstallMessageHandler(ws::pluginwindow::logToStderrAsUtf8);
     QStringList arguments;
-    for (int i = 1; i < count; ++i) arguments << QString::fromLocal8Bit(args[i]);
+    for (int i = 1; i < count; ++i) arguments << QString::fromUtf8(args[i]);
     const bool preview = arguments.contains(u"--preview"_s);
 #else
 extern "C" __declspec(dllexport) int winshunDevToolsMain(const wchar_t* host, int mode)

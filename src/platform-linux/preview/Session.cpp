@@ -48,6 +48,7 @@ bool prepareSession(const QString& path)
     auto dir = QFile::encodeName(path);
     for (const char* key : {"HOME", "APPDATA", "LOCALAPPDATA"})
         qputenv(key, dir);
+    qputenv("CLAUDE_CONFIG_DIR", dir + "/claude");
     qputenv("TMPDIR", dir + "/tmp");
     qputenv("XDG_CONFIG_HOME", dir + "/config");
     qputenv("XDG_DATA_HOME", dir + "/data");

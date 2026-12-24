@@ -26,7 +26,7 @@ inline QStringList arguments()
     QStringList args;
     QFile file(QStringLiteral("/proc/self/cmdline"));
     if (file.open(QIODevice::ReadOnly))
-        for (const auto& arg:file.readAll().split('\0')) args.append(QString::fromLocal8Bit(arg));
+        for (const auto& arg:file.readAll().split('\0')) args.append(QString::fromUtf8(arg));
     return args;
 }
 inline QString applicationDir(const QStringList& args)

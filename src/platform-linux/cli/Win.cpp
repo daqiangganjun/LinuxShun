@@ -28,5 +28,5 @@ bool readFile(const std::wstring& path,std::string& data,std::size_t limit)
     data=file.read(limit+1).toStdString();
     return file.error()==QFile::NoError && data.size()<=limit;
 }
-std::wstring systemMessage(DWORD code) { return QString::fromLocal8Bit(strerror(code)).toStdWString(); }
+std::wstring systemMessage(DWORD code) { return QString::fromUtf8(strerror(code)).toStdWString(); }
 }

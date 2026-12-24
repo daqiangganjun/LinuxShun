@@ -11,7 +11,7 @@ fi
 work=$(mktemp -d "$base/live.XXXXXX")
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
-mkdir -p "$apps" "$work/profile/WinShun"
+mkdir -p "$apps" "$work/profile/WinShun" "$work/tools"
 printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nUsageReport=true\nAutomatic=false\n' >"$work/profile/WinShun/WinShun.ini"
 mkdir -p "$work/owned"
 printf '[Index]\nScope=folders\nFolders=%s/owned\n[Plugin.winshun.capture]\nEnabled=false\n' "$work" >>"$work/profile/WinShun/WinShun.ini"
@@ -23,6 +23,11 @@ if [[ ${4:-desktop} =~ ^(focus|stress)$ ]]; then
     sed -i '/^\[Clipboard\]/a Hotkey=Ctrl+Shift+F8' "$work/profile/WinShun/WinShun.ini"
 fi
 if [[ ${4:-desktop} == preview2 ]]; then
+    cat >"$work/tools/自选程序 A" <<'SH'
+#!/bin/bash
+printf '%s' "$1" >"$WORK/custom-opened"
+SH
+    chmod +x "$work/tools/自选程序 A"
     cp "$port/../../tests/data/clipboard-oriented.jpg" "$work/owned/picture.jpg"
     cp "$port/../../resources/sounds/copy.wav" "$work/owned/audio.wav"
     ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x200:rate=10 -t 3 -an -threads 1 -codec:v mpeg4 "$work/owned/movie.mp4"
@@ -33,7 +38,7 @@ if [[ ${4:-desktop} == config ]]; then
     cp "$work/profile/WinShun/WinShun.ini" "$work/dotfiles/WinShun/"
     printf '\n[Results]\nTerminal=kitty\n' >>"$work/dotfiles/WinShun/WinShun.ini"
 fi
-mkdir -p "$work/tools" "$work/home/.config/menus"
+mkdir -p "$work/home/.config/menus"
 cat > "$work/tools/kitty" <<'SH'
 #!/usr/bin/env bash
 if [[ "$*" == "-- pkexec --keep-cwd /bin/bash -i" ]]; then touch "$WORK/admin-terminal"; fi
@@ -155,9 +160,9 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     fi
 ' run "$bin" "${3:-1}" "${4:-desktop}" "$port/app" "${LANG:-C.UTF-8}" >"$work/runtime.log" 2>&1 || status=$?
 cat "$work/runtime.log"
-if [[ ${4:-} == pages ]]; then for f in "$work"/*.png; do [[ ! -f $f ]] || cp "$f" "$port/../../build/host3-screens/"; done; fi
-if [[ ${4:-desktop} == preview2 || ${4:-desktop} == host2 ]]; then
-    screens=$(dirname "$bin")/../screens-host2
+if [[ ${4:-} =~ ^(pages|preview2|host2)$ ]]; then
+    if [[ $4 == pages ]]; then screens="$port/../../build/host3-screens"
+    else screens=$(dirname "$bin")/../screens-host2; fi
     mkdir -p "$screens"
     for f in "$work"/*.png; do [[ ! -f $f ]] || cp "$f" "$screens/"; done
 fi

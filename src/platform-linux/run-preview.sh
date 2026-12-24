@@ -17,7 +17,7 @@ status=0
 for view in "${views[@]}"; do
     case "$view" in
         settings|clipboard|search|actions) ;;
-        *) echo "Usage: run-preview.sh [settings|clipboard|search]..." >&2; exit 1 ;;
+        *) echo "Usage: run-preview.sh [settings|clipboard|search|actions]..." >&2; exit 1 ;;
     esac
     session=$(mktemp -d "$out/profiles/$view.XXXXXXXX")
     echo "Running $view with $session"

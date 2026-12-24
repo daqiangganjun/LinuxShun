@@ -116,12 +116,14 @@ try:
     os.kill(child,9)
     time.sleep(1)
     env=dict(os.environ,CAPTURE_TEST="recognition",LINUXSHUN_OFFLINE="1")
-    subprocess.run([out/"bin/capture_flow",out/"capture/screens"],check=True,env=env,timeout=30)
+    screens=out/"capture/screens"
+    screens.mkdir(parents=True,exist_ok=True)
+    subprocess.run([out/"bin/capture_flow",screens],check=True,env=env,timeout=30)
     assert children() and child not in children()
     print("Restarted after exit",flush=True)
-    for image in (out/"capture/screens").glob("28-translation-Virtual-*.png"):
-        destination=Path("build/local-screens")/image.name.replace("28-translation","28-offline-translation")
-        destination.parent.mkdir(exist_ok=True)
+    for image in screens.glob("28-translation-Virtual-*.png"):
+        destination=out.parent/"local-screens"/image.name.replace("28-translation","28-offline-translation")
+        destination.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(image,destination)
     active=children()
     lm.call("shutdown")

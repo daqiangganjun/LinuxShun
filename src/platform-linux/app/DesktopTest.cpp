@@ -19,6 +19,8 @@
 #include "PictureWrite.h"
 #include "McpTools.h"
 #include <QFileDialog>
+#include <linux/input-event-codes.h>
+#include "platform/IniStore.h"
 #include <QPainter>
 #include <QDesktopServices>
 #include "platform/ContentOpen.h"

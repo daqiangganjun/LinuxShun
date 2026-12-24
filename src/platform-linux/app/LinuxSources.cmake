@@ -23,6 +23,12 @@ macro(save_qml)
 endmacro()
 
 copy_source(SettingsEditor.cpp)
+adapt([=[tr("选择程序"), {{tr("程序"), u"*.exe"_s}}]=] [=[tr("选择程序"), {{tr("程序"), u"*"_s}}]=])
+adapt([=[    if (!path.endsWith(u".exe", Qt::CaseInsensitive)) {
+        m_fileActionError = tr("请选择 .exe 程序");]=] [=[    const QFileInfo programInfo(path);
+    if (!programInfo.isFile() || !programInfo.isExecutable()) {
+        m_fileActionError = tr("请选择有执行权限的程序文件");]=])
+adapt("path.compare(program.path, Qt::CaseInsensitive) == 0" "path == program.path")
 adapt([=[    const QString root = givenRoot.trimmed().toUpper();
     if (allDrives() || root.size() != 2 || root[0] < u'A' || root[0] > u'Z' || root[1] != u':')]=]
     [=[    const QString root = QDir::cleanPath(givenRoot);
@@ -258,6 +264,7 @@ function(translation context zh en ru)
         set(messages_${lang} "${messages_${lang}}<context><name>${context}</name><message><source>${zh}</source><translation>${${lang}}</translation></message></context>\n" PARENT_SCOPE)
     endforeach()
 endfunction()
+translation(ws::SettingsEditor "请选择有执行权限的程序文件" "Select an executable file" "Выберите исполняемый файл")
 translation(ws::PluginSettings "以当前用户身份运行，不提升权限。" "Runs as the current user without elevation." "Работает от имени текущего пользователя без повышения прав.")
 translation(ws::PluginSettings "在隔离环境中以普通用户身份运行，仅插件数据目录可写。" "Runs in a sandbox. Only the plugin data directory is writable." "В изолированной среде запись доступна только в каталог данных плагина.")
 translation(ws::PluginSettings "从搜索框执行电源操作时需要确认，锁屏除外。" "Power actions from search require confirmation, except locking the screen." "Действия с питанием из поиска, кроме блокировки экрана, требуют подтверждения.")

@@ -128,7 +128,7 @@ int main(int argc,char** argv)
     QApplication app(argc,argv);
     app.setDesktopFileName(u"org.linuxshun.gesturetest"_s);
     QPlainTextEdit editor;
-    QString mode=QString::fromLocal8Bit(argv[1]);
+    QString mode=QString::fromUtf8(argv[1]);
     editor.resize(1160,500);
     editor.setPlainText(u"Gesture test"_s);
     editor.show();

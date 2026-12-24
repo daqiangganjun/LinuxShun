@@ -11,6 +11,7 @@ if (mode=="preview2") {
     VERIFY(file(u"probe5.docx"_s,makeZip({{"[Content_Types].xml","<Types/>"},
         {"_rels/.rels",R"(<Relationships><Relationship Id="s" Type="x/officeDocument" Target="word/document.xml"/></Relationships>)"},
         {"word/document.xml","<w:document><w:body><w:p><w:r><w:t>OfficePreview</w:t></w:r></w:p></w:body></w:document>"}})));
+    VERIFY(file(u"shortcut-test.txt"_s,"Local shortcut target"));
     VERIFY(file(u"broken.png"_s,"broken"));
     VERIFY(file(u"broken.pdf"_s,"%PDF-broken"));
     auto* preview=app.m_preview.get();
@@ -19,13 +20,38 @@ if (mode=="preview2") {
         return preview->window() && preview->window()->grabWindow().save(work+u"/"_s+name+u".png"_s);
     };
     VERIFY(until(visible));
+    app.hideLauncher();
+    VERIFY(until(hidden));
+    app.showSettings();
+    auto* editor=app.m_settingsEditor.data();
+    VERIFY(editor && app.m_settingsWindow && until([&]{return app.m_settingsWindow->isActive();}));
+    editor->setPreviewFollowsPointer(true);
+    editor->setPreviewRestore(true);
+    editor->setTerminal(u"kitty"_s);
+    editor->setOpenHotkey(u"Alt+Q"_s);
+    editor->setFileActionKey(-1,u"Alt+T"_s);
+    const auto program=work+u"/tools/自选程序 A"_s;
+    QTimer::singleShot(0,editor,[program] {
+        for (auto* widget:QApplication::topLevelWidgets()) {
+            if (auto* picker=qobject_cast<QFileDialog*>(widget); picker && picker->isVisible()) {
+                picker->selectFile(program);
+                QMetaObject::invokeMethod(picker,"accept");
+                if (picker->isVisible()) picker->reject();
+            }
+        }
+    });
+    editor->addResultProgram();
+    VERIFY(editor->resultPrograms().size()==1);
+    editor->setFileActionKey(0,u"Alt+J"_s);
+    VERIFY(editor->fileActionError().isEmpty());
+    app.m_settingsWindow->hide();
+    app.showLauncher();
+    VERIFY(until(visible));
     launcher->setScope(Launcher::Files);
     launcher->setQuery(u"probe"_s);
     VERIFY(until([&]{return launcher->results()->count()>=5;}));
     VERIFY(input(u"clip-preview"_s));
     VERIFY(until([&]{return preview->isOpen() && preview->window() && preview->window()->isExposed() && w->isActive();}));
-    launcher->setPreviewFollowsPointer(true);
-    launcher->setPreviewRestore(true);
     const auto nextRow=(launcher->currentRow()+1)%launcher->results()->count();
     launcher->previewHover(nextRow);
     VERIFY(until([&]{return preview->path()==launcher->results()->at(nextRow)->path;}));
@@ -42,16 +68,26 @@ if (mode=="preview2") {
         const auto* selected=launcher->results()->at(launcher->currentRow());
         return selected && preview->isShowing(selected->path) && preview->path()==selected->path;
     }));
-    launcher->setPreviewHotkey(u"Alt+U"_s);
-    VERIFY(launcher->isPreviewKey(Qt::Key_U,Qt::AltModifier));
+    // 常驻插件回写也会触发设置重读。走编辑器的保存和应用流程。
+    editor->setPreviewHotkey(u"Alt+U"_s);
+    VERIFY(editor->previewHotkeyError().isEmpty() && launcher->isPreviewKey(Qt::Key_U,Qt::AltModifier));
+    VERIFY(ini::flush(Settings::filePath(),std::chrono::seconds(2)));
+    Settings saved;
+    saved.load();
+    VERIFY(saved.previewHotkey==u"Alt+U" && saved.previewRestore && saved.previewFollowsPointer);
+    VERIFY(saved.openHotkey==u"Alt+Q" && saved.terminalHotkey==u"Alt+T");
+    VERIFY(saved.resultPrograms.size()==1 && saved.resultPrograms.first().path==program
+        && saved.resultPrograms.first().hotkey==u"Alt+J");
+    app.reloadSettings();
+    VERIFY(!launcher->isPreviewKey(Qt::Key_P,Qt::AltModifier) && launcher->isPreviewKey(Qt::Key_U,Qt::AltModifier));
+    VERIFY(launcher->isOpenKey(Qt::Key_Q,Qt::AltModifier));
+    VERIFY(launcher->fileActionKey(Qt::Key_T,Qt::AltModifier)==Launcher::OpenTerminal);
+    VERIFY(launcher->fileActionKey(Qt::Key_J,Qt::AltModifier)>=0);
     VERIFY(input(u"preview-key"_s));
-    if (!until([&]{return !preview->isOpen();})) {
-        qCritical() << "Preview shortcut mismatch" << launcher->currentRow() << preview->path()
-            << launcher->isPreviewKey(Qt::Key_U,Qt::AltModifier) << w->activeFocusItem();
-        VERIFY(false);
-    }
+    VERIFY(until([&]{return !preview->isOpen();}) && launcher->query()==u"probe");
     VERIFY(input(u"preview-key"_s));
-    VERIFY(until([&]{return preview->isOpen();}));
+    VERIFY(until([&]{return preview->isOpen();}) && launcher->query()==u"probe");
+    qInfo("Custom preview shortcut closed and reopened the preview without inserting text");
     QElapsedTimer timer;
     timer.start();
     for (int i=0;i<50;++i) {
@@ -116,6 +152,38 @@ if (mode=="preview2") {
         VERIFY(shot(name));
     }
     preview->close();
+    app.hideLauncher();
+    VERIFY(until(hidden));
+    const auto target=folder+u"shortcut-test.txt"_s;
+    const auto runAction=[&](int code, const QString& output, const QByteArray& expected) {
+        app.showLauncher(u"shortcut-test.txt"_s);
+        // Launcher::trigger 在结果行刚被替换时保护 800 毫秒，确认目标行稳定后再操作。
+        QElapsedTimer stable;
+        if (!until([&] {
+            if (!visible() || launcher->searching() || launcher->currentRow()!=0
+                || launcher->results()->count()!=1 || launcher->results()->at(0)->path!=target) {
+                stable.invalidate();
+                return false;
+            }
+            if (!stable.isValid()) stable.start();
+            return stable.elapsed()>=800;
+        })) {
+            qWarning("Shortcut target did not settle");
+            return false;
+        }
+        if (!input(u"integration:%1+%2"_s.arg(KEY_LEFTALT).arg(code)) || !until(hidden)) {
+            qWarning()<<"Shortcut did not dismiss launcher"<<code<<launcher->statusText();
+            return false;
+        }
+        return until([&]{
+            QFile result(work+u'/' +output);
+            return result.open(QIODevice::ReadOnly) && result.readAll()==expected;
+        });
+    };
+    VERIFY(runAction(KEY_T,u"terminal"_s,folder.chopped(1).toUtf8()+"|0"));
+    VERIFY(runAction(KEY_J,u"custom-opened"_s,target.toUtf8()));
+    VERIFY(runAction(KEY_Q,u"opened"_s,target.toUtf8()));
+    qInfo("Terminal, custom program and open shortcuts delivered their selected target");
     VERIFY(second({u"--show-preview"_s,folder+u"probe2.md"_s}));
     VERIFY(until([&]{return app.m_standalonePreview && app.m_standalonePreview->kind()==FilePreview::Text;}));
     app.m_standalonePreview->close();

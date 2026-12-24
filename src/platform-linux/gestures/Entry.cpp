@@ -28,7 +28,7 @@ int run(int argc,char** argv,std::function<int()> task)
     app.setApplicationName(u"WinShunGestures"_s);
     app.setDesktopFileName(u"org.linuxshun.gestures"_s);
     app.setQuitOnLastWindowClosed(false);
-    if (paste) return holdPaste(QString::fromLocal8Bit(argv[2]));
+    if (paste) return holdPaste(QString::fromUtf8(argv[2]));
     std::thread sdk;
     QTimer::singleShot(0,&app,[&] {
         sdk=std::thread([&]{

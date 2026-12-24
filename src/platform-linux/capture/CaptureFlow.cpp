@@ -816,10 +816,27 @@ private slots:
         QVERIFY(toggle && toggle->isVisible());
         auto* flick = app.m_settingsWindow->findChild<QQuickItem*>(u"captureSettingsFlick"_s);
         QVERIFY(flick);
-        flick->setProperty("contentY", toggle->mapToScene({0, 0}).y() - 380);
-        QTest::qWait(100);
+        // 切换分组后会重新排版。按滚动视口中的实际位置确认命中，只点击一次。
+        auto* settings = app.m_settingsWindow.data();
+        QPoint point;
+        const auto ready = [&] {
+            const auto center = toggle->boundingRect().center();
+            const auto local = toggle->mapToItem(flick, center);
+            if (!flick->contains(local)) {
+                const auto y = flick->property("contentY").toReal() + local.y() - flick->height() / 2;
+                flick->setProperty("contentY", y);
+                return false;
+            }
+            const auto target = toggle->mapToScene(center).toPoint();
+            if (point == target && toggle->property("hovered").toBool())
+                return true;
+            point = target;
+            QTest::mouseMove(settings, point);
+            return false;
+        };
+        QVERIFY2(QTest::qWaitFor(ready, 1000), "Capture key hints switch did not receive the pointer");
         const bool hints = app.m_settings.options().keyHints;
-        QTest::mouseClick(app.m_settingsWindow.data(), Qt::LeftButton, {}, toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+        QTest::mouseClick(settings, Qt::LeftButton, {}, point);
         QTRY_COMPARE_WITH_TIMEOUT(app.m_settings.options().keyHints, !hints, 1000);
         QCOMPARE(CaptureOptions::load(data.filePath(u"capture.ini"_s)).keyHints, !hints);
         app.m_settings.setCaptureSaveFolder(screens.path());

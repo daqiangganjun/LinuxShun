@@ -195,7 +195,9 @@ if (mode.startsWith("installed-pack-")) {
     }
     if (group==u"desktop") {
         VERIFY(begin(u"break"_s) && search(u"break "_s,{},u"pause"_s));
-        VERIFY(enter(row({},u"pause"_s)) && until([&]{return QFileInfo::exists(host.dataDir(id)+u"/pause.txt"_s);}));
+        // 插件先写入暂停文件，再回复隐藏窗口。等宿主处理完回复再重新查询。
+        const auto pauseFile=host.dataDir(id)+u"/pause.txt"_s;
+        VERIFY(enter(row({},u"pause"_s)) && until([&]{return hidden() && read(pauseFile).trimmed()=="-1";}));
         VERIFY(search(u"break "_s,{},u"resume"_s) && shot(u"break"_s) && stop(id));
         VERIFY(begin(u"topmost"_s) && search(u"top Clipboard"_s,u"Clipboard integration"_s));
         VERIFY(shot(u"windows"_s));

@@ -105,7 +105,7 @@ std::unordered_map<Pid,std::wstring> windowTitles()
     return titles;
 }
 std::wstring descriptionOf(const std::wstring& path) { return QFileInfo(QString::fromStdWString(path)).fileName().toStdWString(); }
-std::wstring errorText(Pid code) { return QString::fromLocal8Bit(strerror(code)).toStdWString(); }
+std::wstring errorText(Pid code) { return QString::fromUtf8(strerror(code)).toStdWString(); }
 
 Ending end(Pid pid, std::uint64_t started, bool children)
 {

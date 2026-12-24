@@ -306,6 +306,11 @@ target_include_directories(wscapture SYSTEM PRIVATE ${kde}/ort/include)
 target_link_libraries(wscapture PRIVATE microtex Qt6::Network)
 qt_add_resources(wscapture microtex_font PREFIX /microtex BASE "${repo}/third_party/microtex/res"
     FILES "${repo}/third_party/microtex/res/latinmodern-math.clm2")
+# OCR 测试从可执行文件目录加载校验过的运行库。与 test.sh models 的权限要求一致。
+file(REAL_PATH "${CMAKE_CURRENT_BINARY_DIR}" capture_test_dir)
+if(capture_test_dir STREQUAL CMAKE_CURRENT_BINARY_DIR AND NOT capture_test_dir STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    execute_process(COMMAND chmod go-w "${capture_test_dir}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
 foreach(test smartredact formula clothesline collage stitch ocr ocrpackage qrencode)
     add_executable(tst_${test} ${repo}/tests/tst_${test}.cpp)
     target_link_libraries(tst_${test} PRIVATE wscapture Qt6::Test)

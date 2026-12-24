@@ -66,8 +66,10 @@ bool PreviewSearch::verify(bool testActions)
         if (testActions && scope == Launcher::Files && expected == 1) {
             for (auto action : {Launcher::CopyItem, Launcher::CopyPath, Launcher::CopyName, Launcher::CutItem}) {
                 launcher.trigger(0, action);
-                if (!launcher.statusText().contains(u"暂不支持"))
+                if (!launcher.statusText().contains(u"暂不支持")) {
+                    qCritical() << "Missing rejection for offscreen clipboard action" << action;
                     return false;
+                }
             }
         }
         return !launcher.searching() && launcher.results()->count() == expected;
