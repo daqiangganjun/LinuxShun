@@ -3,6 +3,8 @@
 #include <QStorageInfo>
 #include <QDir>
 #include <dirent.h>
+#include <deque>
+#include <filesystem>
 #include <sys/stat.h>
 #include <set>
 
@@ -36,7 +38,7 @@ Mounts::Mounts(QByteArray input)
         auto path = columns.at(4);
         path.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
         const auto fs = columns.at(sep + 1);
-        const bool special = fs.startsWith("fuse") || fs.startsWith("nfs") || fs == "cifs" || fs == "smb3"
+        const bool special = (fs.startsWith("fuse") && fs != "fuseblk") || fs.startsWith("nfs") || fs == "cifs" || fs == "smb3"
             || fs == "9p" || fs == "ceph" || fs == "autofs" || fs == "afs" || fs == "proc" || fs == "sysfs"
             || fs == "devtmpfs" || fs == "devpts" || fs.startsWith("cgroup") || fs == "debugfs" || fs == "tracefs"
             || fs == "tmpfs" || fs == "bpf" || fs == "hugetlbfs" || fs == "nsfs"
@@ -68,12 +70,51 @@ void Tree::select(const std::vector<std::wstring>& paths)
     });
 }
 
+// 保留下每一跳及尚不存在的目标，便于监听链接替换和目标恢复。
+std::vector<std::wstring> rootRoute(const std::wstring& path)
+{
+    namespace fs = std::filesystem;
+    if (forbidden(path)) return {path};
+    const fs::path start(raw(path));
+    std::deque<fs::path> todo(start.begin(), start.end());
+    fs::path current;
+    std::vector<std::wstring> route;
+    while (!todo.empty()) {
+        auto part = std::move(todo.front());
+        todo.pop_front();
+        if (part.empty() || part == ".") continue;
+        if (part == "..") {
+            current = current.parent_path();
+            continue;
+        }
+        current /= part;
+        if (current == "/") continue;
+        const auto name = text(current.native()).toStdWString();
+        if (forbidden(name)) break;
+        std::error_code error;
+        const auto target = fs::read_symlink(current, error);
+        if (error == std::errc::invalid_argument) continue;
+        if (error) {
+            for (const auto& rest : todo) current /= rest;
+            break;
+        }
+        if (route.size() == 40) break;
+        route.push_back(name);
+        current = current.parent_path();
+        todo.insert(todo.begin(), target.begin(), target.end());
+    }
+    route.push_back(text(current.native()).toStdWString());
+    return route;
+}
+
 bool Tree::bindRoot(const std::wstring& path)
 {
-    const auto physical = bounded([path] { return canonical(path, false); });
-    if (!physical || physical->empty() || forbidden(*physical)) return false;
+    const auto route = bounded([path] { return rootRoute(path); });
+    const auto& physical = route ? route->back() : path;
     std::unique_lock lock(mutex);
-    roots[path] = *physical;
+    if (roots[path] == physical) return false;
+    forget(path);
+    roots[path] = physical;
     return true;
 }
 
@@ -90,15 +131,22 @@ std::wstring Tree::real(std::wstring_view path, bool includeLast) const
             }
         }
     }
-    return target ? *target + std::wstring(path.substr(prefix)) : std::wstring(path);
+    if (!target) return std::wstring(path);
+    if (*target == L"/" && path.size() > prefix && path[prefix] == L'/') return std::wstring(path.substr(prefix));
+    return *target + std::wstring(path.substr(prefix));
 }
 
 bool Tree::allowed(std::wstring_view path, std::wstring_view disk) const
 {
     std::shared_lock lock(mutex);
+    std::wstring_view selected;
+    std::size_t longest = 0;
     for (auto& [alias, base] : roots)
-        if (under(path, alias) && under(disk, base)) return !mounts.load()->blocked(disk, base);
-    return !mounts.load()->blocked(disk);
+        if (alias.size() > longest && under(path, alias)) {
+            longest = alias.size();
+            selected = base;
+        }
+    return !mounts.load()->blocked(disk, under(disk, selected) ? selected : std::wstring_view{});
 }
 
 std::wstring Tree::target(std::wstring_view path) const
@@ -191,6 +239,11 @@ Listing enumerate(const Crawler& crawler, const Crawler::Root& root, const std::
         }
         bool folder = p.attributes & FILE_ATTRIBUTE_DIRECTORY;
         auto wide = folder ? text(rawName).toStdWString() : std::wstring{};
+        if (folder && tree) {
+            std::shared_lock lock(tree->mutex);
+            if (tree->roots.size() > 1 && tree->roots.contains(join(root.path, wide))) continue;
+        }
+        if (folder && disk != root.path && crawler.isExcludedDir(join(disk, wide), wide)) continue;
         const auto before = out.items.size();
         crawler.addToListing(out, root, rawName, wide, Crawler::attributeFlags(p.attributes),
             Crawler::shouldDescend(p.attributes, p.reparseTag), 0, p.modified, p.size, p.created);
@@ -208,6 +261,7 @@ bool list(const Crawler& crawler, const Crawler::Root& root, DirListing& out, st
     if (crawler.isExcludedPath(root.path)) return false;
     const auto tree = crawler.tree;
     const auto disk = tree ? tree->real(root.path) : root.path;
+    if (disk != root.path && crawler.isExcludedPath(disk)) return false;
     if (tree && !tree->allowed(root.path, disk)) return false;
     auto result = bounded([crawler, root, disk, stop] { return enumerate(crawler, root, disk, stop); },
         [stop] { return stop.stop_requested(); }, std::chrono::seconds(30));
@@ -226,6 +280,7 @@ PathProbe probe(const Crawler& crawler, const std::wstring& path)
 {
     auto tree = crawler.tree;
     const auto disk = tree ? tree->real(path, false) : path;
+    if (disk != path && crawler.isExcludedPath(disk)) return {};
     if (tree && !tree->allowed(path, disk)) {
         if (auto watcher = tree->watcher.load().lock()) watcher->skip(path);
         return {};

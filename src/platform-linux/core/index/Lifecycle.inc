@@ -11,6 +11,7 @@
 #include "index/shared/Lifecycle_Launch.inc"
     const auto ran = qScopeGuard([this, stop] {
         if (!stop.stop_requested()) {
+            if (auto watcher = m_watcher.load()) watcher->reportFailures();
             m_local->stable = true;
             setRefreshing(false);
             m_contentIndexer->resume();
@@ -26,5 +27,5 @@
     auto volumes = listLocalVolumes(true, suspended, scope->all(), &unready);
     for (const auto& f : scope->all()) {
         if (stop.stop_requested()) return;
-        m_local->tree->bindRoot(f);
+        if (m_local->tree->bindRoot(f) && !contains(rewalk, f)) rewalk.push_back(f);
     }

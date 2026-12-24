@@ -1,4 +1,8 @@
     const auto stillThere = [](const std::wstring&) { return false; };
+    const auto report = qScopeGuard([this] {
+        if (!m_running.load())
+            if (auto watcher = m_watcher.load()) watcher->reportFailures();
+    });
     std::vector<std::wstring> retry;
     std::erase_if(changes, [&](const FsChange& c) {
         if (c.retry) retry.push_back(c.path);
@@ -18,7 +22,10 @@
         }
     }
 #include "index/shared/Changes_TranslateChanges.inc"
-            std::move(changes), [&](std::wstring_view) -> const std::vector<std::wstring>& { return scope->all(); },
+            std::move(changes), [&](std::wstring_view path) -> const std::vector<std::wstring>& {
+                const auto& root = scope->on(path);
+                return root.empty() ? scope->all() : root;
+            },
 #include "index/shared/Changes_OnChanges.inc"
 #include "index/shared/Changes_Dirty.inc"
     const bool wakeForPrune = autoLinkTouched;

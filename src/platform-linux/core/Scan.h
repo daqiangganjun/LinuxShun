@@ -38,6 +38,7 @@ struct Tree {
 bool list(const Crawler& crawler, const Crawler::Root& root, DirListing& out, std::stop_token stop = {});
 PathProbe probe(const Crawler& crawler, const std::wstring& path);
 std::wstring canonical(std::wstring_view path, bool followLast);
+std::vector<std::wstring> rootRoute(const std::wstring& path);
 std::string raw(std::wstring_view name);
 }
 }

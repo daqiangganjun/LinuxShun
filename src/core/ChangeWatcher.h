@@ -103,6 +103,7 @@ public:
     Coverage coverage(std::wstring_view path) const;
     void track(int fd, const std::wstring& path);
     void failed(const std::wstring& path, int error);
+    void reportFailures();
     void managedByCrawler();
     void skip(const std::wstring& path);
     void shutdown();

@@ -452,6 +452,113 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(find(service, root + u"/local"_s) != kNoEntry, 8000);
     }
 
+    void selectedLinkRoot()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto one = tmp.filePath(u"one"_s), two = tmp.filePath(u"two"_s);
+        const auto link = tmp.filePath(u"资料"_s), next = tmp.filePath(u"next"_s);
+        const auto before = qgetenv("HOME");
+        const auto cleanup = qScopeGuard([&] {
+            qputenv("HOME", before);
+            QFile::remove(next);
+            QFile::remove(link);
+        });
+        QVERIFY(QDir().mkdir(one) && QDir().mkdir(two));
+        QVERIFY(writeFile(one + u"/first.txt"_s) && writeFile(two + u"/second.txt"_s));
+        QVERIFY(QFile::link(one, link));
+        QVERIFY(QDir().mkdir(one + u"/excluded"_s));
+        qputenv("HOME", QFile::encodeName(link));
+        QCOMPARE(QDir::homePath(), link);
+        const std::vector roots{link.toStdWString()};
+        for (int mode = 0; mode < 4; ++mode) {
+            IndexService::Options options;
+            options.rules.excludedPaths = {(one + u"/excluded"_s).toStdWString()};
+            if (mode == 0) options.selectedDrives = roots;
+            if (mode == 1) {
+                options.folders.emplace();
+                options.extraFolders = roots;
+            }
+            if (mode == 3) options.folders = roots;
+            IndexService service(tmp.filePath(u"store%1"_s.arg(mode)), options);
+            service.start();
+            QTRY_VERIFY(!service.isRefreshing());
+            QCOMPARE(service.folderStatuses().front().path, roots.front());
+            QVERIFY(find(service, link + u"/first.txt"_s) != kNoEntry);
+            QCOMPARE(find(service, link + u"/excluded"_s), kNoEntry);
+            QCOMPARE(find(service, one + u"/first.txt"_s), kNoEntry);
+            if (mode != 3) continue;
+            QVERIFY(writeFile(one + u"/live.txt"_s));
+            QTRY_VERIFY(find(service, link + u"/live.txt"_s) != kNoEntry);
+            QVERIFY(!::symlink("two", QFile::encodeName(next)));
+            QVERIFY(!::rename(QFile::encodeName(next), QFile::encodeName(link)));
+            QTRY_VERIFY_WITH_TIMEOUT(find(service, link + u"/second.txt"_s) != kNoEntry, 8000);
+            QCOMPARE(find(service, link + u"/first.txt"_s), kNoEntry);
+            const auto moved = tmp.filePath(u"moved"_s);
+            QVERIFY(QDir().rename(two, moved));
+            QTRY_VERIFY_WITH_TIMEOUT(find(service, link + u"/second.txt"_s) == kNoEntry, 8000);
+            QVERIFY(QDir().rename(moved, two));
+            QTRY_VERIFY_WITH_TIMEOUT(find(service, link + u"/second.txt"_s) != kNoEntry, 8000);
+            QVERIFY(writeFile(two + u"/after.txt"_s));
+            QTRY_VERIFY(find(service, link + u"/after.txt"_s) != kNoEntry);
+        }
+    }
+
+    void coverageSummary()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        IndexService::Options options;
+        options.folders.emplace();
+        QList<QByteArray> paths;
+        const auto restore = qScopeGuard([&] { for (const auto& path : paths) chmod(path, 0700); });
+        for (int count : {2, 3}) {
+            const auto root = tmp.filePath(u"private-%1"_s.arg(count));
+            options.folders->push_back(root.toStdWString());
+            for (int i = 0; i < count; ++i) {
+                auto name = root + u"/dir%1"_s.arg(i);
+                QVERIFY(QDir().mkpath(name));
+                paths.append(QFile::encodeName(name));
+                QVERIFY(!chmod(paths.back(), 0000));
+            }
+        }
+        QTest::ignoreMessage(QtWarningMsg, "Directory coverage incomplete: 2 directories (errno 13: 2)");
+        QTest::ignoreMessage(QtWarningMsg, "Directory coverage incomplete: 3 directories (errno 13: 3)");
+        QTest::failOnWarning(QRegularExpression(u"^Directory coverage incomplete"_s));
+        IndexService service(tmp.filePath(u"store"_s), options);
+        service.start();
+        QTRY_VERIFY(!service.isRefreshing());
+        QCOMPARE(service.folderStatuses()[0].failed, 2u);
+        QCOMPARE(service.folderStatuses()[1].failed, 3u);
+    }
+
+    void extraLinkUnderHome()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto home = tmp.filePath(u"home"_s);
+        const auto target = home + u"/real"_s, alias = home + u"/alias"_s;
+        const auto before = qgetenv("HOME");
+        const auto cleanup = qScopeGuard([&] {
+            qputenv("HOME", before);
+            QFile::remove(alias);
+        });
+        QVERIFY(QDir().mkpath(target) && QFile::link(target, alias));
+        qputenv("HOME", QFile::encodeName(home));
+        QCOMPARE(QDir::homePath(), home);
+        IndexService::Options options;
+        options.extraFolders = {alias.toStdWString()};
+        options.content.enabled = false;
+        IndexService service(tmp.filePath(u"store"_s), options);
+        service.start();
+        QTRY_VERIFY(!service.isRefreshing());
+        QCOMPARE(service.folderStatuses().size(), 2u);
+        QVERIFY(writeFile(target + u"/item"_s));
+        QTRY_VERIFY(find(service, alias + u"/item"_s) != kNoEntry);
+        QTRY_VERIFY(find(service, target + u"/item"_s) != kNoEntry);
+        QCOMPARE(service.itemCount(), 5u);
+    }
+
     void subtreeFailure()
     {
         QTemporaryDir tmp;
@@ -581,6 +688,8 @@ private slots:
             "5 1 0:4 / /user/remote rw - nfs4 x rw\n6 1 0:5 / /user/p rw - proc x rw\n");
         QVERIFY(mounts.blocked(L"/user/bind") && !mounts.blocked(L"/user/data"));
         QVERIFY(mounts.blocked(L"/user/ssh/a") && mounts.blocked(L"/user/p"));
+        const posix::Mounts local("7 1 8:3 / /user/ntfs rw - fuseblk /dev/sdb1 rw\n");
+        QVERIFY(!local.blocked(L"/user/ntfs/music"));
         QVERIFY(mounts.blocked(L"/user/remote") && !mounts.blocked(L"/user/remote/a", L"/user/remote"));
         auto result = posix::bounded([] { QThread::msleep(300); return 9; }, {}, std::chrono::milliseconds(30));
         QVERIFY(!result);

@@ -26,6 +26,9 @@ set(CMAKE_AUTOGEN_PARALLEL 2)
 include_directories("${generated}")
 enable_testing()
 
+file(WRITE "${generated}/upstream-blocks.tsv" "")
+add_test(NAME upstream_gaps COMMAND python3 "${port}/check-upstream.py" --build-dir "${generated}")
+
 # 部分纯函数与 Win32 实现同文件。只共享指定的定义，锚点变化时配置失败。
 function(upstream_block output file first after)
     if(output STREQUAL "cleanName")
@@ -42,6 +45,11 @@ function(upstream_block output file first after)
     math(EXPR length "${end} - ${begin}")
     string(SUBSTRING "${code}" ${begin} ${length} body)
     file(CONFIGURE OUTPUT "${generated}/${output}.inc" CONTENT "${body}" @ONLY)
+    # 记录调用展开后的锚点，检查时从当前源码重新定位，不能沿用旧行号。
+    file(RELATIVE_PATH relative "${repo}" "${file}")
+    string(HEX "${first}" start_hex)
+    string(HEX "${after}" end_hex)
+    file(APPEND "${generated}/upstream-blocks.tsv" "${relative}\t${start_hex}\t${end_hex}\n")
 endfunction()
 
 include(${repo}/cmake/Download.cmake)

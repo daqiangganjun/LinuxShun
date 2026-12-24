@@ -19,7 +19,7 @@ struct Root {
     std::wstring path;
     std::map<int, std::set<std::wstring>> aliases;
     std::map<std::wstring, int> watches;
-    std::map<int, std::wstring> parents;
+    std::map<int, std::set<std::wstring>> parents;
     std::map<int, unsigned> retired;
     bool incomplete = false;
     int parentError = 0;
@@ -69,7 +69,8 @@ struct Root {
                 if (auto parent = parents.find(e.wd); parent != parents.end()) {
                     if ((e.mask & (IN_MOVE_SELF | IN_DELETE_SELF | IN_UNMOUNT)) ||
                         (e.len && (e.mask & (IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE | IN_CREATE))
-                            && posix::text(e.name).toStdWString() == parent->second)) {
+                            && parent->second.contains(posix::text(e.name).toStdWString()))) {
+                        forget(path);
                         batch.push_back({Kind::Removed, path});
                         batch.push_back({Kind::Added, path});
                     }
@@ -126,6 +127,7 @@ struct ChangeWatcher::Platform {
         int error = 0;
     };
     std::map<std::wstring, Gap> gaps;
+    std::set<std::wstring> pending;
     std::set<std::wstring> skipped;
     int limit = -1;
     bool managed = false;
@@ -139,7 +141,7 @@ struct ChangeWatcher::Platform {
     {
         auto& gap = gaps[path];
         const auto now = Clock::now();
-        if (!gap.error) qWarning("Directory coverage incomplete (errno %d)", error);
+        pending.insert(path);
         gap.error = error;
         if (gap.due == Clock::time_point::max() || gap.due <= now) {
             gap.due = now + gap.backoff.next(now);
@@ -254,21 +256,26 @@ void ChangeWatcher::ancestors(const std::wstring& root, const std::wstring& path
             m_platform->wake();
         }
     }
-    auto result = posix::bounded([path, target] {
-        std::map<int, std::wstring> list;
-        int error = 0;
-        for (auto dir = std::wstring_view(path); dir.size() > 1;) {
-            auto child = posix::leaf(dir);
-            dir = dir.substr(0, std::max<std::size_t>(1, dir.rfind(L'/')));
-            posix::Fd fd(posix::openPath(posix::native(dir), O_DIRECTORY | O_PATH));
-            if (fd.fd < 0 && errno == ENOENT) continue;
-            if (fd.fd < 0) { error = errno; continue; }
-            const auto alias = "/proc/self/fd/" + QByteArray::number(fd.fd);
-            auto wd = inotify_add_watch(target->queue.fd, alias, IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO
-                | IN_MOVE_SELF | IN_DELETE_SELF | IN_MASK_ADD);
-            if (wd < 0) { error = errno; continue; }
-            list.emplace(wd, child);
+    auto result = posix::bounded([root, path, target] {
+        std::map<int, std::set<std::wstring>> list;
+        const auto route = posix::rootRoute(root);
+        int error = route.back() == path ? 0 : EAGAIN;
+        for (const auto& step : route) {
+            if (posix::forbidden(step)) continue;
+            for (auto dir = std::wstring_view(step); dir.size() > 1;) {
+                auto child = posix::leaf(dir);
+                dir = dir.substr(0, std::max<std::size_t>(1, dir.rfind(L'/')));
+                posix::Fd fd(posix::openPath(posix::native(dir), O_DIRECTORY | O_PATH));
+                if (fd.fd < 0 && errno == ENOENT) continue;
+                if (fd.fd < 0) { error = errno; continue; }
+                const auto alias = "/proc/self/fd/" + QByteArray::number(fd.fd);
+                auto wd = inotify_add_watch(target->queue.fd, alias, IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO
+                    | IN_MOVE_SELF | IN_DELETE_SELF | IN_MASK_ADD);
+                if (wd < 0) { error = errno; continue; }
+                list[wd].emplace(child);
+            }
         }
+        if (route != posix::rootRoute(root)) error = EAGAIN;
         return std::pair(std::move(list), error);
     });
     std::lock_guard guard(m_mutex);
@@ -286,6 +293,29 @@ void ChangeWatcher::failed(const std::wstring& path, int error)
 {
     std::lock_guard guard(m_mutex);
     m_platform->fail(path, error);
+}
+void ChangeWatcher::reportFailures()
+{
+    std::map<std::wstring, std::map<int, int>> failures;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const auto& path : m_platform->pending) {
+            const auto gap = m_platform->gaps.find(path);
+            if (gap == m_platform->gaps.end()) continue;
+            if (auto root = m_platform->owner(path)) ++failures[root->path][gap->second.error];
+        }
+        m_platform->pending.clear();
+    }
+    for (const auto& [root, errors] : failures) {
+        int count = 0;
+        QByteArray details;
+        for (auto [error, n] : errors) {
+            count += n;
+            if (!details.isEmpty()) details += ", ";
+            details += "errno " + QByteArray::number(error) + ": " + QByteArray::number(n);
+        }
+        qWarning("Directory coverage incomplete: %d %s (%s)", count, count == 1 ? "directory" : "directories", details.constData());
+    }
 }
 void ChangeWatcher::managedByCrawler()
 {
