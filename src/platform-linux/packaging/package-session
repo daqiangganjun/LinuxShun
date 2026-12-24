@@ -1,0 +1,126 @@
+#!/usr/bin/python3 -I
+"""包管理器通过已启动实例的本地套接字请求退出；重启由原用户会话负责。"""
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import struct
+import sys
+import time
+import threading
+
+program = '/usr/bin/WinShun'
+pending = Path('/run/linuxshun.pending')
+
+
+def resume():
+    parent = int(sys.argv[2])
+    # 退出完成且 dpkg 已提交或回滚后才打开程序。
+    for _ in range(2400):
+        if not pending.exists() and not Path(f'/proc/{parent}').exists():
+            if Path(program).is_file():
+                os.execv(program, [program, '--background', *sys.argv[3:]])
+            return
+        time.sleep(0.25)
+    sys.exit('Timed out waiting for package transaction')
+
+
+TIMEOUT = 60
+ERRORS = {
+    b'SETTINGS': 'settings write failed (locked file, permissions or disk space)',
+    b'INDEX': 'index snapshot write failed (permissions or disk space)',
+    b'BUSY': 'index refresh in progress',
+    b'SHORTCUT': 'could not restore Meta+V',
+    b'RESTART': 'could not start session helper',
+}
+
+
+def transact(clients, action, timeout=TIMEOUT):
+    end = time.monotonic() + timeout
+    failures = []
+
+    def request(item):
+        pid, uid, sock, handle = item
+        stage = 'send'
+        try:
+            with sock:
+                sock.settimeout(max(0.001, end - time.monotonic()))
+                sock.sendall(action.encode() + b'\n')
+                stage = 'save confirmation'
+                reply = sock.recv(64)
+                if reply != b'OK':
+                    raise RuntimeError(ERRORS.get(reply, 'invalid reply or closed connection'))
+                stage = 'exit'
+                poller = select.poll()
+                poller.register(handle, select.POLLIN)
+                if not poller.poll(max(0, int((end - time.monotonic()) * 1000))):
+                    raise TimeoutError('timed out')
+        except (OSError, RuntimeError) as error:
+            failures.append(f'PID {pid}, UID {uid}, {stage}: {error}')
+        finally:
+            os.close(handle)
+
+    # 每个实例立即收到请求，退出等待共用同一个截止时间。
+    workers = [threading.Thread(target=request, args=(client,)) for client in clients]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    if failures:
+        raise RuntimeError('; '.join(failures))
+
+
+def stop(action):
+    sockets = Path('/proc/net/unix')
+    if not sockets.exists():
+        return
+    clients = []
+    failures = []
+    for entry in sockets.read_text(errors='replace').splitlines():
+        match = re.search(r' (@linuxshun\.package\.(\d+)@*)$', entry)
+        if not match:
+            continue
+        pid = int(match[2])
+        try:
+            if not os.path.samefile(f'/proc/{pid}/exe', program):
+                continue
+            client = socket.socket(socket.AF_UNIX)
+            client.setblocking(False)
+            client.connect(match[1].replace('@', '\0'))
+            peer, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if peer == pid:
+                clients.append((pid, uid, client, os.pidfd_open(pid)))
+            else:
+                client.close()
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+        except OSError as error:
+            try:
+                uid = os.stat(f'/proc/{pid}').st_uid
+            except FileNotFoundError:
+                continue
+            failures.append(f'PID {pid}, UID {uid}, connection: {error}')
+    if clients:
+        pending.write_text(action + '\n')
+        try:
+            transact(clients, action)
+        except RuntimeError as error:
+            failures.append(str(error))
+        finally:
+            if failures:
+                pending.unlink(missing_ok=True)
+    if failures:
+        raise RuntimeError('; '.join(failures))
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'wait':
+        resume()
+    elif sys.argv[1] in ('upgrade', 'remove') and os.geteuid() == 0:
+        try:
+            stop(sys.argv[1])
+        except (RuntimeError, OSError) as error:
+            sys.exit(f'LinuxShun: unable to stop session safely: {error}. Quit LinuxShun first and retry.')
+    else:
+        sys.exit('Invalid package operation')

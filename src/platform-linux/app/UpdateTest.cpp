@@ -22,6 +22,32 @@ int main(int argc, char** argv)
     QTemporaryDir profile;
     if (!profile.isValid()) return 1;
     Settings::useProfile(profile.path());
+#ifdef LINUXSHUN_UPDATE_TEST
+    if (app.arguments().contains(u"--package"_s)) {
+        Updater updater;
+        QEventLoop loop;
+        QObject::connect(&updater, &Updater::changed, &loop, [&] {
+            if (!updater.checking()) loop.quit();
+        });
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        updater.check(true);
+        if (updater.checking()) loop.exec();
+        if (!updater.available() || !updater.problem().isEmpty()) return 5;
+        if (!updater.packageInstall()) { qInfo("Manual release only"); return 0; }
+        QObject::connect(&updater, &Updater::installChanged, &loop, [&] {
+            if (updater.installStage().isEmpty()) loop.quit();
+        });
+        updater.install();
+        if (app.arguments().contains(u"--cancel"_s)) updater.cancelInstall();
+        if (!updater.installStage().isEmpty()) loop.exec();
+        if (!updater.installStage().isEmpty()) return 6;
+        if (!updater.installProblem().isEmpty()) {
+            qInfo("Installer failure reported");
+            return 7;
+        }
+        return 0;
+    }
+#endif
     QTcpServer server;
     if (!server.listen(QHostAddress::LocalHost)) return 2;
     qputenv("WINSHUN_UPDATE_FEED", "http://127.0.0.1:" + QByteArray::number(server.serverPort()) + "/latest");

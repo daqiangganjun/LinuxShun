@@ -1,0 +1,53 @@
+set(share "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share")
+set(executable "${CMAKE_INSTALL_PREFIX}/bin/WinShun")
+function(menu command text mime field)
+    set(action "linuxshun-${command}")
+    set(limit "")
+    if(field STREQUAL "%f")
+        set(limit "X-KDE-MaxNumberOfUrls=1\n")
+    endif()
+    file(WRITE "${share}/kio/servicemenus/${action}.desktop" "[Desktop Entry]
+Type=Service
+MimeType=${mime};
+Actions=${action};
+X-KDE-Protocols=file
+X-KDE-Priority=TopLevel
+${limit}
+[Desktop Action ${action}]
+Name=${text}
+Icon=org.linuxshun.WinShun
+Exec=\"${executable}\" --${command} ${field}
+")
+    file(CHMOD "${share}/kio/servicemenus/${action}.desktop" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endfunction()
+menu(search-in "用 Win顺 搜索此处" inode/directory %f)
+menu(pin "贴到屏幕（Win顺）" image/* %F)
+menu(hang "挂到晾衣绳（Win顺）" image/* %F)
+menu(read-text "识别文字（Win顺）" image/* %f)
+menu(show-preview "预览（Win顺）" application/octet-stream %f)
+file(WRITE "${share}/applications/org.linuxshun.URL.desktop" "[Desktop Entry]
+Type=Application
+Name=LinuxShun URL Handler
+Name[zh_CN]=Win顺链接
+NoDisplay=true
+Exec=\"${executable}\" %u
+Icon=org.linuxshun.WinShun
+MimeType=x-scheme-handler/winshun;
+")
+if(CMAKE_INSTALL_PREFIX STREQUAL "/usr")
+    set(start "/usr/bin/WinShun --background")
+else()
+    # 本地前缀由 XDG 解析；重定位时只需更新 desktop 的 Exec。
+    file(WRITE "${share}/applications/org.linuxshun.Background.desktop" "[Desktop Entry]
+Type=Application
+Name=LinuxShun Background
+NoDisplay=true
+Exec=\"${executable}\" --background
+Icon=org.linuxshun.WinShun
+")
+    set(start "/usr/bin/gtk-launch org.linuxshun.Background")
+endif()
+file(WRITE "${share}/dbus-1/services/org.linuxshun.Search.service" "[D-BUS Service]
+Name=org.linuxshun.Search
+Exec=${start}
+")

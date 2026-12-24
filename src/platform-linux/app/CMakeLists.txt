@@ -102,7 +102,7 @@ qt_add_resources(WinShun ocr PREFIX /components FILES "${repo}/resources/ocr/pac
 set_target_properties(WinShun PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 set(ui_font AlibabaPuHuiTi-3-55-Regular.ttf)
-configure_file("${repo}/resources/fonts/${ui_font}" "${generated}/bin/fonts/${ui_font}" COPYONLY)
+configure_file("${repo}/resources/fonts/${ui_font}" "${generated}/share/linuxshun/fonts/${ui_font}" COPYONLY)
 
 add_executable(tst_contextmenuguard ${repo}/tests/tst_contextmenuguard.cpp ${app}/ContextMenuGuard.cpp)
 target_include_directories(tst_contextmenuguard PRIVATE ${app})

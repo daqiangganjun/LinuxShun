@@ -21,7 +21,7 @@ namespace ws {
 
 QJsonObject uifont::initialize(bool freeType)
 {
-    const auto path = QCoreApplication::applicationDirPath() + u"/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s;
+    const auto path = QCoreApplication::applicationDirPath() + u"/../share/linuxshun/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s;
     const auto family = QFontDatabase::applicationFontFamilies(addInterfaceFont(path, freeType)).value(0);
     if (!family.isEmpty())
         apply(family);

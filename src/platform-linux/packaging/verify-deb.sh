@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# 两次封装之间只传路径。所有 dpkg 写入都在命名空间的临时文件系统。
+set -euo pipefail
+if [[ ${1:-} == --setup ]]; then export PATH=/system/bin:/system/sbin; fi
+here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ ${1:-} != --inside && ${1:-} != --setup ]]; then
+    [[ $# == 2 ]] || { echo 'Usage: verify-deb.sh OLD.deb NEW.deb' >&2; exit 2; }
+    root=$(cd "$here/../../.." && pwd -P)
+    mkdir -p "$root/build/pkg"
+    work=$(mktemp -d "$root/build/pkg/d.XXXXXX")
+    echo "Isolated test: $work"
+    cp "$root/build/cc/app/clipboard_fixture" "$work/clipboard_fixture"
+    mkdir -p "$work/home/.config/menus" "$work/home/.local/share/applications"
+    cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
+    printf '[Desktop Entry]\nType=Application\nName=Clipboard fixture\nExec=%s/clipboard_fixture\n' "$work" >"$work/home/.local/share/applications/org.linuxshun.source.desktop"
+    for name in SHA256SUMS SHA256SUMS.sig release.pem; do
+        cp "$(dirname "$2")/$name" "$work/$name"
+    done
+    cat >"$work/apt-test" <<'EOF'
+#!/bin/sh
+set -e
+[ "$1 $2 $3 $4" = '-y --no-remove --only-upgrade install' ]
+cmp "$5" /input/new.deb
+touch /run/verified-by-apt-test
+EOF
+    chmod +x "$work/apt-test"
+    export PATH=/usr/bin:/bin
+    unset LD_LIBRARY_PATH LD_PRELOAD WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+    exec bwrap --clearenv --setenv PATH /system/bin --setenv WORK "$work" --die-with-parent --unshare-all --uid 0 --gid 0 \
+        --ro-bind /usr /system --ro-bind "$work/apt-test" /system/bin/apt-get \
+        --ro-bind /etc /etc --tmpfs /etc/xdg --tmpfs /usr --cap-add CAP_SYS_CHROOT \
+        --ro-bind /var/lib/dpkg /system-dpkg --tmpfs /var/lib/dpkg --dir /var/log --dir /var/cache --dir /run \
+        --dir /usr/bin --dir /usr/share --dir /usr/lib --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu \
+        --ro-bind /usr/lib64 /usr/lib64 --ro-bind /usr/sbin /usr/sbin \
+        --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+        --proc /proc --dev /dev --dir /sys --ro-bind "$here/../nested-session.sh" /session --ro-bind "$here" /probe \
+        --ro-bind "$(realpath -e "$1")" /input/old.deb --ro-bind "$(realpath -e "$2")" /input/new.deb \
+        --bind "$work" "$work" --chdir "$work" -- /system/bin/bash /probe/verify-deb.sh --setup
+fi
+[[ $EUID == 0 && $here == /probe && -f /input/new.deb && $PWD == "$WORK" ]]
+for dir in /usr /etc/xdg /var/lib/dpkg; do
+    [[ $(findmnt --noheadings -o FSTYPE --mountpoint "$dir") == tmpfs ]]
+done
+if [[ $1 == --setup ]]; then
+    ln -s /system/bin/* /usr/bin/
+    mkdir -p /usr/share/dbus-1
+    cp /system/share/dbus-1/session.conf /usr/share/dbus-1/
+    export XDG_DATA_DIRS=/usr/share:/system/share
+    for dir in /system/share/* /system/lib/*; do
+        case ${dir##*/} in doc|man|applications|icons|kio|plasma|dbus-1|lintian|linuxshun|x86_64-linux-gnu) continue;; esac
+        ln -s "$dir" "/usr/${dir#/system/}"
+    done
+    export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+    mkdir -p /var/lib/dpkg/{info,updates,triggers} /etc/xdg/autostart
+    cp /system-dpkg/status /var/lib/dpkg/
+    ln -s /system-dpkg/info/*.list /var/lib/dpkg/info/
+    exec bash /session "$WORK" bash /probe/verify-deb.sh --inside
+fi
+[[ $EUID == 0 && $here == /probe && -f /input/new.deb && $PWD == "$WORK" &&
+   $HOME == "$WORK/home" && $XDG_RUNTIME_DIR == "$WORK/run" && $WINSHUN_NESTED == 1 &&
+   $WAYLAND_DISPLAY == wayland-nested && $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/* ]]
+[[ ! -e /usr/bin/WinShun ]]
+export QT_QUICK_BACKEND=software
+version() { dpkg-query -W -f='${Version}' linuxshun; }
+install_deb() { dpkg --no-triggers -i "$1"; }
+old=$(dpkg-deb -f /input/old.deb Version)
+new=$(dpkg-deb -f /input/new.deb Version)
+dpkg --compare-versions "$new" gt "$old"
+entry=/etc/xdg/autostart/org.linuxshun.WinShun.desktop
+pid() { sed -n 's/.* @linuxshun\.package\.\([0-9]*\)@*$/\1/p' /proc/net/unix |head -1; }
+wait_new() {
+    for _ in {1..180}; do
+        current=$(pid)
+        if [[ -n $current && $current != "${1:-}" ]]; then
+            [[ $(readlink "/proc/$current/exe") == /usr/bin/WinShun ]]
+            return
+        fi
+        sleep .05
+    done
+    tail -35 app.log >&2
+    echo "Missing session endpoint" >&2
+    exit 1
+}
+install_deb /input/old.deb
+[[ $(version) == "$old" && -L $entry && -z $(pid) ]]
+[[ $(WinShun --version) == "WinShun $old" ]]
+for tool in WinShun WinShunCapture WinShunExtract WinShunClipboard; do
+    ldd -r "/usr/bin/$tool" >"$tool.ldd"
+    ! grep -E 'not found|undefined symbol|/build/' "$tool.ldd" || exit 1
+done
+for desktop in /usr/share/applications/org.linuxshun.*.desktop; do desktop-file-validate "$desktop"; done
+grep -F 'Exec="/usr/bin/WinShunCapture" --capture' /usr/share/applications/org.linuxshun.capture.desktop
+# 只在容器里给旧版提供临时公钥，直接检查授权端，apt-get 在进入命名空间时已替换。
+cp release.pem /usr/share/linuxshun/release.pem
+digest=$(cut -c1-64 SHA256SUMS)
+signature=$(od -An -tx1 -v SHA256SUMS.sig | tr -d ' \n')
+helper=/usr/lib/linuxshun/install-update
+if "$helper" "$new" "$digest" "$signature" </input/old.deb; then exit 1; fi
+if "$helper" "$new" "$digest" "$(printf '%0128d' 0)" </input/new.deb; then exit 1; fi
+[[ ! -e /run/verified-by-apt-test ]]
+"$helper" "$new" "$digest" "$signature" </input/new.deb
+[[ -e /run/verified-by-apt-test ]]
+echo 'Authorization helper rechecked the signature, payload, architecture and version'
+[[ -f /usr/share/kio/servicemenus/linuxshun-search-in.desktop && -f /usr/share/plasma/plasmoids/org.linuxshun.search/metadata.json ]]
+grep -F 'x-scheme-handler/winshun' /usr/share/applications/org.linuxshun.URL.desktop
+umask 077
+mkdir -p profile/WinShun search
+printf '[Launcher]\nHotkey=Alt+Space\n[Clipboard]\nEnabled=true\nWinV=true\n[Update]\nAutomatic=false\n[Index]\nScope=folders\nFolders=%s/search\n' "$WORK" >profile/WinShun/WinShun.ini
+printf 'must survive\n' >profile/user-data
+echo 'sample' >search/doc.txt
+component=linuxshun_$(printf '%s' "$WORK/profile/WinShun/WinShun.ini" | sha256sum | cut -c1-16)
+shortcut() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 "$component" open6 "" ""; }
+original() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 plasmashell show-on-mouse-pos Plasma Clipboard; }
+"$WORK/clipboard_fixture" >fixture.log 2>&1 &
+peer=$!
+trap 'kill "$peer" 2>/dev/null || true; wait "$peer" || true' EXIT
+for _ in {1..100}; do [[ ! -f ready ]] || break; sleep .05; done
+[[ -f ready ]]
+owner=$(original)
+echo "Original Meta+V and Meta+F8: $owner"
+[[ $owner == *" 268435542 "* && $owner == *" 285212727 "* ]]
+before=$(shortcut)
+echo "Shortcut before start: $before"
+/usr/bin/WinShun --profile "$WORK/profile" --background >app.log 2>&1 &
+first=$!
+wait_new
+[[ $first == "$current" ]]
+for _ in {1..140}; do [[ ! -s profile/index/index.bin ]] || break; sleep .05; done
+for _ in {1..120}; do [[ $(shortcut) != *" 268435542 "* ]] || break; sleep .05; done
+bound=$(shortcut)
+echo "Shortcut while running: $bound"
+[[ $bound != "$before" && $bound == *" 268435542 "* ]]
+released=$(original)
+[[ -f profile/meta-v.json && $released != *" 268435542 "* && $released == *" 285212727 "* ]]
+refuse_upgrade() {
+    if install_deb /input/new.deb >refused.log 2>&1; then echo 'Unsafe upgrade accepted' >&2; exit 1; fi
+    grep -F "PID $first, UID 0" refused.log | grep -F "$1" | grep -F 'Quit LinuxShun first and retry'
+    [[ $(pid) == "$first" && $(version) == "$old" && $(shortcut) == "$bound" && $(original) == "$released" ]]
+}
+ini=profile/WinShun/WinShun.ini
+mkdir "$ini.lock"
+refuse_upgrade 'settings write failed'
+rmdir "$ini.lock"
+mv profile/index/scope.json scope.saved
+mkdir profile/index/scope.json
+refuse_upgrade 'index snapshot write failed'
+rmdir profile/index/scope.json
+mv scope.saved profile/index/scope.json
+echo 'Rejected upgrades kept the original process, version and Meta+V binding'
+install_deb /input/new.deb
+wait_new "$first"
+second=$current
+[[ $(version) == "$new" && ! -e /proc/$first && -s profile/index/index.bin ]]
+[[ $(WinShun --version) == "WinShun $new" ]]
+for _ in {1..100}; do [[ $(shortcut) != "$bound" ]] || break; sleep .05; done
+[[ $(shortcut) == "$bound" && $(original) == "$released" && -f profile/meta-v.json ]]
+grep -Fzxq "$WORK/profile" "/proc/$second/cmdline"
+echo 'Upgrade restored the running profile and saved its snapshot'
+umask 022
+mkdir -p broken/DEBIAN
+printf 'Package: linuxshun\nVersion: %s.1\nArchitecture: amd64\nMaintainer: Test <test@example.org>\nDescription: failing preinst\n' "$new" >broken/DEBIAN/control
+printf '#!/bin/sh\nexit 42\n' >broken/DEBIAN/preinst
+chmod 755 broken/DEBIAN/preinst
+dpkg-deb --build broken bad.deb
+sha256sum /usr/bin/WinShun >installed.sha
+if install_deb "$WORK/bad.deb" >failure.log 2>&1; then exit 1; fi
+grep -F 'exit status 42' failure.log
+sha256sum -c installed.sha
+[[ $(version) == "$new" ]]
+wait_new "$second"
+echo 'Failed upgrade left the previous version running'
+dpkg --no-triggers --remove linuxshun
+echo "Shortcut after removal: $(shortcut)"
+[[ $(shortcut) == "$before" && $(original) == "$owner" && ! -f profile/meta-v.json ]]
+echo "Restored Meta+V and Meta+F8: $(original)"
+[[ -z $(pid) && ! -e /usr/bin/WinShun && ! -L $entry && ! -e /run/linuxshun.pending ]]
+grep -Fqx 'must survive' profile/user-data
+dpkg --no-triggers --purge linuxshun
+grep -Fqx 'must survive' profile/user-data
+[[ -s profile/index/index.bin && ! -e /usr/lib/linuxshun/package-session ]]
+echo 'Removal and purge preserved the profile'

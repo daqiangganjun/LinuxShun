@@ -82,3 +82,6 @@ endforeach()
 target_precompile_headers(wscore PRIVATE <QString> <QFile> <QDir> <QTimer> <vector> <functional> <thread>)
 target_precompile_headers(wscapture PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<QFile$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:<QQuickWindow$<ANGLE-R>>")
+
+include(packaging/Package.cmake)
+include(integration/Integration.cmake)

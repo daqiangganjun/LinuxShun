@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+case "$1" in
+    configure|abort-upgrade|abort-remove|abort-deconfigure)
+        entry=/etc/xdg/autostart/org.linuxshun.WinShun.desktop
+        if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+            mkdir -p /etc/xdg/autostart
+            ln -s /usr/share/linuxshun/login.desktop "$entry"
+        fi
+        rm -f /run/linuxshun.pending
+        ;;
+esac

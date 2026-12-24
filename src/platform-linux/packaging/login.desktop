@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=LinuxShun
+Exec=/usr/lib/linuxshun/login
+TryExec=/usr/bin/WinShun
+Terminal=false
+StartupNotify=false

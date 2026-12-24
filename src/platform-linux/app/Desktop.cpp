@@ -2,6 +2,7 @@
 #include "LayerFocus.h"
 #include "clipboard/WinV.h"
 #include "clipboard/Restore.h"
+#include "../packaging/Session.h"
 #include "AiSettings.h"
 #include "McpTools.h"
 #include "FavoritesSettings.h"
@@ -30,6 +31,9 @@ void showDesktopError(const QString& message)
 namespace {
 QString autostartPath()
 {
+    if (package::installed())
+        return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+            + u"/WinShun/login-"_s + instanceId() + u".conf"_s;
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
         + u"/autostart/"_s + instanceId() + u".desktop"_s;
 }
@@ -66,6 +70,10 @@ bool writeAutostart(bool on)
     if (!QDir().mkpath(QFileInfo(path).path())) return false;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return false;
+    if (package::installed()) {
+        const auto bytes = Settings::profile().toUtf8();
+        return file.write(bytes) == bytes.size() && file.commit();
+    }
     auto cmd = quoteExec(QCoreApplication::applicationFilePath()) + u" --background"_s;
     if (!Settings::profile().isEmpty()) cmd += u" --profile "_s + quoteExec(Settings::profile());
     if (cmd.contains(u'\n') || cmd.contains(u'\r')) return false;
@@ -357,6 +365,7 @@ void App::syncCaptureKeys(bool refresh)
 
 void App::attachDesktop()
 {
+    package::listen(this, &m_settings, m_index.get(), [this] { return prepareToQuit(); });
     auto& d = *m_desktop;
     auto* linkError = new QAction(qApp);
     qApp->setProperty("linkError", QVariant::fromValue(linkError));
@@ -366,6 +375,7 @@ void App::attachDesktop()
     connect(m_index.get(), &IndexService::activityChanged, this, &App::refreshIndexStatus);
     connect(m_index.get(), &IndexService::foldersChanged, this, &App::refreshIndexStatus);
     setupTray();
+    m_updater->afterStart();
     // 只有已拿到本配置单实例锁的进程才回收自己的动作。
     auto unregister = [](int id) {
         auto message = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, u"/kglobalaccel"_s, u"org.kde.KGlobalAccel"_s, u"unregister"_s);

@@ -159,10 +159,11 @@ copy_source(qml/UpdateDialog.qml)
 adapt("Text.MarkdownText" "Text.PlainText")
 adapt([=[: qsTr("已经是最新版本")]=] [=[: dialog.updater.noReleases ? qsTr("还没有发布版本") : qsTr("已经是最新版本")]=])
 adapt([=[: qsTr("Win顺 %1 是目前最新的版本。")]=] [=[: dialog.updater.noReleases ? "" : qsTr("Win顺 %1 是目前最新的版本。")]=])
-adapt("你现在用的是 %1。下载并校验后自动安装并重新打开，设置和索引都会保留。" "当前版本为 %1。请前往 LinuxShun 的 GitHub Release 页面获取更新。")
-adapt([=[dialog.updater.portable ? qsTr("下载并更新") : qsTr("下载并安装")]=] [=[qsTr("打开 Release 页面")]=])
+adapt([=[qsTr("你现在用的是 %1。下载并校验后自动安装并重新打开，设置和索引都会保留。")]=]
+    [=[(dialog.updater.packageInstall ? qsTr("你现在用的是 %1。下载并校验后自动安装并重新打开，设置和索引都会保留。") : qsTr("当前版本为 %1。请前往 LinuxShun 的 GitHub Release 页面获取更新。"))]=])
+adapt([=[dialog.updater.portable ? qsTr("下载并更新") : qsTr("下载并安装")]=]
+    [=[dialog.updater.packageInstall ? qsTr("下载并安装") : qsTr("打开 Release 页面")]=])
 adapt("readonly property bool newer: dialog.updater.available" "readonly property bool newer: dialog.updater.available && !dialog.updater.problem.length")
-adapt("dialog.updater.install()" "dialog.updater.openDownloadPage()")
 save_qml()
 
 function(translation context zh en ru)
@@ -206,6 +207,7 @@ translation(UpdateDialog "打开 Release 页面" "Open release page" "Откры
 translation(ws::Updater "GitHub 请求已达限额，请在 %1 后重试。" "GitHub rate limit reached. Try again after %1." "Достигнут лимит запросов GitHub. Повторите после %1.")
 translation(ws::Updater "GitHub 发布信息格式错误" "Invalid GitHub release data" "Неверный формат данных о выпуске GitHub")
 translation(ws::Updater "检查更新失败，请检查网络连接（HTTP %1，%2）。" "Check your connection (HTTP %1, %2)." "Проверьте подключение к сети (HTTP %1, %2).")
+include("${port}/packaging/Translations.cmake")
 foreach(lang IN ITEMS en ru)
     copy_source("i18n/winshun_${lang}.ts")
     adapt("</TS>" "${messages_${lang}}</TS>")

@@ -1,0 +1,3 @@
+#pragma once
+#define LINUXSHUN_VERSION "@package_version@"
+#define LINUXSHUN_PUBLIC_HEX "@update_key@"

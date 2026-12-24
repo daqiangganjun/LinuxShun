@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+case "$1" in
+    upgrade|remove) /usr/lib/linuxshun/package-session "$1" ;;
+    failed-upgrade)
+        echo 'LinuxShun: the installed version refused to stop. Aborting upgrade.' >&2
+        exit 1
+        ;;
+esac
