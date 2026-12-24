@@ -118,6 +118,10 @@ public:
             return {networkError(r, m_zh)};
         if (r.status != 200)
             return failed(r);
+#ifdef __linux__
+        if (backup.size>=0 && static_cast<unsigned long long>(backup.size)!=r.body.size())
+            return {m_zh ? "下载长度与云端记录不符，请刷新后重试":"Download size differs from the listing. Refresh and retry."};
+#endif
         bytes = std::move(r.body);
         return {};
     }
@@ -276,6 +280,10 @@ public:
             return {networkError(r, m_zh)};
         if (r.status != 200)
             return failed(r);
+#ifdef __linux__
+        if (backup.size>=0 && static_cast<unsigned long long>(backup.size)!=r.body.size())
+            return {m_zh ? "下载长度与云端记录不符，请刷新后重试":"Download size differs from the listing. Refresh and retry."};
+#endif
         bytes = std::move(r.body);
         return {};
     }

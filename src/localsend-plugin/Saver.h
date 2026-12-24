@@ -47,6 +47,10 @@ struct NoCaseLess {
 // once for the whole transfer); a file that would land on another gets
 // " (1)" before its extension. Names handed out are kept until the
 // transfer ends, so two of its files never get the same.
+#ifdef __linux__
+std::wstring reserveName(const std::wstring& name,bool directory,std::map<std::wstring,int>& used);
+
+#endif
 class Placement {
 public:
     explicit Placement(std::wstring folder) : m_folder(std::move(folder)) {}

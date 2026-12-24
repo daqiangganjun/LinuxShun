@@ -19,6 +19,7 @@ Response send(const Request& q)
         request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
         request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
         request.setRawHeader("User-Agent","LinuxShun");
+        request.setRawHeader("Accept-Encoding","identity");
         if (!strip) for (const auto& [name,value]:q.headers) {
             if (value.find_first_of("\n\r")!=std::string::npos) return failure(ERROR_INVALID_PARAMETER);
             request.setRawHeader(QByteArray::fromStdString(name),QByteArray::fromStdString(value));
@@ -43,14 +44,26 @@ Response send(const Request& q)
         if (!reply->isFinished()) loop.exec();
         if (r.error) return failure(r.error);
         if (reply->bytesAvailable()) pull();
+        if (r.error) return failure(r.error);
         r.status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toUInt();
         if (!r.status) return failure(reply->error()==QNetworkReply::SslHandshakeFailedError?ERROR_WINHTTP_SECURE_FAILURE:
             reply->error()==QNetworkReply::HostNotFoundError?ERROR_WINHTTP_NAME_NOT_RESOLVED:ERROR_WINHTTP_CANNOT_CONNECT);
+        if (r.status<400 && reply->error()!=QNetworkReply::NoError) return failure(ERROR_WINHTTP_CONNECTION_ERROR);
+        if (method!="HEAD" && r.status>=200 && r.status<300 && r.status!=204 && reply->hasRawHeader("Content-Length")) {
+            bool valid=false;
+            const auto length=reply->rawHeader("Content-Length").trimmed().toULongLong(&valid);
+            if (!valid || length!=r.body.size()) return failure(ERROR_WINHTTP_CONNECTION_ERROR);
+        }
         const auto location=reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
         if (location.isEmpty() || r.status<300 || r.status>=400) return r;
         const auto next=url.resolved(location);
-        const bool same=next.host()==url.host() && next.scheme()==url.scheme() && next.port(443)==url.port(443);
-        if ((method!="GET" && !same) || (url.scheme()==u"https" && next.scheme()!=u"https") || loopbackUrl(url)!=loopbackUrl(next)) return r;
+        const auto port=[](const QUrl& u){return u.port(u.scheme()==u"https" ? 443:80);};
+        const bool same=next.scheme()==url.scheme() && next.host()==url.host() && port(next)==port(url);
+        const bool read=method=="GET" || method=="HEAD";
+        const bool preserve=r.status==307 || r.status==308;
+        if (!(preserve || r.status==301 || r.status==302 || r.status==303) ||
+            (!read && !(same && preserve)) || (url.scheme()==u"https" && next.scheme()!=u"https") ||
+            loopbackUrl(url)!=loopbackUrl(next)) return r;
         strip|=!same;
         url=next;
     }

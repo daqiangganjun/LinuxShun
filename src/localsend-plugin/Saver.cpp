@@ -42,13 +42,20 @@ std::wstring shortened(const std::wstring& part, std::size_t limit)
     const auto text=pathOf(part);
     if (text.size()>qsizetype(limit) || text.toUtf8().size()>226) {
         const auto dot=text.lastIndexOf(u'.');
-        const auto tail=dot>0 && text.size()-dot<=16 ? text.mid(dot):QString();
-        auto stem=text.first(text.size()-tail.size());
-        while (!stem.isEmpty() && (stem.size()+tail.size()>qsizetype(limit) || (stem+tail).toUtf8().size()>226)) {
-            stem.chop(1);
-            if (!stem.isEmpty() && stem.back().isHighSurrogate()) stem.chop(1);
+        auto suffix=dot>0 && text.size()-dot<=16 && text.size()-dot<qsizetype(limit) ? text.mid(dot) : QString();
+        auto stem=text.first(text.size()-suffix.size());
+        auto head=stem.left(qsizetype(limit)-suffix.size());
+        if ((head+suffix).toUtf8().size()>226) {
+            // 保留末尾的编号和扩展名，另给 .wspart 和重名编号预留空间。
+            auto tail=stem.right(24);
+            if (tail.front().isLowSurrogate()) tail.remove(0,1);
+            suffix=QStringLiteral("…")+tail+suffix;
+            head.truncate(qsizetype(limit)-suffix.size());
         }
-        return (stem+tail).toStdWString();
+        const auto room=226-suffix.toUtf8().size();
+        while (!head.isEmpty() && (head.back().isHighSurrogate() || head.toUtf8().size()>room))
+            head.chop(1);
+        return (head+suffix).toStdWString();
     }
 #endif
     if (part.size() <= limit)
@@ -213,6 +220,26 @@ bool NoCaseLess::operator()(const std::wstring& a, const std::wstring& b) const
 #endif
 }
 
+#ifdef __linux__
+std::wstring reserveName(const std::wstring& name,bool directory,std::map<std::wstring,int>& used)
+{
+    auto [it,fresh]=used.try_emplace(name,0);
+    if (fresh) return name;
+    const QString text=pathOf(name);
+    const auto dot=text.lastIndexOf(u'.');
+    const auto extension=!directory && dot>0 && text.size()-dot<=16 ? text.mid(dot):QString();
+    auto stem=text.first(text.size()-extension.size());
+    for (;;) {
+        const auto suffix=QStringLiteral(" (%1)").arg(++it->second)+extension;
+        while (!stem.isEmpty() && (stem.back().isHighSurrogate() || stem.size()+suffix.size()>qsizetype(kMaxSegmentChars)
+               || (stem+suffix).toUtf8().size()>226))
+            stem.chop(1);
+        auto choice=(stem+suffix).toStdWString();
+        if (used.try_emplace(choice,0).second) return choice;
+    }
+}
+
+#endif
 bool Placement::taken(const std::wstring& path) const
 {
     return m_given.count(path) > 0 || exists(path);

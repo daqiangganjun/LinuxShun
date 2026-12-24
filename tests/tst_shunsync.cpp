@@ -561,6 +561,129 @@ private slots:
 
     // #786 #37: clip_files totalBytes saturates instead of wrapping past UINT64_MAX
     // into auto-prefetch, and the 20-item eviction skips transfers in Pulling stage.
+#ifdef __linux__
+    void identityNeedsDurableStorage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Options options;
+        options.dataDir=dir.filePath(QStringLiteral("not-a-directory")).toStdWString();
+        options.bindAddress="127.0.0.1";
+        options.preferredPort=0;
+        options.discovery=false;
+        QVERIFY(writeFile(QString::fromStdWString(options.dataDir),"busy"));
+        RecordingSink sink;
+        Engine engine(options,sink,{});
+        std::string problem;
+        QVERIFY(!engine.start(&problem));
+        QVERIFY(!problem.empty());
+        QVERIFY(engine.deviceId().empty() && !engine.snapshot().running);
+        QVERIFY(QFile::remove(QString::fromStdWString(options.dataDir)));
+        QVERIFY(engine.start(&problem));
+        QVERIFY(!readAll(options.dataDir+L"/identity.json").isEmpty());
+    }
+
+    void failedIdentityChange_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::newRow("remove")<<0;
+        QTest::newRow("invite")<<1;
+        QTest::newRow("grant")<<2;
+        QTest::newRow("receive-grant")<<3;
+        QTest::newRow("receive-rotation")<<4;
+    }
+    void failedIdentityChange()
+    {
+        QFETCH(int,action);
+        Device a("A","A","linux"),b("B","B","linux"),other("C","C","linux");
+        for (auto* d:{&a,&b,&other}) QVERIFY(d->engine->start());
+        const bool pairing=action==2 || action==3;
+        uint64_t asked=0;
+        if (pairing) {
+            asked=b.engine->pairWith(a.address());
+            QTRY_VERIFY(a.asking().has_value());
+        } else {
+            QVERIFY(b.engine->joinWithInvite(a.engine->invite()));
+            QTRY_VERIFY(a.onlineWith(b.id()) && b.onlineWith(a.id()));
+        }
+        if (action==0) {
+            QVERIFY(other.engine->joinWithInvite(a.engine->invite()));
+            QTRY_VERIFY(a.onlineWith(other.id()) && other.onlineWith(a.id()));
+        }
+        auto& owner=action>=3?b:a;
+        const auto path=owner.dir.filePath(QStringLiteral("identity.json"));
+        const auto saved=path+QStringLiteral(".original");
+        const auto before=owner.engine->snapshot();
+        const auto original=readAll(path.toStdWString());
+        QVERIFY(!original.isEmpty());
+        QVERIFY(QFile::rename(path,saved));
+        QVERIFY(QDir().mkdir(path));
+        if (action==0) a.engine->removeDevice(b.id());
+        if (action==1) QVERIFY(!a.engine->joinWithInvite(other.engine->invite()));
+        if (pairing) {
+            a.engine->answerPair(a.asking()->id,true);
+            if (action==2) QVERIFY(a.asking().has_value());
+            else QTRY_COMPARE(b.pair(asked).stage,PairView::Stage::Failed);
+        }
+        if (action==4) {
+            a.engine->removeDevice(other.id());
+            QTRY_VERIFY(!b.engine->snapshot().problem.empty() || b.engine->snapshot().groupId!=before.groupId);
+            QVERIFY(!a.onlineWith(b.id()));
+            QVERIFY(!a.engine->linked());
+        }
+        const auto after=owner.engine->snapshot();
+        QCOMPARE(after.groupId,before.groupId);
+        QCOMPARE(after.members.size(),before.members.size());
+        QVERIFY(!after.problem.empty());
+        if (action==0 || action==1) QVERIFY(a.onlineWith(b.id()));
+        if (action==0) {
+            QTest::qWait(350);
+            QCOMPARE(other.engine->snapshot().groupId,before.groupId);
+            QVERIFY(other.onlineWith(a.id()));
+        }
+        QCOMPARE(readAll(saved.toStdWString()),original);
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(saved,path));
+        if (action==0) {
+            a.engine->removeDevice(b.id());
+            QVERIFY(a.engine->snapshot().groupId!=before.groupId);
+            QVERIFY(readAll(path.toStdWString())!=original);
+        }
+    }
+
+    void collisionFreeTransfer()
+    {
+        Device a("A","A","linux"),b("B","B","linux");
+        QVERIFY(a.engine->start() && b.engine->start());
+        QVERIFY(b.engine->joinWithInvite(a.engine->invite()));
+        QTRY_VERIFY(a.onlineWith(b.id()) && b.onlineWith(a.id()));
+        QTemporaryDir source;
+        const auto prefix=QString(74,QChar(0x6587));
+        QStringList names{prefix+QStringLiteral("1.pdf"),prefix+QStringLiteral("2.pdf"),
+            QStringLiteral("a?.pdf"),QStringLiteral("a*.pdf"),QStringLiteral("a_.pdf"),
+            QStringLiteral("copy/one.txt"),QStringLiteral("copy?/one.txt"),QStringLiteral("copy*/one.txt")};
+        std::vector<std::wstring> paths;
+        for (int i=0;i<names.size();++i) {
+            const auto path=source.filePath(names[i]);
+            QVERIFY(writeFile(path,QByteArray::number(i)));
+            paths.push_back((i<5?path:QFileInfo(path).path()).toStdWString());
+        }
+        a.engine->localFiles(paths);
+        QTRY_COMPARE_WITH_TIMEOUT(b.sink.files(),1u,8000);
+        auto got=b.sink.lastFiles();
+        QCOMPARE(got.size(),paths.size());
+        for (size_t i=0;i<got.size();++i) {
+            const auto file=i<5?got[i]:got[i]+L"/one.txt";
+            QCOMPARE(readAll(file),QByteArray::number(int(i)));
+            if (i<5) QVERIFY(file.ends_with(L".pdf"));
+        }
+        const auto id=b.engine->snapshot().files.front().transferId;
+        b.engine->pullFiles(id);
+        QTRY_COMPARE(b.sink.files(),2u);
+        QVERIFY(got==b.sink.lastFiles());
+    }
+
+#endif
     void incomingClipFilesOverflowAndPullingEviction()
     {
         Device a("A", "书房 PC", "windows", false, 20ull * 1024 * 1024, true);

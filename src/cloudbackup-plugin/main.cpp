@@ -22,6 +22,8 @@
 #include <shlobj.h>
 #else
 #include "BackupPlatform.h"
+#include <QTemporaryFile>
+#include <fcntl.h>
 #endif
 
 #include <algorithm>
@@ -201,6 +203,33 @@ std::filesystem::path freePath(const std::filesystem::path& folder, const std::s
 }
 
 // Selected in File Explorer (the shell does it: no program started here).
+#ifdef __linux__
+std::filesystem::path publishBackup(const std::wstring& directory,const std::string& name,const std::string& bytes)
+{
+    if (directory.empty()) return {};
+    QTemporaryFile temp(QDir(QString::fromStdWString(directory)).filePath(QStringLiteral(".linuxshun-XXXXXX")));
+    if (!temp.open() || temp.write(bytes.data(),bytes.size())!=qint64(bytes.size()) || !temp.flush()
+        || ::fsync(temp.handle()) || temp.size()!=qint64(bytes.size())) return {};
+    const auto source=QFile::encodeName(temp.fileName());
+    if (source.isEmpty()) return {};
+    temp.close();
+    if (temp.error()!=QFileDevice::NoError) return {};
+    const auto folder=winshun::utf8(directory);
+    std::filesystem::path previous;
+    for (int attempt=0;attempt<1000;++attempt) {
+        const auto path=freePath(folder,name);
+        if (path==previous) break;
+        if (!::renameat2(AT_FDCWD,source,AT_FDCWD,path.c_str(),RENAME_NOREPLACE)) {
+            temp.setAutoRemove(false);
+            return path;
+        }
+        if (errno!=EEXIST) break;
+        previous=path;
+    }
+    return {};
+}
+
+#endif
 void showInFolder(const std::filesystem::path& file)
 {
     if (!testDownloads().empty())
@@ -993,6 +1022,17 @@ private:
         toast(zh ? "云备份没成功" : "The cloud backup failed", errors.front(), {winshun::effect::setQuery("cloud ")});
     }
 
+#ifdef __linux__
+    bool matchesListing(const Wanted& wanted,size_t size)
+    {
+        const std::lock_guard lock(m_mutex);
+        for (const auto& file:m_places[wanted.place].backups)
+            if (file.name==wanted.name && file.size>=0)
+                return size==size_t(file.size);
+        return true;
+    }
+
+#endif
     void restore(const cb::Settings& config, bool zh, const Wanted& wanted)
     {
         const auto tell = [&](const std::string& why) {
@@ -1009,6 +1049,10 @@ private:
                 return;
             if (!outcome.ok())
                 return tell(outcome.error);
+#ifdef __linux__
+            if (!matchesListing(wanted,bytes.size()))
+                return tell(zh ? "下载长度与云端记录不符，请刷新后重试":"Download size differs from the listing. Refresh and retry.");
+#endif
             if (!writeFile(restoreFile(), bytes))
                 return tell(zh ? "备份存不到这台电脑上" : "The backup could not be saved on this computer");
             // Win顺 checks it and shows it on its settings page, where the
@@ -1046,15 +1090,17 @@ private:
                 return;
             if (!outcome.ok())
                 return tell(outcome.error);
+#ifdef __linux__
+            if (!matchesListing(wanted,bytes.size()))
+                return tell(zh ? "下载长度与云端记录不符，请刷新后重试":"Download size differs from the listing. Refresh and retry.");
+#endif
             const std::wstring downloads = downloadsFolder();
 #ifdef _WIN32
             const std::filesystem::path file = freePath(downloads, wanted.name);
             if (downloads.empty() || !writeFile(winshun::utf8(file.wstring()), bytes))
 #else
-            const auto file=freePath(winshun::utf8(downloads),wanted.name);
-            QFile output(QString::fromStdString(file.string()));
-            if (downloads.empty() || !output.open(QIODevice::WriteOnly|QIODevice::NewOnly) ||
-                output.write(bytes.data(),bytes.size())!=qint64(bytes.size()) || !output.flush())
+            const auto file=publishBackup(downloads,wanted.name,bytes);
+            if (file.empty())
 #endif
                 return tell(zh ? "写不进「下载」文件夹" : "Downloads could not be written to");
             showInFolder(file);

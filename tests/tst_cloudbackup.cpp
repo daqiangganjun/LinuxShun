@@ -5,6 +5,10 @@
 // backup_restore) and the cloud.
 
 #include "Cloud.h"
+#ifdef __linux__
+#include <sys/resource.h>
+#include <csignal>
+#endif
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -67,6 +71,11 @@ public:
     std::string base() const { return "http://127.0.0.1:" + std::to_string(m_server.serverPort()); }
 
     bool davFolder = false;
+#ifdef __linux__
+    bool interrupt=false;
+    int redirect=0;
+    QByteArray redirectedBody;
+#endif
     QMap<QByteArray, QByteArray> dav; // name -> bytes
     bool hubPrivate = true;
     QMap<QByteArray, QByteArray> hub;
@@ -85,6 +94,21 @@ private:
         const QByteArray& body)
     {
         requests.append(method + ' ' + path);
+#ifdef __linux__
+        if (path=="/redirect") {
+            socket->write("HTTP/1.1 "+QByteArray::number(redirect)+" Redirect\r\nLocation: /destination\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
+        if (path=="/destination") {
+            redirectedBody=body;
+            return reply(socket,201);
+        }
+        if (interrupt && method=="GET" && path.endsWith(".zip")) {
+            socket->write("HTTP/1.1 200 OK\r\nContent-Length: 400\r\nConnection: close\r\n\r\nPKpartial");
+            socket->disconnectFromHost();
+            return;
+        }
+#endif
         if (path.startsWith("/dav/WinShun/")) {
             if (headers.value("authorization") != "Basic " + QByteArray("user:secret").toBase64())
                 return reply(socket, 401);
@@ -860,6 +884,83 @@ private slots:
         QTRY_COMPARE(links.process.state(), QProcess::NotRunning);
     }
 
+#ifdef __linux__
+    void interruptedOrWrongSize()
+    {
+        FakeCloud cloud;
+        QVERIFY(cloud.ok());
+        cloud.davFolder=true;
+        cloud.interrupt=true;
+        const std::string name="WinShun-2026-12-23-194700-PC.zip";
+        auto target=cb::webdavTarget(settingsFor(cloud),true,nullptr);
+        std::string bytes;
+        auto broken=away([&]{return target->download({name,-1,{}},bytes);});
+        QVERIFY(!broken.ok());
+        QVERIFY(bytes.empty());
+        cloud.interrupt=false;
+        cloud.dav[QByteArray::fromStdString(name)]="PKpartial";
+        auto wrong=away([&]{return target->download({name,400,{}},bytes);});
+        QVERIFY(!wrong.ok());
+        QVERIFY(bytes.empty());
+    }
+
+    void diskFullLeavesNoPartialZip()
+    {
+        QTemporaryDir data,downloads;
+        QVERIFY(data.isValid() && downloads.isValid());
+        FakeCloud cloud;
+        QVERIFY(cloud.ok());
+        cloud.davFolder=true;
+        const QByteArray name="WinShun-2026-12-23-194700-PC.zip";
+        cloud.dav[name]=QByteArray(128*1024,'x');
+        Process p;
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.insert(u"WINSHUN_TEST_DOWNLOADS"_s,downloads.path());
+        p.process.setProcessEnvironment(env);
+        p.process.setChildProcessModifier([]{
+            std::signal(SIGXFSZ,SIG_IGN);
+            const rlimit size{4096,4096};
+            if (setrlimit(RLIMIT_FSIZE,&size)) _exit(125);
+        });
+        QVERIFY(p.start(data.path(),Json::Object{{"webdavUrl",cloud.base()+"/dav/WinShun"},{"webdavUser","user"},
+            {"webdavPassword","secret"},{"automatic",false}}));
+        QTRY_VERIFY(rowOf(p.rows(),"backup:webdav:").isObject());
+        auto row=rowOf(p.rows(),"backup:webdav:");
+        p.notices.clear();
+        QVERIFY(p.act(row,"save").has("effects"));
+        QTRY_VERIFY(!p.notices.empty());
+        QVERIFY(!QString::fromStdString(p.notices.back()).contains(u"已存到"));
+        p.call("shutdown",Json::Object{});
+        QVERIFY(p.process.waitForFinished() || p.process.state()==QProcess::NotRunning);
+        QVERIFY(QDir(downloads.path()).entryList(QDir::Files|QDir::Hidden).isEmpty());
+    }
+
+    void writesOnlyFollow307And308()
+    {
+        FakeCloud cloud;
+        QVERIFY(cloud.ok());
+        for (auto method:{"PUT","DELETE","MKCOL","PROPFIND"}) {
+            for (int status:{301,302,303,307,308}) {
+                cloud.requests.clear();
+                cloud.redirect=status;
+                cb::Request request;
+                request.url=cloud.base()+"/redirect";
+                request.method=method;
+                request.body="request-data";
+                auto response=away([&]{return cb::send(request);});
+                if (status==307 || status==308) {
+                    QCOMPARE(response.status,DWORD(201));
+                    QCOMPARE(cloud.requests.last(),QByteArray(method)+" /destination");
+                    QCOMPARE(cloud.redirectedBody,QByteArray("request-data"));
+                } else {
+                    QCOMPARE(response.status,DWORD(status));
+                    QCOMPARE(cloud.requests.size(),1);
+                }
+            }
+        }
+    }
+
+#endif
     void githubApiRequiresHttpsOutsideLoopbackAndSafeRedirect()
     {
         cb::Settings insecure;

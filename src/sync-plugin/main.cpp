@@ -249,6 +249,9 @@ void SyncPlugin::start()
     const Options options = optionsOf(settings());
     Events events;
     events.changed = [this] { refresh(); };
+#ifdef __linux__
+    events.linksChanged = [this] { m_clipboard->refreshWatching(); };
+#endif
     events.toast = [this](const std::string& title, const std::string& text) { toast(title, text, {effect::setQuery(keywordSpace())}); };
     events.log = [this](const std::string& line) { log("info", line); };
     m_clipboard = std::make_unique<ClipboardWin>(
@@ -271,6 +274,9 @@ void SyncPlugin::start()
         log("warning", "not started: " + problem);
         return;
     }
+#ifdef __linux__
+    m_clipboard->setWatching(!options.paused);
+#endif
     if (!m_clipboard->start())
         m_startProblem = "clipboard";
     m_clipboard->setWatching(!options.paused);
@@ -362,6 +368,20 @@ std::string SyncPlugin::ago(std::int64_t ms) const
 
 std::string SyncPlugin::pairProblem(const std::string& code) const
 {
+#ifdef __linux__
+    if (code=="identity_directory")
+        return t("无法保存同步身份，请检查数据目录的写入权限并使用非链接目录","Cannot save sync identity. Check write permissions and use a directory without symbolic links.");
+    if (code=="identity_size")
+        return t("同步身份文件超过 4 MB 上限，本次更改未保存","The identity file exceeds 4 MB. Changes were not saved.");
+    if (code=="identity_in_use")
+        return t("同步身份文件正在使用，请关闭占用它的程序后重试","The sync identity is in use. Close the program holding it and retry.");
+    if (code=="identity_write")
+        return t("同步身份未保存，请检查磁盘空间和数据目录权限后重试","Sync identity was not saved. Check free space and folder permissions and retry.");
+    if (code=="identity_read")
+        return t("无法读取同步身份，请检查 identity.json 的内容和访问权限","Check the contents and permissions of identity.json.");
+    if (code=="identity_wallet")
+        return t("同步身份未保存，请启用并解锁 KDE 钱包后重试","Sync identity was not saved. Enable and unlock KWallet, then retry.");
+#endif
     if (code == "pairing_closed")
         return t("对方没有开放加入：在对方的「同步」里选「允许新设备加入」后再试", "It is not letting new devices in: choose Let a new device in under sync there, then try again");
     if (code == "pairing_rate_limited")
@@ -526,6 +546,7 @@ Items SyncPlugin::rows(const std::string& rawWords)
         const std::string why = m_startProblem == "bind" || m_startProblem == "listen"
             ? t("端口打不开", "no port could be opened")
 #ifdef __linux__
+            : m_startProblem.starts_with("identity_") ? pairProblem(m_startProblem)
             : m_startProblem=="KWallet" ? t("请在系统设置中启用并解锁 KDE 钱包，再重启同步插件","Enable and unlock KWallet in System Settings, then restart Clipboard sync")
 #endif
             : m_startProblem == "clipboard" ? t("剪贴板监听没能打开", "the clipboard could not be watched") : m_startProblem;
@@ -536,6 +557,10 @@ Items SyncPlugin::rows(const std::string& rawWords)
     }
     const std::string words = localsend::trimmed(rawWords);
     const Snapshot s = m_engine->snapshot();
+#ifdef __linux__
+    if (s.problem.starts_with("identity_"))
+        out.push_back(Item("identity",pairProblem(s.problem),{}).withIcon("ph:warning-circle").invalid());
+#endif
     localsend::FirewallFacts firewall;
     std::string confirmRemove;
     {
@@ -830,6 +855,10 @@ Effects SyncPlugin::action(const winshun::ActionRequest& a)
 
     if (id == "accept" || id == "decline") {
         m_engine->answerPair(pairId, id == "accept");
+#ifdef __linux__
+        if (const auto error=m_engine->snapshot().problem; id=="accept" && error.starts_with("identity_"))
+            return refreshed(a.text,{effect::notify(pairProblem(error))});
+#endif
         return refreshed(a.text, {effect::notify(id == "accept" ? t("已同意，正在连接", "Agreed; connecting") : t("已拒绝", "Declined"))});
     }
     if (id == "cancelPair") {
@@ -838,7 +867,15 @@ Effects SyncPlugin::action(const winshun::ActionRequest& a)
     }
     if (id == "join") {
         if (!m_engine->joinWithInvite(data["code"].toString()))
+#ifdef __linux__
+        {
+            if (const auto error=m_engine->snapshot().problem; error.starts_with("identity_") && parseInvite(data["code"].toString()))
+                return refreshed(a.text,{effect::notify(pairProblem(error))});
+#endif
             return {effect::notify(t("这不是邀请码", "That is not an invite code")), effect::keep()};
+#ifdef __linux__
+        }
+#endif
         return {effect::notify(t("已加入，正在连接组里的设备", "Joined; reaching the group's devices")), effect::setQuery(keywordSpace()), effect::keep()};
     }
     if (id == "pairAddress" || id == "pairNearby") {
@@ -929,6 +966,10 @@ Effects SyncPlugin::action(const winshun::ActionRequest& a)
         if (!confirmed)
             return refreshed(a.text);
         m_engine->removeDevice(device);
+#ifdef __linux__
+        if (const auto error=m_engine->snapshot().problem; error.starts_with("identity_"))
+            return refreshed(a.text,{effect::notify(pairProblem(error))});
+#endif
         return refreshed(a.text, {effect::notify(t("已移除，组换了新密钥", "Removed; the group has a new key"))});
     }
     if (id == "copyInvite") {
@@ -959,7 +1000,6 @@ int main(int argc,char** argv)
     std::signal(SIGPIPE,SIG_IGN);
     QCoreApplication app(argc,argv);
     if (argc==3 && app.arguments()[1]==QStringLiteral("--clipboard-owner")) return ws::capture::serveClipboard(app.arguments()[2]);
-    ws::capture::observeClipboard();
     std::unique_ptr<QThread> worker(QThread::create([&]{
         const auto code=SyncPlugin().serve();
         QMetaObject::invokeMethod(&app,[code]{ QCoreApplication::exit(code); });
