@@ -30,6 +30,7 @@ struct Control {
     QHash<ext_data_control_offer_v1*, QList<QByteArray>> offers;
     QByteArray payload;
     QByteArray origin;
+    QByteArray rich;
     QByteArray bmp;
     bool monitor = false;
     int sending = 0;
@@ -104,6 +105,8 @@ void serve(Control& control, int fd, const char* type)
         return;
     }
     QByteArray bytes = control.payload;
+    if (!strcmp(type, "text/html") || !strcmp(type, "application/mathml+xml"))
+        bytes = control.rich;
     if (!strcmp(type, kImageOriginMime))
         bytes = control.origin;
     if (!strcmp(type, "image/bmp")) {
@@ -210,7 +213,15 @@ int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::fu
             ext_data_control_source_v1_offer(control.source, kImageOriginMime);
         }
     }
-    if (mime == "text/plain")
+    if (mime == "text/html" || mime == "application/mathml+xml") {
+        const auto split = bytes.indexOf('\0');
+        if (split < 0)
+            return 4;
+        control.payload = bytes.first(split);
+        control.rich = bytes.sliced(split + 1);
+        ext_data_control_source_v1_offer(control.source, "text/plain");
+    }
+    if (mime == "text/plain" || mime == "text/html" || mime == "application/mathml+xml")
         ext_data_control_source_v1_offer(control.source, "text/plain;charset=utf-8");
     ext_data_control_device_v1_set_selection(control.device, control.source);
     if (wl_display_roundtrip(control.display) < 0 || (control.finished && !control.sending))
@@ -238,7 +249,7 @@ Selection readSelection(const QByteArray& requested, const std::function<void(qs
     const auto formats = control.offers.value(control.current);
     QByteArray type;
     for (const char* candidate : {"image/png", "image/jpeg", "image/webp", "image/bmp", "text/uri-list",
-             "text/plain;charset=utf-8", "text/plain"}) {
+             "text/plain;charset=utf-8", "text/plain", "text/html", "application/mathml+xml"}) {
         if ((requested.isEmpty() || requested == candidate) && formats.contains(candidate)) {
             type = candidate;
             break;

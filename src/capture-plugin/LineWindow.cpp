@@ -11,10 +11,16 @@
 #include <QPainterPath>
 #include <QPointer>
 
+#ifdef Q_OS_WIN
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <windowsx.h>
 #include <wrl/client.h>
+#else
+#include "LineSurface.h"
+#include <QDrag>
+#include <QMimeData>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -190,10 +196,12 @@ LineWindow::~LineWindow()
 {
     m_timer.stop();
     releaseSurface();
+#ifdef Q_OS_WIN
     if (m_hwnd) {
         ::SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
         ::DestroyWindow(m_hwnd);
     }
+#endif
 }
 
 int LineWindow::frameMs(double refreshRate)
@@ -203,13 +211,18 @@ int LineWindow::frameMs(double refreshRate)
 
 bool LineWindow::visible() const
 {
+#ifdef Q_OS_WIN
     return m_hwnd && ::IsWindowVisible(m_hwnd);
+#else
+    return surface && surface->isVisible();
+#endif
 }
 
 bool LineWindow::ensureWindow()
 {
     if (m_hwnd)
         return true;
+#ifdef Q_OS_WIN
     static const bool registered = [] {
         WNDCLASSEXW wc {};
         wc.cbSize = sizeof wc;
@@ -233,11 +246,16 @@ bool LineWindow::ensureWindow()
     }
     m_input = false;
     ::SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+#else
+    surface = std::make_unique<LineSurface>(this);
+    m_hwnd = reinterpret_cast<HWND>(surface.get());
+#endif
     return true;
 }
 
 bool LineWindow::ensureSurface()
 {
+#ifdef Q_OS_WIN
     if (m_dc && m_canvas.size() == m_rect.size())
         return true;
     releaseSurface();
@@ -256,12 +274,19 @@ bool LineWindow::ensureSurface()
     }
     m_oldBitmap = ::SelectObject(m_dc, m_bitmap);
     m_canvas = QImage(static_cast<uchar*>(bits), m_rect.width(), m_rect.height(), m_rect.width() * 4, QImage::Format_ARGB32_Premultiplied);
+#else
+    if (m_canvas.size() != m_rect.size())
+        m_canvas = QImage(m_rect.size(), QImage::Format_ARGB32_Premultiplied);
+    if (m_canvas.isNull())
+        return false;
+#endif
     return true;
 }
 
 void LineWindow::releaseSurface()
 {
     m_canvas = {};
+#ifdef Q_OS_WIN
     if (m_dc) {
         if (m_oldBitmap)
             ::SelectObject(m_dc, m_oldBitmap);
@@ -272,6 +297,10 @@ void LineWindow::releaseSurface()
     m_dc = nullptr;
     m_bitmap = nullptr;
     m_oldBitmap = nullptr;
+#else
+    if (surface)
+        surface->image = {};
+#endif
 }
 
 void LineWindow::place(const QRect& monitor, double scale, double refreshRate)
@@ -290,7 +319,9 @@ void LineWindow::place(const QRect& monitor, double scale, double refreshRate)
     layout(false);
     askThumbs();
     if (visible() && ensureSurface()) {
+#ifdef Q_OS_WIN
         ::SetWindowPos(m_hwnd, HWND_TOPMOST, m_rect.x(), m_rect.y(), m_rect.width(), m_rect.height(), SWP_NOACTIVATE);
+#endif
         render(m_clock.elapsed());
     }
 }
@@ -467,9 +498,15 @@ void LineWindow::setRevealed(bool revealed)
             layout(false);
         }
         askThumbs();
+#ifdef Q_OS_WIN
         ::SetWindowPos(m_hwnd, HWND_TOPMOST, m_rect.x(), m_rect.y(), m_rect.width(), m_rect.height(), SWP_NOACTIVATE);
+#endif
         render(now); // its first picture before it is on the screen
+#ifdef Q_OS_WIN
         ::ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
+#else
+        surface->show();
+#endif
     }
     schedule();
 }
@@ -484,7 +521,11 @@ void LineWindow::hideNow()
     m_pressed = -1;
     zoomLater();
     if (m_hwnd)
+#ifdef Q_OS_WIN
         ::ShowWindow(m_hwnd, SW_HIDE);
+#else
+        surface->hide();
+#endif
     releaseSurface();
 }
 
@@ -493,13 +534,20 @@ void LineWindow::setInput(bool on)
     if (!m_hwnd || m_input == on)
         return;
     m_input = on;
+#ifdef Q_OS_WIN
     const LONG_PTR style = ::GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
     ::SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, on ? style & ~LONG_PTR(WS_EX_TRANSPARENT) : style | WS_EX_TRANSPARENT);
+#endif
     // The pointer came to rest on a card before the window took the mouse:
     // no move comes to say so, and the card would look untouched (and never
     // show larger) until the mouse stirred. Where it is, looked at here.
+#ifdef Q_OS_WIN
     if (POINT pointer {}; on && ::GetCursorPos(&pointer))
         hoverAt(QPoint(pointer.x, pointer.y) - m_rect.topLeft());
+#else
+    if (on)
+        hoverAt(linePointer() - m_rect.topLeft());
+#endif
     if (!on && m_hover >= 0) {
         m_hover = -1;
         m_hoverClose = false;
@@ -543,7 +591,11 @@ void LineWindow::step()
         hung.movedAt = -1;
     }
     if (!m_revealed) { // slid up: off the screen, its picture let go of
+#ifdef Q_OS_WIN
         ::ShowWindow(m_hwnd, SW_HIDE);
+#else
+        surface->hide();
+#endif
         releaseSurface();
         if (m_hooks.hidden)
             m_hooks.hidden();
@@ -895,6 +947,7 @@ void LineWindow::render(qint64 now)
 
 void LineWindow::present()
 {
+#ifdef Q_OS_WIN
     if (!m_hwnd || !m_dc)
         return;
     POINT to {m_rect.x(), m_rect.y()};
@@ -903,6 +956,18 @@ void LineWindow::present()
     BLENDFUNCTION blend {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     if (!::UpdateLayeredWindow(m_hwnd, nullptr, &to, &size, m_dc, &from, 0, &blend, ULW_ALPHA))
         qWarning() << "Screen capture: the clothesline could not be drawn, error" << ::GetLastError();
+#else
+    if (!surface || m_canvas.isNull())
+        return;
+    surface->image = m_canvas;
+    surface->place(m_rect.topLeft(), true);
+    QRegion mask;
+    for (auto card : cardRects()) {
+        card.translate(-m_rect.topLeft());
+        mask += QRect(card.topLeft() / m_scale, card.size() / m_scale).adjusted(-3, -3, 3, 3);
+    }
+    surface->setMask(mask.isEmpty() ? QRegion(QRect(-1, -1, 1, 1)) : mask);
+#endif
     if (m_hooks.frame)
         m_hooks.frame();
 }
@@ -927,10 +992,12 @@ void LineWindow::pointerMoved(QPoint at, bool leftDown)
         sortTo(at);
         return;
     }
+#ifdef Q_OS_WIN
     if (!m_tracking) {
         TRACKMOUSEEVENT track {sizeof track, TME_LEAVE, m_hwnd, 0};
         m_tracking = ::TrackMouseEvent(&track);
     }
+#endif
     hoverAt(at);
     if (!leftDown || m_pressed < 0 || m_pressed >= int(m_cards.size()) || m_pressedClose || m_dragging)
         return;
@@ -962,7 +1029,9 @@ void LineWindow::sortStart(QPoint at)
     zoomLater();
     if (m_hooks.dragging)
         m_hooks.dragging(true); // the line stays down, and the window keeps the mouse
+#ifdef Q_OS_WIN
     ::SetCapture(m_hwnd);
+#endif
     sortTo(at);
 }
 
@@ -999,8 +1068,10 @@ int LineWindow::sortEnd(bool keep)
 {
     if (!std::exchange(m_sorting, false))
         return -1;
+#ifdef Q_OS_WIN
     if (::GetCapture() == m_hwnd)
         ::ReleaseCapture();
+#endif
     const qint64 now = m_clock.elapsed();
     const quint64 id = m_pressed >= 0 && m_pressed < int(m_cards.size()) ? m_cards[std::size_t(m_pressed)].card.id : 0;
     if (!keep) {
@@ -1039,6 +1110,7 @@ void LineWindow::dragOut(quint64 id)
     const QString file = m_hooks.file ? QDir::toNativeSeparators(m_hooks.file(id)) : QString();
     if (file.isEmpty())
         return;
+#ifdef Q_OS_WIN
     Microsoft::WRL::ComPtr<IShellItem> item;
     Microsoft::WRL::ComPtr<IDataObject> data;
     if (FAILED(::SHCreateItemFromParsingName(reinterpret_cast<const wchar_t*>(file.utf16()), nullptr, IID_PPV_ARGS(&item)))
@@ -1046,13 +1118,23 @@ void LineWindow::dragOut(quint64 id)
         qWarning() << "Screen capture: the picture's file could not be handed to a drag";
         return;
     }
+#else
+    auto* data = new QMimeData;
+    data->setUrls({QUrl::fromLocalFile(file)});
+    QDrag drag(surface.get());
+    drag.setMimeData(data);
+#endif
     m_dragging = true;
     zoomLater();
     if (m_hooks.dragging)
         m_hooks.dragging(true);
     render(m_clock.elapsed());
+#ifdef Q_OS_WIN
     DWORD effect = DROPEFFECT_NONE;
     ::SHDoDragDrop(m_hwnd, data.Get(), nullptr, DROPEFFECT_COPY, &effect); // until the button is let go
+#else
+    drag.exec(Qt::CopyAction);
+#endif
     m_dragging = false;
     m_pressed = -1;
     m_hover = -1;
@@ -1062,6 +1144,7 @@ void LineWindow::dragOut(quint64 id)
         render(m_clock.elapsed());
 }
 
+#ifdef Q_OS_WIN
 LRESULT CALLBACK LineWindow::proc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
 {
     auto* self = reinterpret_cast<LineWindow*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -1071,11 +1154,18 @@ LRESULT CALLBACK LineWindow::proc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
 LRESULT LineWindow::handle(UINT message, WPARAM w, LPARAM l)
 {
     const QPoint at(GET_X_LPARAM(l), GET_Y_LPARAM(l));
+#else
+LRESULT LineWindow::handle(UINT message, WPARAM w, LPARAM l)
+{
+    const QPoint at = *reinterpret_cast<const QPoint*>(l);
+#endif
     // What a hook does may change the cards: the card's number is taken first, the hook called last.
     const auto idAt = [&](int index) { return index >= 0 && index < int(m_cards.size()) ? m_cards[std::size_t(index)].card.id : quint64(0); };
     switch (message) {
+#ifdef Q_OS_WIN
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+#endif
     case WM_MOUSEMOVE:
         pointerMoved(at, (w & MK_LBUTTON) != 0);
         return 0;
@@ -1135,7 +1225,11 @@ LRESULT LineWindow::handle(UINT message, WPARAM w, LPARAM l)
         return 0;
     }
     default:
+#ifdef Q_OS_WIN
         return ::DefWindowProcW(m_hwnd, message, w, l);
+#else
+        return 0;
+#endif
     }
 }
 

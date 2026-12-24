@@ -1,10 +1,17 @@
 #include "CaptureFormula.h"
+#ifdef Q_OS_LINUX
+#include "Clipboard.h"
+#endif
 
 #include "FormulaPicture.h"
 #include "Latex.h"
 #include "platform/FormulaReader.h"
 #include "platform/OcrFiles.h"
+#ifdef Q_OS_WIN
 #include "platform/Shell.h"
+#else
+#include <QFileDialog>
+#endif
 
 #include <QBuffer>
 #include <QDateTime>
@@ -16,7 +23,12 @@
 #include <QQuickWindow>
 #include <QSaveFile>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <sys/resource.h>
+#include "RuntimeTrust.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -141,10 +153,21 @@ void CaptureFormula::discard()
 
 void CaptureFormula::work(const std::stop_token& stop)
 {
+#ifdef Q_OS_WIN
     ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#else
+    setpriority(PRIO_PROCESS, 0, 5);
+#endif
     // Its own threads besides this one, as the words' reader: up to 4, half the processors.
     const int threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 4);
     std::unique_ptr<FormulaReader> reader;
+#ifdef Q_OS_LINUX
+    QByteArray selected;
+    const auto generation = [] {
+        return models::identity(ocr::formulaFolder()) + models::identity(ocr::formulaFolder() + u"/.ready"_s)
+            + models::identity(ocr::installedFolder());
+    };
+#endif
     for (;;) {
         Job job;
         {
@@ -167,6 +190,11 @@ void CaptureFormula::work(const std::stop_token& stop)
         clock.start();
         QString error;
         qint64 loadMs = 0;
+#ifdef Q_OS_LINUX
+        const auto next = generation();
+        if (std::exchange(selected, next) != next)
+            reader.reset();
+#endif
         if (!reader) {
             reader = FormulaReader::load(ocr::folder(m_programFolder), ocr::formulaModel(), threads, &error);
             loadMs = clock.elapsed();
@@ -179,6 +207,13 @@ void CaptureFormula::work(const std::stop_token& stop)
             }
         }
         const std::optional<FormulaReader::Reading> reading = reader->read(job.image, &error, &m_newer);
+#ifdef Q_OS_LINUX
+        if (generation() != selected) {
+            const std::lock_guard lock(m_mutex);
+            if (!m_job) m_job = std::move(job);
+            continue;
+        }
+#endif
         if (!reading && error == u"cancelled")
             continue; // a newer picture's turn
         if (!reading)
@@ -283,7 +318,11 @@ QString CaptureFormula::converted(const QString& latex, const QString& format)
     return text;
 }
 
+#ifdef Q_OS_WIN
 void CaptureFormula::copy(const QString& latex)
+#else
+void CaptureFormula::copy(const QString& latex, bool closeOnSuccess)
+#endif
 {
     const QString text = converted(latex, m_format);
     if (text.isEmpty())
@@ -295,7 +334,15 @@ void CaptureFormula::copy(const QString& latex)
             look.clear();
     }
     emit copyFormulaRequested(text, m_format, look);
+#ifdef Q_OS_WIN
     emit noticed(tr("已复制"), false);
+#else
+    capture::afterCopy(this, [this, closeOnSuccess, round = m_round](bool ok) {
+        if (round != m_round) return;
+        emit noticed(ok ? tr("已复制") : tr("复制失败，请重试"), !ok);
+        if (ok && closeOnSuccess) close();
+    });
+#endif
 }
 
 bool CaptureFormula::exportPicture(const QString& latex, const QString& how, QQuickWindow* owner)
@@ -308,13 +355,22 @@ bool CaptureFormula::exportPicture(const QString& latex, const QString& how, QQu
     }
     if (how == u"copy") {
         emit copyImageRequested(formula.image(kPictureScale, kPictureSize / 2, Qt::white));
+#ifdef Q_OS_WIN
         emit noticed(tr("已复制图片"), false);
+#else
+        capture::afterCopy(this, [this, round = m_round](bool ok) { if (round == m_round) emit noticed(ok ? tr("已复制图片") : tr("复制失败，请重试"), !ok); });
+#endif
         return true;
     }
     const bool svg = how == u"svg";
     const QString name = u"公式_%1.%2"_s.arg(QDateTime::currentDateTime().toString(u"yyyyMMdd_HHmmss"_s), svg ? u"svg"_s : u"png"_s);
+#ifdef Q_OS_WIN
     const QString path = shell::pickSaveFile(owner ? reinterpret_cast<HWND>(owner->winId()) : nullptr, tr("保存公式"), name,
         svg ? tr("SVG 矢量图") : tr("PNG 图片"), svg ? u"svg"_s : u"png"_s);
+#else
+    const QString path = QFileDialog::getSaveFileName(nullptr, tr("保存公式"), name,
+        svg ? tr("SVG 矢量图 (*.svg)") : tr("PNG 图片 (*.png)"), nullptr, QFileDialog::DontUseNativeDialog);
+#endif
     if (path.isEmpty())
         return true; // not wanted after all
     bool saved = false;

@@ -4,6 +4,9 @@
 #include "Download.h"
 #include "OcrFiles.h"
 #include "OcrPackage.h"
+#ifdef Q_OS_LINUX
+#include "../../platform-linux/capture/ModelDownload.h"
+#endif
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -40,6 +43,10 @@ bool isWeb(const QString& source)
 // when it is still there.
 bool removeFolder(const QString& folder, const formula::Spec& spec)
 {
+#ifdef Q_OS_LINUX
+    if (!models::ownedFolder(folder))
+        return false;
+#endif
     QFile::remove(folder + u"/.ready"_s); // first: no reader takes the model from here on
     for (const formula::File& file : spec.files)
         QFile::remove(QDir(folder).filePath(file.name));
@@ -85,7 +92,11 @@ Spec spec()
 {
     const QString path = u"breezedeus/pix2text-mfr-1.5/resolve/1cef9f0bdcd6a4c63df7de1311fb0894593340cc/"_s;
     return {QString(ocr::kFormulaVersion),
+#ifdef Q_OS_WIN
         {u"https://cnb.cool/lcstp/WinShun/-/releases/download/formula-mfr-1.5/"_s, u"https://hf-mirror.com/"_s + path,
+#else
+        {u"https://hf-mirror.com/"_s + path,
+#endif
             u"https://huggingface.co/"_s + path},
         {{QString(ocr::kFormulaFiles[0]), "080a3f660f08bc9ebcacdd96e34be6b6400f8c7e62d7cd0dd8251badc37f610b", 87510770},
          {QString(ocr::kFormulaFiles[1]), "917deb98e91a0453c5f234f58a0f32f9fb037de8527c7eb4ed394daf9e692f2a", 32026253},
@@ -105,9 +116,13 @@ QString Spec::links() const
 Fetcher webFetcher()
 {
     return [](const QString& url, qint64 offset, qint64 maxBytes, const http::Sink& sink) {
+#ifdef Q_OS_WIN
         if (offset > 0)
             return http::download(url, {{u"Range"_s, u"bytes=%1-"_s.arg(offset)}}, 15000, maxBytes, sink, 206);
         return http::download(url, {}, 15000, maxBytes, sink, 200);
+#else
+        return models::transfer(QUrl(url), offset, maxBytes, sink);
+#endif
     };
 }
 
@@ -127,9 +142,23 @@ QString install(const Spec& spec, const QStringList& sources, const Fetcher& fet
     if (!staged.isValid())
         return tr("无法创建公式识别模型的安装目录。");
     const bool local = !isWeb(sources.front());
+#ifdef Q_OS_LINUX
+    const models::Parts parts(root);
+#endif
     qint64 done = 0;
     for (const File& file : spec.files) {
         bool fetched = false;
+#ifdef Q_OS_LINUX
+        if (!local) {
+            const auto cached = parts.read(file.sha256, file.size);
+            if (!cached.isEmpty()) {
+                QSaveFile out(staged.filePath(file.name));
+                fetched = out.open(QIODevice::WriteOnly) && out.write(cached) == cached.size() && out.commit();
+                if (fetched && progress)
+                    progress(done + file.size);
+            }
+        }
+#endif
         bool wrong = false; // a source had it, not as it is to be
         for (qsizetype i = 0; i < sources.size() && !fetched; ++i) {
             if (cancelled.load())
@@ -181,6 +210,10 @@ QString install(const Spec& spec, const QStringList& sources, const Fetcher& fet
                     || ++resumes > kResumes)
                     break;
             }
+#ifdef Q_OS_LINUX
+            if (!out.flush() || fsync(out.handle()) != 0)
+                full = true;
+#endif
             out.close();
             if (full)
                 return tr("无法保存公式识别模型，请检查磁盘空间。");
@@ -201,6 +234,13 @@ QString install(const Spec& spec, const QStringList& sources, const Fetcher& fet
             return wrong ? tr("下载的模型文件未通过校验，请稍后重试。")
                          : tr("下载没有完成，请检查网络后重试，或从本地安装模型文件。");
         }
+#ifdef Q_OS_LINUX
+        if (!local && !QFileInfo::exists(parts.path(file.sha256))) {
+            QFile stored(staged.filePath(file.name));
+            if (stored.open(QIODevice::ReadOnly))
+                parts.save(file.sha256, stored.read(file.size));
+        }
+#endif
         done += file.size;
     }
     QSaveFile receipt(staged.filePath(u".ready"_s));
@@ -211,10 +251,20 @@ QString install(const Spec& spec, const QStringList& sources, const Fetcher& fet
         return cancelledText;
     // What is left of an earlier copy (no receipt, or one being read) out of the way first.
     const QString destination = QDir(root).filePath(spec.version);
+#ifdef Q_OS_WIN
     if (QFileInfo::exists(destination) && !removeFolder(destination, spec))
         return tr("公式识别模型正在使用，请关闭公式识别窗口后重试。");
     if (const auto error = ocr::renameComponentFolder(staged.path(), destination, &cancelled); error != 0)
         return cancelled.load() ? cancelledText : tr("无法完成公式识别模型的安装（Windows 错误 %1）。").arg(error);
+#else
+    QStringList names;
+    for (const auto& file : spec.files)
+        names.append(file.name);
+    if (!models::publish(staged, destination, names, cancelled))
+        return tr("无法发布公式识别模型，已保留原来的模型。");
+    for (const auto& file : spec.files)
+        parts.clear(file.sha256);
+#endif
     staged.setAutoRemove(false);
     return {};
 }
@@ -393,7 +443,13 @@ void FormulaModel::start(const QStringList& sources, double done)
                 }
             }, Qt::QueuedConnection);
         };
+#ifdef Q_OS_WIN
         const formula::Fetcher web = fetcher ? fetcher : formula::webFetcher();
+#else
+        const formula::Fetcher web = fetcher ? fetcher : [cancel](const QString& url, qint64 offset, qint64 maxBytes, const http::Sink& sink) {
+            return models::transfer(QUrl(url), offset, maxBytes, sink, false, cancel.get());
+        };
+#endif
         // What each request came to, into the journal a diagnostics package
         // carries: the newest of them, a long download's resumes included.
         QJsonArray attempts;
@@ -407,7 +463,11 @@ void FormulaModel::start(const QStringList& sources, double done)
         const QString error = formula::install(spec, sources, web, progress, *cancel, report);
         if (!cancel->load())
             diagnostics::record(u"model-download"_s, {{u"model"_s, u"formula"_s}, {u"ok"_s, error.isEmpty()},
+#ifdef Q_OS_WIN
                 {u"attempts"_s, attempts}, {u"proxy"_s, http::proxyFacts()}});
+#else
+                {u"attempts"_s, attempts}});
+#endif
         if (self)
             QMetaObject::invokeMethod(self, [self, error] {
                 if (!self)

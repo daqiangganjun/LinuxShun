@@ -209,6 +209,9 @@ void ScrollAutoEngine::onScrollSent(qint64 nowMs, const ScrollResult& result, do
 {
     if (m_phase == Phase::Idle || m_phase == Phase::Finished)
         return;
+#ifdef Q_OS_LINUX
+    if (result.code == ScrollOk && result.method == ScrollMethod::SendWheel) m_ladder.sent();
+#endif
     if (result.code != ScrollOk) {
         if (result.code == ScrollKeysHeld) {
             m_waitUntilMs = nowMs + kKeysWaitMs;

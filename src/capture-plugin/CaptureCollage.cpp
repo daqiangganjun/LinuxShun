@@ -1,4 +1,7 @@
 #include "CaptureCollage.h"
+#ifdef Q_OS_LINUX
+#include "Clipboard.h"
+#endif
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -218,7 +221,11 @@ void CaptureCollage::copy()
 {
     if (const QImage whole = composed(); !whole.isNull()) {
         emit copyRequested(whole);
+#ifdef Q_OS_WIN
         say(tr("已复制"));
+#else
+        capture::afterCopy(this, [this](bool ok) { say(ok ? tr("已复制") : tr("复制失败，请重试"), !ok); });
+#endif
     }
 }
 

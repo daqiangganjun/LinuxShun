@@ -1,8 +1,7 @@
 #include "Capture.h"
 
-#ifdef Q_OS_WIN
 #include "CaptureOcr.h"
-#else
+#ifdef Q_OS_LINUX
 #include "WaylandOverlay.h"
 #include "Clipboard.h"
 #include "Jobs.h"
@@ -359,9 +358,8 @@ Capture::Capture(QQmlEngine* engine, Callbacks callbacks, QObject* parent)
     , m_engine(engine)
     , m_callbacks(std::move(callbacks))
 {
-#ifdef Q_OS_WIN
     m_session.setOcrAvailable(CaptureOcr::available());
-#else
+#ifdef Q_OS_LINUX
     platform = std::make_unique<WaylandOverlay>(*this);
 #endif
     // The redaction's scans (the pre-scan among them) timed for the diagnostics.
@@ -875,13 +873,9 @@ void Capture::trigger()
 
 void Capture::triggerOcr(OcrPurpose purpose)
 {
-#ifdef Q_OS_WIN
     triggerQuick(purpose == OcrPurpose::Translate ? QuickPurpose::Translate
         : purpose == OcrPurpose::ReadTable        ? QuickPurpose::ReadTable
                                                   : QuickPurpose::ReadText);
-#else
-    platform->unavailable("OCR / translation");
-#endif
 }
 
 void Capture::triggerPin()
@@ -908,14 +902,10 @@ void Capture::triggerRecord()
 
 void Capture::triggerLong()
 {
-#ifdef Q_OS_WIN
     if (m_long && m_long->running())
         m_long->finish();
     else
         triggerQuick(QuickPurpose::Long);
-#else
-    platform->unavailable("scrolling capture");
-#endif
 }
 
 CaptureSession::QuickMode Capture::quickMode(QuickPurpose purpose)
@@ -2121,28 +2111,38 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     QPoint origin; // the picture's top left on the screen, physical
     double dpr = 1.0;
     AnnotationModel* annotation = m_session.annotation();
-#ifdef Q_OS_WIN
+#ifdef Q_OS_LINUX
+    std::optional<annot::Project> pending;
+#endif
     if (action == CaptureSession::Action::Long || action == CaptureSession::Action::Record) {
         // The selection scrolls once the overlays are gone (hideAll); no picture now.
         for (const Overlay& overlay : m_overlays) {
             if (overlay.model->index() != screen)
                 continue;
             const QRect region(overlay.model->rect().topLeft() + rect.topLeft(), rect.size());
+#ifdef Q_OS_LINUX
+            if (action == CaptureSession::Action::Long) {
+                if (m_session.hasAnnotations() && m_session.annotationScreen() == screen) {
+                    m_draft = Draft{annotation->project(), region.topLeft()};
+                    m_draftTimer.start();
+                } else {
+                    platform->longFallback = {overlay.model->image().copy(rect), region.topLeft()};
+                }
+            }
+#endif
             if (action == CaptureSession::Action::Record)
                 m_recordRegion = LongRegion {region, overlay.monitor(), overlay.model->dpr()};
             else
                 m_longRegion = LongRegion {region, overlay.monitor(), overlay.model->dpr()};
+#ifdef Q_OS_WIN
             // The window the region shows goes in front now, while the overlay has the
             // foreground: when the overlay goes, Windows gives it to the window before it,
             // which need not be this one, and the keys and the scrolling are for this one.
             if (const HWND under = m_snapshot.windowAt(region.center()); under && !::SetForegroundWindow(under))
                 qWarning() << "Long screenshot: the window under the region did not come to the front";
+#endif
         }
     } else if (action != CaptureSession::Action::Cancel && action != CaptureSession::Action::Delay) {
-#else
-    std::optional<annot::Project> pending;
-    if (action != CaptureSession::Action::Cancel && action != CaptureSession::Action::Delay) {
-#endif
         if (screen == CaptureSession::kDesktop) {
             // Over several monitors (#409): from their pictures put together, as
             // the overlays show them; no HDR file (each monitor has its own).
@@ -2284,7 +2284,6 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
 
     if (picture.isNull())
         return;
-#ifdef Q_OS_WIN
     if (ocrOnly) {
         // Its words only: not the last capture (贴图 pins that), no copy of the picture.
         const QRect where(origin, picture.size());
@@ -2300,16 +2299,15 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
         }
         return;
     }
-#else
+#ifdef Q_OS_LINUX
     platform->render(std::move(picture), std::move(pending), cornerRadius, action, origin,
-        captureHistoryId, savePath, dpr, rect);
+        captureHistoryId, savePath, dpr, rect, std::move(prescanned));
 }
 
 void Capture::publish(CaptureSession::Action action, QImage picture, QByteArray project, QPoint origin,
-    QString captureHistoryId, QString savePath, double dpr, const QRect& rect, bool file)
+    QString captureHistoryId, QString savePath, double dpr, const QRect& rect, bool file, Callbacks::Read prescanned)
 {
     std::shared_ptr<HdrPixels> hdr;
-    Callbacks::Read prescanned;
 #endif
     if (m_keepLast) {
         m_last = picture;
@@ -2683,12 +2681,12 @@ void Capture::hideAll()
 #ifdef Q_OS_WIN
     if (const auto region = std::exchange(m_recordRegion, std::nullopt))
         recorder().prepare(region->rect, region->monitor, region->dpr);
+#endif
     if (const std::optional<LongRegion> region = std::exchange(m_longRegion, std::nullopt)) {
         if (m_callbacks.longStarting)
             m_callbacks.longStarting();
         longCapture().start(region->rect, region->monitor, region->dpr, grabber());
     }
-#endif
 }
 
 #ifdef Q_OS_WIN
@@ -2703,6 +2701,7 @@ Recorder& Capture::recorder()
     return *m_recorder;
 }
 
+#endif
 LongCapture& Capture::longCapture()
 {
     if (!m_long) {
@@ -2738,7 +2737,11 @@ LongCapture& Capture::longCapture()
             case LongCapture::Output::SaveAs:
                 // Asked once the run has let go of everything (ended()): the
                 // picker waits in an event loop of its own.
+#ifdef Q_OS_WIN
                 QMetaObject::invokeMethod(this, [this, write, picture, sourceApp = m_sourceApp] {
+#else
+                QMetaObject::invokeMethod(this, [this, write, picture, sourceApp = m_sourceApp, job = std::make_shared<Job>()] {
+#endif
                     const QString nameFormat = m_callbacks.saveNameFormat ? m_callbacks.saveNameFormat() : QString();
                     const QString path = chooseScreenshotSavePath(nullptr, SaveFormat::Png, {}, nameFormat, picture.size(), sourceApp);
                     if (path.isEmpty()) {
@@ -2762,11 +2765,20 @@ LongCapture& Capture::longCapture()
             }
         };
         hooks.failed = [this](const QString& error) {
+#ifdef Q_OS_LINUX
+            if (!platform->longFallback.first.isNull())
+                recover(platform->longFallback.first, {}, platform->longFallback.second);
+            else if (m_draft)
+                restoreDraft();
+#endif
             if (m_callbacks.saved)
                 m_callbacks.saved({}, error);
         };
         hooks.reselect = [this](const QRect& region) { selectAgain(region); };
         hooks.ended = [this] {
+#ifdef Q_OS_LINUX
+            platform->longFallback = {};
+#endif
             if (m_callbacks.ended)
                 m_callbacks.ended();
         };
@@ -2777,7 +2789,6 @@ LongCapture& Capture::longCapture()
     }
     return *m_long;
 }
-#endif
 
 void Capture::setSaveDirect(bool on)
 {

@@ -70,7 +70,13 @@ public:
         int height = 0; // the result's height after this step
     };
 
+#ifdef Q_OS_WIN
     explicit ScrollStitcher(QSize frame, Limits limits = {}, Options options = {});
+#else
+    explicit ScrollStitcher(QSize frame) : ScrollStitcher(frame, Limits{}, Options{}) {}
+    ScrollStitcher(QSize frame, Limits limits) : ScrollStitcher(frame, limits, Options{}) {}
+    ScrollStitcher(QSize frame, Limits limits, Options options);
+#endif
     ~ScrollStitcher();
 
     ScrollStitcher(const ScrollStitcher&) = delete;
@@ -88,6 +94,9 @@ public:
     int frames() const { return m_frames; }
     bool partial() const { return m_partial; }
     bool full() const { return m_full; }
+#ifdef Q_OS_LINUX
+    bool storageFailed() const { return m_storageFailed; }
+#endif
     int fixedTop() const { return m_top; }
     int fixedBottom() const { return m_bottom; }
     // The topmost frame's header + the content + the bottommost frame's

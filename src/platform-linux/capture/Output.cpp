@@ -1,5 +1,8 @@
 #include "Platform.h"
+#include "PrivateDir.h"
+#include <QImageWriter>
 #include "FileClip.h"
+#include "LineHost.h"
 #include "Geometry.h"
 #include "Capture.h"
 #include "Jobs.h"
@@ -7,6 +10,8 @@
 #include "Desktop.h"
 #include "platform/Shell.h"
 #include "Clipboard.h"
+#include "Protocol.h"
+#include "CaptureOcr.h"
 #include "PictureWrite.h"
 #include "PinImage.h"
 #include "Phosphor.h"
@@ -128,28 +133,66 @@ QString pickSaveFile(HWND, const QString& title, const QString& path,
 
 
 namespace ws::captureplugin {
-#include "copyFiles.inc"
+int dropOldCopies(const QString& folder, qint64 age)
+{
+    capture::PrivateDir dir(folder);
+    if (!dir.claim("copies"))
+        return 0;
+    int removed = 0;
+    const auto before = QDateTime::currentMSecsSinceEpoch() - age;
+    for (const auto& name : QDir(dir.anchored()).entryList(QDir::Files | QDir::NoSymLinks))
+        removed += dir.remove(name, before);
+    return removed;
+}
+
+static QString stage(const QString& folder, const std::function<bool(QFile&)>& write)
+{
+    capture::PrivateDir dir(folder, true);
+    if (!dir.claim("copies"))
+        return {};
+    dropOldCopies(folder, kCopyKeptMs);
+    const auto name = capture::screenshotFileName(QDateTime::currentDateTime(), [&](const QString& file) {
+        return QFileInfo::exists(dir.anchored() + u'/' + file);
+    });
+    return dir.write(name, write) ? QDir(folder).filePath(name) : QString();
+}
+
+QString stageFileCopy(const QString& file, const QString& folder)
+{
+    const QFileInfo source(file);
+    capture::PrivateDir line(source.absolutePath());
+    if (!line.valid() || !line.plain(source.fileName()))
+        return {};
+    QFile input(line.anchored() + u'/' + source.fileName());
+    if (!input.open(QIODevice::ReadOnly))
+        return {};
+    return stage(folder, [&](QFile& out) {
+        QByteArray block(256 * 1024, Qt::Uninitialized);
+        while (!input.atEnd()) {
+            const auto n = input.read(block.data(), block.size());
+            if (n <= 0 || out.write(block.constData(), n) != n)
+                return false;
+        }
+        return out.pos() > 0;
+    });
+}
 
 QString writePictureCopy(const QImage& image, const QString& folder)
 {
-    const QDir dir(folder);
-    if (folder.isEmpty() || QFileInfo(folder).isSymLink() || !dir.mkpath(u"."_s))
-        return {};
-    dropOldCopies(folder, kCopyKeptMs);
-    QString path;
-    if (!capture::publishPng(image, dir, {}, {}, path).isEmpty())
-        return {};
-    return path;
+    return stage(folder, [&](QFile& out) { return QImageWriter(&out, "png").write(image); });
 }
 
 void copyPictureAsFile(QObject* context, const QImage& image, const QString& folder, std::function<void(const QString&)> done)
 {
-    capture::dispatch(context, [image, folder] {
-        if (QFileInfo(folder).isSymLink())
-            return QString();
-        const auto path = writePictureCopy(image, folder);
-        return copyFileToClipboard(path) ? path : QString();
-    }, [done = std::move(done)](const QString& file) { if (done) done(file); });
+    capture::submitCopy(context, [context, image, folder, done](auto finish) {
+        capture::dispatch(context, [image, folder] {
+            const auto path = writePictureCopy(image, folder);
+            return copyFileToClipboard(path) ? path : QString();
+        }, [done,finish](const QString& file) {
+            if (done) done(file);
+            finish(!file.isEmpty());
+        });
+    });
 }
 
 bool copyFileToClipboard(const QString& path)
@@ -168,6 +211,106 @@ void CaptureApp::saveEdit(const QImage& image, const QString& path, bool source)
         notifySaved(file, error, source);
         done(error.isEmpty());
     }, m_settings.options().saveFolder, {}, m_settings.options().saveNameFormat);
+}
+
+void CaptureApp::copyImage(const QImage& image, const QByteArray& project, bool copy, bool screenshot, const QString& origin,
+    const std::optional<QList<capture::RedactLine>>& read, bool quiet, std::function<void(bool)> done)
+{
+    if (!copy) {
+        transferImage(image, project, false, screenshot, origin, read, quiet, {});
+        return;
+    }
+    capture::submitCopy(this, [=, this](auto finish) {
+        if (image.isNull())
+            return finish(false);
+        transferImage(image, project, true, screenshot, origin, read, quiet, finish);
+    });
+    capture::afterCopy(this, [this, done, image, project](bool ok) {
+        if (done)
+            done(ok);
+        else if (!ok && m_capture)
+            m_capture->recover(image, project, {});
+    });
+}
+
+void CaptureApp::copyWords(const QString& text, const QString& html, const QString& format, const QByteArray& look)
+{
+    capture::submitCopy(this, [=, this](auto finish) {
+        const bool math = format == u"word";
+        auto local = [=, this] {
+            capture::dispatch(this, [=] { return capture::offerRich(text, math ? text : html, math); }, finish);
+        };
+        if (standalone || !html.isEmpty())
+            return local();
+        QJsonObject args{{u"text"_s, text}};
+        if (!format.isEmpty()) {
+            args.insert(u"formula"_s, format);
+            args.insert(u"look"_s, QString::fromLatin1(look.toBase64()));
+        }
+        m_protocol.tool(u"clipboard_copy"_s, args, [self = QPointer(this), local, finish, math](const QJsonValue& result, const QString& error) {
+            if (!self)
+                return;
+            if (!error.isEmpty() || (math && !result.toObject().value(u"formula"_s).toBool()))
+                local();
+            else
+                finish(true);
+        });
+    });
+    capture::afterCopy(this, [this](bool ok) {
+        if (!ok) outputError(tr("未能写入剪贴板，请重试。"));
+    });
+}
+
+void CaptureApp::quickCopyResult(int ticket, const QString& text, const QString& html, const QString& phase, const QString& message)
+{
+    copyWords(text, html);
+    capture::afterCopy(this, [=, this](bool ok) {
+        if (ticket != m_quickOcrTicket)
+            return;
+        if (!ok) {
+            const auto where = m_quickOcrWhere;
+            closeOcrBubble();
+            showCaptureOcr({}, 1, where);
+            captureOcr().showTexts({text}, tr("复制失败，请重试"), {});
+        } else if (m_settings.options().ocrBubble || phase == u"copiedFallback") {
+            showOcrBubble(phase, text, message);
+        } else {
+            m_quickOcrImage = {};
+        }
+    });
+}
+
+void CaptureApp::copyHistoryEntry(qint64 id)
+{
+    auto done = m_editor->pendingOutput();
+    if (id < 0) {
+        if (!m_line)
+            return done(false);
+        m_line->copy(quint64(-id));
+    } else {
+        capture::submitCopy(this, [this, id](auto finish) {
+            m_protocol.tool(u"clipboard_copy_entry"_s, {{u"id"_s, id}},
+                [finish](const QJsonValue&, const QString& error) { finish(error.isEmpty()); });
+        });
+    }
+    capture::afterCopy(this, done);
+}
+
+bool CaptureApp::copyLineFile(const QString& source)
+{
+    capture::submitCopy(this, [this, source](auto done) {
+        capture::dispatch(this, [source, folder = QDir(m_dataDir).filePath(u"copied"_s)] {
+            const auto path = stageFileCopy(source, folder);
+            if (path.isEmpty()) return false;
+            if (copyFileToClipboard(path)) return true;
+            capture::PrivateDir(folder).remove(QFileInfo(path).fileName());
+            return false;
+        }, done);
+    });
+    capture::afterCopy(this, [this](bool ok) {
+        if (!ok) outputError(tr("未能复制为文件，图片仍保留在晾衣绳上。"));
+    });
+    return true;
 }
 
 void CaptureApp::copyLocal(const QImage& image, const QByteArray& project, const QString& origin, std::function<void(bool)> done)

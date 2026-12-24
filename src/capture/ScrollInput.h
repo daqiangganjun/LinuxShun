@@ -72,6 +72,14 @@ public:
     int expected(double amount) const;
     // The step could not be sent: a ScrollCode other than ScrollOk.
     void refused(int code);
+#ifdef Q_OS_LINUX
+    void sent()
+    {
+        m_mouseOutside = false;
+        if (m_hint == Hint::MouseOutside)
+            m_hint = Hint::None;
+    }
+#endif
     // The step was sent and the content moved `rows` (0: not at all).
     void moved(int rows, double amount);
 
@@ -168,6 +176,9 @@ private:
     bool m_prefersSendWheel = false;
     std::vector<QRect> m_ownRects;
     std::unique_ptr<Uia> m_uia;
+#ifdef Q_OS_LINUX
+    using ULONGLONG = quint64;
+#endif
     ULONGLONG m_keysUpAt = 0; // when they were seen all up; 0 not yet
     bool m_cursorParked = false;
     POINT m_savedCursor {};

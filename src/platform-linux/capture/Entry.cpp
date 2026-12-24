@@ -34,7 +34,7 @@ std::optional<int> DesktopRuntime::prepare(int& argc, char** argv)
     struct stat st{};
     local = !args.contains(u"--plugin"_s) && !(args.isEmpty() && !fstat(0, &st) && S_ISFIFO(st.st_mode));
     if (args.contains(u"--help"_s)) {
-        qInfo("Usage: WinShunCapture [--capture | --pin [image] | --fullscreen [output] | --window [output] | --copy-file | --settings | --delay | --restore | --restore-draft | --show-pins | --close-pins | --quit | --plugin]");
+        qInfo("Usage: WinShunCapture [--capture | --ocr | --table | --translate | --long | --pin [image] | --fullscreen [output] | --window [output] | --copy-file | --settings | --delay | --restore | --restore-draft | --show-pins | --close-pins | --quit | --plugin]");
         return 0;
     }
     if (local && args.size() > 1)
@@ -109,9 +109,9 @@ std::optional<int> DesktopRuntime::claim(const QString& folder)
 
 bool CaptureApp::idle() const
 {
-    return !capture::pendingJobs && !m_historyLoading && !m_pinPending && m_pinTicket == m_pinTurn
+    return !QApplication::activeModalWidget() && !capture::pendingJobs && !m_historyLoading && !m_pinPending && m_pinTicket == m_pinTurn
         && (!m_capture || (!m_capture->busy() && !m_capture->platform->freezing))
-        && (!m_editor || !m_editor->isOpen()) && (!m_pins || !m_pins->count())
+        && !panelBusy() && (!m_editor || !m_editor->isOpen()) && (!m_pins || !m_pins->count())
         && (!m_groupPromptWindow || !m_groupPromptWindow->isVisible())
         && (!m_settingsWindow || !m_settingsWindow->isVisible());
 }
@@ -185,6 +185,14 @@ void CaptureApp::localCommand(const QStringList& args)
         pins().clearClickThrough();
     } else if (cmd == u"--close-pins") {
         pins().closeAll();
+    } else if (cmd == u"--ocr") {
+        startOcr(OcrMode::Read);
+    } else if (cmd == u"--translate") {
+        startOcr(OcrMode::Translate);
+    } else if (cmd == u"--table") {
+        startOcr(OcrMode::ReadTable);
+    } else if (cmd == u"--long") {
+        m_capture->triggerLong();
     } else if (cmd == u"--delay") {
         m_capture->startDelayed();
     } else if (cmd == u"--capture" || cmd == u"--copy-file") {

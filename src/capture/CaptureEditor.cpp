@@ -1,7 +1,4 @@
 #include "CaptureEditor.h"
-#ifdef Q_OS_LINUX
-#include "Unsupported.h"
-#endif
 
 #include "AnnotationFormat.h"
 #include "AnnotationStyles.h"
@@ -1206,13 +1203,6 @@ void CaptureEditor::act(int action)
 #ifdef Q_OS_LINUX
     if (m_writing)
         return;
-    switch (static_cast<Action>(action)) {
-    case Action::Hang: case Action::Collage: case Action::Ocr: case Action::OcrTable: case Action::Formula:
-        unsupported("editor action: clothesline, collage or recognition");
-        showNotice(tr("Linux 版暂未实现此功能，编辑内容已保留"));
-        return;
-    default: break;
-    }
 #endif
     switch (static_cast<Action>(action)) {
     case Action::Copy:

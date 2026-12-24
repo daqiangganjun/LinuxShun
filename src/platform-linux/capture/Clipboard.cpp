@@ -1,4 +1,8 @@
 #include "Clipboard.h"
+#include "Jobs.h"
+#include "CaptureOcr.h"
+#include <QTimer>
+#include <deque>
 #include "PinHistory.h"
 #include <QUrl>
 #include <QCoreApplication>
@@ -13,6 +17,74 @@
 using namespace Qt::StringLiterals;
 
 namespace ws::capture {
+// 按操作发起顺序排队，宿主确认和本地回退属于同一项。
+namespace {
+struct Write {
+    QPointer<QObject> owner;
+    std::function<void(CopyDone)> start;
+    QList<CopyDone> notify;
+    Job keepAlive;
+};
+std::deque<std::shared_ptr<Write>> queue;
+
+void startWrite()
+{
+    if (queue.empty())
+        return;
+    auto op = queue.front();
+    auto finish = [weak = std::weak_ptr(op)](bool success) {
+        auto current = weak.lock();
+        if (!current || queue.empty() || queue.front() != current)
+            return;
+        queue.pop_front();
+        if (!success)
+            qWarning("Clipboard write not confirmed");
+        const bool queued = !queue.empty();
+        for (const auto& cb : current->notify)
+            cb(success);
+        if (queued)
+            QTimer::singleShot(0, qApp, startWrite);
+    };
+    if (!op->owner)
+        return finish(false);
+    auto cleanup = QObject::connect(op->owner, &QObject::destroyed, qApp, [finish] { finish(false); });
+    op->notify.prepend([cleanup](bool) { QObject::disconnect(cleanup); });
+    std::exchange(op->start, {})(finish);
+}
+}
+
+void submitCopy(QObject* owner, std::function<void(CopyDone)> begin)
+{
+    auto item = std::make_shared<Write>();
+    item->owner = owner;
+    item->start = std::move(begin);
+    queue.push_back(std::move(item));
+    if (queue.size() == 1)
+        QTimer::singleShot(0, qApp, startWrite);
+}
+
+void afterCopy(QObject* receiver, CopyDone done)
+{
+    if (queue.empty())
+        return;
+    queue.back()->notify.append([self = QPointer(receiver), done = std::move(done)](bool ok) {
+        if (self) done(ok);
+    });
+}
+
+void CaptureOcr::afterCopy(QJSValue callback)
+{
+    capture::afterCopy(this, [this, round = m_round, callback](bool ok) mutable {
+        if (m_round != round) return;
+        if (ok)
+            callback.call();
+        else {
+            m_translationNote = tr("复制失败，识别结果已保留，请重试。");
+            emit translationChanged();
+        }
+    });
+}
+
 namespace {
 std::atomic<qint64> lastOwner = 0;
 bool peer(QLocalSocket* socket, qint64 pid)
@@ -57,6 +129,12 @@ bool offer(char type, const QByteArray& bytes, const QString& origin = {})
 }
 
 qint64 lastClipboardOwner() { return lastOwner.load(); }
+bool offerRich(const QString& text, const QString& extra, bool math)
+{
+    if (extra.isEmpty())
+        return copyText(text);
+    return offer(math ? 'M' : 'H', text.toUtf8() + '\0' + extra.toUtf8());
+}
 bool copyText(const QString& text) { return offer('T', text.toUtf8()); }
 bool copyImage(const QImage& image, const QString& origin)
 {
@@ -89,6 +167,8 @@ int serveClipboard(const QString& token)
         mime = "image/png";
     } else if (header.startsWith('F')) {
         mime = "text/uri-list";
+    } else if (header.startsWith('M') || header.startsWith('H')) {
+        mime = header.startsWith('M') ? "application/mathml+xml" : "text/html";
     } else if (header.startsWith('T')) {
         mime = "text/plain";
     } else {

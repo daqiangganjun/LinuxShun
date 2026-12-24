@@ -1,4 +1,10 @@
 #include "Platform.h"
+#include "CaptureOcr.h"
+#include "platform/OcrPackage.h"
+#include "CaptureFormula.h"
+#include "CaptureCollage.h"
+#include "FormulaView.h"
+#include "LongCapture.h"
 #include "Desktop.h"
 #include "WindowFrame.h"
 #include "Capture.h"
@@ -42,6 +48,7 @@ void registerCaptureTypes()
     WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
     qmlRegisterTypesAndRevisions<SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
         CaptureImage, CaptureLoupe, CapturePointer, CaptureScreen, CaptureSession, CaptureSettings,
+        CaptureOcr, CaptureFormula, CaptureCollage, FormulaView, PictureView, LongCapture, OcrPackage, OcrModel, FormulaModel,
         AnnotationModel, AnnotationCanvas, CaptureEditor>("WinShun", 1);
 }
 
@@ -97,7 +104,8 @@ void CaptureApp::configureSettings(QQuickWindow* window)
     auto* card = window->findChild<QQuickItem*>(u"captureOptions"_s);
     if (!card)
         return;
-    auto update = [card] {
+    auto update = [this, card] {
+        addReaderSettings(card);
         for (auto* row : card->findChildren<QQuickItem*>()) {
             if (row->metaObject()->indexOfProperty("description") < 0 || row->metaObject()->indexOfProperty("controlRoom") < 0)
                 continue;
@@ -105,13 +113,8 @@ void CaptureApp::configureSettings(QQuickWindow* window)
             const QString id = row->property("keyId").toString();
             const auto title = row->property("title").toString();
             const bool guarded = row->findChild<QQuickItem*>(u"captureGuardedKeysTabs"_s);
-            const bool later = key.startsWith(u"captureSmart") || key.startsWith(u"captureLine") ||
-                key.startsWith(u"captureOcr") || key == u"captureHdrFile" || key == u"capturePinAutoOcr" ||
-                id == u"Cursor" || id == u"Long" || id == u"Record" || id == u"Collage" || id == u"Hang" ||
-                id.startsWith(u"PinOcr") || id == u"PinFormula" || id == u"PinCollage" || id == u"PinHang" ||
-                id == u"PinTextPick" || (title.contains(u"识别") && key != u"captureControlsUia") ||
-                title.contains(u"录屏") || title.contains(u"晾衣绳") || title.contains(u"翻译") || title.contains(u"演示") ||
-                row->findChild<QQuickItem*>(u"captureSmartWords"_s);
+            const bool later = key == u"captureHdrFile" || id == u"Cursor" || id == u"Record" ||
+                title.contains(u"录屏") || title.contains(u"演示");
             if (guarded || later) {
                 row->setEnabled(false);
                 row->setOpacity(0.55);

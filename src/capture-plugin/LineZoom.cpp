@@ -11,6 +11,9 @@
 #include <cstring>
 #include <thread>
 
+#ifdef Q_OS_LINUX
+#include "LayerImage.h"
+#endif
 namespace ws::captureplugin {
 
 namespace {
@@ -20,12 +23,14 @@ constexpr int kShadow = 18; // the shadow's room on every side, logical px
 constexpr int kShadowDown = 4; // and how far it falls
 constexpr qint64 kFadeMs = 110;
 
+#ifdef Q_OS_WIN
 void setAlpha(HWND hwnd, int alpha)
 {
     // The picture is the same: its opacity alone.
     BLENDFUNCTION blend {AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
     ::UpdateLayeredWindow(hwnd, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &blend, ULW_ALPHA);
 }
+#endif
 
 } // namespace
 
@@ -39,24 +44,33 @@ LineZoom::LineZoom(QObject* parent)
 
 LineZoom::~LineZoom()
 {
+#ifdef Q_OS_WIN
     if (m_hwnd)
         ::DestroyWindow(m_hwnd);
+#endif
 }
 
+#ifdef Q_OS_WIN
 LRESULT CALLBACK LineZoom::proc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
 {
     return message == WM_MOUSEACTIVATE ? MA_NOACTIVATE : ::DefWindowProcW(hwnd, message, w, l);
 }
+#endif
 
 bool LineZoom::visible() const
 {
+#ifdef Q_OS_WIN
     return m_hwnd && ::IsWindowVisible(m_hwnd);
+#else
+    return surface && surface->isVisible();
+#endif
 }
 
 bool LineZoom::ensureWindow()
 {
     if (m_hwnd)
         return true;
+#ifdef Q_OS_WIN
     static const bool registered = [] {
         WNDCLASSEXW wc {};
         wc.cbSize = sizeof wc;
@@ -74,6 +88,10 @@ bool LineZoom::ensureWindow()
         ::SetThreadDpiAwarenessContext(previous);
     if (!m_hwnd)
         qWarning() << "Screen capture: no window for the clothesline's larger picture, error" << ::GetLastError();
+#else
+    surface = std::make_unique<capture::LayerImage>();
+    m_hwnd = reinterpret_cast<HWND>(surface.get());
+#endif
     return m_hwnd != nullptr;
 }
 
@@ -147,6 +165,7 @@ void LineZoom::put(const QImage& composed)
         hide();
         return;
     }
+#ifdef Q_OS_WIN
     BITMAPINFO info {};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), m_rect.width(), -m_rect.height(), 1, 32, BI_RGB};
     void* bits = nullptr;
@@ -178,6 +197,12 @@ void LineZoom::put(const QImage& composed)
         return;
     }
     ::ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
+#else
+    surface->image = composed;
+    surface->alpha = 0;
+    surface->place(m_rect.topLeft(), true);
+    surface->show();
+#endif
     m_since.start();
     m_fade.start();
 }
@@ -185,7 +210,12 @@ void LineZoom::put(const QImage& composed)
 void LineZoom::fade()
 {
     const double t = std::min(1.0, static_cast<double>(m_since.elapsed()) / kFadeMs);
+#ifdef Q_OS_WIN
     setAlpha(m_hwnd, static_cast<int>(std::lround(255 * (1 - std::pow(1 - t, 3)))));
+#else
+    surface->alpha = 1 - std::pow(1 - t, 3);
+    surface->update();
+#endif
     if (t >= 1)
         m_fade.stop();
 }
@@ -196,6 +226,7 @@ void LineZoom::hide()
     m_fade.stop();
     m_id = 0;
     m_rect = {};
+#ifdef Q_OS_WIN
     if (m_hwnd && ::IsWindowVisible(m_hwnd)) {
         ::ShowWindow(m_hwnd, SW_HIDE);
         // 1 x 1 of nothing: Windows lets go of the picture it kept.
@@ -216,6 +247,12 @@ void LineZoom::hide()
         if (bitmap)
             ::DeleteObject(bitmap);
     }
+#else
+    if (surface) {
+        surface->hide();
+        surface->image = {};
+    }
+#endif
 }
 
 } // namespace ws::captureplugin

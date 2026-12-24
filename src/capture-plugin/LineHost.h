@@ -37,7 +37,11 @@ class LineHost : public QObject {
 public:
     struct Callbacks {
         // Onto the clipboard and into the history, as a screenshot copied.
+#ifdef Q_OS_WIN
         std::function<void(const QImage&, const QByteArray& project)> copy;
+#else
+        std::function<void(const QImage&, const QByteArray&, std::function<void(bool)>)> copy;
+#endif
         // Stages an existing image file to an independent folder and copies it as a file; true on success.
         std::function<bool(const QString& file)> copyFile;
         // Into the editing window, with its annotations when it has them.
@@ -113,7 +117,11 @@ private:
     void readText(quint64 id, QRect card);
     QRect cardAt(QPoint at) const; // the card under a point of the screen, or the point itself
     // The picture and its project read off this thread, then `then` here.
+#ifdef Q_OS_WIN
     void withPicture(quint64 id, std::function<void(const QImage&, const QByteArray& project, const capture::line::Item&)> then);
+#else
+    void withPicture(quint64 id, std::function<void(const QImage&, const QByteArray&, const capture::line::Item&)> then, bool reportFailure = false);
+#endif
 
     Callbacks m_callbacks;
     capture::line::Store m_store;

@@ -1,0 +1,6 @@
+<fontconfig>
+  <include>/etc/fonts/fonts.conf</include>
+  <dir>@repo@/resources/fonts</dir>
+  <alias binding="strong"><family>Microsoft YaHei UI</family><prefer><family>Alibaba PuHuiTi 3.0</family></prefer></alias>
+  <alias binding="strong"><family>Segoe UI</family><prefer><family>Alibaba PuHuiTi 3.0</family></prefer></alias>
+</fontconfig>

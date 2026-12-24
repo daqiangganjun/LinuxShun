@@ -1,4 +1,6 @@
 #include "Desktop.h"
+#include "Grabber.h"
+#include <mutex>
 #include "Unsupported.h"
 
 #include <KWayland/Client/plasmavirtualdesktop.h>
@@ -151,10 +153,9 @@ QImage Output::allocateRaw(const QVariantMap& metadata)
     return buffer;
 }
 
-bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hideWindows)
+static bool transferFrames(std::vector<Output>& outputs, bool cursor, QString& error, bool hideWindows)
 {
     error.clear();
-    outputs = currentOutputs();
     if (outputs.empty()) {
         error = u"No Wayland outputs"_s;
         return false;
@@ -247,6 +248,14 @@ bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hide
         return false;
     }
     outputs = std::move(frames);
+    return true;
+}
+
+bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hideWindows)
+{
+    outputs = currentOutputs();
+    if (!transferFrames(outputs, cursor, error, hideWindows))
+        return false;
     for (const auto& out : outputs) {
         if (!out.screen || out.screen->geometry() != out.logical || out.name != out.screen->name()
             || QGuiApplication::screens().size() != qsizetype(outputs.size()) || out.image.isNull()) {
@@ -256,6 +265,45 @@ bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hide
     }
     arrange(outputs);
     return true;
+}
+
+struct Grabber::Worker {
+    std::mutex mutex;
+    std::vector<Output> outputs;
+};
+
+Grabber::Grabber() : m_worker(std::make_unique<Worker>()) { refresh(); }
+Grabber::~Grabber() = default;
+void Grabber::refresh()
+{
+    const std::lock_guard lock(m_worker->mutex);
+    m_worker->outputs = currentOutputs();
+}
+
+std::unique_ptr<Grabber::Stream> Grabber::stream(const QRect& region)
+{
+    struct MonitorStream : Stream {
+        Output output;
+        QRect crop;
+        bool hdr() const override { return false; }
+        Frame next(quint64 after, int) override
+        {
+            std::vector<Output> frames{output};
+            QString error;
+            if (!transferFrames(frames, false, error, true) || frames.front().pixels.size() != output.pixels.size()) {
+                qWarning() << "Long screenshot: frame failed" << error;
+                return {};
+            }
+            auto image = frames.front().image.copy(crop).convertToFormat(QImage::Format_RGB32);
+            image.setDevicePixelRatio(1);
+            return {std::move(image), after + 1};
+        }
+    };
+    const std::lock_guard lock(m_worker->mutex);
+    auto stream = std::make_unique<MonitorStream>();
+    stream->output = nearest(m_worker->outputs, region.center());
+    stream->crop = region.translated(-stream->output.pixels.topLeft());
+    return stream;
 }
 
 using namespace KWayland::Client;

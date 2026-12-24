@@ -1,4 +1,7 @@
 #include "LineHost.h"
+#ifdef Q_OS_LINUX
+#include "Clipboard.h"
+#endif
 
 #include "FileClip.h"
 
@@ -11,7 +14,14 @@
 #include <QImageWriter>
 #include <QPointer>
 
+#ifdef Q_OS_WIN
 #include <shellscalingapi.h>
+#else
+#include "LineSurface.h"
+#include "Jobs.h"
+#include "PrivateDir.h"
+#include <chrono>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -39,23 +49,35 @@ enum MenuId { Copy = 1, Pin, Edit, Ocr, SaveAs, SavePdf, Keep, TakeDown, TakeAll
 
 qint64 nowMs()
 {
+#ifdef Q_OS_WIN
     return qint64(::GetTickCount64());
+#else
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
 }
 
 QPoint pointer()
 {
+#ifdef Q_OS_WIN
     POINT p {};
     ::GetCursorPos(&p);
     return {p.x, p.y};
+#else
+    return linePointer();
+#endif
 }
 
 bool anyButton()
 {
+#ifdef Q_OS_WIN
     for (const int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
         if (::GetAsyncKeyState(key) & 0x8000)
             return true;
     }
     return false;
+#else
+    return QGuiApplication::mouseButtons() != Qt::NoButton;
+#endif
 }
 
 // The key that has to be held for the edge is down, or none has to be.
@@ -63,9 +85,17 @@ bool keyHeld(line::Key key)
 {
     switch (key) {
     case line::Key::Ctrl:
+#ifdef Q_OS_WIN
         return (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+#else
+        return lineModifier(false);
+#endif
     case line::Key::Shift:
+#ifdef Q_OS_WIN
         return (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+#else
+        return lineModifier(true);
+#endif
     case line::Key::None:
         break;
     }
@@ -81,6 +111,7 @@ struct Monitor {
 // `refresh`: asked for only when the line is placed there; it is not free, and the pointer is looked at often.
 std::optional<Monitor> monitorFacts(HMONITOR monitor, bool refresh = false)
 {
+#ifdef Q_OS_WIN
     MONITORINFOEXW info {};
     info.cbSize = sizeof info;
     if (!monitor || !::GetMonitorInfoW(monitor, &info))
@@ -95,6 +126,13 @@ std::optional<Monitor> monitorFacts(HMONITOR monitor, bool refresh = false)
     return Monitor {QRect(info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left,
                         info.rcMonitor.bottom - info.rcMonitor.top),
         dpiX / 96.0, known ? double(mode.dmDisplayFrequency) : 60.0};
+#else
+    for (const auto& out : capture::currentOutputs()) {
+        if (reinterpret_cast<HMONITOR>(out.screen.data()) == monitor)
+            return Monitor{out.pixels, out.scale, out.screen->refreshRate()};
+    }
+    return std::nullopt;
+#endif
 }
 
 QImage readPng(const QString& path)
@@ -171,6 +209,10 @@ void LineHost::setOptions(bool on, bool edge, bool peek, int count)
 {
     m_on = on;
     m_edge = edge;
+#ifdef Q_OS_LINUX
+    if (!on)
+        trackLine(this, false);
+#endif
     m_peek = peek;
     if (!m_on) {
         hideNow();
@@ -196,6 +238,9 @@ void LineHost::refresh(quint64 fresh)
 // hardly at all while nobody is at the computer.
 void LineHost::pace()
 {
+#ifdef Q_OS_LINUX
+    trackLine(this, m_revealed || (m_on && m_edge && m_store.count() > 0));
+#endif
     if (!m_revealed && !(m_on && m_edge && m_store.count() > 0)) {
         m_timer.stop();
         return;
@@ -206,10 +251,12 @@ void LineHost::pace()
     } else if (m_edgeWatch.resting()) {
         interval = kRestingMs;
     } else {
+#ifdef Q_OS_WIN
         LASTINPUTINFO last {};
         last.cbSize = sizeof last;
         if (::GetLastInputInfo(&last) && ::GetTickCount() - last.dwTime > kNobodyAfterMs)
             interval = kNobodyMs;
+#endif
     }
     if (!m_timer.isActive() || m_timer.interval() != interval)
         m_timer.start(interval);
@@ -229,12 +276,20 @@ void LineHost::look()
     const QPoint at = pointer();
     const qint64 now = nowMs();
     if (!m_revealed) {
+#ifdef Q_OS_WIN
         const POINT point {at.x(), at.y()};
         const HMONITOR monitor = ::MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
+#else
+        const auto monitor = lineMonitor(at);
+#endif
         QRect band;
         if (const std::optional<Monitor> facts = monitorFacts(monitor)) {
+#ifdef Q_OS_WIN
             const POINT above {at.x(), facts->rect.top() - 1};
             band = line::restBand(facts->rect, facts->scale, ::MonitorFromPoint(above, MONITOR_DEFAULTTONULL) != nullptr);
+#else
+            band = line::restBand(facts->rect, facts->scale, lineMonitor({at.x(), facts->rect.top() - 1}) != nullptr);
+#endif
             // Asked only with the pointer there: what is in front takes a few calls to find out.
             if (band.contains(at) && m_callbacks.blocked && m_callbacks.blocked())
                 band = {};
@@ -339,16 +394,28 @@ void LineHost::toggle()
     if (!m_on)
         return;
     const QPoint at = pointer();
+#ifdef Q_OS_WIN
     reveal(::MonitorFromPoint(POINT {at.x(), at.y()}, MONITOR_DEFAULTTONEAREST), Why::Asked);
+#else
+    reveal(lineMonitor(at, true), Why::Asked);
+#endif
 }
 
+#ifdef Q_OS_WIN
 void LineHost::withPicture(quint64 id, std::function<void(const QImage&, const QByteArray&, const line::Item&)> then)
+#else
+void LineHost::withPicture(quint64 id, std::function<void(const QImage&, const QByteArray&, const line::Item&)> then, bool reportFailure)
+#endif
 {
     const line::Item* found = m_store.find(id);
     if (!found || !then)
         return;
     QPointer<LineHost> self(this);
+#ifdef Q_OS_WIN
     std::thread([self, item = *found, then = std::move(then)]() mutable {
+#else
+    std::thread([self, item = *found, then = std::move(then), reportFailure, job = std::make_shared<capture::Job>()]() mutable {
+#endif
         QImage image;
         QByteArray project;
         try {
@@ -361,8 +428,16 @@ void LineHost::withPicture(quint64 id, std::function<void(const QImage&, const Q
         } catch (...) {
             image = {};
         }
+#ifdef Q_OS_WIN
         QMetaObject::invokeMethod(qApp, [self, image = std::move(image), project = std::move(project), item, then = std::move(then)] {
+#else
+        QMetaObject::invokeMethod(qApp, [self, image = std::move(image), project = std::move(project), item, then = std::move(then), reportFailure, job] {
+#endif
+#ifdef Q_OS_WIN
             if (self && !image.isNull())
+#else
+            if (self && (reportFailure || !image.isNull()))
+#endif
                 then(image, project, item);
         }, Qt::QueuedConnection);
     }).detach();
@@ -375,35 +450,84 @@ void LineHost::hang(const QImage& image, const QByteArray& project, bool show)
     m_loaded = m_loaded || m_store.load();
     if (!m_loaded) {
         qWarning("Screen capture: another program holds the line's list, the picture is not hung");
+#ifdef Q_OS_LINUX
+        if (m_callbacks.pin)
+            m_callbacks.pin(image, project, pointer());
+#endif
         return;
     }
     const line::Item item = m_store.reserve(image.size(), !project.isEmpty(), QDateTime::currentMSecsSinceEpoch());
+#ifdef Q_OS_LINUX
+    if (!item.id) {
+        if (m_callbacks.pin) m_callbacks.pin(image, project, pointer());
+        return;
+    }
+#endif
     QPointer<LineHost> self(this);
+#ifdef Q_OS_WIN
     std::thread([self, item, image, project, show] {
+#else
+    trackLine(this, true);
+    std::thread([self, item, image, project, show, job = std::make_shared<capture::Job>()] {
+#endif
         bool ok = false;
         try {
+#ifdef Q_OS_WIN
             QDir().mkpath(QFileInfo(item.file).absolutePath());
             ok = writePng(item.file, image) && writePng(item.thumb, line::thumbnail(image));
             if (ok && !item.project.isEmpty()) {
                 QFile out(item.project);
                 ok = out.open(QIODevice::WriteOnly) && out.write(project) == project.size();
             }
+#else
+            capture::PrivateDir directory(QFileInfo(item.file).absolutePath());
+            auto png = [&](const QString& path, const QImage& pixels) {
+                return directory.write(QFileInfo(path).fileName(), [&](QFile& out) {
+                    QImageWriter writer(&out, "png");
+                    writer.setQuality(50);
+                    return writer.write(pixels);
+                });
+            };
+            ok = item.id && directory.claim("line") && png(item.file, image) && png(item.thumb, line::thumbnail(image))
+                && (item.project.isEmpty() || directory.write(QFileInfo(item.project).fileName(),
+                    [&](QFile& out) { return out.write(project) == project.size(); }));
+#endif
         } catch (...) {
             ok = false;
         }
+#ifdef Q_OS_WIN
         QMetaObject::invokeMethod(qApp, [self, item, ok, show] {
+#else
+        QMetaObject::invokeMethod(qApp, [self, item, ok, show, image, project, job] {
+#endif
             if (!self)
                 return;
             if (!ok || !self->m_on) {
                 qWarning().noquote() << "Screen capture: a picture could not be hung on the line";
                 self->m_store.discard(item);
+#ifdef Q_OS_LINUX
+                if (self->m_callbacks.pin)
+                    self->m_callbacks.pin(image, project, pointer());
+#endif
                 return;
             }
             self->m_store.add(item);
+#ifdef Q_OS_LINUX
+            if (!self->m_store.find(item.id)) {
+                if (self->m_callbacks.pin)
+                    self->m_callbacks.pin(image, project, pointer());
+                self->m_store.discard(item);
+                return;
+            }
+#endif
             const bool peek = !self->m_revealed && (self->m_peek || show) && !(self->m_callbacks.blocked && self->m_callbacks.blocked());
             if (peek) { // where it will be seen: on the pointer's monitor, before the card is made
                 const QPoint at = pointer();
+#ifdef Q_OS_WIN
                 self->place(::MonitorFromPoint(POINT {at.x(), at.y()}, MONITOR_DEFAULTTONEAREST));
+#else
+                self->place(lineMonitor(at, true));
+#endif
             }
             self->refresh(item.id);
             if (self->m_revealed)
@@ -419,6 +543,7 @@ void LineHost::hang(const QImage& image, const QByteArray& project, bool show)
 
 void LineHost::copy(quint64 id)
 {
+#ifdef Q_OS_WIN
     if (!m_store.find(id))
         return;
     withPicture(id, [this, id](const QImage& image, const QByteArray& project, const line::Item&) {
@@ -427,6 +552,18 @@ void LineHost::copy(quint64 id)
             m_window.sayCopied(id);
         }
     });
+#else
+    capture::submitCopy(this, [this, id](auto finish) {
+        if (!m_store.find(id) || !m_callbacks.copy)
+            return finish(false);
+        withPicture(id, [this, finish](const QImage& image, const QByteArray& project, const line::Item&) {
+            if (image.isNull())
+                return finish(false);
+            m_callbacks.copy(image, project, finish);
+        }, true);
+    });
+    capture::afterCopy(this, [this, id](bool ok) { if (ok) m_window.sayCopied(id); });
+#endif
 }
 
 void LineHost::edit(quint64 id)
@@ -519,13 +656,17 @@ void LineHost::menu(quint64 id)
     const QPoint at = pointer();
     const QRect card = cardAt(at);
     const HWND window = m_window.handle();
+#ifdef Q_OS_WIN
     const HWND before = ::GetForegroundWindow();
+#endif
     m_menuOpen = true;
     const int chosen = m_callbacks.popupMenu(window, items, POINT {at.x(), at.y()});
     m_menuOpen = false;
     // The menu took the front for its own window, which never has the focus: back to the program that had it.
+#ifdef Q_OS_WIN
     if (before && ::IsWindow(before) && ::GetForegroundWindow() == window)
         ::SetForegroundWindow(before);
+#endif
 
     switch (chosen) {
     case Copy:
@@ -536,7 +677,11 @@ void LineHost::menu(quint64 id)
         if (const line::Item* item = m_store.find(id)) {
             const bool copied = m_callbacks.copyFile ? m_callbacks.copyFile(item->file) : copyFileToClipboard(item->file);
             if (copied)
+#ifdef Q_OS_WIN
                 m_window.sayCopied(id);
+#else
+                capture::afterCopy(this, [this, id](bool ok) { if (ok) m_window.sayCopied(id); });
+#endif
         }
         break;
     case Pin:

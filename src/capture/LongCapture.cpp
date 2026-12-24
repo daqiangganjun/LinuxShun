@@ -2,19 +2,31 @@
 #include "IdleGraphics.h"
 #include "Version.h"
 
+#ifdef Q_OS_WIN
 #include "CaptureExclusion.h"
+#else
+#include "LayerImage.h"
+#include "Panels.h"
+#include "ScrollPortal.h"
+#include <QThread>
+#include <QShortcut>
+#endif
 #include "CaptureSession.h" // kLongMinimum
 #include "DiagnosticLog.h"
 #include "Geometry.h" // placeLongCapturePanel, placeBeside
 #include "Grabber.h"
+#ifdef Q_OS_WIN
 #include "PanelShadow.h"
+#endif
 #include "ScrollAutoEngine.h"
 #include "ScrollDiagnostics.h"
 #include "ScrollGrabber.h"
 #include "ScrollInput.h"
 #include "ScrollStitcher.h"
+#ifdef Q_OS_WIN
 #include "platform/Integrity.h"
 #include "platform/WindowEffects.h"
+#endif
 
 #include <QColor>
 #include <QDateTime>
@@ -32,8 +44,10 @@
 #include <QStringList>
 #include <QSysInfo>
 
+#ifdef Q_OS_WIN
 #include <dwmapi.h>
 #include <objbase.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -60,12 +74,14 @@ constexpr double kOverlayLogical = 16; // the overlay scroll bar's strip on the 
 constexpr double kUserCursorMoveLogical = 24; // cursor travel indicating the user took back the mouse
 constexpr int kHotkeyBase = 0x5701;
 constexpr int kChunk = 3000; // characters of the diagnostics a log entry (entries are cut at 8 KB)
+#ifdef Q_OS_WIN
 const wchar_t* const kBorderClass = L"WinShunLongCaptureEdge";
 
 QRect toRect(const RECT& r)
 {
     return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
 }
+#endif
 
 // Whether a window of ours stands over the region's top quarter: the panel
 // placed inside the region (placeLongCapturePanel). One beside the region or
@@ -76,6 +92,7 @@ bool overTheTop(const std::vector<QRect>& own, const QRect& region)
     return std::ranges::any_of(own, [&](const QRect& window) { return window.intersects(top); });
 }
 
+#ifdef Q_OS_WIN
 QScreen* screenOf(HMONITOR monitor)
 {
     for (QScreen* s : QGuiApplication::screens()) {
@@ -85,6 +102,7 @@ QScreen* screenOf(HMONITOR monitor)
     }
     return nullptr;
 }
+#endif
 
 ScrollSpeed toScrollSpeed(LongCapture::Speed s)
 {
@@ -138,6 +156,7 @@ QRect shadeOf(const QImage& preview, QSize region, bool horizontal, int past, in
 
 class LongCapture::Border {
 public:
+#ifdef Q_OS_WIN
     explicit Border(LongCapture* owner)
     {
         static const bool registered = [] {
@@ -163,12 +182,17 @@ public:
             if (strip)
                 ::DestroyWindow(strip);
     }
+#else
+    explicit Border(LongCapture*) {}
+#endif
 
     Border(const Border&) = delete;
     Border& operator=(const Border&) = delete;
 
+#ifdef Q_OS_WIN
     // The window the temporary hotkeys go to.
     HWND keys() const { return m_strips[0]; }
+#endif
 
     // Round `region` (physical): selectionLine() of `edge`, then 1 px of half-white outside it.
     void show(const QRect& region, const QRect& screen, double dpr, QColor edge)
@@ -188,11 +212,17 @@ public:
 
     void hide()
     {
+#ifdef Q_OS_WIN
         for (HWND strip : m_strips)
             if (strip)
                 ::ShowWindow(strip, SW_HIDE);
+#else
+        for (auto& strip : m_strips)
+            strip.hide();
+#endif
     }
 
+#ifdef Q_OS_WIN
     // Outside the region, except where it meets the screen's edge: there
     // longCaptureBorder keeps a strip on the screen, inside the selection,
     // and it would be stitched in (a maximized window: a line down the
@@ -203,8 +233,10 @@ public:
             if (strip && (!running || ::IsWindowVisible(strip)))
                 excludeFromCapture(strip, region, running, 0);
     }
+#endif
 
 private:
+#ifdef Q_OS_WIN
     template<typename Pixel>
     static void paint(HWND strip, const QRect& r, Pixel pixel)
     {
@@ -253,6 +285,21 @@ private:
     }
 
     std::array<HWND, 4> m_strips {};
+#else
+    template<typename Pixel>
+    static void paint(LayerImage& strip, const QRect& r, Pixel pixel)
+    {
+        if (r.isEmpty())
+            return;
+        strip.image = QImage(r.size(), QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < r.height(); ++y)
+            for (int x = 0; x < r.width(); ++x)
+                strip.image.setPixel(x, y, pixel(x, y));
+        strip.place(r.topLeft(), true);
+        strip.show();
+    }
+    std::array<LayerImage, 4> m_strips;
+#endif
 };
 
 // ---- what the engine thread and the GUI share ----------------------------------
@@ -319,6 +366,30 @@ QSize LongCapture::previewBox() const
 void LongCapture::setAutoScroll(bool on)
 {
     m_autoScrollChosen = on;
+#ifdef Q_OS_LINUX
+    if (!on)
+        scrollportal::pause();
+    if (on && m_run && !scrollportal::authorized()) {
+        scrollportal::ask(this, m_run->region, [this](bool granted) {
+            if (!m_run || m_run->stop)
+                return;
+            m_permissionDenied = !granted;
+            if (!granted) {
+                m_autoScroll = false;
+                m_run->autoScroll = false;
+            }
+            if (granted)
+                setAutoScroll(true);
+            else {
+                m_autoScrollChosen = false;
+                emit changed();
+            }
+        });
+        return;
+    }
+    if (!on)
+        m_permissionDenied = false;
+#endif
     if (on == m_autoScroll)
         return;
     m_autoScroll = on;
@@ -368,7 +439,15 @@ void LongCapture::setHorizontal(bool on)
 
 QString LongCapture::hint() const
 {
+#ifdef Q_OS_WIN
     return hintText(m_hint, m_horizontal, integrity::processElevated());
+#else
+    if (!m_failure.isEmpty())
+        return m_failure;
+    if (m_permissionDenied)
+        return tr("自动滚动未获授权或授权已撤销，请在选区内手动滚动。滚完点“编辑”或“复制”。");
+    return hintText(m_hint, m_horizontal, false);
+#endif
 }
 
 QString LongCapture::hintText(Hint hint, bool horizontal, bool elevated)
@@ -418,12 +497,14 @@ QQuickWindow* LongCapture::panel()
         return nullptr;
     }
     releaseIdleGraphics(window, std::chrono::seconds(20), m_hooks.graphicsReleased);
+#ifdef Q_OS_WIN
     window->create();
     win::styleFramelessWindow(window, false);
     win::disableTransitions(window); // no fade-out for the engine's last frames to catch
     // Left out of the frames only while it is in them (updateExclusion).
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
     ::SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+#endif
     m_panel = window;
     m_previewWindow = window->findChild<QQuickWindow*>(u"longCapturePreview"_s);
     for (QQuickWindow* shown : {m_panel.data(), m_previewWindow.data()}) {
@@ -435,11 +516,13 @@ QQuickWindow* LongCapture::panel()
     }
     if (m_previewWindow) {
         releaseIdleGraphics(m_previewWindow, std::chrono::seconds(20), m_hooks.graphicsReleased);
+#ifdef Q_OS_WIN
         m_previewWindow->create();
         win::styleFramelessWindow(m_previewWindow, false);
         win::disableTransitions(m_previewWindow);
         const HWND preview = reinterpret_cast<HWND>(m_previewWindow->winId());
         ::SetWindowLongPtrW(preview, GWL_EXSTYLE, ::GetWindowLongPtrW(preview, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+#endif
     }
     return window;
 }
@@ -463,18 +546,25 @@ void LongCapture::updateExclusion()
         for (QQuickWindow* window : {m_panel.data(), m_previewWindow.data()}) {
             if (!window)
                 continue;
+#ifdef Q_OS_WIN
             const HWND hwnd = reinterpret_cast<HWND>(window->winId());
             excludeFromCapture(hwnd, region, true, m_panelShadow);
             RECT r {};
             if (window->isVisible() && ::GetWindowRect(hwnd, &r))
                 rects.push_back(toRect(r));
+#else
+            if (window->isVisible())
+                rects.push_back(captureplugin::panelRect(window));
+#endif
         }
         const std::lock_guard lock(m_run->mutex);
         m_run->ownRects = std::move(rects);
         ++m_run->ownRectsSeq;
     }
+#ifdef Q_OS_WIN
     if (m_border)
         m_border->exclude(region, running);
+#endif
 }
 
 // Keep the controls by the original selection, as the capture toolbar was.
@@ -482,13 +572,23 @@ void LongCapture::updateExclusion()
 // the actions. Both stay on the selected monitor's work area.
 void LongCapture::placePanel(const QRect& region, HMONITOR monitor)
 {
+#ifdef Q_OS_WIN
     MONITORINFO info {sizeof info};
     QScreen* screen = screenOf(monitor);
     if (!m_panel || !screen || !::GetMonitorInfoW(monitor, &info))
+#else
+    const auto output = nearest(currentOutputs(), region.center());
+    QScreen* screen = output.screen;
+    if (!m_panel || !screen)
+#endif
         return;
     m_panel->setScreen(screen);
     const qreal ratio = screen->devicePixelRatio();
+#ifdef Q_OS_WIN
     const QRect work = toRect(info.rcWork);
+#else
+    const QRect work = output.fromLogical(screen->availableGeometry());
+#endif
     const QSize box(qRound(m_panel->width() * ratio), qRound(m_panel->height() * ratio));
     const int gap = qRound(8 * ratio);
     const int border = std::max(1, qRound(ratio)) + 1;
@@ -497,7 +597,11 @@ void LongCapture::placePanel(const QRect& region, HMONITOR monitor)
     const QPoint at = placeLongCapturePanel(anchor, box, bounds, gap);
     const auto place = [&](QQuickWindow* window, QPoint position) {
         window->setScreen(screen);
+#ifdef Q_OS_WIN
         window->setPosition(screen->geometry().topLeft() + (position - toRect(info.rcMonitor).topLeft()) / ratio);
+#else
+        captureplugin::placePanel(window, output, position);
+#endif
     };
     place(m_panel, at);
     if (m_previewWindow) {
@@ -524,27 +628,43 @@ void LongCapture::setKeys(const CaptureKeys& keys)
 
 void LongCapture::hotkeys(bool on)
 {
+#ifdef Q_OS_WIN
     const HWND keys = m_border ? m_border->keys() : nullptr;
     if (!keys)
         return;
+#endif
     if (on && !m_hotkeys) {
         // Only while it runs. A key another program (or our own global pin hotkey) holds leaves the panel's buttons.
         m_registeredHotkeys.clear();
         QStringList held;
         int id = kHotkeyBase;
         for (const LongCaptureHotkey& entry : longCaptureHotkeys(m_keys)) {
+#ifdef Q_OS_WIN
             if (::RegisterHotKey(keys, id, entry.key.modifiers | MOD_NOREPEAT, entry.key.vk))
+#endif
                 m_registeredHotkeys.push_back({id, entry.action});
+#ifdef Q_OS_LINUX
+            auto* key = new QShortcut(QKeySequence(entry.label), m_panel);
+            key->setObjectName(u"scrollShortcut"_s);
+            connect(key, &QShortcut::activated, this, [this, id] { hotkeyPressed(id); });
+#endif
+#ifdef Q_OS_WIN
             else
                 held.append(entry.label);
+#endif
             ++id;
         }
         if (!held.isEmpty())
             qWarning().noquote() << u"Long screenshot: hotkeys held by another program: %1"_s.arg(held.join(u", "_s));
         m_hotkeys = true;
     } else if (!on && m_hotkeys) {
+#ifdef Q_OS_WIN
         for (const RegisteredHotkey& item : m_registeredHotkeys)
             ::UnregisterHotKey(keys, item.id);
+#else
+        if (m_panel)
+            qDeleteAll(m_panel->findChildren<QShortcut*>(u"scrollShortcut"_s));
+#endif
         m_registeredHotkeys.clear();
         m_hotkeys = false;
     }
@@ -579,27 +699,45 @@ void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr, std::
 {
     if (m_run)
         return;
+#ifdef Q_OS_WIN
     MONITORINFO info {sizeof info};
     if (!::GetMonitorInfoW(monitor, &info))
         return;
     const QRect region = wanted.intersected(toRect(info.rcMonitor));
+#else
+    const auto output = nearest(currentOutputs(), wanted.center());
+    const QRect region = wanted.intersected(output.pixels);
+#endif
     if (region.width() < CaptureSession::kLongMinimum || region.height() < CaptureSession::kLongMinimum) {
         qInfo().noquote() << u"Long screenshot: the region %1x%2 is too small"_s.arg(region.width()).arg(region.height());
         return;
     }
     QQuickWindow* window = panel();
+#ifdef Q_OS_LINUX
+    if (!window && m_hooks.failed)
+        m_hooks.failed(tr("长截图面板无法显示。"));
+#endif
     if (!window)
         return;
+#ifdef Q_OS_WIN
     m_panelShadow = panelShadowReach(window);
     if (m_previewWindow)
         panelShadowReach(m_previewWindow);
+#endif
     m_run = std::make_unique<Run>();
     m_run->grabber = std::move(grabber);
     m_run->region = region;
     m_run->dpr = dpr;
     if (const QString dump = qEnvironmentVariable("WINSHUN_SCROLL_DUMP"); !dump.isEmpty())
         m_run->dump = QDir(dump).filePath(QDateTime::currentDateTime().toString(u"yyyyMMdd-HHmmss"_s)); // a folder a run
+#ifdef Q_OS_WIN
     m_autoScroll = m_autoScrollChosen;
+#else
+    m_permissionDenied = false;
+    m_failure.clear();
+    scrollportal::begin(this, region);
+    m_autoScroll = m_autoScrollChosen && scrollportal::authorized();
+#endif
     m_run->autoScroll = m_autoScroll;
     m_run->speed = int(m_speed);
     m_horizontal = m_horizontalChosen;
@@ -615,7 +753,11 @@ void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr, std::
 
     if (!m_border)
         m_border = std::make_unique<Border>(this);
+#ifdef Q_OS_WIN
     m_border->show(region, toRect(info.rcMonitor), dpr, window->property("edgeColor").value<QColor>());
+#else
+    m_border->show(region, output.pixels, dpr, window->property("edgeColor").value<QColor>());
+#endif
     placePanel(region, monitor);
     // Shown once the engine has the first frame (showPanel), at the latest
     // after kPanelLateMs: that frame, the top of every result and the whole
@@ -651,8 +793,10 @@ void LongCapture::showPanel()
     m_panel->show();
     updateExclusion();
     // Raised without taking the target's focus.
+#ifdef Q_OS_WIN
     ::SetWindowPos(reinterpret_cast<HWND>(m_panel->winId()), HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+#endif
 }
 
 // WINSHUN_SCROLL_DUMP: the panel as it was at the end (no screenshot shows it).
@@ -682,6 +826,9 @@ void LongCapture::finish()
     m_run->stop = 1;
     // Gone at once; the engine ends its step and hands the picture over (ended()).
     hotkeys(false);
+#ifdef Q_OS_LINUX
+    scrollportal::pause();
+#endif
     m_border->hide();
     if (m_panel)
         m_panel->hide();
@@ -703,6 +850,9 @@ void LongCapture::cancel()
     m_panelTimer.stop();
     m_run->stop = 2;
     hotkeys(false);
+#ifdef Q_OS_LINUX
+    scrollportal::pause();
+#endif
     m_border->hide();
     if (m_panel)
         m_panel->hide();
@@ -749,6 +899,10 @@ void LongCapture::apply(const Update& u)
 void LongCapture::wrapUp()
 {
     hotkeys(false);
+#ifdef Q_OS_LINUX
+    scrollportal::release();
+    m_autoScrollChosen = false;
+#endif
     if (m_border)
         m_border->hide();
     if (m_panel)
@@ -785,6 +939,10 @@ void LongCapture::ended(const QImage& picture, const QString& how)
     emit changed();
     if (!picture.isNull() && m_hooks.done)
         m_hooks.done(picture, output, region.topLeft());
+#ifdef Q_OS_LINUX
+    else if (picture.isNull() && how != u"cancelled" && how != u"image allocation failed" && how != u"failed" && m_hooks.failed)
+        m_hooks.failed(tr("长截图未收到画面，请检查屏幕和截图权限。"));
+#endif
     else if ((how == u"image allocation failed" || how == u"failed") && m_hooks.failed)
         m_hooks.failed(tr("无法生成长截图。请检查可用内存和系统临时文件夹的剩余空间"));
     if (m_hooks.ended)
@@ -797,7 +955,9 @@ void LongCapture::ended(const QImage& picture, const QString& how)
 
 void LongCapture::engine(Run& r)
 {
+#ifdef Q_OS_WIN
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED); // UI Automation
+#endif
     QString how;
     QImage picture;
     {
@@ -809,16 +969,40 @@ void LongCapture::engine(Run& r)
         };
         const auto pause = [&](int ms) {
             for (const qint64 from = clock.elapsed(); !r.stop && clock.elapsed() - from < ms;)
+#ifdef Q_OS_WIN
                 ::Sleep(15);
+#else
+                QThread::msleep(15);
+#endif
         };
         // The overlays are hidden: one more composition and they are out of what WGC gives.
+#ifdef Q_OS_WIN
         ::DwmFlush();
+#endif
         const int ignoreRight = qRound(kOverlayLogical * r.dpr);
         const int cursorMoveThreshold = std::max(16, qRound(kUserCursorMoveLogical * r.dpr));
         bool sideways = r.horizontal;
         ScrollGrabber grabber(*r.grabber, r.region, ignoreRight, sideways);
+#ifdef Q_OS_LINUX
+        const auto warn = [this, &r](bool disk) {
+            r.autoScroll = false;
+            QMetaObject::invokeMethod(this, [this, run = &r, disk] {
+                if (m_run.get() != run || m_run->stop)
+                    return;
+                setAutoScroll(false);
+                m_failure = disk ? tr("临时存储空间不足，已保留最后的完整画面，请导出。")
+                    : tr("取帧中断，已保留 %1 像素，正在重试。可先导出已完成部分。").arg(m_height);
+                emit changed();
+            }, Qt::QueuedConnection);
+        };
+        grabber.failed = [warn] { warn(false); };
+#endif
         auto input = std::make_unique<ScrollInput>(r.region, sideways);
+#ifdef Q_OS_WIN
         const bool elevated = input->content() && integrity::higherThanOurs(input->content());
+#else
+        const bool elevated = false;
+#endif
         const bool pageScrollWheel = ScrollInput::pageScrollWheel();
         quint64 ownRectsSeq = 0;
         // Kept for the run: the panel hides at 编辑 or 复制, and the top quarter it
@@ -857,9 +1041,13 @@ void LongCapture::engine(Run& r)
             const std::lock_guard lock(r.mutex);
             r.diag.begin(facts);
         }
+#ifdef Q_OS_WIN
         log(grabber.wgc() ? u"frames: Windows.Graphics.Capture"_s : u"frames: BitBlt (Windows.Graphics.Capture not available)"_s);
         if (input->prefersSendWheel())
             log(u"target prefers SendInput wheel (WinUI/InputSite)"_s);
+#else
+        log(u"frames: KWin ScreenShot2"_s);
+#endif
 
         const auto makeStitcher = [&](bool turned) {
             return std::make_unique<ScrollStitcher>(r.region.size(), ScrollStitcher::Limits {}, ScrollStitcher::Options {ignoreRight, turned});
@@ -955,6 +1143,17 @@ void LongCapture::engine(Run& r)
             QElapsedTimer took;
             took.start();
             const ScrollStitcher::Step step = stitcher->add(frame, expect, guess);
+#ifdef Q_OS_LINUX
+            if (stitcher->storageFailed())
+                warn(true);
+            else if (grabber.recovered) {
+                grabber.recovered = false;
+                QMetaObject::invokeMethod(this, [this] {
+                    m_failure = tr("取帧已恢复，请检查接缝，必要时重新选择区域。");
+                    emit changed();
+                }, Qt::QueuedConnection);
+            }
+#endif
             {
                 const std::lock_guard lock(r.mutex);
                 r.diag.stitched(clock.elapsed(), step, int(took.elapsed()));
@@ -1129,7 +1328,11 @@ void LongCapture::engine(Run& r)
                     told = Hint::AtLimit;
                     publish();
                     while (!r.stop && !r.turned)
+#ifdef Q_OS_WIN
                         ::Sleep(50);
+#else
+                        QThread::msleep(50);
+#endif
                     continue;
                 }
 
@@ -1200,7 +1403,13 @@ void LongCapture::engine(Run& r)
                 }
 
                 const int zone = currentZone();
+#ifdef Q_OS_WIN
                 const ScrollAutoEngine::Command cmd = autoEngine.next(now, zone, extended());
+#else
+                auto cmd = autoEngine.next(now, zone, extended());
+                if (cmd.kind == ScrollAutoEngine::CommandKind::SendScroll)
+                    cmd.amount = 1; // 门户发送整格滚轮，位移预测也按一格计算。
+#endif
                 switch (cmd.kind) {
                 case ScrollAutoEngine::CommandKind::WaitFrame: {
                     if (cmd.hint == ScrollLadder::Hint::MouseOutside)
@@ -1353,8 +1562,10 @@ void LongCapture::engine(Run& r)
         }
         stitcher->release();
     }
+#ifdef Q_OS_WIN
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#endif
     QMetaObject::invokeMethod(this, [this, picture, how] { ended(picture, how); }, Qt::QueuedConnection);
 }
 

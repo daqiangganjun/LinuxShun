@@ -208,6 +208,10 @@ private:
     int m_panelShadow = 0; // the two windows' shadow's reach, logical px (panelShadowReach)
     std::vector<RegisteredHotkey> m_registeredHotkeys;
     bool m_hotkeys = false;
+#ifdef Q_OS_LINUX
+    QString m_failure;
+    bool m_permissionDenied = false;
+#endif
 
     Status m_status = Status::Waiting;
     int m_height = 0;

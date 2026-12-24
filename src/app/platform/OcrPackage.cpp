@@ -30,6 +30,9 @@
 #include <algorithm>
 #include <chrono>
 
+#ifdef Q_OS_LINUX
+#include "../../platform-linux/capture/ModelArchive.h"
+#endif
 using namespace Qt::StringLiterals;
 
 namespace ws {
@@ -48,7 +51,11 @@ void recordDownload(const QString& model, const QString& source, const download:
     if (cancelled.load() || (scheme != u"https" && scheme != u"http"))
         return;
     diagnostics::record(u"model-download"_s, {{u"model"_s, model}, {u"ok"_s, fetched.status == 200 && fetched.error == 0},
+#ifdef Q_OS_WIN
         {u"status"_s, fetched.status}, {u"error"_s, static_cast<qint64>(fetched.error)}, {u"proxy"_s, http::proxyFacts()}});
+#else
+        {u"status"_s, fetched.status}, {u"error"_s, qint64(fetched.error)}});
+#endif
 }
 }
 
@@ -56,6 +63,7 @@ namespace ocr {
 
 Package package()
 {
+#ifdef Q_OS_WIN
     QFile file(u":/components/ocr.json"_s);
     if (!file.open(QIODevice::ReadOnly))
         return {};
@@ -67,6 +75,9 @@ Package package()
         result.files.append({item.value(u"path"_s).toString(), item.value(u"sha256"_s).toString().toLatin1(), item.value(u"size"_s).toInteger()});
     }
     return result;
+#else
+    return models::package();
+#endif
 }
 
 namespace {
@@ -105,8 +116,17 @@ QString readArchive(const QByteArray& bytes, const Package& spec, const std::ato
             if (!QDir().mkpath(QFileInfo(target).absolutePath()))
                 return tr("无法保存增强识别文件。");
             QSaveFile file(target);
+#ifdef Q_OS_LINUX
+            if (!QFile::setPermissions(QFileInfo(target).absolutePath(),
+                    QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner))
+                return tr("无法保护组件目录。");
+#endif
             if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size() || !file.commit())
                 return tr("无法保存增强识别文件。");
+#ifdef Q_OS_LINUX
+            if (!QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+                return tr("无法保护组件文件。");
+#endif
         }
         seen.insert(path);
     }
@@ -181,7 +201,11 @@ QString install(const QByteArray& bytes, const QString& root, const Package& spe
         if (const auto error = renameComponentFolder(destination, previous, &cancelled); error == ERROR_CANCELLED)
             return cancelledText;
         else if (error != ERROR_SUCCESS)
+#ifdef Q_OS_WIN
             return tr("无法移走原来的增强识别文件（Windows 错误 %1）。请关闭识别窗口或检查组件目录的权限后重试。").arg(error);
+#else
+            return tr("无法移走原来的增强识别文件，请检查组件目录的权限后重试。");
+#endif
     }
     if (const auto error = renameComponentFolder(staged.path(), destination, &cancelled); error != ERROR_SUCCESS) {
         if (!previous.isEmpty() && renameComponentFolder(previous, destination) != ERROR_SUCCESS)
@@ -189,8 +213,13 @@ QString install(const QByteArray& bytes, const QString& root, const Package& spe
         if (error == ERROR_CANCELLED)
             return cancelledText;
         if (previous.isEmpty())
+#ifdef Q_OS_WIN
             return tr("无法完成增强识别安装（Windows 错误 %1），请稍后重试。").arg(error);
         return tr("无法完成增强识别安装（Windows 错误 %1），原来的文件已恢复。").arg(error);
+#else
+            return tr("无法完成增强识别安装，请稍后重试。");
+        return tr("无法完成增强识别安装，原来的文件已恢复。");
+#endif
     }
     staged.setAutoRemove(false);
     return {};
@@ -225,10 +254,15 @@ QString installPrecise(const QByteArray& model, const Model& spec, const std::at
         return tr("已取消，稍后可以重新安装。");
     // What is left of an earlier copy (no receipt, or one being read) out of the way first.
     const QString destination = preciseFolder();
+#ifdef Q_OS_WIN
     if (QFileInfo::exists(destination) && !QDir(destination).removeRecursively())
         return tr("高精度模型正在使用，请关闭识别窗口后重试。");
     if (!QDir().rename(staged.path(), destination))
         return tr("无法完成高精度模型的安装。");
+#else
+    if (!models::publish(staged, destination, {QString(kPreciseModel)}, cancelled))
+        return tr("无法发布识别模型，已保留原来的模型。");
+#endif
     staged.setAutoRemove(false);
     return {};
 }
@@ -236,6 +270,10 @@ QString installPrecise(const QByteArray& model, const Model& spec, const std::at
 QString removePrecise()
 {
     const QString folder = preciseFolder();
+#ifdef Q_OS_LINUX
+    if (QFileInfo::exists(folder) && !models::ownedFolder(folder))
+        return tr("高精度识别模型目录无效。");
+#endif
     if (!QFileInfo::exists(folder))
         return {};
     // The receipt first: no reader takes the model from here on, whatever
@@ -243,7 +281,12 @@ QString removePrecise()
     QFile::remove(folder + u"/.ready"_s);
     if (!preciseModel().isEmpty())
         return tr("高精度模型正在使用，请关闭识别窗口后重试。");
+#ifdef Q_OS_WIN
     QDir(folder).removeRecursively();
+#else
+    if (!models::removeFiles(folder, {QString(kPreciseModel)}))
+        return tr("无法移除高精度识别模型，请检查目录权限。");
+#endif
     return {};
 }
 
@@ -283,10 +326,15 @@ QString installOwn(const QString& file, const QString& programFolder, const std:
         || !receipt.open(QIODevice::WriteOnly) || receipt.write(name) != name.size() || !receipt.commit())
         return tr("无法保存这个模型，请检查磁盘空间。");
     const QString destination = ownFolder();
+#ifdef Q_OS_WIN
     if (QFileInfo::exists(destination) && !QDir(destination).removeRecursively())
         return tr("原来的模型正在使用，请关闭识别窗口后重试。");
     if (!QDir().rename(staged.path(), destination))
         return tr("无法保存这个模型，请检查磁盘空间。");
+#else
+    if (!models::publish(staged, destination, {u"model.onnx"_s, u"dictionary.txt"_s}, cancelled))
+        return tr("无法发布识别模型，已保留原来的模型。");
+#endif
     staged.setAutoRemove(false);
     return {};
 }
@@ -294,12 +342,21 @@ QString installOwn(const QString& file, const QString& programFolder, const std:
 QString removeOwn()
 {
     const QString folder = ownFolder();
+#ifdef Q_OS_LINUX
+    if (QFileInfo::exists(folder) && !models::ownedFolder(folder))
+        return tr("识别模型目录无效。");
+#endif
     if (!QFileInfo::exists(folder))
         return {};
     QFile::remove(folder + u"/.ready"_s); // no reader takes it from here on
     if (!ownModel().file.isEmpty())
         return tr("原来的模型正在使用，请关闭识别窗口后重试。");
+#ifdef Q_OS_WIN
     QDir(folder).removeRecursively();
+#else
+    if (!models::removeFiles(folder, {u"model.onnx"_s, u"dictionary.txt"_s}))
+        return tr("无法移除识别模型，请检查目录权限。");
+#endif
     return {};
 }
 
@@ -424,10 +481,14 @@ void OcrModel::useLanguage(const QString& id)
                 }, Qt::QueuedConnection);
             return true;
         };
+#ifdef Q_OS_WIN
         const download::Fetcher web = fetcher ? fetcher : [](const QString& url, qint64 maxBytes, const download::Progress& onProgress) {
             http::Response response = http::get(url, {}, 15000, maxBytes, http::Session::Own, onProgress);
             return download::Fetched {response.status, std::move(response.body), response.error};
         };
+#else
+        const download::Fetcher web = fetcher ? fetcher : models::fetcher(cancel);
+#endif
         const auto genuine = [&](const QByteArray& content) {
             return content.size() == spec.size && QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex() == spec.sha256;
         };
@@ -560,10 +621,14 @@ void OcrModel::start(const QString& source)
                 }, Qt::QueuedConnection);
             return true;
         };
+#ifdef Q_OS_WIN
         const download::Fetcher web = fetcher ? fetcher : [](const QString& url, qint64 maxBytes, const download::Progress& onProgress) {
             http::Response response = http::get(url, {}, 15000, maxBytes, http::Session::Own, onProgress);
             return download::Fetched {response.status, std::move(response.body), response.error};
         };
+#else
+        const download::Fetcher web = fetcher ? fetcher : models::fetcher(cancel);
+#endif
         const auto genuine = [&](const QByteArray& content) {
             return content.size() == spec.size && QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex() == spec.sha256;
         };
@@ -624,6 +689,14 @@ void OcrPackage::refresh()
             m_watcher.addPath(path);
     }
     const bool available = !ocr::folder(m_programFolder).isEmpty();
+#ifdef Q_OS_LINUX
+    if (!available && !m_busy && QFileInfo::exists(installed)) {
+        m_available = false;
+        m_status = tr("识别组件损坏或权限异常，请点击下载并安装以修复安装。");
+        emit changed();
+        return;
+    }
+#endif
     if (m_available != available) {
         m_available = available;
         if (!m_busy)
@@ -634,7 +707,11 @@ void OcrPackage::refresh()
 
 QString OcrPackage::link() const
 {
+#ifdef Q_OS_WIN
     return u"https://github.com/LingCore/WinShun/releases/download/v"_s + QString::fromLatin1(WINSHUN_VERSION) + u'/' + ocr::package().name;
+#else
+    return models::urls.join(u'\n');
+#endif
 }
 
 void OcrPackage::download()
@@ -684,12 +761,23 @@ void OcrPackage::start(const QString& source)
                 }, Qt::QueuedConnection);
             return true;
         };
+#ifdef Q_OS_WIN
         const download::Fetcher web = fetcher ? fetcher : [](const QString& url, qint64 maxBytes, const download::Progress& onProgress) {
             http::Response response = http::get(url, {}, 15000, maxBytes, http::Session::Own, onProgress);
             return download::Fetched {response.status, std::move(response.body), response.error};
         };
+#else
+        const download::Fetcher web = fetcher ? fetcher : models::fetcher(cancel);
+#endif
+#ifdef Q_OS_WIN
         const download::Fetched fetched = download::fetch(source, kMaxArchive, web, progress,
             [&](const QByteArray& content) { return ocr::verify(content, spec, *cancel).isEmpty(); });
+#else
+        const auto fetched = source == models::urls.join(u'\n') ? models::bundle(web, progress)
+            : (QDir::isAbsolutePath(source) && source.endsWith(u".tgz")) ? models::bundle(web, progress, source)
+            : download::fetch(source, kMaxArchive, web, progress,
+                [&](const QByteArray& content) { return ocr::verify(content, spec, *cancel).isEmpty(); });
+#endif
         recordDownload(u"ocr-package"_s, source, fetched, *cancel);
         if (fetched.status == 200)
             bytes = fetched.body;
@@ -703,6 +791,13 @@ void OcrPackage::start(const QString& source)
             error = tr("已取消，稍后可以重新安装。");
         else if (error.isEmpty())
             error = ocr::install(bytes, root, spec, *cancel);
+#ifdef Q_OS_LINUX
+        if (error.isEmpty()) {
+            const models::Parts parts(root);
+            for (const auto& file : spec.files)
+                parts.clear(file.sha256);
+        }
+#endif
         if (self)
             QMetaObject::invokeMethod(self, [self, error] {
                 if (!self)

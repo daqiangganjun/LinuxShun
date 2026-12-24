@@ -1,4 +1,7 @@
 #include "OcrFiles.h"
+#ifdef Q_OS_LINUX
+#include "../../platform-linux/capture/ModelSpec.h"
+#endif
 
 #include <QDir>
 #include <QFile>
@@ -31,7 +34,17 @@ QString componentsRoot()
 
 bool hasFiles(const QString& folder)
 {
+#ifdef Q_OS_WIN
     for (const QString& file : {u"onnxruntime.dll"_s, u"ocr/PP-OCRv6_det_tiny.onnx"_s, u"ocr/PP-OCRv6_rec_tiny.onnx"_s}) {
+#else
+    if (!models::trustedDirectory(folder))
+        return false;
+    const auto spec = models::package();
+    for (const auto& entry : spec.files) {
+        const auto& file = entry.path;
+        if (!models::verified(QDir(folder).filePath(file), entry.size, entry.sha256))
+            return false;
+#endif
         const QFileInfo info(QDir(folder).filePath(file));
         if (!info.isFile() || info.size() == 0)
             return false;
@@ -43,6 +56,9 @@ QString installedFolder()
 {
     const QString path = QDir(componentsRoot()).filePath(QString(kVersion));
     QFile receipt(path + u"/.ready"_s);
+#ifdef Q_OS_LINUX
+    if (QFileInfo(receipt).isSymLink()) return {};
+#endif
     return receipt.open(QIODevice::ReadOnly) && receipt.read(128) == QString(kVersion).toUtf8() && hasFiles(path) ? path : QString();
 }
 
@@ -54,10 +70,16 @@ QString preciseFolder()
 QString preciseModel()
 {
     const QString folder = preciseFolder();
+#ifdef Q_OS_LINUX
+    if (!models::trustedDirectory(folder) || QFileInfo(folder + u"/.ready"_s).isSymLink()) return {};
+#endif
     QFile receipt(folder + u"/.ready"_s);
     if (!receipt.open(QIODevice::ReadOnly) || receipt.read(128) != QString(kPreciseVersion).toUtf8())
         return {};
     const QFileInfo model(QDir(folder).filePath(QString(kPreciseModel)));
+#ifdef Q_OS_LINUX
+    if (model.isSymLink()) return {};
+#endif
     return model.isFile() && model.size() > 0 ? model.absoluteFilePath() : QString();
 }
 
@@ -69,11 +91,17 @@ QString ownFolder()
 OwnModel ownModel()
 {
     const QString folder = ownFolder();
+#ifdef Q_OS_LINUX
+    if (!models::trustedDirectory(folder) || QFileInfo(folder + u"/.ready"_s).isSymLink()) return {};
+#endif
     QFile receipt(folder + u"/.ready"_s); // the name where the user had it
     if (!receipt.open(QIODevice::ReadOnly))
         return {};
     const QString name = QString::fromUtf8(receipt.read(1024)).trimmed();
     const QFileInfo model(folder + u"/model.onnx"_s);
+#ifdef Q_OS_LINUX
+    if (model.isSymLink() || QFileInfo(folder + u"/dictionary.txt"_s).isSymLink()) return {};
+#endif
     if (name.isEmpty() || !model.isFile() || model.size() == 0)
         return {};
     const QFileInfo dictionary(folder + u"/dictionary.txt"_s);
@@ -90,6 +118,9 @@ QString formulaModel()
 {
     const QString path = formulaFolder();
     QFile receipt(path + u"/.ready"_s);
+#ifdef Q_OS_LINUX
+    if (QFileInfo(receipt).isSymLink()) return {};
+#endif
     if (!receipt.open(QIODevice::ReadOnly) || receipt.read(128) != QString(kFormulaVersion).toUtf8())
         return {};
     for (const char16_t* name : kFormulaFiles) {

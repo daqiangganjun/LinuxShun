@@ -1,5 +1,10 @@
 #include "Clothesline.h"
+#ifdef Q_OS_LINUX
+#include "PrivateDir.h"
+#endif
+#ifdef Q_OS_WIN
 #include "FileHold.h"
+#endif
 
 #include <QDir>
 #include <QFile>
@@ -15,6 +20,17 @@ using namespace Qt::StringLiterals;
 using namespace ws::capture;
 
 namespace {
+#ifdef Q_OS_LINUX
+bool markFixture(const QString& path)
+{
+    struct stat info{};
+    const auto name = QFile::encodeName(path);
+    if (lstat(name.constData(), &info) || !S_ISDIR(info.st_mode) || chmod(name.constData(), 0700))
+        return false;
+    auto mark = "line-" + QByteArray::number(qulonglong(info.st_dev)) + '-' + QByteArray::number(qulonglong(info.st_ino));
+    return !lsetxattr(name.constData(), "user.linuxshun.capture", mark.constData(), mark.size(), XATTR_CREATE);
+}
+#endif
 
 constexpr qint64 kNoon = 1796558400000; // 2026-12-06 12:00:00 UTC
 
@@ -24,6 +40,7 @@ line::Item hang(line::Store& store, QSize size, qint64 ms, bool project = false)
     line::Item item = store.reserve(size, project, ms);
     QImage picture(size, QImage::Format_ARGB32_Premultiplied);
     picture.fill(Qt::darkCyan);
+#ifdef Q_OS_WIN
     if (!picture.save(item.file, "PNG") || !line::thumbnail(picture).save(item.thumb, "PNG"))
         return {};
     if (project) {
@@ -31,6 +48,15 @@ line::Item hang(line::Store& store, QSize size, qint64 ms, bool project = false)
         if (!out.open(QIODevice::WriteOnly) || out.write("project") != 7)
             return {};
     }
+#else
+    ws::capture::PrivateDir dir(store.folder());
+    auto write = [&](const QString& file, const QImage& image) {
+        return dir.write(QFileInfo(file).fileName(), [&](QFile& out) { return image.save(&out, "PNG"); });
+    };
+    if (!write(item.file, picture) || !write(item.thumb, line::thumbnail(picture))
+        || (project && !dir.write(QFileInfo(item.project).fileName(), [](QFile& f) { return f.write("project") == 7; })))
+        return {};
+#endif
     store.add(item);
     return item;
 }
@@ -61,6 +87,9 @@ private slots:
         QVERIFY(temp.isValid());
         const QString folder = temp.filePath(u"line"_s);
         QVERIFY(QDir().mkpath(folder));
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(folder));
+#endif
         quint64 a = 0, b = 0, c = 0;
         {
             line::Store store(folder);
@@ -107,6 +136,9 @@ private slots:
         QVERIFY(temp.isValid());
         const QString folder = temp.filePath(u"line"_s);
         QVERIFY(QDir().mkpath(folder));
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(folder));
+#endif
         quint64 first = 0;
         quint64 second = 0;
         {
@@ -141,6 +173,9 @@ private slots:
     void twoInOneSecondKeepBothFiles()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         const line::Item a = store.reserve(QSize(10, 10), false, kNoon);
         const line::Item b = store.reserve(QSize(10, 10), false, kNoon + 300); // the first is not written yet
@@ -156,6 +191,9 @@ private slots:
     void theOldestMakesRoom()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         QVERIFY(store.setLimit(3).isEmpty());
         QList<line::Item> hung;
@@ -184,6 +222,9 @@ private slots:
     void lettingGoDoesNotDropIt()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         store.setLimit(1);
         const line::Item a = hang(store, QSize(40, 30), kNoon);
@@ -202,6 +243,9 @@ private slots:
     void noMoreKeptThanFit()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         store.setLimit(50);
         QList<line::Item> hung;
@@ -216,6 +260,9 @@ private slots:
     void takingDownRemovesTheFiles()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         const line::Item a = hang(store, QSize(40, 30), kNoon, true);
         const line::Item b = hang(store, QSize(40, 30), kNoon + 2000);
@@ -278,6 +325,9 @@ private slots:
     void aFolderIsNeverRemoved()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         line::Item item = store.reserve(QSize(10, 10), false, kNoon);
         QVERIFY(QDir().mkpath(item.file)); // a folder under the picture's name
@@ -290,9 +340,13 @@ private slots:
     }
 
     // Held by another program as it is read: not an empty line, and nothing is hung over it.
+#ifdef Q_OS_WIN
     void aHeldIndexIsNotAnEmptyLine()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+#endif
         line::Store store(temp.path());
         store.load();
         const line::Item a = hang(store, QSize(40, 30), kNoon);
@@ -308,10 +362,17 @@ private slots:
         QVERIFY(again.find(a.id));
         QCOMPARE(again.find(a.id)->file, a.file);
     }
+#endif
 
     void anUnreadableIndexIsAnEmptyLine()
     {
         QTemporaryDir temp;
+#ifdef Q_OS_LINUX
+        QVERIFY(markFixture(temp.path()));
+        ws::capture::PrivateDir dir(temp.path());
+        QVERIFY(dir.claim("line"));
+        QVERIFY(dir.write(u"index.json"_s, [](QFile&) { return true; }));
+#endif
         QFile index(temp.filePath(u"index.json"_s));
         QVERIFY(index.open(QIODevice::WriteOnly));
         index.write("{ not json");

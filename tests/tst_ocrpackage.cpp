@@ -27,7 +27,15 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_WIN
 #include "TestJunction.h"
+#else
+#include <windows.h>
+#include "ModelDownload.h"
+constexpr unsigned long ERROR_FILE_TOO_LARGE = 223;
+static bool makeJunction(const QString& link, const QString& target) { return QFile::link(target, link); }
+static void removeLinkOnly(const QString& link) { QFile::remove(link); }
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -39,7 +47,11 @@ QByteArray archive(const QList<QPair<QString, QByteArray>>& files)
         return {};
     const auto close = qScopeGuard([&] { mz_zip_writer_end(&zip); });
     for (const auto& [name, data] : files) {
+#ifdef Q_OS_WIN
         if (!mz_zip_writer_add_mem(&zip, name.toUtf8().constData(), data.constData(), static_cast<size_t>(data.size()), MZ_BEST_COMPRESSION))
+#else
+        if (!mz_zip_writer_add_mem(&zip, name.toUtf8().constData(), data.constData(), static_cast<size_t>(data.size()), MZ_NO_COMPRESSION))
+#endif
             return {};
     }
     void* buffer = nullptr;
@@ -53,8 +65,13 @@ QByteArray archive(const QList<QPair<QString, QByteArray>>& files)
 
 QList<QPair<QString, QByteArray>> smallFiles()
 {
+#ifdef Q_OS_WIN
     return {{u"onnxruntime.dll"_s, "runtime"}, {u"ocr/PP-OCRv6_det_tiny.onnx"_s, "detector"},
         {u"ocr/PP-OCRv6_rec_tiny.onnx"_s, "recognizer"}};
+#else
+    return {{u"libonnxruntime.so.1.30.0"_s, "runtime"}, {u"ocr/PP-OCRv6_det_tiny.onnx"_s, "detector"},
+        {u"ocr/PP-OCRv6_rec_tiny.onnx"_s, "recognizer"}, {u"table/slanet-plus.onnx"_s, "table"}};
+#endif
 }
 
 ws::ocr::Package smallPackage()
@@ -65,6 +82,7 @@ ws::ocr::Package smallPackage()
     return spec;
 }
 
+#ifdef Q_OS_WIN
 HANDLE holdDirectoryWithoutDeleteSharing(const QString& path)
 {
     return ::CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), FILE_LIST_DIRECTORY,
@@ -79,6 +97,7 @@ std::jthread releaseDirectoryShortly(HANDLE directory)
         ::CloseHandle(directory);
     });
 }
+#endif
 
 // The formula model's three files, small: each its name fifty times.
 QByteArray formulaBytes(const QString& name)
@@ -301,6 +320,7 @@ private slots:
         QCOMPARE(kept.readAll(), QByteArray("detector"));
     }
 
+#ifdef Q_OS_WIN
     void runtimeInstallRetriesAfterDirectoryUse()
     {
         QTemporaryDir root;
@@ -347,6 +367,7 @@ private slots:
         QCOMPARE(ws::ocr::formulaModel(), root.filePath(spec.version));
     }
 
+#endif
     void legacyAndSharedCopiesAreLocatedWithoutMovingData()
     {
         QTemporaryDir temporary;
@@ -361,21 +382,41 @@ private slots:
             QVERIFY(file.open(QIODevice::WriteOnly));
             QCOMPARE(file.write(bytes), bytes.size());
         }
+#ifdef Q_OS_WIN
         QCOMPARE(ws::ocr::folder(legacy), legacy);
+#else
+        QVERIFY(ws::ocr::folder(legacy).isEmpty()); // 测试占位文件不能作为可信运行库。
+#endif
         QCOMPARE(ws::ocr::folder(temporary.filePath(u"empty"_s)), QString());
         std::atomic_bool cancelled {false};
         QCOMPARE(ws::ocr::install(archive(smallFiles()), ws::ocr::componentsRoot(), smallPackage(), cancelled), QString());
+#ifdef Q_OS_WIN
         QCOMPARE(ws::ocr::folder(legacy), QDir(ws::ocr::componentsRoot()).filePath(QString(ws::ocr::kVersion)));
+#else
+        QVERIFY(ws::ocr::folder(legacy).isEmpty()); // 测试占位文件不能作为可信运行库。
+#endif
+#ifdef Q_OS_WIN
         QVERIFY(QFileInfo::exists(QDir(legacy).filePath(u"onnxruntime.dll"_s)));
+#else
+        QVERIFY(QFileInfo::exists(QDir(legacy).filePath(u"libonnxruntime.so.1.30.0"_s)));
+#endif
     }
 
     void realPinnedPackageInstallsAndReadsOffline()
     {
+#ifdef Q_OS_LINUX
+        if (realFiles().isEmpty())
+            QSKIP("Use test.sh models to prepare the components");
+#endif
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const auto files = realFiles();
         const auto spec = ws::ocr::package();
+#ifdef Q_OS_WIN
         QCOMPARE(spec.files.size(), 6);
+#else
+        QCOMPARE(spec.files.size(), 4);
+#endif
         QCOMPARE(files.size(), spec.files.size());
         std::atomic_bool cancelled {false};
         const QString root = temporary.filePath(u"用户 组件"_s);
@@ -390,6 +431,10 @@ private slots:
 
     void downloadCancellationAndRetryUseTheRealHttpPath()
     {
+#ifdef Q_OS_LINUX
+        if (realFiles().isEmpty())
+            QSKIP("Use test.sh models to prepare the components");
+#endif
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const QString beforeRoot = ws::ocr::componentsRoot();
@@ -401,9 +446,15 @@ private slots:
             else qunsetenv("WINSHUN_OCR_PACKAGE");
         });
         ws::ocr::setComponentsRoot(temporary.filePath(u"组件"_s));
+#ifdef Q_OS_WIN
         ws::http::setProxy(ws::http::Proxy::None);
+#endif
         const auto files = realFiles();
+#ifdef Q_OS_WIN
         QCOMPARE(files.size(), 6);
+#else
+        QCOMPARE(files.size(), 4);
+#endif
         const QByteArray payload = archive(files);
         QVERIFY(!payload.isEmpty());
         QTcpServer server;
@@ -444,7 +495,12 @@ private slots:
             });
         });
         qputenv("WINSHUN_OCR_PACKAGE", (u"http://127.0.0.1:%1/ocr.zip"_s.arg(server.serverPort())).toUtf8());
+#ifdef Q_OS_WIN
         ws::OcrPackage model(nullptr, temporary.filePath(u"no-bundled-copy"_s));
+#else
+        ws::OcrPackage model(nullptr, temporary.filePath(u"no-bundled-copy"_s),
+            [](auto& url, qint64 limit, auto& progress) { return ws::models::get(url, limit, progress, true); });
+#endif
         ws::OcrPackage observer(nullptr, temporary.filePath(u"another-no-bundled-copy"_s));
         QVERIFY(!model.available());
         model.download();
@@ -467,6 +523,7 @@ private slots:
         QTRY_VERIFY(observer.available());
 
         // Exercise the production mirror order and real WinHTTP path. Only the
+#ifdef Q_OS_WIN
         // transport destination is mapped to our server; validation and retry
         // selection still use the app's real GitHub/component URLs.
         qunsetenv("WINSHUN_OCR_PACKAGE");
@@ -492,6 +549,7 @@ private slots:
         const QString origin = u"https://github.com/LingCore/WinShun/releases/download/v"_s
             + QString::fromLatin1(WINSHUN_VERSION) + u'/' + ws::ocr::package().name;
         QCOMPARE(tried, ws::download::sources(origin));
+#endif
     }
 
     // The larger reading model: one file, taken only with its size and hash,
@@ -776,7 +834,9 @@ private slots:
         const QString beforeRoot = ws::ocr::componentsRoot();
         const auto restore = qScopeGuard([&] { ws::ocr::setComponentsRoot(beforeRoot); });
         ws::ocr::setComponentsRoot(temporary.filePath(u"组件"_s));
+#ifdef Q_OS_WIN
         ws::http::setProxy(ws::http::Proxy::None);
+#endif
         const ws::formula::Spec spec = smallFormulaSpec();
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -818,7 +878,13 @@ private slots:
             QString error = u"not run"_s;
             std::atomic_bool finished {false};
             std::jthread worker([&] {
+#ifdef Q_OS_WIN
                 error = ws::formula::install(spec, sources, ws::formula::webFetcher(), {}, cancelled);
+#else
+                error = ws::formula::install(spec, sources, [](auto& url, qint64 offset, qint64 limit, auto& sink) {
+                    return ws::models::transfer(QUrl(url), offset, limit, sink, true);
+                }, {}, cancelled);
+#endif
                 finished.store(true);
             });
             [&] { QTRY_VERIFY_WITH_TIMEOUT(finished.load(), 30000); }();
@@ -862,8 +928,13 @@ private slots:
             QVERIFY2(lines[i].endsWith(u'/' + spec.files[i].name), qUtf8Printable(lines[i]));
         }
         const ws::OcrPackage package(nullptr, QDir::tempPath() + u"/no-bundled-copy"_s);
+#ifdef Q_OS_WIN
         QVERIFY(package.link().startsWith(u"https://github.com/LingCore/WinShun/releases/download/v"));
         QVERIFY(package.link().endsWith(ws::ocr::package().name));
+#else
+        QCOMPARE(package.link().split(u'\n').size(), 4);
+        QVERIFY(!package.link().contains(u"lcstp"));
+#endif
         QCOMPARE(package.preciseModel()->link(), ws::ocr::preciseSpec().url);
         QVERIFY(package.preciseModel()->link().endsWith(QString(ws::ocr::kPreciseModel)));
         QCOMPARE(package.formulaModel()->links(), spec.links());
@@ -898,6 +969,10 @@ private slots:
     void formulaModelFetchesTheRuntimeFirst()
     {
         const auto files = realFiles();
+#ifdef Q_OS_LINUX
+        const auto restoreUrl = qScopeGuard([] { qunsetenv("WINSHUN_OCR_PACKAGE"); });
+        qputenv("WINSHUN_OCR_PACKAGE", "https://www.modelscope.cn/test.zip");
+#endif
         if (files.isEmpty())
             QSKIP("the OCR package's files are not in the build folder");
         QTemporaryDir temporary;
@@ -934,6 +1009,10 @@ private slots:
     // is read, and after its removal the tiny model reads again.
     void realPreciseModelReadsJapanese()
     {
+#ifdef Q_OS_LINUX
+        if (realFiles().isEmpty() || !QFileInfo::exists(QCoreApplication::applicationDirPath() + u"/ocr-precise/PP-OCRv6_rec_small.onnx"_s))
+            QSKIP("Use test.sh models to prepare the components");
+#endif
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const QString beforeRoot = ws::ocr::componentsRoot();
@@ -964,6 +1043,10 @@ private slots:
     // name, read with before the others, and gone again when removed.
     void ownModelIsTriedUsedAndRemoved()
     {
+#ifdef Q_OS_LINUX
+        if (realFiles().isEmpty() || !QFileInfo::exists(QCoreApplication::applicationDirPath() + u"/ocr-precise/PP-OCRv6_rec_small.onnx"_s))
+            QSKIP("Use test.sh models to prepare the components");
+#endif
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const QString beforeRoot = ws::ocr::componentsRoot();
@@ -1027,6 +1110,10 @@ private slots:
     // row is not busy with it.
     void aLanguageIsDownloadedUsedAndTakenAway()
     {
+#ifdef Q_OS_LINUX
+        if (realFiles().isEmpty() || !QFileInfo::exists(QCoreApplication::applicationDirPath() + u"/ocr-precise/PP-OCRv6_rec_small.onnx"_s))
+            QSKIP("Use test.sh models to prepare the components");
+#endif
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const QString beforeRoot = ws::ocr::componentsRoot();
@@ -1186,7 +1273,11 @@ private slots:
         QTest::newRow("el") << u"Segoe UI"_s << u"Αποθήκευση ρυθμίσεων Win 2026"_s << u"Αποθήκευση ρυθμίσεων"_s;
         QTest::newRow("devanagari") << u"Nirmala UI"_s << u"सेटिंग सहेजें Win 2026"_s << u"सेटिंग सहेज"_s; // the last word's dot above is lost at this size
         // Arabic stands from the right; the words come out as they are said.
+#ifdef Q_OS_WIN
         QTest::newRow("arabic") << u"Segoe UI"_s << u"مرحبا بالعالم Win 2026"_s << u"مرحبا بالعالم Win 2026"_s;
+#else
+        QTest::newRow("arabic") << u"DejaVu Sans"_s << u"مرحبا بالعالم Win 2026"_s << u"مرحبا بالعالم Win 2026"_s;
+#endif
     }
     void eachLanguageReadsItsOwnWriting()
     {

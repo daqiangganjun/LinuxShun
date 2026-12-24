@@ -8,6 +8,10 @@
 #include <QTimer>
 
 #include <windows.h>
+#ifdef Q_OS_LINUX
+#include <memory>
+namespace ws::capture { class LayerImage; }
+#endif
 
 namespace ws::captureplugin {
 
@@ -49,6 +53,9 @@ private:
     void fade();
 
     HWND m_hwnd = nullptr;
+#ifdef Q_OS_LINUX
+    std::unique_ptr<ws::capture::LayerImage> surface;
+#endif
     QRect m_rect;
     quint64 m_id = 0;
     quint64 m_asked = 0; // counts the pictures asked for: one read late is not shown

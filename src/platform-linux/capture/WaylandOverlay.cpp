@@ -4,6 +4,7 @@
 #include <QQuickItem>
 #include "Jobs.h"
 #include "QrCode.h"
+#include "CaptureOcr.h"
 #include "RoundedCorners.h"
 #include "DiagnosticLog.h"
 #include <LayerShellQt/Window>
@@ -78,6 +79,8 @@ void WaylandOverlay::deactivate() { abort(); }
 
 void Capture::cancelAll()
 {
+    if (m_long && m_long->running())
+        m_long->finish();
     cancelCountdown();
     platform->cancelPending();
     if (m_state == Capture::State::Showing || m_state == Capture::State::Waiting)
@@ -124,6 +127,7 @@ bool WaylandOverlay::grab()
             c.m_callbacks.cannotShow(locked ? u"Session locked"_s : u"KWin Wayland required"_s);
         return false;
     }
+    c.m_session.setOcrAvailable(CaptureOcr::available());
     QScopedValueRollback guard(freezing, true);
     cancelled = false;
     waitingPointer = false;
@@ -366,18 +370,9 @@ void WaylandOverlay::unavailable(const char* name)
 
 bool WaylandOverlay::accept(Action action)
 {
-    switch (action) {
-    case Action::Copy: case Action::Save: case Action::SavePdf: case Action::SavePrevious:
-    case Action::Pin: case Action::CopyPin: case Action::Qr: case Action::Cancel: case Action::Delay:
+    if (action != Action::Record)
         return true;
-    case Action::Record: unavailable("recording / GIF"); break;
-    case Action::Long: unavailable("scrolling capture"); break;
-    case Action::Hang: unavailable("clothesline"); break;
-    case Action::Collage: unavailable("collage"); break;
-    case Action::Formula: unavailable("formula recognition"); break;
-    case Action::OcrTranslate: unavailable("translation"); break;
-    default: unavailable("OCR"); break;
-    }
+    unavailable("recording / GIF");
     return false;
 }
 
@@ -391,7 +386,7 @@ QRect WaylandOverlay::countdownArea()
 }
 
 void WaylandOverlay::render(QImage image, std::optional<annot::Project> pending, int radius, Action action,
-    QPoint origin, QString id, QString path, double dpr, QRect rect)
+    QPoint origin, QString id, QString path, double dpr, QRect rect, Capture::Callbacks::Read read)
 {
     const bool file = std::exchange(copyAsFile, false);
     struct Result { QImage image; QByteArray project; };
@@ -417,7 +412,13 @@ void WaylandOverlay::render(QImage image, std::optional<annot::Project> pending,
                 c.m_callbacks.cannotShow(tr("截图合成失败，请从草稿或历史恢复"));
             return;
         }
-        c.publish(action, result.image, result.project, origin, id, path, dpr, rect, file);
+        if (pending && (action == Action::Ocr || action == Action::OcrTranslate || action == Action::OcrTable
+            || action == Action::OcrCopy || action == Action::OcrSearch || action == Action::OcrWeb
+            || action == Action::Qr || action == Action::Formula || action == Action::Hang || action == Action::Collage)) {
+            c.m_draft = Capture::Draft{*pending, origin};
+            c.m_draftTimer.start();
+        }
+        c.publish(action, result.image, result.project, origin, id, path, dpr, rect, file, read);
     });
 }
 
@@ -455,6 +456,6 @@ void WaylandOverlay::decode(const QImage& image, QRect where)
     });
 }
 
-void Grabber::refresh() { unsupported("Windows capture stream"); }
+
 void WindowSnapshot::clear() { m_rects.clear(); m_entries.clear(); }
 }

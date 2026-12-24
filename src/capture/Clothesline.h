@@ -261,7 +261,12 @@ private:
     QList<Item> prune();
     void removeFiles(const Item& item) const;
     bool removeOwn(const QString& path) const;
+#ifdef Q_OS_WIN
     void save() const;
+#else
+    bool save();
+    QList<Item> committed;
+#endif
 
     QString m_folder;
     bool m_held = false; // see load()

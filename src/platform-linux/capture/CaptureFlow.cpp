@@ -1,6 +1,26 @@
 #include <QJsonArray>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <BitMatrix.h>
+#include <qrcode/QRWriter.h>
+#include "SamplePage.h"
+#include "TestPortal.h"
+#include "Panels.h"
+#include "platform/OcrPackage.h"
 #include "Platform.h"
+#include "CaptureOcr.h"
+#include "CaptureFormula.h"
+#include "FormulaPicture.h"
+#include "CaptureCollage.h"
+#include "LineHost.h"
+#include "platform/OcrFiles.h"
 #include "Protocol.h"
+#include "ScrollStitcher.h"
+#include "FileClip.h"
+#include "ModelArchive.h"
+#include <QDesktopServices>
+#include <QCryptographicHash>
+#include <QDBusReply>
 #include "WaylandOverlay.h"
 #include "LayerImage.h"
 #include "Jobs.h"
@@ -23,9 +43,11 @@
 #include <QTimer>
 #include <QRandomGenerator>
 #include <QTest>
+#include <QSignalSpy>
 
 using namespace Qt::StringLiterals;
 namespace ws::captureplugin {
+#include "captureQr.inc"
 using namespace capture;
 
 class CaptureFlow : public QObject {
@@ -33,6 +55,8 @@ class CaptureFlow : public QObject {
 public:
     QDir screens;
 private:
+    QUrl opened;
+    Q_INVOKABLE void acceptedUrl(const QUrl& url) { opened = url; }
     NestedInput route;
     CaptureApp* capture = nullptr;
     QQuickWindow* overlay = nullptr;
@@ -73,15 +97,570 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(capture->m_capture->m_reported, 2000);
         QTRY_VERIFY_WITH_TIMEOUT(overlay->isActive(), 1500);
     }
+    void click(QQuickWindow* window, const QString& name)
+    {
+        auto* item = window->findChild<QQuickItem*>(name);
+        QVERIFY(item && item->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
+    }
+    static QImage sample()
+    {
+        QImage image(610, 150, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        QFont font;
+        font.setPixelSize(38);
+        painter.setFont(font);
+        painter.drawText(26, 55, u"Screen capture 2026"_s);
+        painter.drawText(26, 115, u"截图识别与表格测试"_s);
+        return image;
+    }
+    static QImage equation()
+    {
+        return FormulaPicture(u"x^2+y^2=z^2"_s, 36, Qt::black).image(2, 12, Qt::white);
+    }
     static QImage clipboardImage()
     {
         return QImage::fromData(readSelection().bytes);
     }
 private slots:
+    void qrLink();
+    void scriptCleanup();
+    void downloadCancellation();
+    void ownedCopies();
+    void lineCommit();
+    void lineLink();
+    void preserveEdit();
+    void diskReservation();
+    void localOnly();
+    void walletMissing();
+    void cancelPin();
+    void runtimeIntegrity();
+    void readerChange();
+    void lineResident();
+    void clipboardFailure();
+    void downloadRetry();
+    void hoverReset();
+    void scrollReview_data();
+    void scrollReview();
     void initTestCase()
     {
         QVERIFY(route.bind());
         route.move(240, 200);
+    }
+    void dictionaries()
+    {
+        if (!qEnvironmentVariableIsSet("MODEL_TEST"))
+            QSKIP("Explicit language installation test only");
+        const QDir data(qEnvironmentVariable("WORK") + u"/dictionaries"_s);
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        app.showSettings();
+        QTRY_VERIFY(app.m_settingsWindow && app.m_settingsWindow->isExposed());
+        auto* window = app.m_settingsWindow.data();
+        QTRY_VERIFY(window->findChild<QQuickItem*>(u"ocrLanguagePicker"_s));
+        auto* picker = window->findChild<QQuickItem*>(u"ocrLanguagePicker"_s);
+        auto* row = app.readerPackage()->preciseModel();
+        auto* flick = window->findChild<QQuickItem*>(u"captureSettingsFlick"_s);
+        QVERIFY(flick && picker->isEnabled());
+        QTest::qWait(300);
+        flick->setProperty("contentY", picker->mapToScene({0,0}).y() - 320);
+        QTest::qWait(100);
+        picker->forceActiveFocus();
+        const QDir files(screens.absoluteFilePath(u"../ocr-languages"_s));
+        QVERIFY(files.mkpath(u"."_s));
+        for (const auto& item : ocr::languages()) {
+            const QString file = files.filePath(ocr::fileName(item.model));
+            QTest::keyClick(window, Qt::Key_Down);
+            QTRY_VERIFY_WITH_TIMEOUT(row->working() || row->language() == item.id, 1500);
+            QTRY_VERIFY_WITH_TIMEOUT(!row->working(), 30000);
+            QVERIFY2(row->language() == item.id, qPrintable(row->languageStatus()));
+            if (!QFileInfo::exists(file))
+                QVERIFY(QFile::copy(ocr::ownModel().file, file));
+            picker->forceActiveFocus();
+        }
+        record(u"41-dictionaries"_s);
+    }
+    void languages()
+    {
+        if (!qEnvironmentVariableIsSet("MODEL_TEST"))
+            QSKIP("Explicit language installation test only");
+        const QString root = QDir::cleanPath(screens.absoluteFilePath(u"../components"_s));
+        qputenv("WS_COMPONENTS_DIR", root.toUtf8());
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), qEnvironmentVariable("WORK") + u"/language"_s);
+        app.standalone = true;
+        app.start({}, false);
+        QVERIFY(CaptureOcr::available());
+        app.showCaptureOcr(sample(), 1, {140, 100, 610, 150});
+        QTRY_VERIFY(!app.captureOcr().busy());
+        QTRY_VERIFY(app.m_ocrWindow->isExposed());
+        click(app.m_ocrWindow, u"ocrLanguage"_s);
+        QTRY_VERIFY(app.m_settingsWindow && app.m_settingsWindow->isExposed());
+        QTest::qWait(400);
+        auto* picker = app.m_settingsWindow->findChild<QQuickItem*>(u"ocrLanguagePicker"_s);
+        QVERIFY(picker && picker->isVisible());
+        QVERIFY(app.m_settingsWindow->contentItem()->contains(picker->mapToScene(picker->boundingRect().center())));
+        record(u"40-language"_s);
+        if (ocr::preciseModel().isEmpty()) {
+            click(app.m_settingsWindow, u"preciseOcrButton"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(!ocr::preciseModel().isEmpty(), 45000);
+        }
+        app.m_settingsWindow->hide();
+        app.closeCaptureOcr();
+    }
+
+    void automatic()
+    {
+        const QDir data(qEnvironmentVariable("WORK") + u"/automatic"_s);
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        route.move(470, 310);
+        QProcess child;
+        child.setProcessChannelMode(QProcess::ForwardedChannels);
+        child.start(QCoreApplication::applicationFilePath(), {u"--test-portal"_s});
+        QVERIFY(child.waitForStarted());
+        const auto stop = qScopeGuard([&] { child.terminate(); child.waitForFinished(2000); });
+        QTest::qWait(600);
+        auto& ctrl = *app.m_capture;
+        ctrl.triggerLong();
+        QTRY_VERIFY(ctrl.m_reported);
+        route.move(135, 130);
+        route.button(true);
+        route.move(415, 365);
+        route.move(784, 609);
+        route.button(false);
+        QTRY_VERIFY(ctrl.m_long && ctrl.m_long->hasPreview());
+        auto& run = *ctrl.m_long;
+        run.setAutoScroll(true);
+        QTRY_VERIFY_WITH_TIMEOUT(run.autoScroll(), 3000);
+        route.move(391, 320);
+        QTRY_VERIFY_WITH_TIMEOUT(run.pictureHeight() > 480, 4500);
+        route.move(50, 790);
+        QTest::qWait(500);
+        const int height = run.pictureHeight();
+        QDBusInterface portal(u"org.linuxshun.TestPortal"_s, u"/org/freedesktop/portal/desktop"_s, u"org.freedesktop.portal.RemoteDesktop"_s);
+        const int calls = portal.call(u"count"_s).arguments().value(0).toInt();
+        QVERIFY(calls > 0);
+        QVERIFY(run.hint().contains(u"暂停"));
+        record(u"39-automatic"_s);
+        QCOMPARE(portal.call(u"count"_s).arguments().value(0).toInt(), calls);
+        QCOMPARE(run.pictureHeight(), height);
+        route.move(391, 320);
+        const auto position = [] {
+            QFile file(qEnvironmentVariable("WORK") + u"/scroll-position"_s);
+            return file.open(QIODevice::ReadOnly) ? file.readAll().toInt() : -1;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(position(), 1300, 9000);
+        QTRY_VERIFY2_WITH_TIMEOUT(!run.running(), qPrintable(run.diagnostics()), 5000);
+        QTRY_VERIFY(app.m_editor && app.m_editor->isOpen());
+        QVERIFY(ctrl.platform->longFallback.first.isNull());
+        QVERIFY(!ctrl.hasDraft());
+    }
+
+    void hostedTranslation()
+    {
+        const auto root = QDir::cleanPath(screens.absoluteFilePath(u"../components"_s));
+        if (!QFileInfo::exists(root + u"/"_s + QString(ocr::kVersion) + u"/.ready"_s))
+            QSKIP("Use test.sh models to prepare the components");
+        qputenv("WS_COMPONENTS_DIR", root.toUtf8());
+        const auto clear = qScopeGuard([] { qunsetenv("WS_COMPONENTS_DIR"); });
+        LayerImage picture;
+        picture.image = sample();
+        picture.place({140, 160}, true);
+        picture.show();
+        QTRY_VERIFY(picture.isExposed());
+        TestHost host;
+        QVERIFY(host.start(qEnvironmentVariable("WORK") + u"/translation-host"_s));
+        host.send({{u"method"_s, u"menu"_s}, {u"params"_s, QJsonObject{{u"id"_s, u"translate"_s}}}});
+        QVERIFY(host.wait([&] { return !host.timings.isEmpty(); }));
+        route.move(140, 160);
+        route.button(true);
+        route.move(400, 212);
+        route.move(749, 309);
+        route.button(false);
+        QVERIFY(host.wait([&] { return host.translations > 0; }, 8000));
+        for (int i = 0; i < 20; ++i) {
+            host.drain();
+            QTest::qWait(25);
+        }
+        record(u"30-host-translation"_s);
+        QImage translated = QImage(screens.filePath(u"30-host-translation-Virtual-0.png"_s)).copy(140,160,610,150);
+        ocr::setComponentsRoot(root);
+        CaptureOcr reader;
+        reader.read(translated,1);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(),8000);
+        QVERIFY(reader.text().contains(u"宿主翻译"));
+        QVERIFY(!reader.text().contains(u"2026"));
+    }
+
+    void memory()
+    {
+        const auto root = QDir::cleanPath(screens.absoluteFilePath(u"../components"_s));
+        if (!QFileInfo::exists(root + u"/formula-mfr-1.5/.ready"_s))
+            QSKIP("Use test.sh models to prepare the components");
+        qputenv("WS_COMPONENTS_DIR", root.toUtf8());
+        const auto clear = qScopeGuard([] { qunsetenv("WS_COMPONENTS_DIR"); });
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), qEnvironmentVariable("WORK") + u"/memory"_s);
+        app.standalone = true;
+        app.start({}, false);
+        QTest::qWait(400);
+        const auto rss = [] {
+            QFile status(u"/proc/self/status"_s);
+            if (status.open(QIODevice::ReadOnly))
+                for (auto line : status.readAll().split('\n'))
+                    if (line.startsWith("VmRSS:"))
+                        return line.simplified().split(' ').at(1).toInt();
+            return 0;
+        };
+        QFile maps(u"/proc/self/maps"_s);
+        QVERIFY(maps.open(QIODevice::ReadOnly));
+        QVERIFY(!maps.readAll().contains("libonnxruntime"));
+        const int idle = rss();
+        QVERIFY(idle > 0);
+        QTimer timer;
+        int peak = idle;
+        connect(&timer, &QTimer::timeout, &app, [&] { peak = std::max(peak, rss()); });
+        timer.start(100);
+        auto& text = app.captureOcr();
+        auto& formula = app.captureFormula();
+        QSignalSpy ocrIdle(&text, &CaptureOcr::modelUnloaded);
+        QSignalSpy formulaIdle(&formula, &CaptureFormula::modelUnloaded);
+        text.read(sample(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!text.busy() && !text.text().isEmpty(), 10000);
+        const int ocrRss = rss();
+        formula.read(equation());
+        QTRY_VERIFY_WITH_TIMEOUT(!formula.busy() && !formula.latex().isEmpty(), 15000);
+        const int combined = rss();
+        qInfo() << "Reader loaded" << ocrRss << combined;
+        QVERIFY(combined > idle);
+        QElapsedTimer unloading;
+        unloading.start();
+        text.releasePicture();
+        formula.discard();
+        QTRY_VERIFY_WITH_TIMEOUT(!ocrIdle.isEmpty() && !formulaIdle.isEmpty(), 35000);
+        QVERIFY(unloading.elapsed() >= 29000);
+        QTest::qWait(300);
+        QJsonObject report{{u"idle_kib"_s, idle}, {u"ocr_kib"_s, ocrRss}, {u"combined_kib"_s, combined},
+            {u"peak_kib"_s, peak}, {u"unloaded_kib"_s, rss()}};
+        qInfo() << "Reader RSS" << report;
+        QFile file(screens.absoluteFilePath(u"../memory.json"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(report).toJson());
+    }
+
+    void scrolling()
+    {
+        const QDir data(qEnvironmentVariable("WORK") + u"/scroll"_s);
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        const auto page = SamplePage::make();
+        const QString input = data.filePath(u"page.png"_s);
+        QVERIFY(page.save(input));
+        QProcess source;
+        source.start(QCoreApplication::applicationFilePath(), {u"--page"_s, input});
+        QVERIFY(source.waitForStarted());
+        const auto stop = qScopeGuard([&] { source.terminate(); source.waitForFinished(2000); });
+        route.move(370, 300);
+        QTest::qWait(400);
+        auto& ctrl = *app.m_capture;
+        ctrl.triggerLong();
+        QTRY_VERIFY(ctrl.m_reported);
+        auto* w = ctrl.m_overlays.front().window.data();
+        QVERIFY(w);
+        route.move(135, 130);
+        route.button(true);
+        route.move(560, 418);
+        route.move(784, 609);
+        record(u"31-scroll-select"_s);
+        route.button(false);
+        QTRY_VERIFY(ctrl.m_long && ctrl.m_long->running());
+        auto& run = *ctrl.m_long;
+        QTRY_VERIFY_WITH_TIMEOUT(run.hasPreview(), 5000);
+        QCOMPARE(run.pictureHeight(), 480);
+        run.setAutoScroll(true);
+        QTRY_VERIFY(!run.autoScroll() && run.hint().contains(u"手动"));
+        record(u"32-manual"_s);
+        route.move(391, 320);
+        for (int i = 1; i <= 5; ++i) {
+            route.wheel(15);
+            QTRY_COMPARE_WITH_TIMEOUT(run.pictureHeight(), 480 + i * 145, 2800);
+        }
+        record(u"33-scrolled"_s);
+        run.exportTo(LongCapture::Output::Copy);
+        QTRY_VERIFY(!run.running() && !pendingJobs);
+        const QImage result = clipboardImage().convertToFormat(QImage::Format_RGB32);
+        QVERIFY(result.save(screens.filePath(u"34-scroll-result.png"_s)));
+        QCOMPARE(result.size(), QSize(650, 1205));
+        QCOMPARE(result, page.copy(15, 20, 650, 1205));
+        QVERIFY(ctrl.platform->longFallback.first.isNull());
+    }
+
+    void pictures()
+    {
+        const QDir data(qEnvironmentVariable("WORK") + u"/pictures"_s);
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        const auto image = sample();
+        const QRect where({170, 150}, image.size());
+        app.addToCollage(image, where);
+        app.addToCollage(equation(), where);
+        QTRY_VERIFY(app.m_collageWindow && app.m_collageWindow->isExposed());
+        auto& model = app.collage();
+        QCOMPARE(model.count(), 2);
+        model.move(1, 0);
+        model.setGap(14);
+        QTRY_VERIFY(!model.preview().isNull());
+        record(u"35-collage"_s);
+        model.copy();
+        QTRY_VERIFY(!pendingJobs);
+        QTRY_VERIFY(clipboardImage().height() > image.height());
+        app.closeCollage();
+        app.m_settings.setCaptureLine(true);
+        app.m_settings.setCaptureLineKey(u"none"_s);
+        app.apply();
+        route.move(460, 270);
+        app.hangByUser(image, {});
+        QTRY_VERIFY(app.m_line && app.m_line->revealed() && app.m_line->handle());
+        QTest::qWait(500);
+        record(u"36-line"_s);
+        route.move(640, 70);
+        QTest::qWait(700);
+        record(u"37-zoom"_s);
+        route.button(true);
+        route.button(false);
+        QTRY_COMPARE(clipboardImage().size(), image.size());
+        route.move(340, 810);
+        QTRY_VERIFY(!app.m_line->revealed());
+        route.move(640, 0);
+        QTRY_VERIFY(app.m_line->revealed());
+        app.m_line->hideNow();
+        const auto code = qrPicture(u"https://capture.example/qr"_s, 6);
+        app.m_capture->platform->decode(code, where);
+        QTRY_VERIFY(app.m_ocrWindow && app.m_ocrWindow->isExposed());
+        QCOMPARE(app.captureOcr().link(), u"https://capture.example/qr"_s);
+        record(u"38-qr"_s);
+        app.closeCaptureOcr();
+    }
+
+    void recognition()
+    {
+        const QString root = QDir::cleanPath(screens.absoluteFilePath(u"../components"_s));
+        if (!QFileInfo::exists(root + u"/"_s + QString(ocr::kVersion) + u"/.ready"_s))
+            QSKIP("Use test.sh models to prepare the components");
+        qputenv("WS_COMPONENTS_DIR", root.toUtf8());
+        const auto clear = qScopeGuard([] { qunsetenv("WS_COMPONENTS_DIR"); });
+        const QDir data(qEnvironmentVariable("WORK") + u"/recognition"_s);
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        const QImage image = sample();
+        const QRect where({155, 193}, image.size());
+        app.ocrPressed(image, 1, where);
+        auto& reader = app.captureOcr();
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 10000);
+        QVERIFY2(reader.text().contains(u"2026"), qPrintable(reader.message()));
+        QVERIFY(!reader.selectionBoxes(0, 6).isEmpty());
+        QTRY_VERIFY(app.m_ocrWindow && app.m_ocrWindow->isExposed());
+        auto* picture = app.m_ocrWindow->findChild<QQuickItem*>(u"ocrPicturePick"_s);
+        auto* words = app.m_ocrWindow->findChild<QQuickItem*>(u"ocrWords"_s);
+        QVERIFY(picture && words);
+        QTRY_VERIFY(picture->isEnabled() && picture->width() > 0);
+        const auto fromImage = [&](QPointF p) {
+            return picture->mapToScene(p * (picture->width() / image.width())).toPoint();
+        };
+        drag(app.m_ocrWindow, fromImage({32, 42}), fromImage({204, 42}));
+        QTRY_VERIFY(!words->property("selectedText").toString().isEmpty());
+        const auto part = words->property("selectedText").toString();
+        QVERIFY(!part.contains(u"2026"));
+        record(u"24-ocr"_s);
+        words->forceActiveFocus();
+        QTest::keyClick(app.m_ocrWindow, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QCOMPARE(readSelection("text/plain").bytes, part.toUtf8());
+        click(app.m_ocrWindow, u"copyAllWords"_s);
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QVERIFY(readSelection("text/plain").bytes.contains("2026"));
+        reader.translate(reader.text());
+        QTRY_COMPARE(reader.translationNeeds(), u"service"_s);
+        record(u"25-translate-setup"_s);
+        app.closeCaptureOcr();
+        QImage table(640, 220, QImage::Format_RGB32);
+        table.fill(Qt::white);
+        {
+            QPainter p(&table);
+            QFont font;
+            font.setPixelSize(26);
+            p.setFont(font);
+            for (int i = 0; i < 12; ++i) {
+                const QRect cell(14 + i % 3 * 200, 10 + i / 3 * 50, 200, 50);
+                p.drawRect(cell);
+                p.drawText(cell, Qt::AlignCenter, QString::number(i+1024));
+            }
+        }
+        app.ocrPressed(table, 1, where);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 10000);
+        QVERIFY(!reader.table().isEmpty());
+        record(u"26-table"_s);
+        QCOMPARE(panelRect(app.m_ocrWindow).size(), app.m_ocrWindow->size());
+        click(app.m_ocrWindow, u"copyTable"_s);
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QVERIFY(readSelection("text/html").bytes.contains("<table"));
+        QVERIFY(readSelection("text/plain").bytes.contains('\t'));
+        app.closeCaptureOcr();
+        auto* pin = app.pins().pin(image, where.topLeft());
+        QVERIFY(pin);
+        pin->beginTextPick();
+        QTRY_VERIFY_WITH_TIMEOUT(pin->hasRecognizedLines(), 5000);
+        route.move(171, 203);
+        route.button(true);
+        route.move(380, 237);
+        route.move(688, 259);
+        route.button(false);
+        QTRY_VERIFY(pin->pickedText().contains(u"2026"));
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QCOMPARE(readSelection("text/plain").bytes, pin->pickedText().toUtf8());
+        pin->selectAllText();
+        QVERIFY(pin->pickedText().contains(u"2026"));
+        record(u"27-pin-words"_s);
+        CaptureKeys keys;
+        keys.set(KeyAction::PinClose, QKeyCombination(Qt::Key_F10));
+        pin->setKeys(keys);
+        QTest::keyClick(reinterpret_cast<QWindow*>(pin->hwnd()), Qt::Key_Escape);
+        QVERIFY(!pin->textMode());
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QFile file(data.filePath(u"WinShun.ini"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[Plugin.winshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:" +
+            QByteArray::number(server.serverPort()) + "/v1\nSetting.model=example\n");
+        file.close();
+        connect(&server, &QTcpServer::newConnection, &app, [&] {
+            auto* socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                const QByteArray request = socket->peek(socket->bytesAvailable());
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                QVERIFY(request.startsWith("POST /v1/chat/completions"));
+                socket->readAll();
+                const auto body = QByteArray(R"({"choices":[{"message":{"content":"截图工具"}}]})");
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                    QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        app.translatePin(pin, false);
+        QTRY_VERIFY_WITH_TIMEOUT(pin->translationShown(), 8500);
+        QVERIFY(pin->translatedImage() != pin->originalImage());
+        QVERIFY(pin->translatedWords().contains(u"截图工具"));
+        record(u"28-translation"_s);
+        pin->showOtherSide();
+        QVERIFY(!pin->translationShown());
+        pin->close();
+    }
+
+    void formulaClipboard()
+    {
+        const QString root = QDir::cleanPath(screens.absoluteFilePath(u"../components"_s));
+        qputenv("WS_COMPONENTS_DIR", root.toUtf8());
+        const auto clear = qScopeGuard([] { qunsetenv("WS_COMPONENTS_DIR"); });
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), qEnvironmentVariable("WORK") + u"/formula"_s);
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        const QRect where({155, 193}, sample().size());
+        if (ocr::formulaModel().isEmpty())
+            QSKIP("Use test.sh models to prepare formula recognition");
+        app.showFormula(equation(), where);
+        auto& formula = app.captureFormula();
+        QTRY_VERIFY_WITH_TIMEOUT(!formula.busy(), 15000);
+        auto normalized = formula.latex();
+        normalized.remove(u' ').remove(u'{').remove(u'}');
+        QCOMPARE(normalized, u"x^2+y^2=z^2"_s);
+        record(u"29-formula"_s);
+        formula.setFormat(u"latex"_s);
+        formula.copy(formula.latex());
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QCOMPARE(readSelection("text/plain").bytes, formula.latex().toUtf8());
+        formula.setFormat(u"word"_s);
+        formula.copy(formula.latex());
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QVERIFY(readSelection("application/mathml+xml").bytes.contains("<math"));
+        QVERIFY(formula.exportPicture(formula.latex(), u"copy"_s, app.m_formulaWindow));
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QVERIFY(!clipboardImage().isNull());
+        const auto display = qgetenv("WAYLAND_DISPLAY");
+        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", display); });
+        qputenv("WAYLAND_DISPLAY", "missing");
+        QTest::keyClick(app.m_formulaWindow, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(pendingJobs.load(), 0);
+        QVERIFY(app.m_formulaWindow->isVisible());
+        QVERIFY(app.m_formulaWindow->property("noticeFailed").toBool());
+        QVERIFY(!formula.latex().isEmpty());
+        qputenv("WAYLAND_DISPLAY", display);
+        QTest::keyClick(app.m_formulaWindow, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!app.m_formulaWindow->isVisible());
+        QVERIFY(readSelection("application/mathml+xml").bytes.contains("<math"));
+        app.closeFormula();
+    }
+
+    void models()
+    {
+        if (!qEnvironmentVariableIsSet("MODEL_TEST"))
+            QSKIP("Explicit model installation test only");
+        const QString root = screens.absoluteFilePath(u"../components"_s);
+        qputenv("WS_COMPONENTS_DIR", QDir::cleanPath(root).toUtf8());
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), qEnvironmentVariable("WORK") + u"/data"_s);
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        auto image = sample();
+        const QRect where({110, 100}, image.size());
+        app.showCaptureOcr(image, 1, where);
+        QVERIFY(app.m_ocrWindow);
+        QTRY_VERIFY(app.m_ocrWindow->isExposed());
+        if (app.captureOcr().needsPackage()) {
+            record(u"20-install"_s);
+            click(app.m_ocrWindow, u"setupEnhancedOcr"_s);
+            QTRY_VERIFY(app.m_settingsWindow && app.m_settingsWindow->isExposed());
+            QTest::qWait(400);
+            click(app.m_settingsWindow, u"downloadEnhancedOcr"_s);
+            record(u"21-download"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(!app.readerPackage()->busy(), 120000);
+            QVERIFY2(CaptureOcr::available(), qPrintable(app.readerPackage()->status()));
+            app.m_settingsWindow->hide();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!app.captureOcr().busy(), 8000);
+        QVERIFY2(!app.captureOcr().text().isEmpty(), qPrintable(app.captureOcr().message()));
+        app.closeCaptureOcr();
+        app.showFormula(equation(), where);
+        QVERIFY(app.m_formulaWindow);
+        QTRY_VERIFY(app.m_formulaWindow->isExposed());
+        auto& formula = app.captureFormula();
+        if (!formula.modelReady()) {
+            record(u"22-formula-setup"_s);
+            click(app.m_formulaWindow, u"formulaModelDownload"_s);
+            record(u"23-formula-download"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(formula.modelReady() || !formula.modelStatus().isEmpty(), 180000);
+            QVERIFY2(formula.modelReady(), qPrintable(formula.modelStatus()));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!formula.latex().isEmpty(), 20000);
     }
     void layout()
     {
@@ -517,7 +1096,7 @@ private slots:
         key(Qt::Key_Comma);
         key(Qt::Key_Period);
         QCOMPARE(ctrl.m_session.annotation()->itemCount(), 2);
-        ctrl.m_session.act(int(CaptureSession::Action::Collage));
+        ctrl.m_session.act(int(CaptureSession::Action::Record));
         QVERIFY(ctrl.m_session.active());
         QCOMPARE(ctrl.m_session.annotation()->itemCount(), 2);
         ctrl.trigger();
@@ -557,8 +1136,10 @@ private slots:
         model->move({200, 130}, {});
         model->release({200, 130});
         QCOMPARE(model->itemCount(), 1);
-        app.m_editor->act(int(CaptureSession::Action::Collage));
+        app.m_editor->act(int(CaptureSession::Action::Ocr));
         QVERIFY(app.m_editor->isOpen());
+        QVERIFY(app.m_ocrWindow);
+        app.closeCaptureOcr(true);
         QVERIFY(app.m_editor->keyPressed(Qt::Key_S, Qt::ControlModifier));
         QTRY_COMPARE(pendingJobs.load(), 0);
         QVERIFY(app.m_editor->isOpen());
@@ -793,6 +1374,7 @@ private slots:
 
     }
 };
+#include "Review.inc"
 }
 
 int main(int argc, char** argv)
@@ -805,10 +1387,22 @@ int main(int argc, char** argv)
     app.setDesktopFileName(u"org.linuxshun.capture.flow"_s);
     if (app.arguments().value(1) == u"--clipboard-owner")
         return ws::capture::serveClipboard(app.arguments().value(2));
+    if (app.arguments().value(1) == u"--test-portal") {
+        ws::captureplugin::TestPortal portal;
+        return portal.start() ? app.exec() : 4;
+    }
+    if (app.arguments().value(1) == u"--page") {
+        ws::captureplugin::SamplePage page(app.arguments().value(2));
+        return app.exec();
+    }
     app.setProperty("standaloneCapture", true);
     ws::captureplugin::registerCaptureTypes();
     ws::captureplugin::CaptureFlow flow;
     flow.screens = app.arguments().at(1);
-    return QTest::qExec(&flow, 1, argv);
+    const auto test = qEnvironmentVariable("CAPTURE_TEST");
+    if (test.isEmpty())
+        return QTest::qExec(&flow, 1, argv);
+    return QTest::qExec(&flow, QStringList{u"capture_flow"_s} + test.split(u','));
+
 }
 #include "CaptureFlow.moc"

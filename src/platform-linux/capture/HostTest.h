@@ -17,6 +17,7 @@ public:
     QList<QJsonObject> tools;
     int registrations = 0;
     int releases = 0;
+    int translations = 0;
     int hidden = 0;
     bool ready = false;
     QByteArray diagnostic;
@@ -75,6 +76,10 @@ public:
                 if (keys.isEmpty())
                     ++releases;
                 result = {{u"errors"_s, QJsonObject{}}, {u"reasons"_s, QJsonObject{}}};
+            } else if (params.value(u"name"_s).toString() == u"translate_text") {
+                if (args.value(u"text"_s).toString().contains(u"2026"))
+                    ++translations;
+                result = {{u"state"_s, u"ok"_s}, {u"text"_s, u"宿主翻译"_s}};
             } else if (params.value(u"name"_s).toString() == u"clipboard_add_image") {
                 tools.append(args);
             }

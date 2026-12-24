@@ -2,7 +2,14 @@
 
 #include <QDir>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <QLibrary>
+#include "../../platform-linux/capture/RuntimeTrust.h"
+#include <thread>
+#include <sys/resource.h>
+#endif
 
 #include <algorithm>
 #include <mutex>
@@ -13,6 +20,7 @@ namespace ws::onnx {
 
 namespace {
 
+#ifdef Q_OS_WIN
 // ONNX Runtime's threads, below normal priority as the readers' own.
 struct ThreadStart {
     OrtThreadWorkerFn work;
@@ -46,6 +54,26 @@ void joinThread(OrtCustomThreadHandle handle)
     ::WaitForSingleObject(thread, INFINITE);
     ::CloseHandle(thread);
 }
+#else
+OrtCustomThreadHandle createThread(void*, OrtThreadWorkerFn work, void* param)
+{
+    try {
+        return reinterpret_cast<OrtCustomThreadHandle>(new std::thread([=] {
+            setpriority(PRIO_PROCESS, 0, 5);
+            work(param);
+        }));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void joinThread(OrtCustomThreadHandle handle)
+{
+    auto* thread = reinterpret_cast<std::thread*>(const_cast<void*>(reinterpret_cast<const void*>(handle)));
+    thread->join();
+    delete thread;
+}
+#endif
 
 } // namespace
 
@@ -55,18 +83,39 @@ bool load(const QString& folder, QString* error)
     static const OrtApi* api = nullptr;
     static QString failure;
     const std::lock_guard lock(mutex);
+#ifdef Q_OS_WIN
     if (!api && failure.isEmpty()) {
         const QString dll = QDir::toNativeSeparators(folder + u"/onnxruntime.dll"_s);
         HMODULE module = ::LoadLibraryExW(reinterpret_cast<const wchar_t*>(dll.utf16()), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+#else
+    if (!api) {
+        static QLibrary module;
+        const int fd = models::sealedRuntime(folder);
+        if (fd < 0) {
+            if (error) *error = u"Runtime integrity check failed. Repair the OCR installation."_s;
+            return false;
+        }
+        const auto close = qScopeGuard([fd] { ::close(fd); });
+        module.setFileName(u"/proc/self/fd/%1"_s.arg(fd));
+        module.setLoadHints(QLibrary::PreventUnloadHint);
+#endif
         using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+#ifdef Q_OS_WIN
         const auto getBase = module ? reinterpret_cast<GetApiBase>(::GetProcAddress(module, "OrtGetApiBase")) : nullptr;
+#else
+        const auto getBase = reinterpret_cast<GetApiBase>(module.resolve("OrtGetApiBase"));
+#endif
         const OrtApiBase* base = getBase ? getBase() : nullptr;
         api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
         if (api)
             Ort::InitApi(api);
         else
+#ifdef Q_OS_WIN
             failure = module ? u"onnxruntime.dll is not version %1 or later"_s.arg(ORT_API_VERSION)
                              : u"onnxruntime.dll did not load (error %1)"_s.arg(::GetLastError());
+#else
+            failure = getBase ? u"ONNX Runtime API version mismatch"_s : module.errorString();
+#endif
     }
     if (!api && error)
         *error = failure;
@@ -100,7 +149,11 @@ Ort::SessionOptions sessionOptions()
 Ort::Session session(const Ort::Env& env, const QString& file, const Ort::SessionOptions& options)
 {
     const QString native = QDir::toNativeSeparators(file);
+#ifdef Q_OS_WIN
     return Ort::Session(env, reinterpret_cast<const wchar_t*>(native.utf16()), options);
+#else
+    return Ort::Session(env, native.toUtf8().constData(), options);
+#endif
 }
 
 } // namespace ws::onnx

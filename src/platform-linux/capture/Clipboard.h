@@ -3,12 +3,17 @@
 #include <QImage>
 #include <QString>
 
+class QObject;
 namespace ws::capture {
+using CopyDone = std::function<void(bool)>;
+void submitCopy(QObject* owner, std::function<void(CopyDone)> begin);
+void afterCopy(QObject* receiver, CopyDone done);
 bool copyImage(const QImage& image, const QString& origin = {});
 bool offerFile(const QString& path);
 void observeClipboard();
 qint64 lastClipboardOwner();
 quint32 clipboardSequence();
+bool offerRich(const QString& text, const QString& extra, bool math);
 bool copyText(const QString& text);
 int serveClipboard(const QString& socket);
 

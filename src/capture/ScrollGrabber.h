@@ -7,6 +7,9 @@
 #include <QRect>
 
 #include <memory>
+#ifdef Q_OS_LINUX
+#include <functional>
+#endif
 
 // The long screenshot's frames: the region's pixels through the grabber's stream (WGC: its resident
 // device and the monitor's capture item; a frame only when something on
@@ -35,6 +38,11 @@ public:
     // waiting up to `timeoutMs`; a null image when none came. The first call
     // gives the first frame.
     QImage changed(int timeoutMs);
+#ifdef Q_OS_LINUX
+    std::function<void()> failed;
+    bool interrupted = false;
+    bool recovered = false;
+#endif
     // The last frame given.
     const QImage& last() const { return m_last; }
     // Milliseconds since the start when the last frame of any kind came

@@ -3,7 +3,13 @@
 #include <QDir>
 #include <QUuid>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <QTemporaryFile>
+#include <fcntl.h>
+#include <memory>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -23,6 +29,7 @@ QImage canvasImage(QSize size, bool onDisk)
 {
     if (!onDisk)
         return QImage(size, QImage::Format_RGB32);
+#ifdef Q_OS_WIN
     const QString name = QDir::temp().filePath(QStringLiteral("WinShun-scroll-")
         + QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".tmp"));
     const HANDLE file = ::CreateFileW(reinterpret_cast<LPCWSTR>(name.utf16()), GENERIC_READ | GENERIC_WRITE,
@@ -40,6 +47,17 @@ QImage canvasImage(QSize size, bool onDisk)
         return {};
     return QImage(pixels, size.width(), size.height(), qsizetype(size.width()) * sizeof(QRgb),
         QImage::Format_RGB32, [](void* view) { ::UnmapViewOfFile(view); }, pixels);
+#else
+    auto file = std::make_unique<QTemporaryFile>();
+    const qint64 bytes = qint64(size.width()) * size.height() * sizeof(QRgb);
+    if (!file->open() || ::posix_fallocate(file->handle(), 0, bytes) != 0)
+        return {};
+    auto* pixels = file->map(0, bytes);
+    if (!pixels)
+        return {};
+    return QImage(pixels, size.width(), size.height(), qsizetype(size.width()) * sizeof(QRgb),
+        QImage::Format_RGB32, [](void* view) { delete static_cast<QTemporaryFile*>(view); }, file.release());
+#endif
 }
 
 constexpr int kSegments = 16; // segments a row

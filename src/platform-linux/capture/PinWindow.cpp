@@ -1,8 +1,8 @@
 #include "PinWindow.h"
 #include "LayerImage.h"
 #include "Jobs.h"
+#include "Clipboard.h"
 #include "PinHistory.h"
-#include "Unsupported.h"
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QTimer>
@@ -79,6 +79,7 @@ private:
         switch (event->type()) {
         case QEvent::UngrabMouse:
         case QEvent::Hide:
+            p.lostSelection();
             stopDrag(false);
             p.m_closePressed = p.m_menuPressed = false;
             break;
@@ -107,6 +108,12 @@ private:
         input(PinInput::Press);
         if (e->button() != Qt::LeftButton)
             return;
+        p.dismissAutoReadyPill();
+        const bool direct = !p.m_textMode && p.canDirectSelect() && !e->modifiers().testFlag(Qt::AltModifier)
+            && !p.closeButton().contains(at) && !p.menuButton().contains(at) && p.hitText(at);
+        if (p.m_form == PinForm::Full && !p.startPicking(at, direct))
+            return;
+        p.clearSelection();
         dragScreens = currentOutputs();
         const auto& start = nearest(dragScreens, at);
         const auto offset = p.windowRect().topLeft() - start.pixels.topLeft();
@@ -124,6 +131,12 @@ private:
     void mouseMoveEvent(QMouseEvent* e) override
     {
         const QPoint at = pixel(e->position());
+        if (p.m_picking && (e->buttons() & Qt::LeftButton)) {
+            p.updatePicking(at);
+            return;
+        }
+        if (!p.m_dragging && p.canDirectSelect())
+            setCursor(p.hitText(at) && !e->modifiers().testFlag(Qt::AltModifier) ? Qt::IBeamCursor : Qt::SizeAllCursor);
         if (p.m_dragging && !(e->buttons() & Qt::LeftButton))
             stopDrag(false);
         if (!p.m_dragging || p.m_closePressed || p.m_menuPressed) {
@@ -162,6 +175,8 @@ private:
     {
         input(PinInput::Release);
         const auto at = pixel(e->position());
+        if (e->button() == Qt::LeftButton && !p.finishPicking())
+            return;
         if (e->button() == Qt::RightButton) {
             menu(at);
         } else if (e->button() == Qt::MiddleButton) {
@@ -182,6 +197,17 @@ private:
     {
         if (e->button() != Qt::LeftButton)
             return;
+        if (p.m_textMode || (p.m_doubleClick == PinDoubleClick::None && p.canDirectSelect())) {
+            if (auto line = pickedLineAt(p.m_lines, p.toImageF(pixel(e->position())), p.textHitPadding())) {
+                p.m_picked = {*line};
+                if (p.m_textMode)
+                    p.copyPickedText();
+                else
+                    p.showPill(PinWindow::PillKind::SelectionHint);
+                p.render();
+            }
+            return;
+        }
         switch (p.m_doubleClick) {
         case PinDoubleClick::Reset: p.setZoom(p.m_fitZoom, pixel(e->position())); break;
         case PinDoubleClick::Close: p.close(); break;
@@ -337,6 +363,7 @@ void PinWindow::applyClickThrough()
 
 void PinWindow::close()
 {
+    cancelTranslation();
     if (!m_hwnd)
         return;
     if (m_host.closing)
@@ -369,6 +396,31 @@ void PinWindow::refreshCursor()
 
 #include "pinText.inc"
 
+int PinWindow::startPicking(QPoint at, bool direct)
+{
+#include "pinBoxPick.inc"
+    if (direct) {
+#include "pinDirectPick.inc"
+    return 1;
+}
+
+int PinWindow::updatePicking(QPoint at)
+{
+#include "pinMovePick.inc"
+    return 0;
+}
+
+int PinWindow::finishPicking()
+{
+#include "pinFinishPick.inc"
+    return 1;
+}
+
+void PinWindow::lostSelection()
+{
+#include "pinLostPick.inc"
+}
+
 int PinWindow::keyPressed(int key, Qt::KeyboardModifiers modifiers)
 {
     const auto action = m_keys.triggered(KeyContext::PinWindow, key, modifiers);
@@ -380,11 +432,21 @@ int PinWindow::keyPressed(int key, Qt::KeyboardModifiers modifiers)
     if (m_host.input)
         m_host.input(this, PinInput::Key);
     if (action == KeyAction::PinTextPick && !ocrAvailable()) {
-        unsupported("OCR");
-        note(QStringLiteral("Linux 暂不支持识别文字"));
+        if (m_host.ocr)
+            m_host.ocr(this);
         return 0;
     }
 #include "pinKeys.inc"
+    if (key == Qt::Key_A && modifiers == Qt::ControlModifier && hasRecognizedLines()) {
+        selectAllText();
+        return 0;
+    }
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    const bool alt = modifiers.testFlag(Qt::AltModifier);
+    constexpr int VK_ESCAPE = Qt::Key_Escape;
+    const int wParam = key;
+#include "pinExitPick.inc"
     const int step = modifiers.testFlag(Qt::ShiftModifier) ? 10 : 1;
     switch (key) {
     case Qt::Key_Left: moveTo(m_origin - QPoint(step, 0)); break;

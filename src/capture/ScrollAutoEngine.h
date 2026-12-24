@@ -56,7 +56,12 @@ public:
         ScrollSpeed speed = ScrollSpeed::Normal;
     };
 
+#ifdef Q_OS_WIN
     explicit ScrollAutoEngine(Config config = {});
+#else
+    ScrollAutoEngine() : ScrollAutoEngine(Config{}) {}
+    explicit ScrollAutoEngine(Config config);
+#endif
 
     void reconfigure(Config config, bool resetTriedSideways = false);
     void setSpeed(ScrollSpeed speed) { m_config.speed = speed; }

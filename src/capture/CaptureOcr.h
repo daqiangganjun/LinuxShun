@@ -10,6 +10,9 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "OcrTextMap.h"
+#ifdef Q_OS_LINUX
+#include <QJSValue>
+#endif
 #include "SmartRedact.h"
 #include "platform/OcrTable.h"
 
@@ -118,6 +121,15 @@ public:
     void retry(); // continue the original picture after an OCR package is installed
     void discardPending() { m_pendingImage = {}; }
     bool needsPackage() const { return !m_pendingImage.isNull(); }
+#ifdef Q_OS_LINUX
+    Q_INVOKABLE void afterCopy(QJSValue callback);
+    void serviceHint()
+    {
+        m_translationNote = tr("请在 Win顺 的翻译插件设置中选择翻译服务，设置好后再点“翻译”。");
+        emit translationChanged();
+    }
+    bool readingText() const { return m_textDone || m_tableDone; }
+#endif
     Q_INVOKABLE void setupRecognition() { emit setupRequested(); }
     // 识别语言: where another language's reading model is picked, in Win顺's settings.
     Q_INVOKABLE void chooseLanguage() { emit languageRequested(); }

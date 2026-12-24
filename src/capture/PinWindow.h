@@ -195,6 +195,14 @@ public:
     // happens. Turning, flipping or editing afterwards leaves one side only.
     bool setTranslation(const QImage& translated, const QString& words, int revision);
     int revision() const { return m_revision; }
+#ifdef Q_OS_LINUX
+    std::weak_ptr<std::atomic_bool> translationJob;
+    void lostSelection();
+    int startPicking(QPoint at, bool direct);
+    int updatePicking(QPoint at);
+    int finishPicking();
+    void cancelTranslation() { if (auto job = translationJob.lock()) job->store(true); }
+#endif
     bool hasOtherSide() const { return !m_other.isNull(); }
     bool translationShown() const { return m_translationShown; }
     // The picture as it was taken, whichever side shows: what its words are read from.
@@ -332,6 +340,9 @@ private:
     void showHint(const QString& text, qint64 holdMs, bool stay = false); // (re)starts the moment (caller syncs pills)
     void clearHint();
     void forgetOtherSide(); // the picture is another now: one side, the next revision
+#ifdef Q_OS_LINUX
+    void confirmedPill(PillKind kind);
+#endif
     void showPill(PillKind kind); // the text pill: (re)starts its moment (caller syncs pills)
     void clearPill();
     void dismissAutoReadyPill();

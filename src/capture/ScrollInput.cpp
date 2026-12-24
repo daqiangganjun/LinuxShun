@@ -2,20 +2,25 @@
 
 #include "WindowSnapshot.h"
 
+#ifdef Q_OS_WIN
 #include <dwmapi.h>
 #include <ole2.h> // before uiautomation.h: WIN32_LEAN_AND_MEAN leaves it out of windows.h
 #include <uiautomation.h>
 #include <wrl/client.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
 #include <string_view>
 
+#ifdef Q_OS_WIN
 using Microsoft::WRL::ComPtr;
+#endif
 using namespace Qt::StringLiterals;
 
 namespace ws::capture {
 
+#ifdef Q_OS_WIN
 namespace {
 
 QString exeName(HWND window)
@@ -134,6 +139,7 @@ bool modifiersDown()
 constexpr ULONGLONG kKeysUpMs = 150;
 
 } // namespace
+#endif
 
 QString methodName(ScrollMethod method)
 {
@@ -195,6 +201,9 @@ ScrollLadder::ScrollLadder(bool elevated, bool preferSendWheel)
         m_ways[0].method = ScrollMethod::SendWheel;
         m_ways[1].method = ScrollMethod::PostWheel;
         m_ways[2].method = ScrollMethod::Uia;
+#ifdef Q_OS_LINUX
+        m_ways[1].alive = m_ways[2].alive = false;
+#endif
     } else {
         m_ways[0].method = ScrollMethod::PostWheel;
         m_ways[1].method = ScrollMethod::SendWheel;
@@ -366,6 +375,7 @@ void ScrollLadder::moved(int rows, double amount)
 
 // ---- the ways ----
 
+#ifdef Q_OS_WIN
 struct ScrollInput::Uia {
     ComPtr<IUIAutomation> automation;
     ComPtr<IUIAutomationScrollPattern> pattern;
@@ -669,5 +679,6 @@ double ScrollInput::uiaPercent()
         return -1;
     return at;
 }
+#endif
 
 } // namespace ws::capture

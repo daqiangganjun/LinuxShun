@@ -28,6 +28,10 @@
 #include <thread>
 
 class QQuickWindow;
+#ifdef Q_OS_LINUX
+class QQuickItem;
+namespace ws { class OcrPackage; }
+#endif
 
 namespace ws {
 class IdleTrim;
@@ -80,6 +84,25 @@ protected:
 #ifdef Q_OS_LINUX
     friend class CaptureFlow;
     friend class DesktopRuntime;
+    using Reply = std::function<void(const QJsonValue&, const QString&)>;
+    void transferImage(const QImage&, const QByteArray&, bool, bool, const QString&,
+        const std::optional<QList<capture::RedactLine>>&, bool, std::function<void(bool)>);
+    bool copyLineFile(const QString&);
+    void copyHistoryEntry(qint64 id);
+    void copyWords(const QString&, const QString& html = {}, const QString& format = {}, const QByteArray& look = {});
+    void quickCopyResult(int, const QString&, const QString&, const QString&, const QString&);
+    void translateTool(const QJsonObject&, Reply = {}, bool pinRequest = false);
+    void translatePinBlock(const QJsonObject& args, Reply reply) { translateTool(args, std::move(reply), true); }
+    bool copySelection(QObject*, QEvent*);
+    void openCodeLink(const QString&);
+    bool protectEdit(const QImage&, const QByteArray& = {});
+    void formulaTool(const QString&, std::function<void(const QJsonObject&, const QString&)>);
+    OcrPackage* readerPackage();
+    void addReaderSettings(QQuickItem* card);
+    void readerSettings(bool language);
+    Q_SLOT void copyReaderLink(const QString& value) { copyText(value); }
+    bool panelBusy() const;
+    OcrPackage* components = nullptr;
     void unavailable(const char* name);
     void outputError(const QString& reason);
     bool outputFailed = false;
@@ -263,13 +286,11 @@ private:
     std::unique_ptr<capture::CaptureEditor> m_editor;
 #ifdef Q_OS_WIN
     std::unique_ptr<PresenterHost> m_presenter;
-    std::unique_ptr<LineHost> m_line;
 #endif
+    std::unique_ptr<LineHost> m_line;
     std::unique_ptr<WindowFrame> m_editFrame;
     QPointer<QQuickWindow> m_editWindow;
-#ifdef Q_OS_WIN
     std::unique_ptr<capture::CaptureOcr> m_captureOcr;
-#endif
     int m_quickOcrTicket = 0; // the latest quick OCR request
     int m_translateTicket = 0; // the latest translateInPlace: an older one's answers are dropped
     std::shared_ptr<std::atomic<bool>> m_translateCancel; // cancels superseded translateInPlace scans on m_captureOcr
@@ -293,14 +314,10 @@ private:
     QPoint m_ocrPlaced; // where that put it: moved since, it stays
     bool m_ocrPlacePending = false; // placed again once its words (its height) are read
     bool m_resumeOcr = false; // the original picture waits while the settings window installs OCR
-#ifdef Q_OS_WIN
     std::unique_ptr<capture::CaptureFormula> m_captureFormula;
-#endif
     std::unique_ptr<WindowFrame> m_formulaFrame;
     QPointer<QQuickWindow> m_formulaWindow;
-#ifdef Q_OS_WIN
     std::unique_ptr<CaptureCollage> m_collage;
-#endif
     std::unique_ptr<WindowFrame> m_collageFrame;
     QPointer<QQuickWindow> m_collageWindow;
     QTimer m_collageKeep; // its layout written down once the user has stopped changing it

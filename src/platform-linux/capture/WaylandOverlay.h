@@ -29,9 +29,10 @@ public:
     void report();
     QRect countdownArea();
     void render(QImage, std::optional<annot::Project>, int, CaptureSession::Action,
-        QPoint, QString, QString, double, QRect);
+        QPoint, QString, QString, double, QRect, Capture::Callbacks::Read);
     void save(QImage, QByteArray, QPoint, const QString&);
     void decode(const QImage&, QRect);
+    QPair<QImage, QPoint> longFallback;
     QString explicitPath;
     bool interrupted() const { return locked || cancelled; }
     bool copyAsFile = false;

@@ -3,6 +3,7 @@
 #include "UiFont.h"
 #include "FontFile.h"
 #include "platform/WindowEffects.h"
+#include <LayerShellQt/Window>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QQuickWindow>
@@ -14,6 +15,7 @@ namespace ws {
 
 WindowFrame::WindowFrame(bool own, QObject* parent) : QObject(parent), m_ownFrame(own) {}
 WindowFrame::~WindowFrame() = default;
+void WindowFrame::setNoActivate(bool on) { m_noActivate = on; }
 void WindowFrame::setWindow(QWindow* window)
 {
     if (m_window)
@@ -25,6 +27,24 @@ void WindowFrame::setWindow(QWindow* window)
 
 bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::Leave || event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse) {
+        m_pointer = {-1, -1};
+        emit pointerChanged();
+    }
+    if (m_window && m_window->property("capturePanel").toBool()) {
+        auto* layer = LayerShellQt::Window::get(m_window);
+        if (event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::UngrabMouse)
+            m_window->setProperty("movingPanel", false);
+        if (event->type() == QEvent::MouseMove && m_window->property("movingPanel").toBool()) {
+            auto delta = static_cast<QMouseEvent*>(event)->position().toPoint() - m_window->property("panelStart").toPoint();
+            const auto area = m_window->screen()->geometry();
+            auto pos = layer->margins();
+            pos.setLeft(std::clamp(pos.left() + delta.x(), 0, std::max(0, area.width() - m_window->width())));
+            pos.setTop(std::clamp(pos.top() + delta.y(), 0, std::max(0, area.height() - m_window->height())));
+            layer->setMargins(pos);
+            return true;
+        }
+    }
     if (event->type() == QEvent::MouseMove) {
         m_pointer = static_cast<QMouseEvent*>(event)->position();
         emit pointerChanged();
@@ -52,6 +72,11 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
     if (hit(m_dragAreas) || hit(m_dragHandles)) {
         if (event->type() == QEvent::MouseButtonDblClick) {
             emit doubleClicked();
+            return true;
+        }
+        if (m_window->property("capturePanel").toBool()) {
+            m_window->setProperty("movingPanel", true);
+            m_window->setProperty("panelStart", pos.toPoint());
             return true;
         }
         return m_window->startSystemMove();

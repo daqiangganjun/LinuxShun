@@ -521,6 +521,21 @@ void PinWindow::clearHint()
 
 void PinWindow::showPill(PillKind kind)
 {
+#ifdef Q_OS_LINUX
+    if (kind == PillKind::Copied || kind == PillKind::CopiedAll) {
+        if (m_hwnd)
+            afterCopy(reinterpret_cast<QWindow*>(m_hwnd), [this, kind](bool ok) {
+                if (ok) confirmedPill(kind);
+                else note(QStringLiteral("复制失败，请重试"));
+            });
+        return;
+    }
+    confirmedPill(kind);
+}
+
+void PinWindow::confirmedPill(PillKind kind)
+{
+#endif
     if (!m_hwnd)
         return;
     m_pillKind = kind;
@@ -864,6 +879,9 @@ void PinWindow::showOtherSide()
     resetTextInteraction();
     if (!m_hintStays && m_hintAlpha > 0)
         clearHint(); // dismiss a stale "Tab 看原文" pill once the user has already flipped
+#ifdef Q_OS_LINUX
+    cancelTranslation();
+#endif
     std::swap(m_image, m_other);
     std::swap(m_lines, m_otherLines);
     std::swap(m_readState, m_otherReadState);
@@ -876,6 +894,9 @@ void PinWindow::showOtherSide()
 
 void PinWindow::forgetOtherSide()
 {
+#ifdef Q_OS_LINUX
+    cancelTranslation();
+#endif
     ++m_revision;
     m_other = {};
     m_otherLines.clear();
@@ -1561,7 +1582,9 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             m_pickStart = at;
             m_picked.clear();
             updatePicked(at);
+#ifdef Q_OS_WIN
             ::SetCapture(hwnd);
+#endif
             return 0;
         }
         if (closeButton().contains(at)) { // closes on the button up, if still on it
@@ -1593,7 +1616,9 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
                 } else {
                     syncPills();
                 }
+#ifdef Q_OS_WIN
                 ::SetCapture(hwnd);
+#endif
                 return 0;
             }
             if (!m_picked.isEmpty())
@@ -1685,8 +1710,10 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             m_pickDirect = false;
             m_pickDragged = false;
             m_pickBand = {};
+#ifdef Q_OS_WIN
             if (::GetCapture() == hwnd)
                 ::ReleaseCapture();
+#endif
             if (direct) {
                 if (dragged && !m_picked.isEmpty()) {
                     showPill(PillKind::SelectionHint);

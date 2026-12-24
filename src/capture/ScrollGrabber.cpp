@@ -1,6 +1,10 @@
 #include "ScrollGrabber.h"
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <QThread>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -32,6 +36,7 @@ bool samePixels(const QImage& a, const QImage& b, const QRect& area)
 // Persistent GDI capture resources for the non-WGC fallback path (e.g. Win10
 // without borderless WGC): avoids per-frame CreateDIBSection churn and omits
 // CAPTUREBLT so 60 Hz polling does not flicker the mouse pointer.
+#ifdef Q_OS_WIN
 struct ScrollGrabber::GdiBuffer {
     HDC screen = nullptr;
     HDC memory = nullptr;
@@ -88,6 +93,9 @@ struct ScrollGrabber::GdiBuffer {
 
     bool ready() const { return screen && memory && section && previous && bits; }
 };
+#else
+struct ScrollGrabber::GdiBuffer {};
+#endif
 
 ScrollGrabber::ScrollGrabber(Grabber& grabber, const QRect& region, int ignoreRight, bool horizontal)
     : m_region(region)
@@ -96,8 +104,10 @@ ScrollGrabber::ScrollGrabber(Grabber& grabber, const QRect& region, int ignoreRi
 {
     m_clock.start();
     m_stream = grabber.stream(region);
+#ifdef Q_OS_WIN
     if (!m_stream)
         m_gdi = std::make_unique<GdiBuffer>(region.size());
+#endif
 }
 
 ScrollGrabber::~ScrollGrabber() = default;
@@ -121,6 +131,7 @@ QRect ScrollGrabber::compareRect() const
     return QRect(0, 0, keepW, h);
 }
 
+#ifdef Q_OS_WIN
 QImage ScrollGrabber::bitblt()
 {
     if (!m_gdi || !m_gdi->ready())
@@ -142,6 +153,7 @@ QImage ScrollGrabber::bitblt()
     return image;
 }
 
+#endif
 QImage ScrollGrabber::changed(int timeoutMs)
 {
     const qint64 until = m_clock.elapsed() + std::max(0, timeoutMs);
@@ -151,6 +163,15 @@ QImage ScrollGrabber::changed(int timeoutMs)
         QImage frame;
         if (m_stream) {
             const Grabber::Stream::Frame f = m_stream->next(m_number, int(std::max<qint64>(0, until - now)));
+#ifdef Q_OS_LINUX
+            if (!f.number) {
+                if (!std::exchange(interrupted, true) && m_number && failed)
+                    failed();
+                QThread::msleep(160);
+                return {};
+            }
+            recovered |= std::exchange(interrupted, false);
+#endif
             if (f.number <= m_number)
                 return {}; // none came in time (or the stream ended)
             m_number = f.number;
@@ -160,10 +181,18 @@ QImage ScrollGrabber::changed(int timeoutMs)
             if (now < m_nextPollMs) {
                 if (m_nextPollMs > until)
                     return {};
+#ifdef Q_OS_WIN
                 ::Sleep(DWORD(m_nextPollMs - now));
+#else
+                QThread::msleep(m_nextPollMs - now);
+#endif
             }
             m_nextPollMs = m_clock.elapsed() + kPollMs;
+#ifdef Q_OS_WIN
             frame = bitblt();
+#else
+            break;
+#endif
             if (!frame.isNull())
                 m_lastFrameMs = m_clock.elapsed();
         }

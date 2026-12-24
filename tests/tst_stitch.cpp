@@ -923,22 +923,33 @@ private slots:
         const QImage image = stitcher.result();
         stitcher.release();
         QCOMPARE(image.size(), QSize(width, pageHeight));
+#ifdef Q_OS_WIN
         MEMORY_BASIC_INFORMATION memory {};
         QVERIFY(::VirtualQuery(image.constBits(), &memory, sizeof memory));
         QCOMPARE(memory.Type, DWORD(MEM_MAPPED));
+#endif
         for (const int y : {0, 23884, 23885, 30000, pageHeight - 1})
             QCOMPARE(image.pixel(10, y), color(10, y));
     }
 
     void unavailableTemporaryStorageKeepsLastCompleteFrame()
     {
+#ifdef Q_OS_WIN
         const QString oldTmp = qEnvironmentVariable("TMP");
         const auto restore = qScopeGuard([&] {
             ::SetEnvironmentVariableW(L"TMP", oldTmp.isNull() ? nullptr : reinterpret_cast<LPCWSTR>(oldTmp.utf16()));
         });
+#else
+        const QByteArray previous = qgetenv("TMPDIR");
+        const auto restore = qScopeGuard([&] { qputenv("TMPDIR", previous); });
+#endif
         const QString missing = QDir::temp().filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
         QVERIFY(!QFileInfo::exists(missing));
+#ifdef Q_OS_WIN
         QVERIFY(::SetEnvironmentVariableW(L"TMP", reinterpret_cast<LPCWSTR>(missing.utf16())));
+#else
+        QVERIFY(qputenv("TMPDIR", missing.toUtf8()));
+#endif
         const QImage first = page().frame(0);
         ScrollStitcher stitcher(first.size(), {30000, 60'000'000, 512 * kWidth});
         QCOMPARE(stitcher.add(first).state, ScrollStitcher::State::Appended);

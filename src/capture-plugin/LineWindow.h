@@ -17,6 +17,9 @@
 
 #include <windows.h>
 
+#ifdef Q_OS_LINUX
+#include <memory>
+#endif
 #include <functional>
 #include <vector>
 
@@ -160,9 +163,14 @@ private:
 
     Hooks m_hooks;
     HWND m_hwnd = nullptr;
+#ifdef Q_OS_WIN
     HDC m_dc = nullptr;
     HBITMAP m_bitmap = nullptr;
     HGDIOBJ m_oldBitmap = nullptr;
+#else
+    std::unique_ptr<class LineSurface> surface;
+    friend class LineSurface;
+#endif
     QImage m_canvas; // on the DIB's bits
     QRect m_rect; // the window, physical
     double m_scale = 1.0;

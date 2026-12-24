@@ -9,7 +9,13 @@
 #include <QElapsedTimer>
 #include <QRegularExpression>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <sys/resource.h>
+#include "RuntimeTrust.h"
+#include "platform/OcrFiles.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -403,11 +409,29 @@ void CaptureOcr::done(int round, const QString& text, const OcrTable& table, con
 
 void CaptureOcr::work(const std::stop_token& stop)
 {
+#ifdef Q_OS_WIN
     ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#else
+    setpriority(PRIO_PROCESS, 0, 5);
+#endif
     const QString folder = programFolder();
     // Its own threads besides this one, as the clipboard's: up to 4, half the processors.
     const int threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 4);
     std::unique_ptr<PaddleOcr> reader;
+#ifdef Q_OS_LINUX
+    const auto generation = [&] {
+        const auto base = QDir(ocr::componentsRoot()).filePath(QString(ocr::kVersion));
+        QByteArray key;
+        for (const auto& file : {base, base + u"/.ready"_s, base + u"/libonnxruntime.so.1.30.0"_s,
+                 base + u"/ocr/PP-OCRv6_det_tiny.onnx"_s, base + u"/ocr/PP-OCRv6_rec_tiny.onnx"_s,
+                 base + u"/table/slanet-plus.onnx"_s, ocr::ownFolder() + u"/.ready"_s,
+                 ocr::ownFolder() + u"/model.onnx"_s, ocr::ownFolder() + u"/dictionary.txt"_s,
+                 ocr::preciseFolder() + u"/.ready"_s, ocr::preciseFolder() + u'/' + QString(ocr::kPreciseModel)})
+            key += models::identity(file);
+        return key;
+    };
+    QByteArray loaded;
+#endif
     for (;;) {
         Job job;
         std::optional<TextJob> textJob;
@@ -448,6 +472,26 @@ void CaptureOcr::work(const std::stop_token& stop)
         clock.start();
         QString error;
         qint64 loadMs = 0;
+#ifdef Q_OS_LINUX
+        const auto selected = generation();
+        if (std::exchange(loaded, selected) != selected)
+            reader.reset();
+        const auto changedDuringRead = [&] {
+            if (generation() == selected)
+                return false;
+            const std::lock_guard lock(m_mutex);
+            if (textJob) {
+                if (!m_textJob) m_textJob = std::move(textJob);
+            } else if (lineJob) {
+                m_lineQueue.push_front(std::move(*lineJob));
+            } else if (scan) {
+                if (!m_scan) m_scan = std::move(scan);
+            } else if (!m_job) {
+                m_job = std::move(job);
+            }
+            return true;
+        };
+#endif
         if (!reader) {
             reader = PaddleOcr::load(folder, threads, &error);
             loadMs = clock.elapsed();
@@ -478,6 +522,9 @@ void CaptureOcr::work(const std::stop_token& stop)
                                   + (result.rows > 0 ? u", a table of %1 rows, %2 columns"_s.arg(result.rows).arg(result.cols) : QString());
                 if (!error.isEmpty())
                     qWarning().noquote() << "Screen capture: quick table recognition failed:" << error;
+#ifdef Q_OS_LINUX
+                if (changedDuringRead()) continue;
+#endif
                 QMetaObject::invokeMethod(this,
                     [this, ticket = textJob->ticket, result = std::move(result)]() mutable { tableDone(ticket, std::move(result)); },
                     Qt::QueuedConnection);
@@ -501,6 +548,9 @@ void CaptureOcr::work(const std::stop_token& stop)
                                      .arg(lines.size());
             if (!error.isEmpty())
                 qWarning().noquote() << "Screen capture: quick text recognition failed:" << error;
+#ifdef Q_OS_LINUX
+            if (changedDuringRead()) continue;
+#endif
             QMetaObject::invokeMethod(this,
                 [this, ticket = textJob->ticket, text = lines.join(u'\n'), error] { textDone(ticket, text, error); },
                 Qt::QueuedConnection);
@@ -540,6 +590,9 @@ void CaptureOcr::work(const std::stop_token& stop)
                                      .arg(lines.size());
             if (!error.isEmpty())
                 qWarning().noquote() << "Screen capture: pin text scan failed:" << error;
+#ifdef Q_OS_LINUX
+            if (changedDuringRead()) continue;
+#endif
             QMetaObject::invokeMethod(this,
                 [this, ticket = lineJob->ticket, lines = std::move(lines)]() mutable { lineScanDone(ticket, std::move(lines)); },
                 Qt::QueuedConnection);
@@ -577,6 +630,9 @@ void CaptureOcr::work(const std::stop_token& stop)
                                      .arg(result.lines.size());
             if (!error.isEmpty())
                 qWarning().noquote() << "Screen capture: scan for redaction failed:" << error;
+#ifdef Q_OS_LINUX
+            if (changedDuringRead()) continue;
+#endif
             QMetaObject::invokeMethod(this, [this, ticket = scan->ticket, result = std::move(result)]() mutable { scanDone(ticket, std::move(result)); },
                 Qt::QueuedConnection);
             continue;
@@ -612,6 +668,9 @@ void CaptureOcr::work(const std::stop_token& stop)
                           + (table.isEmpty() ? QString() : u", a table of %1 rows, %2 columns, %3 merged cells"_s.arg(table.rows.size()).arg(table.rows.first().size()).arg(table.spans.size()));
         if (!error.isEmpty())
             qWarning().noquote() << "Screen capture: text recognition failed:" << error;
+#ifdef Q_OS_LINUX
+        if (changedDuringRead()) continue;
+#endif
         QMetaObject::invokeMethod(this,
             [this, round = job.round, text = lines.join(u'\n'), table = std::move(table), error, runs = std::move(runs)] {
                 done(round, text, table, error, runs);

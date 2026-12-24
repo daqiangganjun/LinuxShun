@@ -366,7 +366,7 @@ public:
     friend class ws::captureplugin::DesktopRuntime;
     void recover(const QImage& image, const QByteArray& project, QPoint origin);
     void publish(CaptureSession::Action action, QImage picture, QByteArray project, QPoint origin,
-        QString captureHistoryId, QString savePath, double dpr, const QRect& rect, bool file);
+        QString captureHistoryId, QString savePath, double dpr, const QRect& rect, bool file, Callbacks::Read prescanned);
     std::unique_ptr<WaylandOverlay> platform;
 #endif
 private:
@@ -423,8 +423,8 @@ private:
     void onSurfaceFailed(const QString& reason, unsigned long error);
     void onSurfaceClosedExternally(capsurface::CloseReason reason);
     Recorder& recorder();
-    LongCapture& longCapture(); // made the first time
 #endif
+    LongCapture& longCapture(); // made the first time
     void tickCountdown();
     void fireCountdown();
     void captureCursorPatches(); // reversible ~4-16 KB patch per intersecting monitor (#758)

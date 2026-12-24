@@ -1,4 +1,7 @@
 #include "Clothesline.h"
+#ifdef Q_OS_LINUX
+#include "PrivateDir.h"
+#endif
 
 #include "../core/HeldFile.h"
 #include "Geometry.h"
@@ -284,16 +287,45 @@ Store::Store(QString folder)
 bool Store::load()
 {
     m_items.clear();
+#ifdef Q_OS_LINUX
+    committed.clear();
+    PrivateDir secure(m_folder, true);
+    m_held = !secure.claim("line");
+    if (m_held)
+        return false;
+#endif
     m_next = 1;
     const QDir dir(m_folder);
+#ifdef Q_OS_WIN
     const QString indexPath = dir.filePath(QLatin1StringView(kIndex));
+#else
+    const auto indexName = QString::fromLatin1(kIndex);
+    const QString indexPath = secure.anchored() + u'/' + indexName;
+    if (QFileInfo::exists(indexPath) && !secure.marked(indexName)) {
+        m_held = true;
+        return false;
+    }
+#endif
     m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::seconds(1));
     if (m_held)
         return false;
     QFile file(indexPath);
+#ifdef Q_OS_WIN
     if (!file.open(QIODevice::ReadOnly))
         return true;
+#else
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_held = QFileInfo::exists(indexPath);
+        return !m_held;
+    }
+#endif
     const QByteArray bytes = file.readAll();
+#ifdef Q_OS_LINUX
+    if (file.error() != QFileDevice::NoError) {
+        m_held = true;
+        return false;
+    }
+#endif
     file.close();
     if (bytes.trimmed().isEmpty())
         return true;
@@ -301,7 +333,14 @@ bool Store::load()
     const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         const QString backup = dir.filePath(u"index.corrupt-%1.json"_s.arg(QDateTime::currentMSecsSinceEpoch()));
+#ifdef Q_OS_WIN
         QFile::copy(indexPath, backup);
+#else
+        if (!secure.write(QFileInfo(backup).fileName(), [&](QFile& out) { return out.write(bytes) == bytes.size(); })) {
+            m_held = true;
+            return false;
+        }
+#endif
         qWarning().noquote() << u"Clothesline: corrupt %1 (%2), backed up to %3"_s
                                     .arg(indexPath, parseError.errorString(), backup);
         return true;
@@ -327,9 +366,17 @@ bool Store::load()
         item.createdMs = o.value(u"created"_s).toInteger();
         item.kept = o.value(u"kept"_s).toBool();
         const bool known = std::ranges::any_of(m_items, [&](const Item& other) { return other.id == id; });
+#ifdef Q_OS_LINUX
+        if (!secure.plain(name) || !secure.plain(thumb) || (!project.isEmpty() && !secure.plain(project))) {
+            changed = true;
+            continue;
+        }
+#endif
         if (known || !QFileInfo(item.file).isFile() || !QFileInfo(item.thumb).isFile() || item.size.isEmpty()) {
+#ifdef Q_OS_WIN
             if (!known)
                 removeFiles(item); // half of it is of no use
+#endif
             changed = true;
             continue;
         }
@@ -348,8 +395,14 @@ bool Store::load()
         std::ranges::stable_partition(m_items, &Item::kept);
         changed = true;
     }
+#ifdef Q_OS_LINUX
+    committed = m_items;
+    if (changed && !save())
+        return false;
+#else
     if (changed)
         save();
+#endif
     return true;
 }
 
@@ -361,10 +414,19 @@ const Item* Store::find(quint64 id) const
 
 Item Store::reserve(QSize size, bool project, qint64 nowMs)
 {
+#ifdef Q_OS_LINUX
+    PrivateDir directory(m_folder, true);
+    if (!directory.claim("line") || m_held)
+        return {};
+#endif
     const QDir dir(m_folder);
     Item item;
     item.id = m_next++;
     item.size = size;
+#ifdef Q_OS_LINUX
+    while (directory.plain(u"thumb-%1.png"_s.arg(item.id)) || directory.plain(u"project-%1.wsedit"_s.arg(item.id)))
+        item.id = m_next++;
+#endif
     item.createdMs = nowMs;
     // Two in one second: the first one's file may not be written yet.
     const QString name = screenshotFileName(QDateTime::fromMSecsSinceEpoch(nowMs), [&](const QString& candidate) {
@@ -386,7 +448,12 @@ QList<Item> Store::add(const Item& item)
         return {};
     m_items.append(item);
     QList<Item> gone = prune();
+#ifdef Q_OS_WIN
     save();
+#else
+    if (!save())
+        return {};
+#endif
     return gone;
 }
 
@@ -402,10 +469,16 @@ bool Store::remove(quint64 id)
     const auto it = std::ranges::find(m_items, id, &Item::id);
     if (it == m_items.end())
         return false;
+#ifdef Q_OS_WIN
     removeFiles(*it);
+#endif
     m_items.erase(it);
+#ifdef Q_OS_WIN
     save();
     return true;
+#else
+    return save();
+#endif
 }
 
 bool Store::setKept(quint64 id, bool kept)
@@ -425,27 +498,43 @@ bool Store::setKept(quint64 id, bool kept)
         const auto afterKept = std::find_if(m_items.rbegin(), m_items.rend(), [](const Item& other) { return other.kept; }).base();
         m_items.insert(afterKept, std::move(item));
     }
+#ifdef Q_OS_WIN
     save();
     return true;
+#else
+    return save();
+#endif
 }
 
 bool Store::move(quint64 id, int index)
 {
+#ifdef Q_OS_LINUX
+    if (m_items.isEmpty()) return false;
+#endif
     const auto it = std::ranges::find(m_items, id, &Item::id);
     const qsizetype to = std::clamp<qsizetype>(index, 0, m_items.size() - 1);
     if (it == m_items.end() || it - m_items.begin() == to)
         return false;
     m_items.move(it - m_items.begin(), to);
+#ifdef Q_OS_WIN
     save();
     return true;
+#else
+    return save();
+#endif
 }
 
 QList<Item> Store::setLimit(int limit)
 {
     m_limit = std::clamp(limit, 1, 50);
     QList<Item> gone = prune();
+#ifdef Q_OS_WIN
     if (!gone.isEmpty())
         save();
+#else
+    if (!gone.isEmpty() && !save())
+        return {};
+#endif
     return gone;
 }
 
@@ -457,7 +546,9 @@ void Store::clear(bool keptToo)
             ++it;
             continue;
         }
+#ifdef Q_OS_WIN
         removeFiles(*it);
+#endif
         it = m_items.erase(it);
     }
     if (m_items.size() != before)
@@ -474,7 +565,9 @@ QList<Item> Store::prune()
             if (!it->kept && (oldest == m_items.end() || it->createdMs < oldest->createdMs))
                 oldest = it;
         }
+#ifdef Q_OS_WIN
         removeFiles(*oldest);
+#endif
         gone.append(*oldest);
         m_items.erase(oldest);
     }
@@ -500,14 +593,24 @@ bool Store::removeOwn(const QString& path) const
         return false;
     if (!info.exists() || !info.isFile() || info.isSymLink() || info.isJunction())
         return false;
+#ifdef Q_OS_WIN
     return QFile::remove(path);
+#else
+    PrivateDir dir(m_folder);
+    return dir.claim("line") && dir.remove(info.fileName());
+#endif
 }
 
+#ifdef Q_OS_WIN
 void Store::save() const
 {
     if (m_held)
         return;
     QDir().mkpath(m_folder);
+#else
+bool Store::save()
+{
+#endif
     QJsonArray items;
     for (const Item& item : m_items) {
         QJsonObject o {{u"id"_s, qint64(item.id)},
@@ -521,11 +624,27 @@ void Store::save() const
             o.insert(u"project"_s, QFileInfo(item.project).fileName());
         items.append(o);
     }
+#ifdef Q_OS_WIN
     QSaveFile file(QDir(m_folder).filePath(QLatin1StringView(kIndex)));
     if (!file.open(QIODevice::WriteOnly))
         return;
     file.write(QJsonDocument(QJsonObject {{u"version"_s, kIndexVersion}, {u"next"_s, qint64(m_next)}, {u"items"_s, items}}).toJson(QJsonDocument::Compact));
     file.commit();
+#else
+    PrivateDir root(m_folder);
+    const auto data = QJsonDocument(QJsonObject {{u"version"_s, kIndexVersion}, {u"next"_s, qint64(m_next)}, {u"items"_s, items}}).toJson(QJsonDocument::Compact);
+    if (m_held || !root.claim("line") || !root.write(QString::fromLatin1(kIndex),
+            [&](QFile& file) { return file.write(data) == data.size(); }, true)) {
+        qWarning("Clothesline: index commit failed, old pictures retained");
+        m_items = committed;
+        return false;
+    }
+    for (const auto& old : committed)
+        if (!find(old.id))
+            removeFiles(old);
+    committed = m_items;
+    return true;
+#endif
 }
 
 } // namespace ws::capture::line

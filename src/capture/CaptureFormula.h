@@ -87,7 +87,11 @@ public:
     // `latex` (the field's) as `format` puts it on the clipboard; "word": the MathML.
     Q_INVOKABLE static QString converted(const QString& latex, const QString& format);
     // To the clipboard in the chosen format.
+#ifdef Q_OS_WIN
     Q_INVOKABLE void copy(const QString& latex);
+#else
+    Q_INVOKABLE void copy(const QString& latex, bool closeOnSuccess = false);
+#endif
     // The drawn formula: "copy" (a picture), "png" or "svg" (to a file the
     // user picks, the dialog owned by `owner`). False when it cannot be drawn.
     Q_INVOKABLE bool exportPicture(const QString& latex, const QString& how, QQuickWindow* owner);

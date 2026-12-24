@@ -1,0 +1,21 @@
+#include "Translate.h"
+#include <QTest>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QFile>
+using namespace Qt::StringLiterals;
+using winshun::Json;
+namespace {
+#include "trTools.inc"
+}
+class TestTranslate : public QObject {
+    Q_OBJECT
+private slots:
+@trStandIn@
+@trLocal@
+@trProvider@
+@trTargets@
+};
+QTEST_GUILESS_MAIN(TestTranslate)
+#include "tst_translate.moc"

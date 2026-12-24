@@ -4,7 +4,11 @@
 
 namespace ws::ocr {
 
+#ifdef Q_OS_WIN
 inline constexpr auto kVersion = u"ppocr-v6-ort1.30.0-x64";
+#else
+inline constexpr auto kVersion = u"ppocr-v6-ort1.30.0-linux-x64";
+#endif
 
 // Shared by the clipboard and screenshot plugin, including portable profiles.
 // Set before starting readers. No network or DLL loading in these functions.

@@ -65,6 +65,11 @@ public:
         org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x), wl_fixed_from_int(y));
         sync();
     }
+    void wheel(int amount)
+    {
+        org_kde_kwin_fake_input_axis(input, 0, wl_fixed_from_int(amount));
+        sync();
+    }
     void button(bool press)
     {
         org_kde_kwin_fake_input_button(input, BTN_LEFT, press);
