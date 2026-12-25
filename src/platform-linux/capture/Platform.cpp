@@ -15,6 +15,7 @@
 #include "Protocol.h"
 #include "SavedWindowSize.h"
 #include "platform/IniStore.h"
+#include "OpenUri.h"
 #include <QProcess>
 #include <QUuid>
 #include "AnnotationCanvas.h"
@@ -260,3 +261,7 @@ void ws::captureplugin::CaptureApp::encodeNextPin()
         }
     }
 }
+
+// 播放录屏、显示所在文件夹等链接不依赖 xdg-open。
+static void installLinks() { ws::opening::handleLinks(); }
+Q_COREAPP_STARTUP_FUNCTION(installLinks)

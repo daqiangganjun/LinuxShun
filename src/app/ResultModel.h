@@ -115,6 +115,9 @@ public:
         TrayResultRole, // an app running in the notification area, with no window (SearchResult::inTray)
         PartOfSpeechRole,
         PresentationRole,
+#ifdef Q_OS_LINUX
+        UnavailableRole, // 缺少系统组件：变灰，第二行写明要装什么
+#endif
     };
 
     explicit ResultModel(QObject* parent = nullptr);

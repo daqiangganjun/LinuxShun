@@ -115,6 +115,7 @@
 
 #else
 #include "Desktop.h"
+#include "Credentials.h"
 #include "ClipImportJob.h"
 #include "SavedWindowSize.h"
 #include "FilePreview.h"
@@ -356,6 +357,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
 #ifdef __linux__
         m_settingsQml->rootContext()->setContextProperty(u"linuxPaste"_s, paste::settings());
         m_settingsQml->rootContext()->setContextProperty(u"linuxClips"_s, m_clipboard.get());
+        m_settingsQml->rootContext()->setContextProperty(u"linuxSecrets"_s, credentials::Monitor::instance());
 #endif
         auto* editor = new SettingsEditor(m_settings, m_renderer);
         editor->useOcrPackage(m_ocrPackage.get());

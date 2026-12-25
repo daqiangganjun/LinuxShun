@@ -43,7 +43,18 @@ sha256sum --strict --check SHA256SUMS
 
 制包目标 linuxshun_runtime 构建主程序、ws、WinShunMcp 和输出到 lib/linuxshun/plugins 下的全部插件程序。每个插件在 share/linuxshun/plugins/插件标识/plugin.json 中声明入口。纯清单插件不需要程序。已有宿主校验截图工具的 bin 规范路径，因此同时在截图插件目录放置同一文件的硬链接。
 
-命令行可用 `ws --version` 和 `ws help` 检查。使用 AI 助手前请在设置里开启对应权限。MCP 的 stdio 程序为 `/usr/bin/WinShunMcp`。AI 截屏仍需逐次确认。桌面菜单与 MIME 数据库由 desktop-file-utils 和 shared-mime-info 的 dpkg 触发器更新。LibreOffice、Vulkan 和 ffmpeg 等可选功能依赖列为 Suggests。
+命令行可用 `ws --version` 和 `ws help` 检查。使用 AI 助手前请在设置里开启对应权限。MCP 的 stdio 程序为 `/usr/bin/WinShunMcp`。AI 截屏仍需逐次确认。桌面菜单与 MIME 数据库由 desktop-file-utils 和 shared-mime-info 的 dpkg 触发器更新。
+
+## 可选依赖
+
+安装包不会拉取整套桌面环境。缺少下列软件时其余功能照常，对应的开关或条目会变灰并说明要装什么。
+
+- pulseaudio-utils（Recommends，默认一起安装）：音量开关、截图提示音。
+- libkscreen-bin：在搜索框里关闭屏幕。plasma-workspace：深浅色开关、面板搜索部件。
+- dolphin、libkf6config-bin：文件管理器菜单、隐藏文件开关、Dolphin 标签页。
+- LibreOffice：文档按原版式预览。Vulkan 驱动：本地模型加速。
+
+插件密码、备份密码和剪贴板同步的密钥存在系统密码保管服务（org.freedesktop.secrets）里，KDE 钱包、GNOME 密钥环、KeePassXC 任选一种。没有可用的服务时拒绝保存并给出提示，不会写成明文。服务锁着时后台不弹窗，在“设置 → 插件”点“解锁”。KDE 登录时已经打开的钱包会自动接通。
 
 ## 桌面入口
 

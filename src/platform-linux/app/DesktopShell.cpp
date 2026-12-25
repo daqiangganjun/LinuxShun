@@ -1,5 +1,8 @@
 #include <gio/gdesktopappinfo.h>
 #include "platform/Shell.h"
+#include "ClipboardActions.h"
+#include "FileTransfer.h"
+#include "OpenUri.h"
 #include "DesktopSearch.h"
 #include "PiePlatform.h"
 #include "platform/ContentOpen.h"
@@ -22,82 +25,65 @@
 using namespace Qt::StringLiterals;
 namespace ws {
 namespace {
-const char* const privateKeys[] = {"QT_QUICK_CONTROLS_STYLE", "QT_QUICK_BACKEND", "QSG_RHI_BACKEND",
-    "WINSHUN_APP_TEST", "WINSHUN_UPDATE_FEED", "WINSHUN_PREVIEW", "WS_PLUGIN_DIR", "WS_DATA_DIR",
-    "WS_COMPONENTS_DIR", "WS_APP_DIR", "WS_LOCALE", "WS_THEME"};
 bool detached(const QString& program, const QStringList& args, const QString& cwd = {})
 {
     QProcess process;
     auto env = QProcessEnvironment::systemEnvironment();
-    for (auto* key : privateKeys) env.remove(QString::fromLatin1(key));
+    for (auto* key=opening::privateKeys;*key;++key) env.remove(QString::fromLatin1(*key));
     process.setProcessEnvironment(env);
     process.setProgram(program);
     process.setArguments(args);
     if (!cwd.isEmpty()) process.setWorkingDirectory(cwd);
     return process.startDetached();
 }
-GAppLaunchContext* launchContext()
+void linkFailed()
 {
-    auto* ctx = g_app_launch_context_new();
-    for (auto* key : privateKeys) g_app_launch_context_unsetenv(ctx,key);
-    return ctx;
+    if (auto* handler=qApp->property("linkError").value<QAction*>()) handler->trigger();
 }
-bool launchUri(const QByteArray& uri)
+void installLinks() { opening::handleLinks(linkFailed); }
+Q_COREAPP_STARTUP_FUNCTION(installLinks)
+}
+namespace {
+// done 在工作线程调用。退出时取消，由引擎清掉没做完的部分。
+void transferFiles(filetransfer::Request job,std::function<void(filetransfer::Result)> done)
 {
-    auto* ctx = launchContext();
-    GError* error = nullptr;
-    const bool ok = !uri.isEmpty() && g_app_info_launch_default_for_uri(uri, ctx, &error);
-    if (error) { qWarning("GIO open failed: %d", error->code); g_error_free(error); }
-    g_object_unref(ctx);
-    return ok;
+    const std::shared_ptr<GCancellable> stop(g_cancellable_new(),g_object_unref);
+    const auto quit=QObject::connect(qApp,&QCoreApplication::aboutToQuit,qApp,[stop]{g_cancellable_cancel(stop.get());},Qt::DirectConnection);
+    QThreadPool::globalInstance()->start([job=std::move(job),stop,quit,done=std::move(done)]() mutable {
+        job.cancel=stop.get();
+        const auto result=filetransfer::run(job);
+        QObject::disconnect(quit);
+        done(result);
+    });
 }
 }
-void pasteLocalFiles(const QString& folder,std::function<void(bool)> done)
+void pasteLocalFiles(const QString& folder,std::function<void(QString)> done,std::function<void(int)> progress)
 {
+    filetransfer::Request job;
     const auto* mime=QGuiApplication::clipboard()->mimeData();
-    if (!mime || !folder.startsWith(u'/')) return done(false);
-    const bool cut=mime->data(u"application/x-kde-cutselection"_s)=="1";
-    QStringList args{u"--noninteractive"_s, cut ? u"move"_s : u"copy"_s};
-    for (const auto& url:mime->urls()) {
-        if (!url.isLocalFile() || !url.host().isEmpty() || url.toLocalFile()==u"/") return done(false);
-        args.append(url.toString(QUrl::FullyEncoded));
+    for (const auto& url:mime ? mime->urls() : QList<QUrl>()) {
+        auto* file=g_file_new_for_uri(url.toEncoded());
+        char* path=url.isLocalFile() && url.host().isEmpty() ? g_file_get_path(file) : nullptr;
+        if (path) job.sources.append(path);
+        g_free(path);
+        g_object_unref(file);
+        if (!path) return done(QCoreApplication::translate("ws::FileTransfer","剪贴板里有不在本机上的文件，无法直接粘贴。"));
     }
-    if (args.size()==2) return done(false);
-    args.append(QUrl::fromLocalFile(folder+u'/').toString(QUrl::FullyEncoded));
-    auto* job=new QProcess(qApp);
-    auto env=QProcessEnvironment::systemEnvironment();
-    for (auto* name:privateKeys) env.remove(QString::fromLatin1(name));
-    job->setProcessEnvironment(env);
-    job->setStandardOutputFile(QProcess::nullDevice());
-    job->setStandardErrorFile(QProcess::nullDevice());
-    auto finish=[job,done](bool ok){
-        if (!ok) qWarning("KIO paste failed");
-        job->deleteLater();
-        done(ok);
-    };
-    QObject::connect(job,&QProcess::finished,job,[finish](int code,QProcess::ExitStatus status){finish(!code && status==QProcess::NormalExit);});
-    QObject::connect(job,&QProcess::errorOccurred,job,[finish](QProcess::ProcessError e){if (e==QProcess::FailedToStart) finish(false);});
-    job->start(u"/usr/bin/kioclient"_s,args);
+    if (job.sources.isEmpty()) return done(QCoreApplication::translate("ws::Launcher","剪贴板里没有文件：先在别处复制或剪切文件"));
+    job.folder=posix::native(folder);
+    job.move=mime && mime->data(u"application/x-kde-cutselection"_s)=="1";
+    if (progress) job.progress=[progress](int percent){QMetaObject::invokeMethod(qApp,[=]{progress(percent);});};
+    transferFiles(std::move(job),[done](const filetransfer::Result& result){
+        QMetaObject::invokeMethod(qApp,[done,why=result.text()]{done(why);});
+    });
 }
 void pieplatform::transfer(const std::vector<std::wstring>& files,const QString& folder,bool move,std::function<void(bool)> done)
 {
-    QThreadPool::globalInstance()->start([files,folder,move,done] {
-        bool ok=!files.empty();
-        for (const auto& wide : files) {
-            const auto path=QString::fromStdWString(wide);
-            if (!path.startsWith(u'/') || path==u"/" || QDir::cleanPath(path)!=path) {ok=false;break;}
-            auto* src=g_file_new_for_path(posix::native(path));
-            auto* dest=g_file_new_for_path(posix::native(QDir(folder).filePath(QFileInfo(path).fileName())));
-            GError* error=nullptr;
-            ok=move ? g_file_move(src,dest,G_FILE_COPY_NOFOLLOW_SYMLINKS,nullptr,nullptr,nullptr,&error)
-                    : g_file_copy(src,dest,G_FILE_COPY_NOFOLLOW_SYMLINKS,nullptr,nullptr,nullptr,&error);
-            g_object_unref(src);
-            g_object_unref(dest);
-            if (error) { qWarning("File operation failed (%d)",error->code); g_error_free(error); }
-            if (!ok) break;
-        }
-        done(ok);
-    });
+    filetransfer::Request job;
+    for (const auto& wide:files) job.sources.append(posix::native(QDir::cleanPath(QString::fromStdWString(wide))));
+    job.folder=posix::native(folder);
+    job.move=move;
+    transferFiles(std::move(job),[done](const filetransfer::Result& result){done(bool(result));});
 }
 void openPluginTarget(const QString& target,const QString& args,const QString& cwd,std::function<void(bool)> done)
 {
@@ -123,7 +109,7 @@ bool launchDesktop(const QString& path)
             && QFileInfo(path).isExecutable() && detached(path, {});
     }
     if (!info) return false;
-    auto* ctx = launchContext();
+    auto* ctx = opening::launchContext();
     GError* error = nullptr;
     const bool ok = g_app_info_launch(G_APP_INFO(info), nullptr, ctx, &error);
     g_object_unref(ctx);
@@ -143,21 +129,11 @@ void perform(std::function<bool()> job, Done done)
         else if (!ok) qWarning("Desktop action failed");
     });
 }
-QByteArray fileUri(const QString& path)
-{
-    const auto raw = posix::native(path);
-    if (!raw.startsWith('/')) return {};
-    auto* file = g_file_new_for_path(raw);
-    char* uri = g_file_get_uri(file);
-    const QByteArray bytes(uri);
-    g_free(uri);
-    g_object_unref(file);
-    return bytes;
-}
+QByteArray fileUri(const QString& path) { return opening::fileUri(posix::native(path)); }
 bool openLocal(const QString& path)
 {
     if (!QDir::isAbsolutePath(path) || !nativeExists(path)) return false;
-    return launchUri(fileUri(path));
+    return opening::openUri(fileUri(path));
 }
 void setFiles(const QStringList& paths, bool cut)
 {
@@ -183,10 +159,8 @@ void openWith(const QString& program, const QString& path, Done done)
 }
 void run(const QString& command, Done done)
 {
-    if (command == u"file:///" || command == u"trash:/") {
-        perform([command] { return launchUri(command.toUtf8()) || detached(u"kioclient"_s,{u"exec"_s,command}); },std::move(done));
-        return;
-    }
+    if (command == u"file:///") return perform([] { return opening::openUri("file:///"); }, std::move(done));
+    if (command == u"trash:/") return perform([] { return opening::openUri("trash:///"); }, std::move(done));
     static const QRegularExpression module(u"^(systemsettings|kcmshell6) (kcm_[a-zA-Z0-9_-]+)$"_s);
     const auto match = module.match(command);
     if (!match.hasMatch()) unsupported("shell::run");
@@ -217,16 +191,14 @@ void openUrlWith(const QString& program,const QString& value)
         if (!info) return false;
         auto encoded=url.toEncoded();
         auto* list=g_list_append(nullptr,encoded.data());
-        auto* ctx=launchContext();
+        auto* ctx=opening::launchContext();
         const auto ok=g_app_info_launch_uris(G_APP_INFO(info),list,ctx,nullptr);
         g_list_free(list);
         g_object_unref(ctx);
         g_object_unref(info);
         return bool(ok);
     },[](bool ok) {
-        if (!ok) QMetaObject::invokeMethod(qApp,[]{
-            if (auto* handler=qApp->property("linkError").value<QAction*>()) handler->trigger();
-        },Qt::QueuedConnection);
+        if (!ok) QMetaObject::invokeMethod(qApp,linkFailed,Qt::QueuedConnection);
     });
 }
 void openUrl(const QString& value)
@@ -235,9 +207,7 @@ void openUrl(const QString& value)
     if (!url.isValid() || (url.scheme() != u"https" && url.scheme() != u"http" && url.scheme() != u"mailto")
         || !QDesktopServices::openUrl(url)) {
         qWarning("Cannot open external link");
-        QMetaObject::invokeMethod(qApp, [] {
-            if (auto* handler = qApp->property("linkError").value<QAction*>()) handler->trigger();
-        }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(qApp, linkFailed, Qt::QueuedConnection);
     }
 }
 void reveal(const QStringList& paths)

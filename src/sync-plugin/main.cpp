@@ -380,7 +380,7 @@ std::string SyncPlugin::pairProblem(const std::string& code) const
     if (code=="identity_read")
         return t("无法读取同步身份，请检查 identity.json 的内容和访问权限","Check the contents and permissions of identity.json.");
     if (code=="identity_wallet")
-        return t("同步身份未保存，请启用并解锁 KDE 钱包后重试","Sync identity was not saved. Enable and unlock KWallet, then retry.");
+        return t("同步身份未保存，请在“设置 → 插件”解锁系统密码保管服务后重试","Sync identity was not saved. Unlock the system password service in Settings > Plugins, then retry.");
 #endif
     if (code == "pairing_closed")
         return t("对方没有开放加入：在对方的「同步」里选「允许新设备加入」后再试", "It is not letting new devices in: choose Let a new device in under sync there, then try again");
@@ -547,7 +547,7 @@ Items SyncPlugin::rows(const std::string& rawWords)
             ? t("端口打不开", "no port could be opened")
 #ifdef __linux__
             : m_startProblem.starts_with("identity_") ? pairProblem(m_startProblem)
-            : m_startProblem=="KWallet" ? t("请在系统设置中启用并解锁 KDE 钱包，再重启同步插件","Enable and unlock KWallet in System Settings, then restart Clipboard sync")
+            : m_startProblem=="secrets" ? t("系统密码保管服务锁着或没有安装。按 Enter 去设置解锁，之后自动启动","The system password service is locked or missing. Press Enter to unlock it in Settings")
 #endif
             : m_startProblem == "clipboard" ? t("剪贴板监听没能打开", "the clipboard could not be watched") : m_startProblem;
         out.push_back(Item("problem", t("剪贴板同步没能启动", "Clipboard sync could not start"), why)

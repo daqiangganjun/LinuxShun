@@ -37,19 +37,24 @@ qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/Settin
     IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
     PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 target_sources(WinShun PRIVATE ${app}/platform/TextRecognizer.cpp)
-add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
+add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp FileTransfer.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
+add_library(desktop_open STATIC OpenUri.cpp)
+target_include_directories(desktop_open PUBLIC . PRIVATE "${kde}/include/glib-2.0" "${kde}/include/gio-unix-2.0" "${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
+target_link_libraries(desktop_open PUBLIC Qt6::DBus -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+add_library(desktop_links STATIC OpenLinks.cpp)
+target_link_libraries(desktop_links PUBLIC desktop_open Qt6::Gui)
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
-target_link_libraries(WinShun PRIVATE linux_actions capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
-    -l:libKF6GlobalAccel.so.6 -l:libKF6StatusNotifierItem.so.6 -l:libLayerShellQtInterface.so.6 -l:libKF6Wallet.so.6 -l:libcrypto.so.3)
+target_link_libraries(WinShun PRIVATE linux_actions plugin_services capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
+    -l:libKF6GlobalAccel.so.6 -l:libKF6StatusNotifierItem.so.6 -l:libLayerShellQtInterface.so.6 -l:libcrypto.so.3)
 target_include_directories(linux_actions PRIVATE "${port}/plugins")
 qt_add_resources(WinShun switch_words PREFIX /winshun BASE "${core}" FILES "${core}/places.txt")
 target_include_directories(WinShun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
-    "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
-target_link_libraries(linux_actions PUBLIC Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
-set_source_files_properties(DesktopShell.cpp PROPERTIES
+    "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/x86_64-linux-gnu")
+target_link_libraries(linux_actions PUBLIC desktop_links Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+set_source_files_properties(DesktopShell.cpp FileTransfer.cpp TransferTest.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
 add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:WinShun>" "${port}")
 # 这些探针、发布入口与辅助服务仅验证目标文件，不把独立入口并入预览。
@@ -133,20 +138,34 @@ endforeach()
 upstream_block(pluginValues "${src}/plugin/Secrets.cpp" "const Setting* declared(" "} // namespace ws::plugin::secrets")
 upstream_block(validCredential "${app}/BackupSecrets.cpp" "bool validName(" "// The two keys of a password")
 upstream_block(backupSeal "${app}/BackupSecrets.cpp" "QByteArray seal(" "void useRoot(")
-target_sources(WinShun PRIVATE Credentials.cpp)
+target_sources(WinShun PRIVATE Credentials.h Credentials.cpp)
 set_source_files_properties("${app}/VideoView.cpp" MediaSound.cpp PROPERTIES INCLUDE_DIRECTORIES
     "${kde}/include/x86_64-linux-gnu/qt6;${kde}/include/x86_64-linux-gnu/qt6/QtMultimedia")
 target_link_libraries(WinShun PRIVATE -l:libQt6Multimedia.so.6)
 qt_add_resources(WinShun copy_sound PREFIX /sounds BASE "${repo}/resources/sounds" FILES "${repo}/resources/sounds/copy.wav")
 
 upstream_block(sealTest "${repo}/tests/tst_backup.cpp" "    void sealsThePasswords()" "    void keepsThemInTheCredentialManager()")
-add_executable(data_test DataTest.cpp ProfileSafety.cpp BackupIO.cpp Credentials.cpp IniWrites.cpp ${app}/Settings.cpp
+add_executable(data_test DataTest.cpp ProfileSafety.cpp BackupIO.cpp Credentials.h Credentials.cpp IniWrites.cpp ${app}/Settings.cpp
     ${app}/SettingsSyncFiles.cpp ${app}/BackupFiles.cpp)
 target_include_directories(data_test PRIVATE . ${app} ${app}/platform ${src}/plugin ${src}/mcp ${src}/capture ${src}/plugin/runner ${repo}/third_party/miniz)
-target_include_directories(data_test SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
-target_link_libraries(data_test PRIVATE linux_actions wscore Qt6::Test Qt6::Qml Qt6::Quick Qt6::Network Qt6::CorePrivate Qt6::GuiPrivate
-    -l:libKF6Wallet.so.6 -l:libcrypto.so.3 miniz)
+target_include_directories(data_test SYSTEM PRIVATE "${kde}/include" "${kde}/include/x86_64-linux-gnu")
+target_link_libraries(data_test PRIVATE linux_actions plugin_services wscore Qt6::Test Qt6::Qml Qt6::Quick Qt6::Network Qt6::CorePrivate Qt6::GuiPrivate
+    -l:libcrypto.so.3 miniz)
 add_test(NAME desktop_data COMMAND data_test)
+add_executable(secrets_test SecretsTest.cpp Credentials.h Credentials.cpp ProfileSafety.cpp IniWrites.cpp ${app}/Settings.cpp ${port}/data-plugins/SyncWallet.cpp)
+target_include_directories(secrets_test PRIVATE . ${app} ${app}/platform ${src}/plugin ${src}/mcp ${src}/capture ${src}/plugin/runner)
+target_include_directories(secrets_test SYSTEM PRIVATE "${kde}/include" "${kde}/include/x86_64-linux-gnu")
+target_link_libraries(secrets_test PRIVATE linux_actions plugin_services sync_engine wscore Qt6::Test Qt6::Qml Qt6::Quick Qt6::Network Qt6::CorePrivate Qt6::GuiPrivate -l:libcrypto.so.3)
+add_test(NAME desktop_secrets COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/secrets-test.sh" "$<TARGET_FILE:secrets_test>")
+set_tests_properties(desktop_secrets PROPERTIES TIMEOUT 30)
+add_executable(open_test OpenTest.cpp)
+target_link_libraries(open_test PRIVATE desktop_links Qt6::Test)
+add_test(NAME desktop_open COMMAND open_test)
+set_tests_properties(desktop_open PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
+add_executable(transfer_test TransferTest.cpp FileTransfer.cpp)
+target_link_libraries(transfer_test PRIVATE wscore Qt6::Test -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+add_test(NAME file_transfer COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/transfer-test.sh" "$<TARGET_FILE:transfer_test>")
+set_tests_properties(file_transfer PROPERTIES TIMEOUT 30)
 set_tests_properties(desktop_data update_feed PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_test(NAME desktop_software COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"
@@ -188,7 +207,7 @@ add_executable(tst_markdownpreview ${repo}/tests/tst_markdownpreview.cpp ${app}/
 target_include_directories(tst_markdownpreview PRIVATE ${app})
 target_link_libraries(tst_markdownpreview PRIVATE wscore Qt6::Gui Qt6::Test)
 add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview)
-foreach(part base desktop switches storage media network capture translate errors paste visual reader cloud)
+foreach(part base desktop switches storage media network secrets capture translate errors paste visual reader cloud)
     add_test(NAME host_${part} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/installed-test.sh"
         "${generated}" "${port}" installed-pack-${part})
     set_tests_properties(host_${part} PROPERTIES TIMEOUT 30)

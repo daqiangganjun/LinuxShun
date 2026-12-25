@@ -471,7 +471,7 @@ bool Engine::start(std::string* problem)
 #else
     std::signal(SIGPIPE,SIG_IGN);
     if (!protectForUser("test")) {
-        if (problem) *problem="KWallet";
+        if (problem) *problem="secrets";
         return false;
     }
     if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) {
@@ -700,8 +700,8 @@ bool Engine::loadIdentity()
                     m_groupKey = *key;
         }
 #else
-        if (!stored.starts_with("kwallet:")) { m_problem="identity_read";return false; }
-        if (auto blob=fromBase64(stored.substr(8)))
+        if (!stored.starts_with("secret:")) { m_problem="identity_read";return false; }
+        if (auto blob=fromBase64(stored.substr(7)))
             if (auto key=unprotectForUser(*blob)) m_groupKey=*key;
         if (m_groupKey.size()!=kKeyBytes) { m_problem="identity_read";return false; }
 #endif
@@ -757,7 +757,7 @@ void Engine::saveIdentityLocked() const
 #ifdef _WIN32
     const Json json = Json::Object {{"deviceId", m_deviceId}, {"groupKey", "dpapi:" + base64(*protectedKey)},
 #else
-    const Json json=Json::Object{{"deviceId",m_deviceId},{"groupKey","kwallet:"+base64(*protectedKey)},
+    const Json json=Json::Object{{"deviceId",m_deviceId},{"groupKey","secret:"+base64(*protectedKey)},
 #endif
         {"revokedDeviceIds", Json(std::move(revoked))}, {"knownPeers", Json(std::move(peers))}};
     const std::string text = json.dump();

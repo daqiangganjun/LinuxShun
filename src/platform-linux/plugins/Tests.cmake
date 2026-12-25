@@ -72,3 +72,9 @@ add_dependencies(official_plugins plugin_services_test)
 add_test(NAME plugins_services COMMAND plugin_services_test)
 set_tests_properties(plugins_services PROPERTIES TIMEOUT 30 LABELS official_plugins ENVIRONMENT
     "HOME=${generated}/plugins/profile;XDG_CONFIG_HOME=${generated}/plugins/profile/config;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent")
+
+add_executable(vault_probe VaultProbe.cpp)
+target_link_libraries(vault_probe PRIVATE plugin_services)
+add_dependencies(official_plugins vault_probe)
+add_test(NAME vault_wallet COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/vault-test.sh" "$<TARGET_FILE:vault_probe>" "$<TARGET_FILE:nested_input>")
+set_tests_properties(vault_wallet PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)

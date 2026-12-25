@@ -66,6 +66,7 @@ target_include_directories(zstd_full PRIVATE ${repo}/third_party/zstd)
 
 add_subdirectory(compat)
 add_subdirectory(core)
+add_subdirectory(desktop)
 include(Catalogs.cmake)
 include(IndexRuntime.cmake)
 add_subdirectory(capture)

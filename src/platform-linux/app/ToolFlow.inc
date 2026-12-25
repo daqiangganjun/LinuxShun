@@ -106,10 +106,14 @@ if (mode == "tools") {
     auto target=work+u"/paste-into"_s;
     VERIFY(QDir().mkpath(target));
     shell::copyFiles({imported});
-    std::optional<bool> pasted;
-    pasteLocalFiles(target,[&](bool ok){pasted=ok;});
-    VERIFY(until([&]{return pasted.has_value();}) && *pasted && QFileInfo(target+u"/import-test.txt"_s).size()==sample.size());
-    qInfo("Confirmed history import and KIO paste");
+    std::optional<QString> pasted;
+    pasteLocalFiles(target,[&](const QString& why){pasted=why;});
+    VERIFY(until([&]{return pasted.has_value();}) && pasted->isEmpty() && QFileInfo(target+u"/import-test.txt"_s).size()==sample.size());
+    pasted.reset();
+    shell::copyFiles({imported});
+    pasteLocalFiles(target,[&](const QString& why){pasted=why;});
+    VERIFY(until([&]{return pasted.has_value();}) && pasted->contains(u"import-test.txt"));
+    qInfo("Confirmed history import and file paste");
     qInfo("Host tools confirmed clipboard failure, model state, OCR setup and independent translation cancellation");
     return true;
 }

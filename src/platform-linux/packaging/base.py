@@ -40,5 +40,12 @@ def verify(depends):
     print(f'Ubuntu resolute base: all {len(constraints)} direct dependencies satisfied')
 
 
+def known(optional):
+    names = set(re.split(r', | \| ', optional))
+    versions(names)
+    print(f'Ubuntu resolute base: {len(names)} optional packages exist')
+
+
 if __name__ == '__main__':
     verify(read('dpkg-deb', '-f', sys.argv[1], 'Depends').strip())
+    known(', '.join(read('dpkg-deb', '-f', sys.argv[1], field).strip() for field in ('Recommends', 'Suggests')))

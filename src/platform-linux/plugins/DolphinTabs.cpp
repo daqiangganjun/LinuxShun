@@ -74,10 +74,14 @@ bool DolphinTabs::configure()
         problem=chinese?u"请先安装 Dolphin 文件管理器"_s:u"Install Dolphin file manager"_s;
         return false;
     }
+    if (!QFileInfo::exists(u"/usr/bin/kreadconfig6"_s) || !QFileInfo::exists(u"/usr/bin/kwriteconfig6"_s)) {
+        problem=chinese?u"需要 KDE 的配置工具，请安装 libkf6config-bin"_s:u"Needs the KDE configuration tools. Install libkf6config-bin"_s;
+        return false;
+    }
     if (!remember) release(sessionKey);
     if (!change(mergeKey,merge && !paused()?u"true"_s:u"false"_s) || (remember && !change(sessionKey,u"true"_s))) {
-        problem=chinese?u"请检查 dolphinrc 写权限及 kreadconfig6、kwriteconfig6"_s:
-            u"Check dolphinrc permissions, kreadconfig6 and kwriteconfig6"_s;
+        problem=chinese?u"请检查 dolphinrc 的写入权限"_s:
+            u"Check write access to dolphinrc"_s;
         return false;
     }
     return true;

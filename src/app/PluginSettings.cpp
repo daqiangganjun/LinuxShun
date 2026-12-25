@@ -1272,6 +1272,19 @@ void PluginSettings::setSettingValue(const QString& id, const QString& key, cons
     const auto& fields=e->manifest->settings;
     auto field=std::ranges::find(fields,key,&plugin::Setting::key);
     if (field==fields.end() || field->disabled) return;
+    if (field->type==u"password") { // 可能要等用户解锁，写成之后才算数
+        setMessage({});
+        credentials::save(this,id,key,value.toString(),[this,id,key](const QString& why) {
+            setMessage(why);
+            if (why.isEmpty()) {
+                auto& kept=m_editor->m_settings.pluginConfig(id).settings;
+                if (kept.removeIf([&](const auto& old) { return old.first==key; })) m_editor->commit();
+                applyPluginSettings(id);
+            }
+            rebuild();
+        });
+        return;
+    }
 #endif
     QString text;
     if (value.typeId() == QMetaType::Bool)
@@ -1279,18 +1292,7 @@ void PluginSettings::setSettingValue(const QString& id, const QString& key, cons
     else
         text = value.toString();
     PluginConfig& config = m_editor->m_settings.pluginConfig(id);
-#ifdef Q_OS_LINUX
-    credentials::clear();
-#endif
     const bool iniChanged = plugin::secrets::store(id, *e->manifest, key, text, config.settings);
-#ifdef Q_OS_LINUX
-    if (!credentials::problem().isEmpty()) {
-        setMessage(credentials::problem());
-        if (iniChanged) m_editor->commit();
-        rebuild();
-        return;
-    }
-#endif
     if (iniChanged)
         m_editor->commit(); // App::applyPlugins tells the host
     else

@@ -323,9 +323,9 @@ target_sources(capture_ui PRIVATE Panels.cpp ${cap}/LongCapture.cpp ${plugin}/Li
 target_sources(wscapture PRIVATE ${cap}/ScrollGrabber.cpp)
 
 include("${port}/translate/Translate.cmake")
-target_link_libraries(capture_ui PRIVATE translation)
+target_link_libraries(capture_ui PRIVATE translation desktop_links)
 add_library(capture_translation STATIC TranslationService.cpp)
-target_link_libraries(capture_translation PRIVATE translation wscapture -l:libKF6Wallet.so.6)
+target_link_libraries(capture_translation PRIVATE translation wscapture)
 target_link_libraries(capture_ui PRIVATE capture_translation)
 target_sources(capture_ui PRIVATE Translation.cpp ScrollPortal.cpp)
 configure_file(TestFonts.conf.in test-fonts.conf @ONLY)
@@ -347,9 +347,7 @@ target_sources(capture_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/capture_keys.c" "
 target_link_options(capture_flow PRIVATE -Wl,--wrap=memfd_create -Wl,--wrap=posix_fallocate -Wl,--wrap=renameat2)
 qt_add_resources(capture_translation translateManifest PREFIX /translate BASE "${bundle}"
     FILES "${bundle}/plugin.json")
-target_link_libraries(capture_ui PRIVATE -l:libKF6Wallet.so.6)
 set_tests_properties(tst_capture tst_pinclipboard tst_capturesurface capture_accuracy PROPERTIES TIMEOUT 30)
-set_property(SOURCE TranslationService.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${repo}/build/deps/kde/usr/include/KF6/KWallet")
 
 
 set(castXml "${kde}/usr/share/plasma-wayland-protocols/zkde-screencast-unstable-v1.xml")

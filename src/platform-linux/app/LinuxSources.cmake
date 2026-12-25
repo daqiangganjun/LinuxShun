@@ -84,7 +84,19 @@ adapt("if (on) {\n                                sealRow.editing = true" "if (w
 adapt("    id: window\n" "    id: window\n    property string linuxWriteError: \"\"\n")
 include(clipboard/Settings.cmake)
 adapt("d3d11" "opengl")
-adapt("Windows 凭据管理器" "KWallet")
+adapt("Windows 凭据管理器" "系统密码保管服务")
+adapt([=[visible: window.backup.sealing && !sealRow.editing
+                        text: qsTr("更改密码")]=] [=[objectName: "backupUnlock"
+                        visible: window.backup.walletProblem.length > 0 && typeof linuxSecrets !== "undefined" && linuxSecrets.problem.length > 0
+                        enabled: visible && !linuxSecrets.busy && !window.backup.busy
+                        highlighted: true
+                        text: typeof linuxSecrets !== "undefined" && linuxSecrets.locked ? qsTr("解锁") : qsTr("重试")
+                        onClicked: linuxSecrets.unlock()
+                    }
+                    FlatButton {
+                        dpr: window.dpr
+                        visible: window.backup.sealing && !sealRow.editing && !window.backup.walletProblem.length
+                        text: qsTr("更改密码")]=])
 
 adapt("登录 Windows 后在后台运行" "登录桌面后在后台运行")
 adapt("检查更新和匿名统计都不发送文件、剪贴板或任何个人信息。" "仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")
@@ -185,6 +197,10 @@ save_qml()
 copy_source(qml/Shortcuts.qml)
 adapt("在资源管理器、桌面里预览选中的文件" "在 Dolphin 中预览选中的文件")
 save_qml()
+copy_source(qml/ResultRow.qml)
+adapt("    required property bool missing // a favorite no longer there: dimmed, tagged\n" "    required property bool missing // a favorite no longer there: dimmed, tagged\n    required property bool unavailable\n")
+adapt("opacity: (row.offline && !row.startWsl) || row.missing ? 0.6 : 1" "opacity: (row.offline && !row.startWsl) || row.missing || row.unavailable ? 0.6 : 1")
+save_qml()
 copy_source(qml/UserAppsSection.qml)
 adapt("里面的程序（.exe 和快捷方式）像开始菜单里的软件一样搜得到；每个软件一个文件夹时也看下一层，有和文件夹同名的程序就只取它" "搜索文件夹里的应用启动器和可执行程序。")
 save_qml()
@@ -220,6 +236,26 @@ adapt("资源管理器" "文件管理器")
 foreach(tile IN ITEMS paste folderMenu dialogBar explorerTyping opusTyping oneCommanderTyping arkeTyping)
     adapt("visible: builtinRow.kept(builtinRow.${tile}Found)" "visible: builtinRow.kept(builtinRow.${tile}Found)\n                enabled: false\n                opacity: 0.5")
 endforeach()
+adapt("    SettingRow { // over the cards: in sight of 添加插件 and of a file dropped" [=[    SettingRow {
+        id: secretsRow
+        objectName: "secretsRow"
+        readonly property var service: typeof linuxSecrets === "undefined" ? null : linuxSecrets
+        title: qsTr("保存的密码和密钥")
+        keywords: qsTr("密码;密钥;解锁;钱包;密钥环;password;key;unlock;keyring;wallet").split(";")
+        description: service ? qsTr("%1插件填过的密码、密钥和剪贴板同步暂时用不了。").arg(service.problem) : ""
+        shown: !!service && service.problem.length > 0
+
+        FlatButton {
+            objectName: "secretsUnlock"
+            dpr: pluginsSection.dpr
+            highlighted: true
+            enabled: secretsRow.shown && !secretsRow.service.busy
+            text: secretsRow.service && secretsRow.service.locked ? qsTr("解锁") : qsTr("重试")
+            onClicked: secretsRow.service.unlock()
+        }
+    }
+
+    SettingRow { // over the cards: in sight of 添加插件 and of a file dropped]=])
 adapt("用到哪个开哪个" "可启用收藏圆盘。其他卡片依赖 Windows 外壳或跨窗口键盘监听。")
 adapt("按住文件时按数字 1 左边那个键或点鼠标中键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个" "选中文件后用快捷键打开圆盘，选择要放入的文件夹。")
 adapt("title: qsTr(\"开发者模式\")" "enabled: false\n        linuxUnavailable: true\n        linuxReason: qsTr(\"仅支持随包插件，第三方插件尚未提供完整隔离。\")\n        title: qsTr(\"开发者模式\")")
@@ -283,7 +319,7 @@ translation(GuidePage "Linux 版暂不支持此功能。" "Unavailable on Linux.
 translation(ws::Clipboard "识别文字" "Recognize text" "Распознать текст")
 translation(ws::Launcher "（请在 Dolphin 中操作）" " (Use Dolphin)" " (Откройте в Dolphin)")
 translation(ws::Launcher "（不以特权启动应用）" " (No elevated launch)" " (Без повышения прав)")
-translation(ws::Launcher "粘贴未完成，请检查目标权限、同名文件和 KDE 文件操作服务。" "Paste failed. Check permissions, file conflicts and KDE file services." "Не удалось вставить. Проверьте разрешения, конфликты имён и файловые службы KDE.")
+include(Messages.cmake)
 translation(SettingsWindow "原版透明材质依赖 DWM，Plasma 的模糊效果由合成器控制。" "The original material requires DWM. Plasma blur is controlled by the compositor." "Исходный эффект требует DWM. Размытием в Plasma управляет композитор.")
 translation(SettingsWindow "Linux 使用普通用户权限扫描目录并通过 inotify 监听变更。" "Linux scans folders as the current user and tracks changes with inotify." "В Linux папки сканируются от текущего пользователя, изменения отслеживает inotify.")
 translation(SettingsWindow "Linux 不使用 Windows 索引服务。可在上方更改索引位置。" "Linux does not use the Windows indexing service. Change the index location above." "Служба индексирования Windows не используется. Путь к индексу можно изменить выше.")

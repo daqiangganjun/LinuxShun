@@ -90,6 +90,7 @@
 
 #else
 #include "Desktop.h"
+#include "Credentials.h"
 #include "SwitchPlaces.h"
 #include "Tools.h"
 #include "DesktopSearch.h"
@@ -1386,6 +1387,16 @@ void App::createPluginHost()
         changed = true;
     }
     if (changed) m_settings.save();
+    connect(credentials::Monitor::instance(), &credentials::Monitor::readable, this, [this] {
+        applyPlugins();
+        if (m_backup) m_backup->probeWallet();
+    });
+    connect(credentials::Monitor::instance(), &credentials::Monitor::syncReadable, this, [this] {
+        const auto sync = u"winshun.sync"_s; // 它在启动时取一次密钥
+        if (!m_pluginHost->catalog().enabled(sync)) return;
+        m_pluginHost->setEnabled(sync, false);
+        m_pluginHost->setEnabled(sync, true);
+    });
     connect(m_pluginHost.get(), &plugin::Host::settingsUpdateRequested, this, [this](const QString& id, const QJsonObject& values) {
         const auto* entry = m_pluginHost->catalog().find(id);
         if (!entry || !entry->manifest || !m_pluginHost->catalog().enabled(id)) return;
@@ -1889,6 +1900,7 @@ void App::applyPlugins()
     applySwitches();
 #ifdef __linux__
     applyOwnPlaces();
+    credentials::Monitor::instance()->setSyncEnabled(catalog.enabled(u"winshun.sync"_s));
     if (m_clipboard) {
 #endif
     const bool update = localSendNeedsUpdate(catalog);

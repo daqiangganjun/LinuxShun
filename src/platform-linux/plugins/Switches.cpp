@@ -128,7 +128,7 @@ public:
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert(u"LC_ALL"_s,u"C"_s);
         pulse.setProcessEnvironment(environment);
-        pulse.start(u"pactl"_s,{u"subscribe"_s});
+        if (!QStandardPaths::findExecutable(u"pactl"_s).isEmpty()) pulse.start(u"pactl"_s,{u"subscribe"_s});
     }
     ~Controls() override
     {
@@ -145,15 +145,17 @@ public:
             const bool dark = rgb.size() >= 3 ? (rgb[0].toInt()*3 + rgb[1].toInt()*6 + rgb[2].toInt() < 1280)
                 : config.value(u"ColorScheme"_s).toString().contains(u"dark",Qt::CaseInsensitive);
             if (QStandardPaths::findExecutable(u"plasma-apply-colorscheme"_s).isEmpty())
-                return unavailable(u"请安装 Plasma 配色工具"_s,u"Install plasma-apply-colorscheme"_s);
+                return unavailable(u"需要 Plasma 的配色工具，请安装 plasma-workspace"_s,u"Needs the Plasma color scheme tool. Install plasma-workspace"_s);
             return SwitchTheme::stateOf(dark,dark,false);
         }
         if (id == u"volume") {
+            if (QStandardPaths::findExecutable(u"pactl"_s).isEmpty())
+                return unavailable(u"需要 pactl，请安装 pulseaudio-utils"_s,u"Needs pactl. Install pulseaudio-utils"_s);
             auto level = QString::fromLatin1(run(u"pactl"_s, {u"get-sink-volume"_s,sink}));
             auto mute = run(u"pactl"_s, {u"get-sink-mute"_s,sink});
             auto match = QRegularExpression(u"(\\d+)%"_s).match(level);
             if (!match.hasMatch() || !mute.contains("Mute:"))
-                return unavailable(u"请检查 pactl、PipeWire 音频服务及默认输出设备"_s,u"Check pactl, PipeWire and the default output device"_s);
+                return unavailable(u"请检查 PipeWire 音频服务和默认输出设备"_s,u"Check PipeWire and the default output device"_s);
             return SwitchAudio::stateOf(match.captured(1).toInt(),mute.contains("yes"),{});
         }
         using Power = SwitchRadios::Power;

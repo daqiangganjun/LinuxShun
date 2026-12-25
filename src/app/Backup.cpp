@@ -323,10 +323,11 @@ QString Backup::setPassword(const QString& password)
         soon(); // the passwords go into the next backup, or leave it
     return problem;
 #else
-    if (m_busy || m_checkingWallet) return tr("钱包正在处理，请稍后重试。");
+    if (m_busy || m_checkingWallet) return tr("正在处理备份密码，请稍后重试。");
     m_busy = true;
     emit changed();
     QThreadPool::globalInstance()->start([self=QPointer(this), password] {
+        const credentials::Interactive user;
         const auto problem = backupsecrets::setPassword(password);
         QMetaObject::invokeMethod(qApp, [self, problem, on=!password.isEmpty()] {
             if (!self) return;
@@ -413,6 +414,9 @@ void Backup::run(const QString& exporting, std::optional<Restoring> restoring, b
         // password changes nothing.
         backupfiles::Parts parts;
         std::optional<backupsecrets::Values> secrets;
+#ifdef Q_OS_LINUX
+        const credentials::Interactive user(restoring || asked || !exporting.isEmpty());
+#endif
         if (restoring) {
             parts = backupfiles::Parts::fromInt(static_cast<unsigned>(restoring->parts));
 #ifdef Q_OS_LINUX

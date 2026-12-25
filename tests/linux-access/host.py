@@ -183,7 +183,7 @@ Screenshot=true
                 shot(name)
             config(False)
             until(lambda:not path.exists(),5)
-            assert not captured.exists(), 'Capture survived shutdown'
+            until(lambda:not captured.exists(),2) # 套接字先消失，截图随后删除
             assert ws('find','sample','--no-start').returncode==4
             with socket.socket(socket.AF_UNIX) as client:
                 assert client.connect_ex(str(path))!=0

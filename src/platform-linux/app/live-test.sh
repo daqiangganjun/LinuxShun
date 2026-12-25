@@ -3,11 +3,6 @@ set -euo pipefail
 bin=$1
 port=$2
 base=$(realpath "$port/../../build")
-if [[ ${4:-desktop} == tools ]]; then
-    # KIO 工作进程的本地套接字需要短路径。
-    short=$(getent passwd "$(id -u)" | cut -d: -f6)/my_tmp/help-me-codex
-    if [[ -d $short ]]; then base=$short; fi
-fi
 work=$(mktemp -d "$base/live.XXXXXX")
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
