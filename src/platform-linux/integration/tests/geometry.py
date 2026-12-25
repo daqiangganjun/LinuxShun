@@ -66,6 +66,9 @@ if __name__ == "__main__":
         # 对话框旁的搜索条和主搜索框同层，大小另有规则。
         bar = (Path(path).parent/"dialog-search-bar").exists()
         for item in items:
+            # 还没画出内容就关掉的窗口，合成器只报过 0x0，用户看不见。
+            if item["frame"][2:] == [0, 0] and item["first"][2:] == [0, 0]:
+                continue
             bounds(item)
             if not bar and item["name"] == "WinShun" and item["layer"] == 3:
                 _, _, w, h = item["frame"]
