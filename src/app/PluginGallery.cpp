@@ -4,6 +4,8 @@
 #ifdef __linux__
 #include "PluginNetwork.h"
 #include "../sandbox/Backends.h"
+#include "IndexSignature.h"
+#include "Updates.h"
 #endif
 #include "PluginGallery.h"
 
@@ -486,6 +488,27 @@ void PluginGallery::refresh()
     m_problemIsConnection = false;
     emit stateChanged();
     const QString from = source();
+#ifdef __linux__
+    QThreadPool::globalInstance()->start([self = QPointer(this), from] {
+        gallery::Fetched last; // 取不到列表时，界面要说明网络上的原因
+        plugin::updates::SignedList list = plugin::updates::fetchSigned(from,
+            [&, web = webFetcher(kListTimeoutMs)](const QString& url, qint64 most, const gallery::Progress& progress) {
+                gallery::Fetched got = web(url, most, progress);
+                if (got.status != 200)
+                    last = got;
+                return got;
+            }, plugin::signing::indexKeys());
+        if (list.list.body.isEmpty() && (last.status || last.error))
+            list.list = std::move(last);
+        QMetaObject::invokeMethod(qApp, [self, from, list = std::move(list)] {
+            if (!self)
+                return;
+            self->m_fetchedProof = {list.trusted, list.why};
+            self->finishFetch(from, list.list);
+        }, Qt::QueuedConnection);
+    });
+    return;
+#endif
     QThreadPool::globalInstance()->start([self = QPointer(this), from] {
         gallery::Fetched fetched = gallery::fetch(from, gallery::kMaxIndexBytes + 1, webFetcher(kListTimeoutMs), {},
             [&](const QByteArray& bytes) { return bytes.size() <= gallery::kMaxIndexBytes && gallery::parse(bytes, from, nullptr).has_value(); });
@@ -520,6 +543,14 @@ void PluginGallery::finishFetch(const QString& from, const gallery::Fetched& fet
     m_problem.clear();
     m_problemIsConnection = false;
     m_index = std::move(*index);
+#ifdef __linux__
+    m_problems.removeIf([stale = unsignedProblem()](const auto& entry) { return entry.value() == stale; });
+    m_proof = m_fetchedProof;
+    if (!m_proof.trusted) {
+        m_problem = unsignedProblem();
+        qWarning().noquote() << "Plugin library: the list is not trusted:" << from << m_proof.why;
+    }
+#endif
     m_hasIndex = true;
     m_listTime = QDateTime::currentDateTime();
     if (keeping()) { // shown at once next time, and when GitHub cannot be reached
@@ -795,6 +826,14 @@ void PluginGallery::beginInstall(const QString& id, bool enableAfterInstall, boo
     const auto row = std::ranges::find_if(rows, [&](const PluginGalleryModel::Row& r) { return r.id == id; });
     if (row == rows.end() || (row->stage != u"install" && row->stage != u"update"))
         return;
+#ifdef __linux__
+    if (!m_proof.trusted) {
+        m_problems.insert(id, unsignedProblem());
+        rebuild();
+        emit stateChanged();
+        return;
+    }
+#endif
     // An unreviewed native plugin is confirmed once, when it is installed:
     // never in bulk then; its updates come as any other's.
     const bool unreviewed = found->needsReviewConsent() && row->stage == u"install";
@@ -1064,6 +1103,14 @@ void PluginGallery::applyNow(const QString& id)
         m_settings->rebuild();
     }, Qt::QueuedConnection);
 }
+#ifdef __linux__
+
+QString PluginGallery::unsignedProblem() const
+{
+    return m_proof.why.isEmpty() ? tr("还没有联网核对插件列表的签名，不能安装。点“刷新”再试。")
+                                 : tr("插件列表的签名缺失或不对，不能确认内容没有被改过，所以不能安装。点“刷新”再试。");
+}
+#endif
 
 QString PluginGallery::networkProblem(const gallery::Fetched& fetched) const
 {

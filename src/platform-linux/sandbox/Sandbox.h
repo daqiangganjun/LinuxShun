@@ -28,7 +28,9 @@ struct Policy {
     QList<Grant> grants;
     bool network = false;
     bool listen = false;
-    QList<std::pair<quint16, quint16>> tcpPorts; // 空且 listen：不限端口
+    QList<std::pair<quint16, quint16>> tcpPorts; // 监听时能绑定的端口
+    bool anyTcpPort = false; // 清单没写清端口，限制不了
+    bool udp = false; // 只获准监听时能不能用 UDP。它也能向外发，端口限制不了。获准联网的总能用
     bool processes = true;
     int memoryMB = 512;
     int cpuPercent = 100;
@@ -69,6 +71,7 @@ private:
     int inherit(Fd fd);
     std::vector<Fd> m_fds;
     Fd m_landlock;
+    Fd m_host; // 宿主自己的 pidfd
     QString m_program;
     QStringList m_args;
     bool m_scoped = false;
@@ -76,7 +79,10 @@ private:
 };
 
 bool available(QString* why = nullptr);
+bool managed(); // 有 systemd 用户管理器，内存、CPU 和任务数由内核按整个沙箱限制
+bool systemOwned(const QString& path); // 文件和它的各级目录都归 root，别人改不了
 void setBubblewrap(const QString& path); // 测试用：模拟缺少 bubblewrap
-qint64 treeMemory(qint64 pid, bool own = false); // 整个进程树的常驻内存，own 只计私有部分
+// 整个进程树占的内存。own 不计程序文件，共享内存按进程均摊。没有映射进来的 memfd 算不到。
+qint64 treeMemory(qint64 pid, bool own = false);
 
 }

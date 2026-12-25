@@ -1,6 +1,12 @@
 #pragma once
 #include <QByteArray>
+
 namespace ws::plugin::sandbox {
-// 编译好的 seccomp 规则。processes 为 false 时只能建线程，不能起子进程。
-QByteArray syscallFilter(bool processes);
+struct Calls {
+    bool processes = true; // 可以起子进程
+    bool outgoing = true; // 可以用 TCP 向外连
+    bool udp = true;
+};
+// bubblewrap --seccomp 用的 BPF 程序。空表示这个架构没有规则，不能运行插件。
+QByteArray syscallFilter(const Calls& calls);
 }

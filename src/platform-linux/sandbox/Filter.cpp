@@ -5,10 +5,12 @@
 #include <linux/filter.h>
 #include <linux/netlink.h>
 #include <linux/seccomp.h>
+#include <netinet/in.h>
 #include <sched.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
+#include <utility>
 #include <vector>
 
 namespace ws::plugin::sandbox {
@@ -43,7 +45,7 @@ constexpr unsigned kAllow = SECCOMP_RET_ALLOW;
 constexpr unsigned refuse(int error) { return SECCOMP_RET_ERRNO | (unsigned(error) & SECCOMP_RET_DATA); }
 }
 
-QByteArray syscallFilter(bool processes)
+QByteArray syscallFilter(const Calls& calls)
 {
     if (!kArch) return {};
     std::vector<sock_filter> code;
@@ -66,7 +68,7 @@ QByteArray syscallFilter(bool processes)
     for (const long call : kDenied) equal(call, refuse(EPERM));
     equal(SYS_clone3, refuse(ENOSYS)); // 参数在用户内存里，无法检查；libc 会退回 clone
 #ifdef SYS_fork
-    if (!processes) {
+    if (!calls.processes) {
         equal(SYS_fork, refuse(EPERM));
         equal(SYS_vfork, refuse(EPERM));
     }
@@ -82,7 +84,7 @@ QByteArray syscallFilter(bool processes)
         argument(0);
         code.push_back(BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, kNamespaces, 0, 1));
         answer(refuse(EPERM));
-        if (!processes) {
+        if (!calls.processes) {
             code.push_back(BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_THREAD, 1, 0));
             answer(refuse(EPERM));
         }
@@ -92,17 +94,50 @@ QByteArray syscallFilter(bool processes)
         equal(TIOCSTI, refuse(EPERM));
         equal(TIOCLINUX, refuse(EPERM));
     });
+    // Landlock 只管 TCP 的连接和端口。MPTCP、SCTP 等会绕过它，所以只留 TCP、UDP 和 ping。
     group(SYS_socket, [&] {
         argument(0);
         equal(AF_UNIX, kAllow);
-        equal(AF_INET, kAllow);
-        equal(AF_INET6, kAllow);
-        code.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_NETLINK, 1, 0));
+        const auto only = [&](long value, auto body) { // 相等时执行 body，它必须以返回结束
+            const auto at = code.size();
+            code.push_back({});
+            body();
+            code[at] = BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, unsigned(value), 0, static_cast<unsigned char>(code.size() - at - 1));
+        };
+        only(AF_NETLINK, [&] {
+            argument(2);
+            equal(NETLINK_ROUTE, kAllow);
+            answer(refuse(EPROTONOSUPPORT));
+        });
+        code.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 2, 0));
+        code.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 1, 0));
         answer(refuse(EAFNOSUPPORT));
-        argument(2);
-        code.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, NETLINK_ROUTE, 1, 0));
-        answer(refuse(EPROTONOSUPPORT));
+        argument(1);
+        code.push_back(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xf)); // 去掉 SOCK_NONBLOCK 和 SOCK_CLOEXEC
+        only(SOCK_STREAM, [&] {
+            argument(2);
+            equal(0, kAllow);
+            equal(IPPROTO_TCP, kAllow);
+            answer(refuse(EPROTONOSUPPORT));
+        });
+        if (calls.udp) {
+            only(SOCK_DGRAM, [&] {
+                argument(2);
+                for (const int protocol : {0, int(IPPROTO_UDP), int(IPPROTO_ICMP), int(IPPROTO_ICMPV6)}) equal(protocol, kAllow);
+                answer(refuse(EPROTONOSUPPORT));
+            });
+        }
+        answer(refuse(EACCES));
     });
+    if (!calls.outgoing) { // 有的内核上 TCP Fast Open 发数据时不经过 Landlock 的连接检查
+        for (const auto& [call, flags] : {std::pair {long(SYS_sendto), 3}, {long(SYS_sendmsg), 2}, {long(SYS_sendmmsg), 3}}) {
+            group(call, [&, flags] {
+                argument(flags);
+                code.push_back(BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, MSG_FASTOPEN, 0, 1));
+                answer(refuse(EACCES));
+            });
+        }
+    }
     answer(kAllow);
     return QByteArray(reinterpret_cast<const char*>(code.data()), qsizetype(code.size() * sizeof(sock_filter)));
 }

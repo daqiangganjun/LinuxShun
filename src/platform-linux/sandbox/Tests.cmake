@@ -12,7 +12,8 @@ add_test(NAME plugin_isolation COMMAND plugin_isolation)
 set_tests_properties(plugin_isolation PROPERTIES TIMEOUT 30 ENVIRONMENT
     "HOME=${generated}/isolation/files;TMPDIR=${generated}/isolation;XDG_RUNTIME_DIR=${generated}/isolation/run;WAYLAND_DISPLAY=")
 add_test(NAME plugin_library COMMAND bash "${port}/app/installed-test.sh" "${generated}" "${port}" installed-library)
-set_tests_properties(plugin_library PROPERTIES TIMEOUT 60)
+add_test(NAME plugin_consent COMMAND bash "${port}/app/installed-test.sh" "${generated}" "${port}" installed-consent)
+set_tests_properties(plugin_library plugin_consent PROPERTIES TIMEOUT 60)
 
 # 上游的插件测试，假插件也用上游的源码，作为原生程序在沙箱里运行。
 add_executable(plugin_fake "${repo}/tests/plugin_fake.cpp" "${src}/plugin/runner/Json.cpp" "${isolation}/fake/main.cpp")
@@ -57,3 +58,9 @@ get_target_property(app_links WinShun LINK_LIBRARIES)
 list(FILTER app_links EXCLUDE REGEX "::@")
 target_link_libraries(tst_pluginui PRIVATE ${app_links})
 target_compile_definitions(tst_pluginui PRIVATE WINSHUN_PLUGIN_HOST="/nonexistent" WINSHUN_PY_SDK_FILE="${src}/plugins-sdk/winshun.py")
+
+# 用到沙箱的测试都跑完后，查有没有进程留下。
+add_test(NAME plugin_leftovers COMMAND python3 "${isolation}/leftovers.py" "${repo}/build")
+set_tests_properties(plugin_leftovers PROPERTIES FIXTURES_CLEANUP plugin_sandbox)
+set_property(TEST plugin_isolation plugin_library plugin_consent tst_plugin_part0 tst_plugin_part1 tst_plugin_part2 tst_plugin_part3
+    tst_pluginupdates tst_plugincommands tst_pluginui APPEND PROPERTY FIXTURES_REQUIRED plugin_sandbox)

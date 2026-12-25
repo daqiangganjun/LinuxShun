@@ -80,7 +80,7 @@ printf '[Capture]\nHotkey=Ctrl+Alt+A\nOcrHotkey=Ctrl+Alt+J\nPinKeep=false\nHisto
 if [[ $mode == installed-commands ]]; then
     printf 'Line=true\n' >>profile/plugins/winshun.capture.data/capture.ini
 fi
-if [[ $mode == installed-library ]]; then
+if [[ $mode == installed-library || $mode == installed-consent ]]; then
     python3 "$port/../../tests/linux-plugins/library.py" "$port/../plugins-sdk/winshun.py" library
 fi
 if [[ $mode == installed-community ]]; then
@@ -97,7 +97,7 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
     export LINUXSHUN_NO_LAN=1
     export PATH="$WORK/tools:$PATH" INPUT_TOOL="$WORK/tools/nested_input" WINSHUN_APP_TEST="$2"
     export WINSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
-    if [[ $2 == installed-library || $2 == installed-community ]]; then export WINSHUN_PLUGIN_INDEX="$WORK/library/index.json"; fi
+    if [[ $2 == installed-library || $2 == installed-consent || $2 == installed-community ]]; then export WINSHUN_PLUGIN_INDEX="$WORK/library/index.json"; fi
     if [[ $2 == installed-pack-* ]]; then
         exec bash "$3/tests/linux-host/Session.sh" "$3" "$2"
     fi
@@ -154,7 +154,7 @@ if [[ $mode == installed-pack-* ]]; then
     mkdir -p "$target"
     if compgen -G "screens/*.png" >/dev/null; then cp screens/*.png "$target/"; fi
 fi
-if [[ $mode == installed-library || $mode == installed-community ]]; then
+if [[ $mode == installed-library || $mode == installed-consent || $mode == installed-community ]]; then
     target=$port/../../build/thirdparty-screens
     if [[ $mode == installed-community ]]; then target+=/community; elif [[ ${LANG:-C} == C* ]]; then target+=/c-locale; fi
     mkdir -p "$target"

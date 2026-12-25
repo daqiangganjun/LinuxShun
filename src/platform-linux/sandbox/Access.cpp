@@ -8,6 +8,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <algorithm>
+#include <optional>
 
 using namespace Qt::StringLiterals;
 namespace ws::plugin::sandbox {
@@ -17,8 +18,8 @@ bool inside(const QString& path, const QString& folder)
     return path == folder || path.startsWith(folder.endsWith(u'/') ? folder : folder + u'/');
 }
 
-// 清单按 Windows 的写法声明个人文件夹，只认这几个，其余当作说明文字。
-QString knownFolder(QString path)
+// 清单按 Windows 的写法点名个人文件夹，只认这几个，其余当作说明文字。
+std::optional<NamedFolder> knownFolder(QString path)
 {
     using P = QStandardPaths;
     static const std::pair<QStringView, P::StandardLocation> folders[] {{u"documents", P::DocumentsLocation},
@@ -26,11 +27,64 @@ QString knownFolder(QString path)
         {u"music", P::MusicLocation}, {u"videos", P::MoviesLocation}};
     path.replace(u'\\', u'/');
     if (path.contains(u'*') || !path.startsWith(u"%USERPROFILE%/"_s, Qt::CaseInsensitive)) return {};
-    const auto rest = path.mid(14);
-    const auto first = rest.section(u'/', 0, 0).toLower();
-    const auto found = std::ranges::find(folders, first, &std::pair<QStringView, P::StandardLocation>::first);
-    return found == std::end(folders) ? QString() : QDir::cleanPath(P::writableLocation(found->second) + rest.mid(first.size()));
+    auto parts = path.mid(14).split(u'/', Qt::SkipEmptyParts);
+    if (parts.isEmpty() || parts.contains(u".") || parts.contains(u"..")) return {};
+    parts[0] = parts[0].toLower();
+    const auto found = std::ranges::find(folders, parts[0], &std::pair<QStringView, P::StandardLocation>::first);
+    if (found == std::end(folders)) return {};
+    return NamedFolder {parts.join(u'/'), QDir::cleanPath((QStringList {P::writableLocation(found->second)} + parts.mid(1)).join(u'/'))};
 }
+
+QString allowedKey(const QString& id) { return id + u"/@read"_s; }
+}
+
+QList<NamedFolder> namedFolders(const Manifest& manifest)
+{
+    QList<NamedFolder> found;
+    if (!manifest.runtime || officialPluginId(manifest.id)) return found;
+    for (const QString& declared : manifest.permissions.readPaths) {
+        const auto folder = knownFolder(declared);
+        if (folder && std::ranges::none_of(found, [&](const NamedFolder& f) { return f.key == folder->key; })) found.append(*folder);
+    }
+    return found;
+}
+
+QStringList folderNames(const Manifest& manifest)
+{
+    QStringList names;
+    for (const auto& folder : namedFolders(manifest)) names.append(kFolderName + folder.key);
+    return names;
+}
+
+bool folderAllowed(const QString& dataRoot, const QString& id, const QString& key)
+{
+    return QSettings(dataRoot + u"/.access.ini"_s, QSettings::IniFormat).value(allowedKey(id)).toStringList().contains(key);
+}
+
+void allowFolder(const QString& dataRoot, const QString& id, const QString& key, bool on)
+{
+    QSettings record(dataRoot + u"/.access.ini"_s, QSettings::IniFormat);
+    auto keys = record.value(allowedKey(id)).toStringList();
+    keys.removeAll(key);
+    if (on) keys.append(key);
+    if (keys.isEmpty()) record.remove(allowedKey(id));
+    else record.setValue(allowedKey(id), keys);
+}
+
+Ports portsOf(const Permissions& permissions)
+{
+    static const QRegularExpression form(u"^\\s*(TCP|UDP)\\s+(\\d{1,5})(?:\\s*-\\s*(\\d{1,5}))?\\s*$"_s, QRegularExpression::CaseInsensitiveOption);
+    Ports ports;
+    ports.anyTcp = ports.udp = permissions.listens.isEmpty();
+    for (const QString& declared : permissions.listens) {
+        const auto m = form.match(declared);
+        const auto first = m.captured(2).toUInt();
+        const auto last = m.captured(3).isEmpty() ? first : m.captured(3).toUInt();
+        if (!m.hasMatch() || !first || last < first || last > 65535 || last - first > 1000) ports.anyTcp = ports.udp = true;
+        else if (m.captured(1).compare(u"TCP", Qt::CaseInsensitive) == 0) ports.tcp.append({quint16(first), quint16(last)});
+        else ports.udp = true;
+    }
+    return ports;
 }
 
 QString grantProblem(const QString& path, const QString& own)
@@ -45,7 +99,7 @@ QString grantProblem(const QString& path, const QString& own)
     if (!own.isEmpty() && (inside(path, own) || inside(own, path))) return u"这是 LinuxShun 自己的数据文件夹"_s;
     if (inside(path, home)) return path.at(home.size() + 1) == u'.' ? u"隐藏文件夹里可能有密钥和登录信息"_s : QString();
     static constexpr QStringView kSystem[] {u"/usr", u"/etc", u"/bin", u"/sbin", u"/lib", u"/lib64", u"/boot", u"/dev", u"/proc", u"/sys",
-        u"/root", u"/var", u"/snap", u"/run", u"/tmp"};
+        u"/root", u"/var", u"/snap", u"/run", u"/tmp", u"/opt"};
     if (inside(path, u"/run/media"_s) && path.count(u'/') >= 4) return {};
     return std::ranges::any_of(kSystem, [&](QStringView folder) { return inside(path, folder.toString()); }) ? u"这是系统文件夹"_s : QString();
 }
@@ -95,8 +149,9 @@ Access accessFor(const Manifest& manifest, const QJsonObject& settings, const QS
         else grant(value.size() > 1 && value.endsWith(u'/') ? value.chopped(1) : value, write);
     }
     if (const auto extra = needsExtraFolder(manifest) ? extraFolder(dataRoot, manifest.id) : QString(); !extra.isEmpty()) grant(extra, write);
-    for (const QString& declared : manifest.permissions.readPaths)
-        if (const auto path = knownFolder(declared); !path.isEmpty() && QFileInfo::exists(path)) grant(path, false);
+    const auto allowed = record.value(allowedKey(manifest.id)).toStringList();
+    for (const auto& folder : namedFolders(manifest))
+        if (allowed.contains(folder.key) && QFileInfo::exists(folder.path)) grant(folder.path, false);
     return access;
 }
 
@@ -122,17 +177,12 @@ bool configure(const Entry& entry, const QJsonObject& settings, const QString& d
     policy.listen = allowed.has(Permission::NetworkListen);
     // 子进程也关在同一个沙箱里，只有要求严格沙箱又没声明时才禁止。
     policy.processes = allowed.has(Permission::Processes) || runtime.sandbox != SandboxLevel::Strict;
-    static const QRegularExpression ports(u"^\\s*(TCP|UDP)\\s+(\\d{1,5})(?:\\s*-\\s*(\\d{1,5}))?\\s*$"_s, QRegularExpression::CaseInsensitiveOption);
-    bool anyTcp = allowed.listens.isEmpty();
-    for (const QString& declared : allowed.listens) {
-        const auto m = ports.match(declared);
-        const auto first = m.captured(2).toUInt();
-        const auto last = m.captured(3).isEmpty() ? first : m.captured(3).toUInt();
-        if (!m.hasMatch() || last < first || last > 65535 || last - first > 1000) anyTcp = true;
-        else if (m.captured(1).compare(u"TCP", Qt::CaseInsensitive) == 0) policy.tcpPorts.append({quint16(first), quint16(last)});
+    if (policy.listen) {
+        const auto ports = portsOf(allowed);
+        policy.udp = ports.udp;
+        policy.tcpPorts = ports.tcp;
+        policy.anyTcpPort = ports.anyTcp;
     }
-    if (anyTcp) policy.tcpPorts.clear();
-    else if (policy.tcpPorts.isEmpty()) policy.tcpPorts.append({0, 0}); // 只声明了 UDP
     const auto access = accessFor(manifest, settings, dataRoot);
     policy.grants = access.grants;
     if (runtime.program == Program::Python) {
@@ -170,7 +220,7 @@ QString openProblem(const Entry& entry, const QString& dataDir, const QString& t
     if (inside(real, QFileInfo(dataDir).canonicalFilePath()) || inside(real, QFileInfo(entry.dir).canonicalFilePath()))
         return u"插件自己的程序只能在沙箱里运行"_s;
     if (!programs) return needs;
-    // 只有软件包装的程序。用户可写的位置，插件可能也写得进去。
-    return inside(real, u"/usr"_s) || inside(real, u"/opt"_s) ? QString() : u"插件只能打开系统里安装的程序"_s;
+    if (!inside(real, u"/usr"_s) && !inside(real, u"/opt"_s)) return u"插件只能打开系统里安装的程序"_s;
+    return systemOwned(real) ? QString() : u"这个程序不归 root 所有，或者别人也能修改，插件不能打开它"_s;
 }
 }

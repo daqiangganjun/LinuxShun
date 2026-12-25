@@ -18,6 +18,18 @@ def act(a, plugin):
     return [winshun.hide()]
 winshun.serve(lambda q, p: [winshun.item("open", "打开示例窗口")], on_action=act, name="demo.window")
 """
+FOLDERS = """import os, winshun
+def look(q, p):
+    seen = []
+    for name in ("Documents", "Pictures"):
+        try:
+            os.listdir(q.text.strip() + "/" + name)
+            seen.append(name + " open")
+        except OSError as error:
+            seen.append(name + " " + type(error).__name__)
+    return [winshun.item("look", ", ".join(seen))]
+winshun.serve(look, name="demo.folders")
+"""
 
 
 def entry(name, title, about, program="python", script="", version="1.0.0", permissions=(), listed=None, review="reviewed", damaged=False):
@@ -34,7 +46,8 @@ def entry(name, title, about, program="python", script="", version="1.0.0", perm
         package.writestr("winshun.py", sdk)
     data = file.read_bytes()
     return {"id": plugin, "name": title, "version": version, "author": "LinuxShun", "description": about, "keywords": [name],
-            "permissions": list(permissions), "runtime": {"mode": "resident", "program": listed or program}, "url": file.name,
+            "permissions": [name for p in permissions for name in (p if isinstance(p, dict) else [p])],
+            "runtime": {"mode": "resident", "program": listed or program}, "url": file.name,
             "sha256": "0" * 64 if damaged else hashlib.sha256(data).hexdigest(), "size": len(data), "review": review,
             "categories": ["developer"], "installs": 100}
 
@@ -44,14 +57,22 @@ def publish(name, plugins):
     (folder / name).write_text(text, "utf-8")
 
 
+def folders(version, *names):
+    return entry("folders", "看文件夹", "读取文档和图片文件夹。", script=FOLDERS, version=version,
+                 permissions=[{"files:read": ["%USERPROFILE%\\" + name for name in names]}])
+
+
 rest = [
     entry("window", "示例窗口", "打开一个由 LinuxShun 绘制的窗口。", script=WINDOW, permissions=["ui"]),
     entry("registry", "注册表工具", "用到 Windows 专用模块，在 Linux 上启动不了。", script="import winreg\n"),
+    entry("server", "小服务器", "在局域网上开一个端口。", script="print(1)\n", permissions=[{"network:listen": ["TCP 47811"]}]),
     entry("damaged", "校验不符", "包和列表里的 SHA-256 对不上。", script="print(1)\n", damaged=True),
     entry("disguised", "名不副实", "列表说是 Python，包里是 Windows 程序。", program="tool.exe", listed="python"),
     entry("windows", "Windows 小工具", "只有 Windows 程序。", program="tool.exe", review="unreviewed-native"),
     entry("shell", "PowerShell 脚本", "用 PowerShell 写的。", program="powershell"),
 ]
-publish("index.json", [entry("echo", "回声", "把输入的文字原样送回来。", script=ECHO % "1.0.0", permissions=["network"])] + rest)
+publish("index.json", [entry("echo", "回声", "把输入的文字原样送回来。", script=ECHO % "1.0.0", permissions=["network"]),
+                       folders("1.0.0", "Documents")] + rest)
 publish("newer.json", [entry("echo", "回声", "把输入的文字原样送回来。", script=ECHO % "1.1.0", version="1.1.0",
-                             permissions=["network", "clipboard:write"])] + rest)
+                             permissions=["network", "clipboard:write"]),
+                       folders("1.1.0", "Documents", "Pictures")] + rest)

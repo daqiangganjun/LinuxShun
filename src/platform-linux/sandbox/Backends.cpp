@@ -1,4 +1,5 @@
 #include "Backends.h"
+#include "Access.h"
 #include "Programs.h"
 #include <QDateTime>
 #include <QDir>
@@ -99,6 +100,9 @@ QString refusal(const Manifest& manifest)
     if (officialPluginId(manifest.id)) return u"官方插件随 LinuxShun 安装包提供，不能用下载的包替换"_s;
     if (manifest.runtime && supportOf(manifest.runtime->program, manifest.runtime->programPath) == Support::Unsupported)
         return u"这是 Windows 程序，Linux 版暂不支持"_s;
+    // 卡片上开放文件夹的开关用这些键名。插件占用了，就能给它配上别的标题骗用户打开。
+    for (const Setting& setting : manifest.settings)
+        if (setting.key == kExtraFolder || setting.key.startsWith(kFolderName)) return u"清单里的设置项用了保留的名字 %1"_s.arg(setting.key);
     return {};
 }
 

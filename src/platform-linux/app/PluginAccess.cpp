@@ -19,7 +19,8 @@ QVariantList PluginSettings::isolatedRows(const plugin::Manifest& m) const
     using P = plugin::Permission;
     QVariantList rows;
     const auto row = [&](const char* name, const QString& text, bool enforced, const QString& note = {}) {
-        rows.push_back(QVariantMap {{u"name"_s, QString::fromLatin1(name)}, {u"text"_s, text}, {u"enforced"_s, enforced}, {u"note"_s, note}});
+        rows.push_back(QVariantMap {{u"name"_s, QString::fromLatin1(name)}, {u"text"_s, text}, {u"enforced"_s, enforced}, {u"note"_s, note},
+            {u"tag"_s, tr("不限制")}}); // 没打勾时显示
     };
     const auto& p = m.permissions;
     const auto* entry = m_host ? m_host->catalog().find(m.id) : nullptr;
@@ -30,17 +31,23 @@ QVariantList PluginSettings::isolatedRows(const plugin::Manifest& m) const
     }
     const bool here = entry && entry->source == plugin::Entry::Source::User;
     const auto traces = here ? sandbox::windowsTraces(entry->dir) : QStringList();
-    row("", tr("在沙箱里运行：看不到你的主目录、其他程序和桌面会话，只能写自己的数据文件夹。下面没列出的都不允许。内存上限 %1 MB。").arg(m.runtime->memoryMB), true,
+    const bool managed = sandbox::managed();
+    row("", tr("在沙箱里运行：看不到你的主目录、其他程序和桌面会话，只能写自己的数据文件夹。下面没列出的都不允许。")
+            + (managed ? tr("内存上限 %1 MB。").arg(m.runtime->memoryMB) : QString()), true,
         traces.isEmpty() ? QString() : tr("代码里用到沙箱里没有的接口 %1，部分或全部功能可能用不了").arg(traces.join(u"、"_s)));
+    if (!managed) row("", tr("没有可用的 systemd 用户管理器：内存超过 %1 MB 时只能靠定时检查发现，CPU 占用没有限制。").arg(m.runtime->memoryMB), false);
     if (here) {
         const auto wanted = m.runtime->program == plugin::Program::Python ? sandbox::packages::wanted(entry->dir, nullptr) : std::nullopt;
         if (wanted && !wanted->isEmpty())
             row("", tr("从 pypi.org 下载 Python 包：%1").arg(wanted->join(u"、"_s)), true, tr("只装进它自己的文件夹，安装时也在沙箱里"));
     }
-    if (p.has(P::Network)) row("network", permissionText(P::Network), true, tr("联网后也能访问本机和局域网里的服务"));
+    if (p.has(P::Network)) row("network", permissionText(P::Network), false, tr("也能访问本机和局域网里的服务、收发 UDP，看到这台电脑的网卡和地址。看不到其他程序的网络连接"));
     if (p.has(P::NetworkListen)) {
-        row("network:listen", p.listens.isEmpty() ? permissionText(P::NetworkListen) : tr("在局域网上开端口，让别的设备连进来：%1").arg(p.listens.join(u"、"_s)),
-            !p.listens.isEmpty(), tr("TCP 只能用声明的端口，UDP 端口不受限制"));
+        const auto ports = sandbox::portsOf(p);
+        const bool strict = !ports.anyTcp && !ports.udp && !p.has(P::Network);
+        row("network:listen", p.listens.isEmpty() ? permissionText(P::NetworkListen) : tr("在局域网上开端口，让别的设备连进来：%1").arg(p.listens.join(u"、"_s)), strict,
+            strict ? tr("不能主动向外连接。声明以外的端口只能由系统随机分配")
+                : ports.anyTcp ? tr("没有写明端口，能用任何端口，也能用 UDP 向外发送") : tr("声明以外的 TCP 端口只能由系统随机分配。UDP 端口不受限制，也能向外发送"));
     }
     if (p.has(P::FilesRead) || p.has(P::FilesWrite)) {
         const auto access = sandbox::accessFor(m, m_editor ? plainSettings(m.id) : QJsonObject(), m_dataRoot);
@@ -82,7 +89,48 @@ void PluginSettings::askToEnable(const plugin::Entry& entry)
     emit confirmationNeeded({{u"id"_s, entry.id}, {u"name"_s, entry.manifest->name.pick(m_locale)}, {u"version"_s, entry.manifest->version},
         {u"author"_s, entry.manifest->author}, {u"homepage"_s, entry.manifest->homepage}, {u"source"_s, tr("你的插件文件夹")},
         {u"permissions"_s, permissionRows(entry.id)}, {u"more"_s, false},
-        {u"newNames"_s, plugin::install::unconfirmed(*entry.manifest, confirmed)}});
+        {u"newNames"_s, plugin::install::unconfirmed(*entry.manifest, confirmed)}, {u"folders"_s, folderChoices(*entry.manifest)}});
+}
+
+QString PluginSettings::folderTitle(const QString& key)
+{
+    const auto first = key.section(u'/', 0, 0);
+    const auto rest = key.mid(first.size());
+    const auto name = first == u"documents" ? tr("文档") : first == u"downloads" ? tr("下载") : first == u"desktop" ? tr("桌面")
+        : first == u"pictures" ? tr("图片") : first == u"music" ? tr("音乐") : tr("视频");
+    return u"“"_s + name + rest + u"”"_s;
+}
+
+QVariantList PluginSettings::folderChoices(const plugin::Manifest& m, const QStringList& newNames) const
+{
+    QVariantList rows;
+    for (const auto& folder : sandbox::namedFolders(m)) {
+        const bool isNew = newNames.contains(sandbox::kFolderName + folder.key);
+        if (!isNew && !QFileInfo::exists(folder.path)) continue;
+        const auto problem = sandbox::grantProblem(folder.path, QFileInfo(m_dataRoot).absolutePath());
+        rows.push_back(QVariantMap {{u"key"_s, folder.key}, {u"title"_s, folderTitle(folder.key)}, {u"path"_s, folder.path}, {u"problem"_s, problem},
+            {u"chosen"_s, problem.isEmpty() && sandbox::folderAllowed(m_dataRoot, m.id, folder.key)},
+            {u"isNew"_s, isNew}});
+    }
+    return rows;
+}
+
+void PluginSettings::chooseFolders(const QString& id, const QStringList& keys)
+{
+    const auto* entry = m_host ? m_host->catalog().find(id) : nullptr;
+    const bool pending = m_pendingInstall && m_pendingInstall->manifest && m_pendingInstall->manifest->id == id;
+    if (!pending && (!entry || !entry->manifest)) return;
+    for (const auto& folder : sandbox::namedFolders(pending ? *m_pendingInstall->manifest : *entry->manifest))
+        sandbox::allowFolder(m_dataRoot, id, folder.key, keys.contains(folder.key));
+}
+
+void PluginSettings::shareNamed(const QString& id, const QString& key, bool on)
+{
+    const auto* entry = m_host->catalog().find(id);
+    if (!entry || !entry->manifest || std::ranges::none_of(sandbox::namedFolders(*entry->manifest), [&](const auto& f) { return f.key == key; })) return;
+    sandbox::allowFolder(m_dataRoot, id, key, on);
+    if (m_host->state(id).pid) m_host->reload(id); // 挂载在启动时定下
+    rebuild();
 }
 
 // 缺 Python 包时先装，装好再回来打开开关。

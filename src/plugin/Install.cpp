@@ -12,6 +12,7 @@
 #include <miniz.h>
 
 #ifdef __linux__
+#include "../sandbox/Access.h"
 #include "../sandbox/Backends.h"
 #include <QStringDecoder>
 #endif
@@ -420,6 +421,12 @@ QStringList unconfirmed(const Manifest& manifest, const QStringList& confirmed)
         if (!confirmed.contains(name, Qt::CaseInsensitive))
             out.push_back(name);
     }
+#ifdef __linux__
+    for (const QString& name : sandbox::folderNames(manifest)) { // 点名的个人文件夹也要逐个问过
+        if (!confirmed.contains(name, Qt::CaseInsensitive))
+            out.push_back(name);
+    }
+#endif
     return out;
 }
 

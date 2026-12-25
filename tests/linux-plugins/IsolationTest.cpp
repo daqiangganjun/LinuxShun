@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <netinet/in.h>
@@ -37,6 +38,42 @@ QByteArray read(const QString& path)
 {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+// 还和 folder 有关的进程。卡在启动途中的 bwrap 命令行里没有路径，但它拿着插件目录的描述符。
+QStringList holders(const QString& folder)
+{
+    QStringList found;
+    for (const auto& pid : QDir(u"/proc"_s).entryList({u"[0-9]*"_s}, QDir::Dirs)) {
+        if (pid.toLongLong() == ::getpid()) continue;
+        const auto base = u"/proc/"_s + pid;
+        bool here = read(base + u"/cmdline"_s).contains(folder.toUtf8());
+        for (const auto& fd : QDir(base + u"/fd"_s).entryList(QDir::Files | QDir::System | QDir::Dirs | QDir::NoDotAndDotDot))
+            here = here || QFile::symLinkTarget(base + u"/fd/"_s + fd).startsWith(folder);
+        if (here) found.append(pid + u' ' + QString::fromUtf8(read(base + u"/cmdline"_s).replace('\0', ' ').left(120)));
+    }
+    return found;
+}
+void endAll(const QStringList& found)
+{
+    for (const auto& process : found) ::kill(process.section(u' ', 0, 0).toInt(), SIGKILL);
+}
+
+// 只会启动一个沙箱的宿主，给 endsWithTheHost 杀。
+int hostOnly(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    sandbox::Policy p;
+    p.id = u"test.host"_s;
+    p.pluginDir = app.arguments().at(2);
+    p.dataDir = p.pluginDir + u".data"_s;
+    const auto cell = sandbox::Cell::make(p, {u"/usr/bin/sleep"_s, {u"30"_s}, {}, {}}, nullptr);
+    if (!cell) return 1;
+    QProcess process;
+    cell->attach(process);
+    process.start();
+    if (!process.waitForStarted()) return 1;
+    ::write(1, "started\n", 8);
+    return app.exec();
 }
 }
 
@@ -138,6 +175,8 @@ private slots:
         QCOMPARE(seen[u"plugin"_s].toString(), u"EROFS"_s);
         QCOMPARE(seen[u"system"_s].toString(), u"EROFS"_s);
         QCOMPARE(seen[u"root"_s].toString(), u"EROFS"_s);
+        QCOMPARE(seen[u"dev"_s].toString(), u"EROFS"_s);
+        QCOMPARE(seen[u"shm"_s].toString(), u"ENOSPC"_s);
         QCOMPARE(seen[u"data"_s].toString(), u"ok"_s);
         QCOMPARE(read(policy().dataDir + u"/kept"_s), QByteArray("x"));
         // 网络、总线与合成器。
@@ -171,6 +210,14 @@ private slots:
         QCOMPARE(seen[u"bus"_s].toString(), u"ENOENT"_s);
         QCOMPARE(seen[u"listen"_s].toString(), u"EACCES"_s);
         QCOMPARE(seen[u"secret"_s].toString(), u"ENOENT"_s);
+        // 看不到本机其他程序的连接和端口，也不能换个协议绕开端口限制。
+        QCOMPARE(seen[u"connections"_s].toString(), u"ENOENT"_s);
+        QCOMPARE(seen[u"connectionsOfChild"_s].toString(), u"ENOENT"_s);
+        QCOMPARE(seen[u"mptcpListen"_s].toString(), u"EPROTONOSUPPORT"_s);
+        QCOMPARE(seen[u"sockets"_s].toString(), u"EPROTONOSUPPORT"_s);
+        QCOMPARE(seen[u"anyPort"_s].toString(), u"EACCES"_s);
+        QCOMPARE(seen[u"udp"_s].toString(), u"ok"_s);
+        QCOMPARE(seen[u"child"_s].toString(), u"ok"_s);
         p.network = false;
         p.listen = true;
         p.tcpPorts = {{47811, 47811}};
@@ -178,6 +225,11 @@ private slots:
         QCOMPARE(seen[u"listen"_s].toString(), u"ok"_s);
         QCOMPARE(seen[u"listen2"_s].toString(), u"EACCES"_s);
         QCOMPARE(seen[u"loopback"_s].toString(), u"EACCES"_s);
+        // 只获准监听的，不能用 MPTCP 或 UDP 向外发。
+        QCOMPARE(seen[u"mptcp"_s].toString(), u"EPROTONOSUPPORT"_s);
+        QCOMPARE(seen[u"mptcpListen"_s].toString(), u"EPROTONOSUPPORT"_s);
+        QCOMPARE(seen[u"udp"_s].toString(), u"EACCES"_s);
+        QCOMPARE(seen[u"connections"_s].toString(), u"ENOENT"_s);
         p = policy();
         p.processes = false;
         seen = probe(p);
@@ -286,13 +338,7 @@ private slots:
     void stopsWhileStarting()
     {
         const auto p = policy(u"test.race"_s);
-        const auto left = [&] {
-            QStringList found;
-            for (const auto& pid : QDir(u"/proc"_s).entryList({u"[0-9]*"_s}, QDir::Dirs))
-                if (read(u"/proc/%1/cmdline"_s.arg(pid)).contains(p.pluginDir.toUtf8())) found.append(pid);
-            return found;
-        };
-        for (int round = 0; round < 150; ++round) {
+        for (int round = 0; round < 200; ++round) {
             const auto cell = sandbox::Cell::make(p, {u"/usr/bin/python3"_s, {u"-u"_s, p.pluginDir + u"/main.py"_s, u"linger"_s}, {},
                 {{u"WS_PLUGIN_DIR"_s, p.pluginDir}}}, nullptr);
             QVERIFY(cell);
@@ -300,14 +346,33 @@ private slots:
             cell->attach(process);
             process.start();
             QVERIFY(process.waitForStarted());
-            ::usleep(useconds_t(round * 100));
-            sandbox::Cell::kill(process);
+            ::usleep(useconds_t(round / 2 * 150));
+            if (round % 2) process.kill(); // 只杀外层：析构 QProcess、内存不足时系统就是这样
+            else sandbox::Cell::kill(process);
             QVERIFY(process.waitForFinished());
         }
-        QTest::qWait(200);
-        const auto found = left();
-        for (const auto& pid : found) ::kill(pid.toInt(), SIGKILL);
-        QVERIFY2(found.isEmpty(), qPrintable(found.join(u' ')));
+        QTest::qWait(300);
+        const auto found = holders(p.pluginDir);
+        endAll(found);
+        QVERIFY2(found.isEmpty(), qPrintable(found.join(u'\n')));
+    }
+
+    // 宿主崩溃或被杀时沙箱也要结束，不论它启动到哪一步。
+    void endsWithTheHost()
+    {
+        const auto p = policy(u"test.host"_s);
+        for (int round = 0; round < 80; ++round) {
+            QProcess host;
+            host.start(QCoreApplication::applicationFilePath(), {u"--host"_s, p.pluginDir});
+            QVERIFY(host.waitForReadyRead(10000));
+            ::usleep(useconds_t(round * 150));
+            host.kill();
+            QVERIFY(host.waitForFinished());
+        }
+        QTest::qWait(300);
+        const auto found = holders(p.pluginDir);
+        endAll(found);
+        QVERIFY2(found.isEmpty(), qPrintable(u"%1 left\n"_s.arg(found.size()) + found.join(u'\n')));
     }
 
     void limitsMemory()
@@ -321,6 +386,77 @@ private slots:
         process.start();
         QVERIFY(process.waitForFinished(20000));
         QVERIFY(process.exitCode() != 0);
+    }
+
+    // 声明的端口怎样变成限制。
+    void portsBecomeLimits()
+    {
+        const auto prepared = [&](const QByteArray& listens) {
+            Entry entry;
+            entry.id = u"test.ports"_s;
+            entry.dir = plugin(entry.id, "print(1)\n", "\"permissions\":[{\"network:listen\":" + listens + "}],");
+            entry.source = Entry::Source::User;
+            entry.manifest = Manifest::load(entry.dir + u"/plugin.json"_s, nullptr);
+            sandbox::Policy p;
+            sandbox::Command command;
+            QString error;
+            if (!entry.manifest || !sandbox::configure(entry, {}, m_plugins, entry.dir + u".data"_s, p, command, &error)) qWarning().noquote() << error;
+            return p;
+        };
+        auto p = prepared("[\"TCP 47811\"]");
+        QVERIFY(p.listen && !p.anyTcpPort && !p.udp);
+        QCOMPARE(p.tcpPorts, (decltype(p.tcpPorts) {{47811, 47811}}));
+        p = prepared("[\"UDP 47811\"]");
+        QVERIFY(p.listen && !p.anyTcpPort && p.udp && p.tcpPorts.isEmpty());
+        p = prepared("[\"port 8080\"]");
+        QVERIFY(p.anyTcpPort && p.udp);
+        // 只声明了 UDP 的，随机的 TCP 端口也绑定不了。
+        auto only = policy();
+        only.listen = only.udp = true;
+        const auto seen = probe(only);
+        QCOMPARE(seen[u"anyPort"_s].toString(), u"EACCES"_s);
+        QCOMPARE(seen[u"listen"_s].toString(), u"EACCES"_s);
+        QCOMPARE(seen[u"udp"_s].toString(), u"ok"_s);
+    }
+
+    // 没有 systemd 时靠定时检查，共享内存也要算进去。
+    void countsSharedMemory()
+    {
+        const auto p = policy();
+        const auto cell = sandbox::Cell::make(p, {u"/usr/bin/python3"_s, {p.pluginDir + u"/main.py"_s, u"share"_s}, {}, {}}, nullptr);
+        QVERIFY(cell);
+        QProcess process;
+        cell->attach(process);
+        process.start();
+        QVERIFY(process.waitForReadyRead(10000));
+        const auto used = sandbox::treeMemory(process.processId(), true) >> 20;
+        sandbox::Cell::kill(process);
+        process.waitForFinished();
+        QVERIFY2(used >= 64 && used < 128, qPrintable(QString::number(used)));
+    }
+
+    // 任务数只数沙箱里的。桌面进程再多，插件也起得来。
+    void countsOnlyItsOwnProcesses()
+    {
+        const int desktop = 300;
+        QProcess crowd;
+        crowd.start(u"/usr/bin/python3"_s, {u"-c"_s,
+            u"import threading,time\nfor _ in range(%1): threading.Thread(target=time.sleep,args=(20,),daemon=True).start()\nprint('ready',flush=True)\ntime.sleep(20)"_s.arg(desktop)});
+        QVERIFY(crowd.waitForReadyRead(10000));
+        auto p = policy();
+        p.tasks = 60;
+        const auto cell = sandbox::Cell::make(p, {u"/usr/bin/python3"_s, {p.pluginDir + u"/main.py"_s, u"fork"_s}, {}, {}}, nullptr);
+        QVERIFY(cell);
+        QProcess process;
+        cell->attach(process);
+        process.start();
+        QVERIFY(process.waitForReadyRead(10000));
+        const int forks = process.readLine().toInt();
+        sandbox::Cell::kill(process);
+        process.waitForFinished();
+        crowd.kill();
+        crowd.waitForFinished();
+        QVERIFY2(forks >= 40 && forks < 60, qPrintable(QString::number(forks)));
     }
 
     // 有 systemd 用户管理器时外面多一层 systemd-run。这里的管理器是假的，只核对请求和隔离，不验证内核限制。
@@ -380,6 +516,13 @@ private slots:
         QVERIFY(sandbox::refusal(parse("a.b", "tool.exe")).contains(u"Windows"_s));
         QVERIFY(sandbox::refusal(parse("a.b", "powershell")).contains(u"Windows"_s));
         for (const char* program : {"python", "node", "bin/tool"}) QVERIFY(sandbox::refusal(parse("a.b", program)).isEmpty());
+        // 设置项不能冒充卡片上开放文件夹的开关。
+        for (const char* key : {"files:read/documents", "@folder"}) {
+            const auto posing = Manifest::parse(QByteArray("{\"manifest\":1,\"id\":\"a.b\",\"name\":\"N\",\"version\":\"1\",\"runtime\":{\"mode\":\"resident\",\"program\":\"python\"},"
+                "\"settings\":[{\"key\":\"") + key + "\",\"type\":\"bool\",\"title\":\"Dark mode\"}],\"commands\":[{\"id\":\"a\",\"keyword\":\"a\",\"title\":\"A\"}]}", &error);
+            QVERIFY2(posing, qPrintable(error));
+            QVERIFY(sandbox::refusal(*posing).contains(u"保留"_s));
+        }
         // 用户目录里冒充官方标识的文件夹盖不住随包的那份。
         const auto user = m_root.path() + u"/user"_s, bundled = m_root.path() + u"/bundled"_s;
         const QByteArray zero = "{\"manifest\":1,\"id\":\"winshun.go\",\"name\":\"%\",\"version\":\"9\",\"commands\":[{\"id\":\"a\",\"keyword\":\"a\",\"title\":\"A\",\"run\":{\"url\":\"https://example.com\"}}]}";
@@ -409,6 +552,60 @@ private slots:
         QVERIFY(!blocked(data + u"/page.txt"_s) && !blocked(u"/usr/bin/true"_s) && !blocked(m_home));
         entry.manifest->permissions = {};
         QVERIFY(blocked(u"/usr/bin/true"_s));
+    }
+
+    // /opt 里的程序不一定来自软件包，用户自己改得动的不能由宿主代开。
+    void opensOnlyProgramsOfTheSystem()
+    {
+        Entry entry;
+        entry.id = u"a.b"_s;
+        entry.dir = m_plugins;
+        entry.source = Entry::Source::User;
+        entry.manifest = *Manifest::parse("{\"manifest\":1,\"id\":\"a.b\",\"name\":\"N\",\"version\":\"1\",\"permissions\":[\"processes\"],\"runtime\":{\"mode\":\"resident\","
+            "\"program\":\"python\",\"script\":\"main.py\"},\"commands\":[{\"id\":\"a\",\"keyword\":\"a\",\"title\":\"A\"}]}", nullptr);
+        QVERIFY(QDir().mkpath(m_plugins));
+        if (qEnvironmentVariableIsSet("ISOLATION_OPT")) {
+            QVERIFY(!sandbox::openProblem(entry, m_plugins, u"/opt/tool/run"_s, {}, {}).isEmpty());
+            QVERIFY(!sandbox::grantProblem(u"/opt/tool"_s, {}).isEmpty());
+            return;
+        }
+        QVERIFY(sandbox::openProblem(entry, m_plugins, QFileInfo(u"/usr/bin/true"_s).canonicalFilePath(), {}, {}).isEmpty());
+        const auto tool = m_root.path() + u"/opt/tool/run"_s;
+        put(tool, "#!/bin/sh\n");
+        QVERIFY(QFile::setPermissions(tool, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(sandbox::systemOwned(u"/usr/bin/true"_s) && !sandbox::systemOwned(tool) && !sandbox::systemOwned(u"/nonexistent"_s));
+        QProcess inside;
+        inside.setProcessChannelMode(QProcess::MergedChannels);
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"ISOLATION_OPT"_s, u"1"_s);
+        inside.setProcessEnvironment(env);
+        inside.start(u"/usr/bin/bwrap"_s, {u"--dev-bind"_s, u"/"_s, u"/"_s, u"--bind"_s, m_root.path() + u"/opt"_s, u"/opt"_s,
+            QCoreApplication::applicationFilePath(), u"opensOnlyProgramsOfTheSystem"_s});
+        QVERIFY(inside.waitForFinished(15000));
+        QVERIFY2(!inside.exitCode(), inside.readAll());
+    }
+
+    // 清单点名的个人文件夹，用户没有勾选就不开放。
+    void namedFoldersWaitForTheUser()
+    {
+        const auto documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        const auto pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        QVERIFY(QDir().mkpath(documents) && QDir().mkpath(pictures));
+        const auto manifest = *Manifest::parse(R"({"manifest":1,"id":"a.folders","name":"N","version":"1","permissions":[{"files:read":["%USERPROFILE%\\Documents","%userprofile%/Pictures"]}],)"
+            R"("runtime":{"mode":"resident","program":"python","script":"main.py"},"commands":[{"id":"a","keyword":"a","title":"A"}]})", nullptr);
+        QVERIFY(sandbox::accessFor(manifest, {}, m_plugins).grants.isEmpty());
+        // 同意过权限名字还不够，每个文件夹都要问过。
+        QCOMPARE(install::unconfirmed(manifest, {u"files:read"_s}), (QStringList {u"files:read/documents"_s, u"files:read/pictures"_s}));
+        QVERIFY(install::unconfirmed(manifest, updates::confirmedFor(manifest)).isEmpty());
+        QVERIFY(sandbox::accessFor(manifest, {}, m_plugins).grants.isEmpty());
+        sandbox::allowFolder(m_plugins, manifest.id, u"documents"_s, true);
+        QCOMPARE(sandbox::accessFor(manifest, {}, m_plugins).grants, (QList<sandbox::Grant> {{documents, false}}));
+        // 授权跟着标识走，清单不再点名就不生效。
+        auto other = manifest;
+        other.permissions.readPaths = {u"%USERPROFILE%/Documents/../.ssh"_s, u"%USERPROFILE%"_s, u"%APPDATA%/x"_s, u"/etc"_s};
+        QVERIFY(sandbox::namedFolders(other).isEmpty() && sandbox::accessFor(other, {}, m_plugins).grants.isEmpty());
+        sandbox::forgetChoices(m_plugins, manifest.id);
+        QVERIFY(sandbox::accessFor(manifest, {}, m_plugins).grants.isEmpty());
     }
 
     void requirementsArePlain()
@@ -495,7 +692,21 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(outcome, 120000);
         QVERIFY(!outcome->isEmpty() && !QFileInfo::exists(m_plugins + u"/.packages/test.six"_s));
     }
+
+    void cleanupTestCase()
+    {
+        QStringList found;
+        QTest::qWaitFor([&] { return (found = holders(m_root.path())).isEmpty(); }, 3000);
+        endAll(found);
+        QVERIFY2(found.isEmpty(), qPrintable(found.join(u'\n')));
+    }
 };
 
-QTEST_GUILESS_MAIN(IsolationTest)
+int main(int argc, char** argv)
+{
+    if (argc == 3 && !qstrcmp(argv[1], "--host")) return hostOnly(argc, argv);
+    QCoreApplication app(argc, argv);
+    IsolationTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "IsolationTest.moc"

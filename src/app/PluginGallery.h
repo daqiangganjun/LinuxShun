@@ -302,6 +302,14 @@ private:
     bool m_hiddenOnly = false;
 #ifdef __linux__
     bool m_runnableOnly = false;
+    // 只有这次运行里取到、签名也对的列表才能拿来安装：包的校验值就写在列表里。
+    struct Proof {
+        bool trusted = false;
+        QString why;
+    };
+    Proof m_proof; // m_index 的
+    Proof m_fetchedProof; // 刚取到、还没换上的
+    QString unsignedProblem() const;
 #endif
     int m_announcedCount = -1; // updateCount() as last announced
     bool m_updatingAll = false;

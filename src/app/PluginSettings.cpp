@@ -563,7 +563,7 @@ void PluginSettings::retryRecovery()
 QString PluginSettings::permissionsNote() const
 {
 #ifdef __linux__
-    return tr("打勾的由沙箱强制执行。你同意的内容仍可能被插件滥用，只安装信得过来源的插件。");
+    return tr("打勾的由沙箱强制执行，标“不限制”的同意后就没有约束。你同意的内容仍可能被插件滥用，只安装信得过来源的插件。");
 #endif
     return tr("这些由 Windows 强制：不是管理员、内存上限。其余是插件自己的说明，Win顺 不拦：启动程序、剪贴板、窗口、联网、开端口、读写哪些文件（严格沙箱的插件除外）。只安装你信得过来源的插件。");
 }
@@ -774,6 +774,12 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
             QStringList asked;
             for (const QString& name : awaiting) {
                 const std::optional<plugin::Permission> p = plugin::permissionFromName(name);
+#ifdef __linux__
+                if (name.startsWith(plugin::sandbox::kFolderName)) {
+                    asked.push_back(u"“"_s + tr("读取%1").arg(folderTitle(name.sliced(plugin::sandbox::kFolderName.size()))) + u"”"_s);
+                    continue;
+                }
+#endif
                 asked.push_back(u"“"_s + (p ? permissionText(*p) : name) + u"”"_s);
             }
             const bool never = !config || config->confirmed.isEmpty(); // a hand turned it on: no new version to speak of
@@ -963,6 +969,12 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
 #ifdef __linux__
     if (const QVariantMap row = folderRow(m); !row.isEmpty())
         c.settings.push_back(row);
+    for (const QVariant& choice : folderChoices(m)) {
+        const QVariantMap folder = choice.toMap();
+        c.settings.push_back(QVariantMap {{u"key"_s, plugin::sandbox::kFolderName + folder[u"key"_s].toString()}, {u"type"_s, u"bool"_s},
+            {u"title"_s, tr("允许读取%1").arg(folder[u"title"_s].toString())}, {u"hint"_s, folder[u"path"_s]},
+            {u"disabled"_s, !folder[u"problem"_s].toString().isEmpty()}, {u"value"_s, folder[u"chosen"_s]}});
+    }
 #endif
     return c;
 }
@@ -1116,6 +1128,9 @@ void PluginSettings::setEnabled(const QString& id, bool on)
             {u"author"_s, e->manifest->author}, {u"homepage"_s, e->manifest->homepage},
             {u"source"_s, e->source == plugin::Entry::Source::Bundled ? tr("随 Win顺 安装") : tr("你的插件文件夹")},
             {u"permissions"_s, permissionRows(id)}, {u"more"_s, !confirmed.isEmpty()}, {u"newNames"_s, more}};
+#ifdef __linux__
+        info.insert(u"folders"_s, folderChoices(*e->manifest, more));
+#endif
         emit confirmationNeeded(info);
         return;
     }
@@ -1281,6 +1296,8 @@ void PluginSettings::setSettingValue(const QString& id, const QString& key, cons
 #ifdef __linux__
     if (key == plugin::sandbox::kExtraFolder)
         return shareFolder(*e->manifest, value.toString().trimmed());
+    if (key.startsWith(plugin::sandbox::kFolderName))
+        return shareNamed(id, key.sliced(plugin::sandbox::kFolderName.size()), value.toBool());
     const auto& fields=e->manifest->settings;
     auto field=std::ranges::find(fields,key,&plugin::Setting::key);
     if (field==fields.end() || field->disabled) return;
@@ -1427,6 +1444,9 @@ PluginInstalled PluginSettings::installFrom(const QString& given, const QString&
             info.insert(u"more"_s, true);
             info.insert(u"newNames"_s, more);
             info.insert(u"permissions"_s, permissionRows(*candidate->manifest));
+#ifdef __linux__
+            info.insert(u"folders"_s, folderChoices(*candidate->manifest, more));
+#endif
         }
         m_pendingAllow = !more.isEmpty();
         m_pendingFromLibrary = !expectedId.isEmpty();

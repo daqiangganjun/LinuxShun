@@ -40,6 +40,11 @@ EDIT = {
                    # 以 / 开头的地址并到列表自己的域名下，仍是 https。
                    ('QCOMPARE(web->items.size(), 1u);', 'QCOMPARE(web->items.size(), 2u);'),
                    ('QCOMPARE(web->skipped, 2);', 'QCOMPARE(web->skipped, 1);'),
+                   # 等待时每 10 毫秒取一次，Linux 的管道一次最多 64 KB，16 MB 要好几秒。
+                   ('spec.runtimeExtra = {{u"debounceMs"_s, 0}, {u"timeoutMs"_s, 5000}};\n        QVERIFY(!f.install(spec).isEmpty());\n'
+                    '        QVERIFY(f.host->query(u"fk x"_s, Scope::All, 1));\n        QVERIFY2(f.waitFailure(1), qPrintable',
+                    'spec.runtimeExtra = {{u"debounceMs"_s, 0}, {u"timeoutMs"_s, 20000}};\n        QVERIFY(!f.install(spec).isEmpty());\n'
+                    '        QVERIFY(f.host->query(u"fk x"_s, Scope::All, 1));\n        QVERIFY2(f.waitFailure(1, 22000), qPrintable'),
                    # 没有单独的 runner 程序。
                    ('QTest::newRow("runner-not-found") << u"runner"_s;', '')],
     'tst_plugincommands': [('QCOMPARE(state(f.run("plugins_search")), u"failed"_s);',

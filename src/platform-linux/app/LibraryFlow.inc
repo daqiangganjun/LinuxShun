@@ -1,4 +1,4 @@
-if (mode == "installed-library" || mode == "installed-community") {
+if (mode == "installed-library" || mode == "installed-consent" || mode == "installed-community") {
     const auto packages = work + u"/library"_s;
     auto& host = *app.m_pluginHost;
     auto& catalog = host.catalog();
@@ -27,16 +27,22 @@ if (mode == "installed-library" || mode == "installed-community") {
             qWarning()<<"No control"<<name;
             return false;
         }
-        auto* target=item(name);
-        for (auto* up=target->parentItem();up;up=up->parentItem()) {
-            if (!up->inherits("QQuickFlickable")) continue;
-            const auto top=target->mapToItem(up,QPointF()).y();
-            if (top>=60 && top+target->height()<=up->height()-20) break;
-            const auto most=up->property("contentHeight").toReal()-up->height();
-            up->setProperty("contentY",qBound(0.0,up->property("contentY").toReal()+top-up->height()/2,qMax(0.0,most)));
-            break;
+        // 换页后列表还会重新排版，滚到位并停稳了才点。
+        QQuickItem* target=nullptr;
+        for (qreal last=-1,tries=0;tries<12;++tries) {
+            target=item(name);
+            if (!target) return false;
+            auto* up=target->parentItem();
+            while (up && !up->inherits("QQuickFlickable")) up=up->parentItem();
+            const auto top=target->mapToItem(up?up:window->contentItem(),QPointF()).y();
+            const auto now=up?up->property("contentY").toReal():0;
+            const auto wanted=!up || (top>=60 && top+target->height()<=up->height()-20) ? now
+                : qBound(0.0,now+top-up->height()/2,qMax(0.0,up->property("contentHeight").toReal()-up->height()));
+            if (wanted==now && top==last) break;
+            if (wanted!=now) up->setProperty("contentY",wanted);
+            last=top;
+            waitMs(70);
         }
-        waitMs(140);
         bool clicked=false;
         const auto at=target->mapToScene(QPointF(target->width()/2,target->height()/2));
         for (auto type:{QEvent::MouseMove,QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
@@ -95,6 +101,67 @@ if (mode == "installed-library" || mode == "installed-community") {
     gallery->refresh();
     VERIFY(until([&]{return !gallery->fetching() && gallery->count()>0;}));
 #include "CommunityFlow.inc"
+    if (mode=="installed-consent") {
+        // 列表的签名不对时只能看。
+        const auto signature=packages+u"/index.json.sig"_s;
+        {
+            QFile bad(signature);
+            VERIFY(bad.open(QIODevice::WriteOnly) && bad.write(R"({"schema":1,"file":"index.json","signatures":[{"key":"ws-index-2026a","algorithm":"ecdsa-p256-sha256","signature":")"
+                + QByteArray(64,'x').toBase64() + R"("}]})")>0);
+        }
+        gallery->refresh();
+        VERIFY(until([&]{return !gallery->fetching();}) && click(u"installPlugin-demo.window"_s));
+        VERIFY(until([&]{return row(u"demo.window"_s)->problem.contains(QRegularExpression(u"签名|signature"_s));}) && !catalog.find(u"demo.window"_s) && shot(u"16-unsigned"_s));
+        VERIFY(QFile::remove(signature));
+        gallery->refresh();
+        VERIFY(until([&]{return !gallery->fetching();}) && row(u"demo.window"_s)->problem.isEmpty() && gallery->problem().isEmpty());
+        // 打勾只给沙箱管得住的：只监听的打勾，联网的不打。
+        const auto enforced=[&](const QString& name) {
+            for (const auto& right:asked.value(u"permissions"_s).toList())
+                if (right.toMap().value(u"name"_s)==name) return int(right.toMap().value(u"enforced"_s).toBool());
+            return -1;
+        };
+        VERIFY(click(u"installPlugin-demo.server"_s) && question(u"permissions"_s) && enforced(u"network:listen"_s)==1 && shot(u"21-listen"_s));
+        cancel();
+        VERIFY(click(u"installPlugin-demo.echo"_s) && question(u"permissions"_s) && enforced(u"network"_s)==0 && shot(u"22-network"_s));
+        cancel();
+        // 清单点名的个人文件夹：默认不勾，不勾就读不到。
+        const auto home=QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+        VERIFY(QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+            && QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)));
+        const auto id=u"demo.folders"_s;
+        const auto sees=[&](const QString& expected) {
+            const int at=ask(u"folders "_s+home,id,8000);
+            if (at>=0 && results->at(at)->name==expected) return true;
+            qWarning()<<"Folders"<<(at>=0?results->at(at)->name:QString())<<"expected"<<expected;
+            return false;
+        };
+        VERIFY(click(u"installPlugin-demo.folders"_s) && question(u"permissions"_s));
+        auto folders=asked.value(u"folders"_s).toList();
+        VERIFY(folders.size()==1 && !folders[0].toMap().value(u"chosen"_s).toBool());
+        VERIFY(shot(u"17-folders"_s) && click(u"pluginFolder-documents"_s) && shot(u"18-folder-chosen"_s) && click(u"pluginFolder-documents"_s));
+        VERIFY(click(u"pluginDialogAccept"_s) && until([&]{return catalog.enabled(id);}));
+        VERIFY(sees(u"Documents FileNotFoundError, Pictures FileNotFoundError"_s));
+        // 之后可以在卡片上改。
+        app.showSettings();
+        app.showPluginSettings(id);
+        VERIFY(shot(u"19-folder-card"_s));
+        page->setSettingValue(id,u"files:read/documents"_s,true);
+        VERIFY(sees(u"Documents open, Pictures FileNotFoundError"_s));
+        // 新版本多点名一个，要重新问，原来的选择保留。
+        QFile::remove(packages+u"/index.json"_s);
+        VERIFY(QFile::rename(packages+u"/newer.json"_s,packages+u"/index.json"_s) && open(1));
+        gallery->refresh();
+        VERIFY(until([&]{return !gallery->fetching() && row(id)->stage==u"update";}));
+        VERIFY(click(u"installPlugin-demo.folders"_s) && question(u"install"_s) && asked.value(u"allow"_s).toBool());
+        folders=asked.value(u"folders"_s).toList();
+        VERIFY(folders.size()==2 && folders[0].toMap().value(u"chosen"_s).toBool() && !folders[1].toMap().value(u"chosen"_s).toBool()
+            && folders[1].toMap().value(u"isNew"_s).toBool() && shot(u"20-new-folder"_s));
+        VERIFY(click(u"pluginDialogAccept"_s) && until([&]{return catalog.find(id)->manifest->version==u"1.1.0" && catalog.awaitingConsent(id).isEmpty();},9000));
+        VERIFY(sees(u"Documents open, Pictures FileNotFoundError"_s));
+        qInfo("Plugin consent flow passed");
+        return true;
+    }
     // 列表：能用的在前，Windows 程序在后，没有安装按钮。
     VERIFY(row(u"demo.echo"_s) && row(u"demo.windows"_s) && row(u"demo.shell"_s));
     VERIFY(row(u"demo.windows"_s)->stage==u"unsupported" && row(u"demo.shell"_s)->stage==u"unsupported" && row(u"demo.echo"_s)->stage==u"install");
@@ -113,7 +180,7 @@ if (mode == "installed-library" || mode == "installed-community") {
     page->clearMessage();
     // 安装、看权限、拒绝、再同意。
     VERIFY(click(u"installPlugin-demo.echo"_s) && question(u"permissions"_s));
-    VERIFY(asked.value(u"permissions"_s).toList().size()==2 && !catalog.enabled(u"demo.echo"_s) && shot(u"06-permissions"_s));
+    VERIFY(asked.value(u"permissions"_s).toList().size()==3 && !catalog.enabled(u"demo.echo"_s) && shot(u"06-permissions"_s));
     cancel();
     VERIFY(!catalog.enabled(u"demo.echo"_s) && catalog.find(u"demo.echo"_s) && shot(u"07-installed"_s));
     page->setEnabled(u"demo.echo"_s,true);

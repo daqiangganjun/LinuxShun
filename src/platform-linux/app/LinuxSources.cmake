@@ -252,7 +252,33 @@ adapt("    id: section\n" "    id: section\n    property bool linuxUnavailable: 
 adapt("visible: section.note.length > 0" "visible: section.linuxUnavailable || section.note.length > 0")
 adapt("text: section.note" [=[text: section.linuxUnavailable ? section.linuxReason || qsTr("Linux 版暂不支持此功能。") : section.note]=])
 save_qml()
+# 确认框里逐个勾选个人文件夹；内容多时能滚动，不超出窗口。
+copy_source(qml/PluginDialog.qml)
+adapt("    property bool open: false\n" "    property bool open: false\n    property var openFolders: []\n")
+adapt("        info = details\n" "        info = details\n        openFolders = (details.folders ?? []).filter(f => f.chosen).map(f => f.key)\n")
+adapt("        close()\n        if (kind === \"permissions\")\n            plugins.confirmEnable(details.id)"
+    "        close()\n        if (listsPermissions && (details.folders ?? []).length > 0)\n            plugins.chooseFolders(details.id, openFolders)\n        if (kind === \"permissions\")\n            plugins.confirmEnable(details.id)")
+adapt("height: dialog.info.unreviewed === true ? Math.min(content.implicitHeight + 48, dialog.height - 32) : content.implicitHeight + 48" "height: Math.min(content.implicitHeight + 48, dialog.height - 32)")
+adapt("visible: dialog.info.unreviewed === true && dialogScroll" "visible: dialogScroll")
+adapt("text: qsTr(\"仅声明\")" "text: permissionRow.modelData.tag || qsTr(\"仅声明\")")
+adapt("                Text { // the plugin design, §3.3: what is enforced and what is only said"
+    "                PluginFolderChoices {
+                    visible: dialog.listsPermissions && folders.length > 0
+                    width: parent.width
+                    folders: dialog.info.folders ?? []
+                    marksNew: dialog.info.more === true
+                    chosen: dialog.openFolders
+                    onPicked: (keys) => dialog.openFolders = keys
+                }
+
+                Text { // the plugin design, §3.3: what is enforced and what is only said")
+save_qml()
+list(APPEND qml_files "${CMAKE_CURRENT_SOURCE_DIR}/PluginFolderChoices.qml")
+copy_source(qml/PluginTile.qml)
+adapt("(p.enforced ? \"\" : qsTr(\"（仅声明）\"))" "(p.enforced ? \"\" : p.tag ? \"（\" + p.tag + \"）\" : qsTr(\"（仅声明）\"))")
+save_qml()
 copy_source(qml/PluginCard.qml)
+adapt("(p.enforced ? \"\" : qsTr(\"（仅声明）\"))" "(p.enforced ? \"\" : p.tag ? \"（\" + p.tag + \"）\" : qsTr(\"（仅声明）\"))")
 adapt("id: settingControl\n" "id: settingControl\n                            objectName: \"pluginControl-\" + card.pluginId + \"/\" + settingRow.modelData.key\n                            enabled: !settingRow.modelData.disabled\n")
 # 收回已经开放的文件夹。
 adapt("                                                                                : card.plugins.pickFileSetting(card.pluginId, settingRow.modelData.key)\n                                    }\n"
