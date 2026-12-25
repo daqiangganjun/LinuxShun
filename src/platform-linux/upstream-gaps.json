@@ -1162,120 +1162,120 @@
         1216
       ],
       [
-        1264,
-        1266
+        1268,
+        1270
       ],
       [
-        1276,
-        1277
+        1280,
+        1281
       ],
       [
-        1288,
-        1289
+        1292,
+        1293
       ],
       [
-        1297,
-        1299
+        1301,
+        1303
       ],
       [
-        1314,
-        1314
+        1318,
+        1318
       ],
       [
-        1323,
-        1325
+        1327,
+        1329
       ],
       [
-        1341,
-        1342
+        1345,
+        1346
       ],
       [
-        1348,
-        1349
+        1352,
+        1353
       ],
       [
-        1412,
-        1414
+        1416,
+        1418
       ],
       [
-        1439,
-        1441
+        1443,
+        1445
       ],
       [
-        1448,
-        1509
+        1452,
+        1513
       ],
       [
-        1551,
-        1763
+        1555,
+        1767
       ],
       [
-        1771,
-        1771
+        1775,
+        1775
       ],
       [
-        1778,
-        1778
+        1782,
+        1782
       ],
       [
-        1785,
-        1785
+        1789,
+        1789
       ],
       [
-        1788,
-        1788
+        1792,
+        1792
       ],
       [
-        1800,
-        1800
+        1804,
+        1804
       ],
       [
-        1814,
-        1827
+        1818,
+        1831
       ],
       [
-        1838,
-        1856
+        1842,
+        1860
       ],
       [
-        1866,
-        1867
+        1870,
+        1871
       ],
       [
-        1876,
-        1877
+        1880,
+        1881
       ],
       [
-        1893,
-        1893
+        1897,
+        1897
       ],
       [
-        1900,
-        1915
+        1904,
+        1919
       ],
       [
-        1919,
-        2267
+        1923,
+        2271
       ],
       [
-        2272,
-        2273
+        2276,
+        2277
       ],
       [
-        2281,
-        2282
+        2285,
+        2286
       ],
       [
-        2287,
-        2288
+        2291,
+        2292
       ],
       [
-        2292,
-        2293
+        2296,
+        2297
       ],
       [
-        2308,
-        2308
+        2312,
+        2312
       ]
     ],
     "sha256": "513cb3d651fa059e57c0d18fa15f0ca189e5c3db5d8f32c227efc5d57da424a2",
@@ -12038,6 +12038,18 @@
       "3DqoDFprLUCp19vIM2vE8P9a5lF6p1ShOx2sraceXAOGibGtSJP0Dl1t7LePyF3tXa+5bXqdcFHjKk6QbJ6Gxvo1JLVI2EaA0acsmQ=="
     ]
   },
+  "src/gestures-plugin/EditorWire.h": {
+    "ranges": [
+      [
+        20,
+        20
+      ]
+    ],
+    "sha256": "ab599d40cc3c9c4540e1ac38371ba8581b4e206fef93d1d7ab988066d9aa3710",
+    "lines": [
+      "SNQDjw=="
+    ]
+  },
   "src/gestures-plugin/Engine.cpp": {
     "ranges": [
       [
@@ -12245,23 +12257,27 @@
         2799
       ],
       [
-        2806,
-        2807
+        2809,
+        2810
       ],
       [
-        2817,
-        2827
+        2813,
+        2814
       ],
       [
-        2860,
-        2888
+        2824,
+        2834
       ],
       [
-        3010,
-        3028
+        2867,
+        2895
+      ],
+      [
+        3017,
+        3035
       ]
     ],
-    "sha256": "fd1122c68b56d507a92ef5fac00dc250f0f84afda88a3d4dbb2f4a1fcf2c981b",
+    "sha256": "e2ec3a17065dae6fe4a4d63c9a60a561ddd82fad8f95f137873280aedcfad849",
     "lines": [
       "LmcIlXatmpCiQ08HpvsI/Y+/gBm2yiQRo6NEkF38rdLAQ7ZrQSyjRQG6RxlpgkpXpvsI/YpcEDhBLKNFAbpHGSQUx4Om+wj9MRl30BG4sTh6xapBQSyjRQG6RxnonSRR",
       "pvsI/UhqeXwQwhgJQSyjRQG6RxlzpaxdatQcEx9RrGqrrCregF+Aaab7CP0oSymvFGjV9OFE2nO2vVYxF75CXqWLjjZBLKNFAbpHGTKrCNWeLqVzHlavpqb7CP1Ianl8",
@@ -12297,9 +12313,9 @@
       "mQpd57aQ+16/lzrmmGZPwQa4DKlBLKNFAbpHGXzzk06m+wj92bAngWHpD1p78X8AdX8IMNBQeo9rxhF+xc3vgHVF6s8CtAW6SJP0Dl8wGUBBLKNFAbpHGRdjEteSQ6Fv",
       "Ye5CTOUTfTIH9iag0XSFF1IruROBIOdTu+2YzdF0hRejyjcecsGeoVrAfg6JEy2bWoY138yY6CW7HDY2DgOVkH1w8dxPoJh7sECpCSxwBRxGilXAaTxQ6WAgiGysL+S/",
       "Kld3fw2MxxNTCAj/qnK7FNF0hRdIk/QOnXvBw5AmKmS57Eu50XSFFxaagPqQJipkbxn419F0hRf2LvxgkCYqZCPMg2nRdIUXht++Pf/iD46GEGBWU67zQ4M1XYEb2R61",
-      "0XSFF0iT9A70yAEZNKjEwPhzmWaIKHD+kkIpP5SU7o8HlvHIkWEN1ZQvGWEYG7NzQf/SHiHE47jRdIUXaDaHlKGeVPBt1BmHCum3zAORCA7RdIUXz769EIe6W/9CchkI",
-      "4ndL3qb7CP24h8tAAgCBfgK0BbpIk/QONxyiS/7s6kaigwZqKUGjhf4Izrr7S4jNQeAFbT8ItWoRqnfqT+k/6jD3zaQzHpoPQOVKgTWy/MWD1JV92Y1y50Eso0UBukcZ",
-      "txEz2/4VeSIKETMOTUdxOwhQZyv8ENh15rBEkQ/FHXn+sOvQe3y/Zdx6ikbt3S/43UUAT/kiE+ad6uTlptlzuKWgWPJORivYt1+bvubrnbriDEfp"
+      "0XSFF0iT9A70yAEZNKjEwPhzmWaIKHD+kkIpP5SU7o+nhaFs952YiAeW8ciRYQ3VlC8ZYRgbs3NB/9IeIcTjuNF0hRdoNoeUoZ5U8G3UGYcK6bfMA5EIDtF0hRfPvr0Q",
+      "h7pb/0JyGQjid0vepvsI/biHy0ACAIF+ArQFukiT9A43HKJL/uzqRqKDBmopQaOF/gjOuvtLiM1B4AVtPwi1ahGqd+pP6T/qMPfNpDMemg9A5UqBNbL8xYPUlX3ZjXLn",
+      "QSyjRQG6Rxm3ETPb/hV5IgoRMw5NR3E7CFBnK/wQ2HXmsESRD8Udef6w69B7fL9l3HqKRu3dL/jdRQBP+SIT5p3q5OWm2XO4paBY8k5GK9i3X5u+5uuduuIMR+k="
     ]
   },
   "src/gestures-plugin/Engine.h": {
@@ -12394,8 +12410,8 @@
         156
       ],
       [
-        996,
-        997
+        1024,
+        1025
       ]
     ],
     "sha256": "ce45b54a250f5d9f2066fd61fc5671893a1ef1b5d2adf97df77e305f03efb072",
@@ -12407,36 +12423,36 @@
   "src/gestures-plugin/main.cpp": {
     "ranges": [
       [
-        178,
-        182
+        182,
+        186
       ],
       [
-        197,
-        201
+        201,
+        205
       ],
       [
-        208,
-        216
+        212,
+        220
       ],
       [
-        246,
-        248
+        250,
+        252
       ],
       [
-        385,
-        391
+        389,
+        395
       ],
       [
-        621,
-        624
+        628,
+        631
       ],
       [
-        664,
-        677
+        671,
+        684
       ],
       [
-        727,
-        734
+        734,
+        741
       ]
     ],
     "sha256": "5fdcae77f891c5679e9a5632374160350d3f49d3fd8ecca68f7cc1e313f25a8b",

@@ -92,6 +92,9 @@ struct Desktop {
 QString statePath();
 QString rendererName();
 QString instanceId();
+// 占用某个快捷键的系统动作（KGlobalAccel 所知），own 表示是本程序自己的。
+struct ShortcutHolder { QString component, name; bool own = false; };
+ShortcutHolder shortcutHolder(const QString& keys);
 std::uint64_t steadyMs();
 QScreen* activeOutput();
 void setWindowIcon();

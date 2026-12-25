@@ -1215,7 +1215,11 @@ QString App::hotkeyTakenMessage(const QString& keys) const
 #ifdef _WIN32
     const QString who = hotkeyHolder(keys);
 #else
-    const QString who;
+    QString who;
+    if (const auto [component, name, own] = shortcutHolder(keys); own)
+        who = tr("Win顺 的另一项功能");
+    else if (!name.isEmpty())
+        who = tr("系统快捷键“%1”（%2）").arg(name, component);
 #endif
     return who.isEmpty() ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(keys)
                          : tr("“%1” 已用于%2，请换一个。").arg(keys, who);

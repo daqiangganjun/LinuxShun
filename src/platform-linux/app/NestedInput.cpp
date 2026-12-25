@@ -129,6 +129,17 @@ int main(int argc, char** argv)
         org_kde_kwin_fake_input_button(device,button,1);
         pause(50);
         org_kde_kwin_fake_input_button(device,button,0);
+    } else if (mode.startsWith("keys:")) {
+        // keys:125,29,20 按顺序按下，倒序松开。
+        const auto codes=QByteArray(argv[1]).mid(5).split(',');
+        for (const auto& code : codes) {
+            org_kde_kwin_fake_input_keyboard_key(device,code.toUInt(),1);
+            pause(20);
+        }
+        for (auto code=codes.crbegin();code!=codes.crend();++code) {
+            org_kde_kwin_fake_input_keyboard_key(device,code->toUInt(),0);
+            pause(20);
+        }
     } else if (mode=="window-default" || mode=="window-custom") {
         const auto modifier=mode=="window-default"?KEY_LEFTMETA:KEY_LEFTCTRL;
         org_kde_kwin_fake_input_keyboard_key(device,modifier,1);

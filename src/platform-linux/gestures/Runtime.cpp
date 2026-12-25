@@ -86,6 +86,7 @@ public:
                 it=ids.erase(it);
             }
         }
+        next->windows.insert(shellSurface,{{},u"org.kde.plasmashell"_s,1,{},false,true});
         auto previous=sharedContext->view.exchange(next);
         if (previous && previous->active!=next->active) {
 #ifdef GESTURE_FIXTURE
@@ -374,7 +375,7 @@ bool unchanged(HWND w)
 void onActivated(HWND target,std::function<void()> fn)
 {
     if (!IsWindow(target)) return error(u"目标窗口已关闭或不可用，请回到目标应用重试。"_s);
-    if (target==GetForegroundWindow()) return fn();
+    if (target==shellSurface || target==GetForegroundWindow()) return fn();
     auto w=state->handles.value(target);
     if (!w || !w->isValid()) return;
     w->requestActivate();
@@ -440,13 +441,16 @@ HWND WindowFromPoint(POINT pt)
 {
     auto v=desktop::view();
     if (!v || sharedContext->locked) return nullptr;
+    POINT current;
+    GetCursorPos(&current);
+    const bool underPointer=current.x==pt.x && current.y==pt.y;
+    // 桌面和面板不一定在窗口列表里，以 KWin 在指针处看到的为准。
+    if (underPointer && sharedContext->hit.load()==desktop::shellSurface) return desktop::shellSurface;
     for (auto w:v->stacking) {
         const auto& info=v->windows.value(w);
         if (!info.rect.contains(pt.x,pt.y)) continue;
         if (!info.usable) return nullptr;
-        POINT current;
-        GetCursorPos(&current);
-        if (current.x==pt.x && current.y==pt.y && sharedContext->hit.load()!=w) return nullptr;
+        if (underPointer && sharedContext->hit.load()!=w) return nullptr;
         return w;
     }
     return nullptr;
@@ -574,6 +578,10 @@ void send(HWND target,const std::vector<uint16_t>& keys)
         if (!k.code || codes.contains(k.code)) return error(u"此组合含有无法映射或重复的按键，请重新录制。"_s);
         codes.append(k.code);
     }
+    // 从桌面或面板起笔时，不把编辑类按键发给别的窗口；系统级组合和媒体键照常。
+    if (target==shellSurface && GetForegroundWindow() && std::ranges::none_of(keys,[](uint16_t key){
+            return key==VK_LWIN || (key>=VK_VOLUME_MUTE && key<=VK_MEDIA_PLAY_PAUSE);}))
+        return error(u"起笔处是桌面或面板，这组按键没有接收窗口。请在目标窗口内起笔。"_s);
     auto id=view()->windows.value(target).app.section(u'.',-1);
     if (ws::RemoteInput::isTerminal(id) && codes.size()==2 &&
         codes.front()==KEY_LEFTCTRL && (codes.back()==KEY_C || codes.back()==KEY_V)) codes.insert(1,KEY_LEFTSHIFT);
@@ -583,6 +591,8 @@ void send(HWND target,const std::vector<uint16_t>& keys)
 }
 void type(HWND target,const std::wstring& words)
 {
+    if (target==shellSurface && GetForegroundWindow())
+        return error(u"起笔处是桌面或面板，没有可输入文字的窗口。请在目标窗口内起笔。"_s);
     onActivated(target,[text=QString::fromStdWString(words),target] {
         if (!canPaste()) return error(u"输入文字需要键盘权限。请在常规页开启手势按键并确认授权。"_s);
         pasteText(text,target);

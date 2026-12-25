@@ -41,6 +41,8 @@
 #include <QDBusInterface>
 #include <QDir>
 #include "Clipboard.h"
+#include <KGlobalAccel>
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QFileDialog>
@@ -745,6 +747,57 @@ private slots:
             QVERIFY2(formula.modelReady(), qPrintable(formula.modelStatus()));
         }
         QTRY_VERIFY_WITH_TIMEOUT(!formula.latex().isEmpty(), 20000);
+    }
+    // 截图设置里的录制框：脚本不报错，功能键和被系统占用的 Meta 组合都能录下并保存。
+    void recorders()
+    {
+        Protocol channel({});
+        QStringList warnings;
+        const QDir data(qEnvironmentVariable("WORK") + u"/data-recorders"_s);
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        connect(&app.m_qml, &QQmlEngine::warnings, &app, [&](const QList<QQmlError>& list) {
+            for (const auto& warning : list) warnings.append(warning.toString());
+        });
+        app.m_settings.setCaptureHotkey(u"Ctrl+Alt+F11"_s);
+        app.showSettings();
+        auto* window = app.m_settingsWindow.data();
+        QVERIFY(window);
+        QTRY_VERIFY(window->isExposed());
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        QQuickItem* recorder = nullptr;
+        const std::function<void(QQuickItem*)> find = [&](QQuickItem* item) {
+            if (QByteArrayView(item->metaObject()->className()).startsWith("HotkeyRecorder_")
+                && item->property("hotkey").toString() == u"Ctrl+Alt+F11") recorder = item;
+            for (auto* child : item->childItems()) find(child);
+        };
+        QTRY_VERIFY((find(window->contentItem()), recorder));
+        QAction holder;
+        holder.setObjectName(u"holder"_s);
+        holder.setProperty("componentName", u"fixture"_s);
+        QVERIFY(KGlobalAccel::self()->setShortcut(&holder, {QKeySequence(u"Meta+Ctrl+T"_s)}, KGlobalAccel::NoAutoloading));
+        int stolen = 0;
+        connect(&holder, &QAction::triggered, this, [&] { ++stolen; });
+        const auto record = [&](std::initializer_list<uint32_t> keys, const QString& expected) {
+            recorder->forceActiveFocus();
+            QTRY_VERIFY(recorder->property("recording").toBool());
+            QTest::qWait(120);
+            route.chord(keys);
+            QTRY_COMPARE_WITH_TIMEOUT(app.m_settings.captureHotkey(), expected, 1500);
+        };
+        record({KEY_F1}, u"F1"_s);
+        record({KEY_F12}, u"F12"_s);
+        record({KEY_LEFTMETA, KEY_LEFTCTRL, KEY_T}, u"Win+Ctrl+T"_s);
+        QCOMPARE(stolen, 0);
+        // 录完即归还，系统快捷键照常。
+        QTRY_VERIFY(!recorder->property("recording").toBool());
+        QTest::qWait(120);
+        route.chord({KEY_LEFTMETA, KEY_LEFTCTRL, KEY_T});
+        QTRY_COMPARE_WITH_TIMEOUT(stolen, 1, 1500);
+        KGlobalAccel::self()->removeAllShortcuts(&holder);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(u'\n')));
     }
     void layout()
     {

@@ -154,6 +154,36 @@ void switchWindow(QString name)
             actionFailed(u"kwin"_s,u"切换失败，请在 KDE 快捷键中确认 KWin 动作存在。"_s);
     });
 }
+// 经 PulseAudio 接口调节（PipeWire 同样提供），不绑定桌面；Plasma 另外显示音量提示。
+void volume(int delta)
+{
+    runAction([delta]{
+        const auto run=[](const QStringList& arguments) -> std::optional<QString> {
+            QProcess pactl;
+            auto environment=QProcessEnvironment::systemEnvironment();
+            environment.insert(u"LC_ALL"_s,u"C"_s);
+            pactl.setProcessEnvironment(environment);
+            pactl.start(u"pactl"_s,arguments);
+            if (!pactl.waitForFinished(1000)) { pactl.kill(); pactl.waitForFinished(200); return {}; }
+            if (pactl.exitStatus()!=QProcess::NormalExit || pactl.exitCode()) return {};
+            return QString::fromUtf8(pactl.readAllStandardOutput());
+        };
+        const auto help=u"调节音量失败。请确认已安装 pulseaudio-utils，且有默认输出设备。"_s;
+        const auto current=run({u"get-sink-volume"_s,u"@DEFAULT_SINK@"_s});
+        const auto found=QRegularExpression(u"(\\d+)%"_s).match(current.value_or(QString()));
+        if (!found.hasMatch()) return actionFailed(u"volume read"_s,help);
+        const int level=found.captured(1).toInt();
+        // 已经调过 100% 的不往回压。
+        const int next=std::clamp(level+delta,0,std::max(level,100));
+        if ((delta>0 && !run({u"set-sink-mute"_s,u"@DEFAULT_SINK@"_s,u"0"_s}))
+            || !run({u"set-sink-volume"_s,u"@DEFAULT_SINK@"_s,QString::number(next)+u'%'}))
+            return actionFailed(u"volume write"_s,help);
+        auto osd=QDBusMessage::createMethodCall(u"org.kde.plasmashell"_s,u"/org/kde/osdService"_s,
+                                                u"org.kde.osdService"_s,u"volumeChanged"_s);
+        osd<<next;
+        QDBusConnection::sessionBus().call(osd,QDBus::NoBlock);
+    });
+}
 void brightness(int delta)
 {
     runAction([delta]{

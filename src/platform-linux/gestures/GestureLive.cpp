@@ -17,6 +17,9 @@
 #include <QTimer>
 #include <QScreen>
 #include <QElapsedTimer>
+#include <QRasterWindow>
+#include <QPainter>
+#include <LayerShellQt/Window>
 #include <QFile>
 #include <QSocketNotifier>
 #include <QDir>
@@ -228,6 +231,16 @@ int main(int argc,char** argv)
     });
     auto env=QProcessEnvironment::systemEnvironment();
     env.insert(u"WS_DATA_DIR"_s,root);
+    if (mode==u"overlay") {
+        env.insert(u"QT_LOGGING_RULES"_s,u"linuxshun.gestures.fade.debug=true"_s);
+        QFile fake(root+u"/tools/pactl"_s);
+        CHECK(QDir().mkpath(root+u"/tools"_s) && fake.open(QIODevice::WriteOnly));
+        fake.write("#!/bin/sh\necho \"$*\" >>\"$WORK/pactl.log\"\n"
+                   "[ \"$1\" = get-sink-volume ] && echo 'Volume: front-left: 26214 /  40% / -23.9 dB'\nexit 0\n");
+        fake.close();
+        CHECK(fake.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+        env.insert(u"PATH"_s,root+u"/tools:"_s+env.value(u"PATH"_s));
+    }
     plugin.setProcessEnvironment(env);
     qApp->clipboard()->setText(u"stale text"_s,QClipboard::Selection);
     auto cleanup=qScopeGuard([&]{
@@ -334,6 +347,7 @@ int main(int argc,char** argv)
         }
         return false;
     };
+#include "OverlayTest.inc"
     auto select=[&](QString text) {
         if (!move(380,405) || !wait([&]{
             return editor.isActiveWindow() && QDBusReply<bool>(probe.call(u"focusedAt"_s,380,405)).value();

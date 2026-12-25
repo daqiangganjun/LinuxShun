@@ -533,6 +533,9 @@ struct Settings {
     bool hints = true;
     bool fullScreen = false; // gestures, corners and edges over a full-screen window too
     int brightnessStep = 5; // percent per BrightnessUp / BrightnessDown action (1..25)
+#ifdef __linux__
+    int volumeStep = 0; // percent per VolumeUp / VolumeDown action (1..25); 0: the system's volume keys
+#endif
     bool bar = false; // the bar of buttons by words just selected (划词工具条)
     bool barOnly = false;
     bool altDrag = false; // Alt + the middle button moves the window under the pointer (WindowDrag)

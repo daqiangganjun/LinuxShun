@@ -4,6 +4,8 @@
 #include <QMouseEvent>
 #include <QSurfaceFormat>
 #include "../plugins/Desktop.h"
+#include <LayerShellQt/Window>
+#include <QLoggingCategory>
 #include <qpa/qplatformwindow_p.h>
 #include <QtGui/qguiapplication_platform.h>
 #include <cstring>
@@ -51,11 +53,15 @@ wl_buffer* transparent()
     return pixel;
 }
 QList<Layer*> leaving;
+QList<HWND> dimming;
+Q_LOGGING_CATEGORY(fadeLog,"linuxshun.gestures.fade",QtWarningMsg)
 std::vector<std::function<void()>> waiting;
 bool confirming=true;
 }
 void whenOverlaysGone(std::function<void()> job)
 {
+    // 正在淡出的标记立即收起，免得进入截图。
+    for (auto window:QList(dimming)) window->finishFade();
     if (!leaving.isEmpty()) waiting.push_back(std::move(job));
     else job();
 }
@@ -69,6 +75,9 @@ public:
     QPoint offset;
     Layer(QScreen* screen,HWND target):ws::plugins::Layer(screen,target->interactive),owner(target),output(screen)
     {
+        // KWin 给新映射的普通 layer surface 播放缩放入场动画，整屏的轨迹层会因此偏离指针。
+        // 屏幕提示类型不参与这些动画。
+        if (!target->interactive) LayerShellQt::Window::get(this)->setScope(u"on-screen-display"_s);
         draw=[this](QPainter& painter){painter.drawPicture(offset,picture);};
     }
     ~Layer() override {settle();}
@@ -148,6 +157,8 @@ HWND__::HWND__(Callback handler,bool interactive):handler(std::move(handler)),in
 }
 HWND__::~HWND__()
 {
+    dimming.removeOne(this);
+    fading.reset();
     std::lock_guard lock(destinations);
     messageReceivers.remove(this);
 }
@@ -192,6 +203,48 @@ void HWND__::present(const QPicture& frame,QSize extent,POINT at)
             layer->place(area);
         } else layer->update();
     }
+}
+// 每次换目标都用新的动画对象：改已结束动画的端点会立刻吐出旧进度上的值，看起来就是一闪。
+void HWND__::ramp(int target,int ms)
+{
+    fading=std::make_unique<QVariantAnimation>();
+    fading->setStartValue(opacity);
+    fading->setEndValue(target);
+    fading->setDuration(std::max(1,ms));
+    QObject::connect(fading.get(),&QVariantAnimation::valueChanged,this,[this](const QVariant& value) {
+        opacity=value.toInt();
+        qCDebug(fadeLog,"Mark opacity %d",opacity);
+        if (!faded.isNull()) present(faded,origin,opacity);
+    });
+    QObject::connect(fading.get(),&QVariantAnimation::finished,this,[this] {
+        // 收尾会销毁动画，不能在它自己的信号里做。
+        if (!opacity) QMetaObject::invokeMethod(this,[this]{ if (!opacity && dimming.contains(this)) finishFade(); },Qt::QueuedConnection);
+    });
+    fading->start();
+}
+void HWND__::fade(const QImage& image,POINT at,int alpha)
+{
+    faded=image;
+    origin=at;
+    const bool leaving=dimming.removeOne(this);
+    const bool rising=!leaving && fading && fading->state()==QAbstractAnimation::Running && fading->endValue().toInt()==alpha;
+    if (!rising && opacity!=alpha) ramp(alpha,150*std::abs(alpha-opacity)/std::max(1,alpha));
+    present(faded,origin,opacity);
+}
+void HWND__::fadeOut()
+{
+    if (dimming.contains(this)) return;
+    if (!opacity) return finishFade();
+    dimming.append(this);
+    ramp(0,150*opacity/204);
+}
+void HWND__::finishFade()
+{
+    dimming.removeOne(this);
+    if (fading) fading->stop();
+    opacity=0;
+    faded={};
+    hide();
 }
 HMONITOR MonitorFromPoint(POINT pt,int mode)
 {
@@ -251,13 +304,13 @@ bool PostMessageW(HWND window,UINT msg,WPARAM w,LPARAM l)
 }
 namespace gestures {
 EdgeMark::~EdgeMark(){destroy();}
-void EdgeMark::hide(){if (m_window) m_window->hide();}
+void EdgeMark::hide(){if (m_window) m_window->fadeOut();}
 void EdgeMark::destroy(){delete std::exchange(m_window,nullptr);}
 void EdgeMark::show(const Rect& r,uint32_t color)
 {
     if (!m_window) m_window=new HWND__;
     QImage image(r.right-r.left,r.bottom-r.top,QImage::Format_ARGB32_Premultiplied);
-    image.fill(QColor::fromRgba(color));
-    m_window->present(image,{r.left,r.top});
+    image.fill(QColor::fromRgb(color)); // 与原版一样只取颜色，不透明度另定
+    m_window->fade(image,{r.left,r.top},204); // 原版的不透明度
 }
 }

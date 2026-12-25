@@ -768,8 +768,26 @@ public:
         taken.setProperty("componentName", u"fixture"_s);
         VERIFY(KGlobalAccel::self()->setShortcut(&taken, {QKeySequence(u"Ctrl+Alt+F8"_s)}, KGlobalAccel::NoAutoloading));
         editor->setHotkey(u"Ctrl+Alt+F8"_s);
-        VERIFY(!editor->hotkeyError().isEmpty());
+        // 冲突时说出占用者。
+        VERIFY(editor->hotkeyError().contains(u"Busy"_s));
         KGlobalAccel::self()->removeAllShortcuts(&taken);
+        // 录制框能交出的单个功能键和带 Meta 的组合，注册后按下都会触发。
+        {
+            QList<std::pair<QString,QByteArray>> keys;
+            const int codes[]={KEY_F1,KEY_F2,KEY_F3,KEY_F4,KEY_F5,KEY_F6,KEY_F7,KEY_F8,KEY_F9,KEY_F10,KEY_F11,KEY_F12};
+            for (int i=0;i<12;++i) keys.append({u"F%1"_s.arg(i+1),"keys:"+QByteArray::number(codes[i])});
+            keys.append({u"Win+Alt+F9"_s,"keys:125,56,67"});
+            for (const auto& [key,press] : keys) {
+                int fired=0;
+                VERIFY(d.bind(90,key,[&]{++fired;}));
+                VERIFY(input(QString::fromLatin1(press)));
+                if (!until([&]{return fired==1;})) {
+                    qCritical()<<"Shortcut did not fire"<<key;
+                    VERIFY(false && "recorded shortcut fires");
+                }
+                d.unbind(90);
+            }
+        }
         editor->setHotkey(u"Ctrl+Alt+F9"_s);
         VERIFY(d.shortcuts.contains(1) && editor->hotkeyError().isEmpty());
         QAction foreign;

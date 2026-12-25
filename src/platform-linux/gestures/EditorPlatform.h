@@ -5,6 +5,7 @@
 #include "PadReader.h"
 #include "PhosphorGlyph.h"
 #include "WindowFrame.h"
+#include "HotkeyRule.h"
 #include <QApplication>
 #include <QFileInfo>
 #include <QStyleHints>
@@ -18,7 +19,7 @@ namespace ws::pluginwindow {
 inline void registerTypes()
 {
     signal(SIGPIPE,SIG_IGN);
-    qmlRegisterTypesAndRevisions<SystemTheme,StyleHook,PhosphorGlyph,WindowFrame,gestureseditor::GestureEditor,
+    qmlRegisterTypesAndRevisions<SystemTheme,StyleHook,PhosphorGlyph,WindowFrame,gestureseditor::GestureEditor,HotkeyRule,
         gestureseditor::PadReader,gestureseditor::RulesModel,gestureseditor::RulesFilter>("WinShun",1);
 }
 inline void writeToStderr(QByteArray text){fwrite(text.data(),1,text.size(),stderr);}

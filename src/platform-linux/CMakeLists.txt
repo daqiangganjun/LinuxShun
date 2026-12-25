@@ -57,6 +57,25 @@ function(upstream_block output file first after)
     file(APPEND "${generated}/upstream-blocks.tsv" "${relative}\t${start_hex}\t${end_hex}\n")
 endfunction()
 
+# 快捷键录制时暂停全局快捷键。主程序的协议代码已由剪贴板连选生成。
+function(winshun_recorder_keys target)
+    target_sources(${target} PRIVATE "${port}/RecorderInhibit.cpp")
+    target_link_libraries(${target} PRIVATE Qt6::GuiPrivate -l:libwayland-client.so.0)
+    if(target STREQUAL "WinShun")
+        return()
+    endif()
+    set(wayland "${repo}/build/deps/kde/usr")
+    set(xml "${wayland}/share/wayland-protocols/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml")
+    set(base "${CMAKE_CURRENT_BINARY_DIR}/recorder-${target}")
+    add_custom_command(OUTPUT "${base}/recorder-inhibit.h" "${base}/recorder-inhibit.c"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${base}"
+        COMMAND "${wayland}/bin/wayland-scanner" client-header "${xml}" "${base}/recorder-inhibit.h"
+        COMMAND "${wayland}/bin/wayland-scanner" private-code "${xml}" "${base}/recorder-inhibit.c"
+        DEPENDS "${xml}" VERBATIM)
+    target_sources(${target} PRIVATE "${base}/recorder-inhibit.h" "${base}/recorder-inhibit.c")
+    target_include_directories(${target} PRIVATE "${base}" "${wayland}/include")
+endfunction()
+
 include(${repo}/cmake/Download.cmake)
 winshun_configure_mirrors("${CMAKE_CURRENT_BINARY_DIR}/GitHubMirrors.h")
 add_library(miniz STATIC ${repo}/third_party/miniz/miniz.c)
@@ -109,3 +128,17 @@ install(CODE [=[
     endforeach()
 ]=])
 endif()
+
+# 插件和主程序的界面在任何测试里报脚本错误都算失败，免得缺注册的类型只在点到那一行时才暴露。
+function(winshun_fail_on_script_errors directory)
+    get_property(tests DIRECTORY "${directory}" PROPERTY TESTS)
+    foreach(test IN LISTS tests)
+        set_property(TEST "${test}" DIRECTORY "${directory}" APPEND PROPERTY FAIL_REGULAR_EXPRESSION
+            "[.]qml:[0-9]+[^\n]*(ReferenceError|TypeError)")
+    endforeach()
+    get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(child IN LISTS children)
+        winshun_fail_on_script_errors("${child}")
+    endforeach()
+endfunction()
+winshun_fail_on_script_errors("${CMAKE_CURRENT_SOURCE_DIR}")

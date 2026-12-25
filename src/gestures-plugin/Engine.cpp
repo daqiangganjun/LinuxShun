@@ -886,7 +886,7 @@ HWND Engine::movableAt(POINT pt)
 #ifdef _WIN32
     if (!root || shellWindow(root) || shellFlyout(root) || (!shared()->settings.fullScreen && fullScreen(root)) || ::IsHungAppWindow(root))
 #else
-    if (!root || (!shared()->settings.fullScreen && fullScreen(root)))
+    if (!root || root==desktop::shellSurface || (!shared()->settings.fullScreen && fullScreen(root)))
 #endif
         return nullptr;
     return root;
@@ -2800,8 +2800,15 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
 #endif
         break;
     case Builtin::Mute: sendKeys({VK_VOLUME_MUTE}); break;
+#ifdef __linux__
+    case Builtin::VolumeUp: case Builtin::VolumeDown:
+        if (const int step=shared()->settings.volumeStep) desktop::volume(builtin==Builtin::VolumeUp?step:-step);
+        else sendKeys({uint16_t(builtin==Builtin::VolumeUp?VK_VOLUME_UP:VK_VOLUME_DOWN)});
+        break;
+#else
     case Builtin::VolumeUp: sendKeys({VK_VOLUME_UP}); break;
     case Builtin::VolumeDown: sendKeys({VK_VOLUME_DOWN}); break;
+#endif
 #ifdef _WIN32
     case Builtin::BrightnessUp: m_brightness.step(target.at, clampBrightnessStep(shared()->settings.brightnessStep)); break;
     case Builtin::BrightnessDown: m_brightness.step(target.at, -clampBrightnessStep(shared()->settings.brightnessStep)); break;

@@ -412,7 +412,8 @@ public slots:
         auto v=shared->view.load();
         HWND hit=nullptr;
         const auto uuid=QUuid(id);
-        if (!uuid.isNull()) for (auto w:v->stacking) {
+        if (id==u"shell") hit=shellSurface;
+        else if (!uuid.isNull()) for (auto w:v->stacking) {
             if (QUuid(v->windows.value(w).uuid)==uuid) {hit=w;break;}
         }
         shared->hit=hit;
@@ -463,7 +464,7 @@ function moved() {
     if (!alive) return;
     const p=workspace.cursorPos;
     const w=workspace.windowAt(p,1)[0];
-    const id=w && !w.dock && !w.desktopWindow && !w.specialWindow ? String(w.internalId) : "";
+    const id=!w ? "" : w.desktopWindow || w.dock ? "shell" : w.specialWindow ? "" : String(w.internalId);
     callDBus(owner,"/Gestures","org.linuxshun.Gestures","moved",Math.round(p.x),Math.round(p.y),id);
 }
 function observe(w) {
@@ -489,6 +490,8 @@ watch.start();
 workspace.cursorPosChanged.connect(moved);
 workspace.windowActivated.connect(moved);
 workspace.windowAdded.connect(observe);
+workspace.windowAdded.connect(moved);
+workspace.windowRemoved.connect(moved);
 workspace.windowList().forEach(observe);
 moved();
 )").arg(bus.baseService(),script).toUtf8();

@@ -1,6 +1,6 @@
 set(PROJECT_SOURCE_DIR "${repo}")
 file(GLOB own CONFIGURE_DEPENDS "${editor}/qml/*.qml")
-list(APPEND own "${src}/capture-plugin/qml/SettingsSearch.qml")
+list(APPEND own "${src}/capture-plugin/qml/SettingsSearch.qml" "${CMAKE_CURRENT_SOURCE_DIR}/VolumeStepRow.qml")
 # 只在生成副本中补平台选项。
 foreach(name GeneralPage ActionPicker ProgramPicker)
     set(original "${editor}/qml/${name}.qml")
@@ -10,6 +10,13 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
     if(name STREQUAL "GeneralPage")
         set(anchor [=[        SettingRow {
             title: qsTr("触发手势的鼠标按键")]=])
+        set(step [=[        SettingRow {
+            title: qsTr("暂停鼠标手势")]=])
+        string(FIND "${body}" "${step}" found)
+        if(found LESS 0)
+            message(FATAL_ERROR "Review the volume step row anchor")
+        endif()
+        string(REPLACE "${step}" "        VolumeStepRow { editor: page.editor }\n${step}" body "${body}")
         string(REPLACE "${anchor}" [=[        SettingRow {
             title: qsTr("手势鼠标")
             description: qsTr("只接管选中的纯鼠标。登录后首次使用需要管理员授权。要恢复普通鼠标，按 Ctrl+Alt+Shift+F12。")
@@ -89,11 +96,13 @@ endforeach()
 winshun_window_qml(qml images OWN ${own}
     SHARED ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead SettingRow
            SettingRowMarks SettingRowTip PageTabs ScopeTabs ScopeTabSub ScopeTabPluginSub Chip SettingTextArea)
-qt_add_executable(WinShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/EditorLink.cpp ${editor}/EditorLink.h ${edit_sources})
+qt_add_executable(WinShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/EditorLink.cpp ${editor}/EditorLink.h ${edit_sources}
+    "${repo}/src/app/HotkeyRule.h")
 qt_add_qml_module(WinShunGesturesEditor URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" QML_FILES ${qml} RESOURCES ${images})
 target_link_libraries(WinShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop -l:libudev.so.1)
 winshun_phosphor(WinShunGesturesEditor)
+winshun_recorder_keys(WinShunGesturesEditor)
 qt_add_resources(WinShunGesturesEditor gestureBrand PREFIX /branding BASE "${repo}/resources" FILES "${repo}/resources/logo.svg")
 foreach(lang IN ITEMS en ru)
     set(ts "${editor}/i18n/gestures_${lang}.ts")
@@ -103,3 +112,12 @@ foreach(lang IN ITEMS en ru)
     list(APPEND translations "${qm}")
 endforeach()
 qt_add_resources(WinShunGesturesEditor gestureTranslations PREFIX /i18n BASE "${generated}" FILES ${translations})
+
+# 同一套编辑器源码和界面，换一个入口做加载与录键检查。
+qt_add_executable(gesture_editor_check EditorCheck.cpp ${edit_sources} "${repo}/src/app/HotkeyRule.h")
+qt_add_qml_module(gesture_editor_check URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/check/WinShun" QML_FILES ${qml} RESOURCES ${images})
+target_link_libraries(gesture_editor_check PRIVATE gesture_rules wscapture plugin_desktop Qt6::Test -l:libudev.so.1)
+winshun_phosphor(gesture_editor_check)
+add_test(NAME gesture_editor_load COMMAND gesture_editor_check)
+set_tests_properties(gesture_editor_load PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
