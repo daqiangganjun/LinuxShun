@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "../../plugin/Runner.h"
 #include "Tools.h"
 #include <QPainter>
 #include <QPainterPath>
@@ -414,6 +415,20 @@ void App::syncCaptureKeys(bool refresh)
 
 void App::attachDesktop()
 {
+    // 截图进程在标准错误里报告取帧耗时，偏慢时记进诊断。启动它的对象按需创建，见到时再挂接。
+    connect(m_pluginHost.get(), &plugin::Host::stateChanged, this, [this] {
+        for (auto* runner : m_pluginHost->findChildren<plugin::Runner*>()) {
+            if (runner->property("watched").toBool()) continue;
+            runner->setProperty("watched", true);
+            connect(runner, &plugin::Runner::stderrLine, this, [this](std::uint64_t, const QString& text) {
+                if (text.startsWith(u"Capture latency ")) {
+                    const auto grab = QJsonDocument::fromJson(text.mid(16).toUtf8()).object().value(u"grab"_s).toDouble();
+                    if (grab > 200) m_desktop->note("capture-grab-slow-ms", int(grab));
+                } else if (text.startsWith(u"Capture watchdog cancelled")) m_desktop->note("capture-watchdog-cancelled", 1);
+                else if (text == u"Gesture pointer sample was late") m_desktop->note("gesture-pointer-late", 1);
+            });
+        }
+    });
     integration::attach(this, &m_settingsReload, m_desktop.get(), &m_settings, m_apps.get(), m_history.get(), m_favorites.get(),
         [this]() -> QQmlEngine* { if (!m_qml && !createWindow()) return nullptr; return m_qml.get(); },
         [this](const QString& command) { handleCommand(command); }, m_pluginHost.get());

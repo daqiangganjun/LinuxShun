@@ -157,8 +157,11 @@ QStringList filesUnder(const std::wstring& folder)
         if (it->is_regular_file())
             out.push_back(qs(std::filesystem::relative(it->path(), folder).wstring()));
 #else
-    for (const auto& it:std::filesystem::recursive_directory_iterator(narrow(folder),ec))
-        if (it.is_regular_file()) out.append(qs8(std::filesystem::relative(it.path(),narrow(folder)).string()));
+    // 传输线程随时会删掉 .wspart，遍历和取路径都不能因此抛异常。
+    for (auto it=std::filesystem::recursive_directory_iterator(narrow(folder),ec); !ec && it!=std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code gone;
+        if (it->is_regular_file(gone)) out.append(qs8(it->path().lexically_relative(narrow(folder)).string()));
+    }
 #endif
 #ifdef _WIN32
     }
@@ -2199,6 +2202,27 @@ private slots:
         QVERIFY(filesUnder(m_folder).isEmpty());
     }
 
+#ifndef _WIN32
+    // 别的线程正在增删文件时，遍历不能抛异常。
+    void listingSurvivesRemoval()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        std::atomic<bool> stop {false};
+        std::thread churn([&] {
+            const auto path = std::filesystem::path(folder.path().toStdString()) / "big.bin.wspart";
+            while (!stop) {
+                std::ofstream(path) << 'x';
+                std::error_code gone;
+                std::filesystem::remove(path, gone);
+            }
+        });
+        const auto joined = qScopeGuard([&] { stop = true; churn.join(); });
+        QElapsedTimer clock;
+        for (clock.start(); clock.elapsed() < 800;)
+            QVERIFY(filesUnder(folder.path().toStdWString()).size() <= 1);
+    }
+#endif
     void cancelMidFile_data()
     {
         QTest::addColumn<QString>("how");

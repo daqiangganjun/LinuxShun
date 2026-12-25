@@ -320,6 +320,8 @@ void App::toggleClipboard(std::optional<std::uint64_t> pressedAt,QString trigger
         }
         if (!m_clipboard->active() && modifiers && (heldClipboardKeys() & modifiers) == modifiers)
             new ClipboardHold(m_clipWatcher.get(),m_clipboard.get(), trigger.section(u'+', 0, -2), modifiers,chord[0].key());
+        else if (!m_clipboard->active() && modifiers)
+            m_desktop->note("clipboard-hold-modifiers-not-seen", int(heldClipboardKeys().toInt() >> 25)); // 修饰键状态未到，不进入连选，也不会自动粘贴
     }
     const bool pinnedUp = m_clipboard->pinned() && m_clipWindow && m_clipWindow->isVisible();
     if (m_clipWindow && m_clipWindow->isVisible() && seenBy(m_clipRevealedAt, pressedAt.value_or(steadyMs()))) {

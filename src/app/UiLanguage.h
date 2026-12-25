@@ -4,6 +4,9 @@
 #include <QDebug>
 #include <QLocale>
 #include <QTranslator>
+#ifdef __linux__
+#include "../platform-linux/i18n/LinuxTexts.h"
+#endif
 
 namespace ws::uiLanguage {
 
@@ -24,6 +27,9 @@ inline void apply(QTranslator& translator, const QString& catalog, const QString
     const QString id = code(locale.language());
     QCoreApplication::removeTranslator(&translator);
     QLocale::setDefault(QLocale(id));
+#ifdef __linux__
+    linuxtexts::use(id != u"zh");
+#endif
     if (id == u"zh")
         return;
     const QString path = u":/i18n/"_s + catalog + u"_"_s + id + u".qm"_s;

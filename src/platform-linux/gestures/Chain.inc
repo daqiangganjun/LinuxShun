@@ -121,6 +121,10 @@ if (mode.startsWith(u"installed-")) {
             QTest::qWait(45);
         }
     };
+    // 上边框画出来才算显示，此前的点击会落到下面的编辑窗口。
+    auto barDrawn=[&](const QString& name) {
+        return wait([&]{const auto shown=picture(name);return !shown.isNull() && shown.pixelColor(560,421).lightness()<230;},6000);
+    };
     if (capture) {
         CHECK(draw(true) && wait([&]{return events().contains("Capture presented");}));
         device.move(315,275);device.button(true);device.move(552,390);device.move(815,555);device.button(false);
@@ -153,7 +157,7 @@ if (mode.startsWith(u"installed-")) {
     } else {
         CHECK(select(words));
         if (toolbar) {
-            CHECK(!picture(u"bar"_s).isNull());
+            CHECK(barDrawn(u"bar"_s));
             pressAt(509,442);
         } else CHECK(draw(true));
         CHECK(wait([&]{return read(root+u"/requested"_s).contains(words.toUtf8()) && events().contains("provider=openai");},4500));
@@ -164,7 +168,7 @@ if (mode.startsWith(u"installed-")) {
         if (toolbar) {
             const auto payload=u"QR test 2026"_s;
             CHECK(select(payload));
-            CHECK(!picture(u"bar-qr"_s).isNull());
+            CHECK(barDrawn(u"bar-qr"_s));
             pressAt(606,442);
             // 窗口画出二维码后再点，负载高时固定等待会点到窗口出现之前。
             CHECK(wait([&]{const auto shown=picture(u"qr"_s);return !shown.isNull() && shown.pixelColor(628,495).lightness()<60;}));

@@ -195,7 +195,7 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
     }
 
     if (QGuiApplication::platformName() == u"wayland") {
-        auto args=QStringList{u"--watch-compositor"_s};
+        auto args=QStringList{u"--watch-compositor"_s,component};
         if (!Settings::profile().isEmpty()) args << Settings::profile();
         watcher=new QProcess(qApp);
         watcher->setProcessChannelMode(QProcess::ForwardedChannels);

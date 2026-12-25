@@ -1,6 +1,6 @@
 set(share "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share")
 set(executable "${CMAKE_INSTALL_PREFIX}/bin/WinShun")
-function(menu command text mime field)
+function(menu command text english mime field)
     set(action "linuxshun-${command}")
     set(limit "")
     if(field STREQUAL "%f")
@@ -15,16 +15,17 @@ X-KDE-Priority=TopLevel
 ${limit}
 [Desktop Action ${action}]
 Name=${text}
+Name[en]=${english}
 Icon=org.linuxshun.WinShun
 Exec=\"${executable}\" --${command} ${field}
 ")
     file(CHMOD "${share}/kio/servicemenus/${action}.desktop" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endfunction()
-menu(search-in "用 Win顺 搜索此处" inode/directory %f)
-menu(pin "贴到屏幕（Win顺）" image/* %F)
-menu(hang "挂到晾衣绳（Win顺）" image/* %F)
-menu(read-text "识别文字（Win顺）" image/* %f)
-menu(show-preview "预览（Win顺）" application/octet-stream %f)
+menu(search-in "用 Win顺 搜索此处" "Search here with WinShun" inode/directory %f)
+menu(pin "贴到屏幕（Win顺）" "Pin to screen (WinShun)" image/* %F)
+menu(hang "挂到晾衣绳（Win顺）" "Hang on the clothesline (WinShun)" image/* %F)
+menu(read-text "识别文字（Win顺）" "Read text (WinShun)" image/* %f)
+menu(show-preview "预览（Win顺）" "Preview (WinShun)" application/octet-stream %f)
 file(WRITE "${share}/applications/org.linuxshun.URL.desktop" "[Desktop Entry]
 Type=Application
 Name=LinuxShun URL Handler

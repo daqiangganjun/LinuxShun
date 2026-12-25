@@ -2,6 +2,7 @@
 #include "ServiceMenus.h"
 #include "Accessibility.h"
 #include "Probe.h"
+#include "FocusShortcut.h"
 #include "Desktop.h"
 #include "DesktopSearch.h"
 #include "Suggestions.h"
@@ -161,6 +162,9 @@ public:
     QPointer<QQuickWindow> window;
     QVariantList entries;
     Probe probe{this};
+    QTimer guard;
+    FocusShortcut jumpKey{u"open82"_s,u"文件对话框跳转"_s,QKeySequence(Qt::CTRL|Qt::Key_G),this};
+    FocusShortcut previewKey{u"open83"_s,u"预览选中的文件"_s,QKeySequence(Qt::CTRL|Qt::ALT|Qt::Key_Space),this};
     Front target;
     QJsonObject dialog;
     quint64 generation = 0;
@@ -191,6 +195,25 @@ public:
             focus();
         }
     }
+    // 不依赖窗口通知一定会到。按键登记期间每秒核对一次，窗口不在前台或程序已退出就归还。
+    void watch()
+    {
+        if (!guard.interval()) guard.callOnTimeout(this,[this] {
+            const auto free=FocusShortcut::State::Free;
+            if (jumpKey.state()==free && previewKey.state()==free) return guard.stop();
+            const bool alive=QFileInfo::exists(u"/proc/%1"_s.arg(target.pid));
+            if (alive && front()==target) return;
+            // 十进制各位依次为：程序仍在、列表显示中、正在返回对话框、当前有活动窗口。
+            desktop->note("focus-shortcut-left-behind",1000*alive+100*visible()+10*returning+(front().pid>0));
+            qWarning("Focus shortcut was still held after its window lost focus");
+            if (visible()) dismiss();
+            returning=false;
+            jumpKey.release();
+            previewKey.release();
+            focus();
+        });
+        guard.start(1000);
+    }
     bool same() const { return accessibility().enabled() && !desktop->stopping && target.pid > 0 && front() == target && !paste::screenLocked(); }
     bool matches(const QJsonObject& result) const
     {
@@ -206,6 +229,16 @@ public:
             if (stamp==generation && same()) done(std::move(result));
         });
     }
+    // 目标程序繁忙时，只读查询会超时返回空，在时限内重试。带写入的请求只发一次。
+    void ask(const QJsonObject& args, std::function<void(QJsonObject)> done, QDeadlineTimer until = QDeadlineTimer(2000))
+    {
+        inspect(args,[this,args,done=std::move(done),until](QJsonObject result) mutable {
+            if (!result.isEmpty() || until.hasExpired()) return done(std::move(result));
+            QTimer::singleShot(20,this,[this,args,done=std::move(done),until,stamp=generation]() mutable {
+                if (stamp==generation && same()) ask(args,std::move(done),until);
+            });
+        });
+    }
     void focus()
     {
         const auto current = front();
@@ -213,16 +246,16 @@ public:
         const bool allowed=accessibility().enabled() && !paste::screenLocked() && !desktop->stopping;
         if (allowed && (visible() || returning) && (!current.pid || current == target)
             && paste::authorized() && panel->settings->dialogJump) {
-            if (!current.pid) desktop->unbind(82);
-            else if (!visible() && !desktop->shortcuts.contains(82)) discover(false,QDeadlineTimer(0));
+            if (!current.pid) jumpKey.release();
+            else if (!visible() && jumpKey.state()==FocusShortcut::State::Free) discover(false);
             return;
         }
         ++generation;
         returning=false;
         probe.cancel(!allowed);
         copying = false;
-        desktop->unbind(82);
-        desktop->unbind(83);
+        jumpKey.release();
+        previewKey.release();
         moving = false;
         if (visible()) dismiss();
         target = current;
@@ -234,30 +267,39 @@ public:
             || target.id == u"xdg-desktop-portal-kde" || target.id == u"org.kde.xdg-desktop-portal-kde";
         if (!dolphin && !portal && !target.transient) return;
         if (dolphin ? !panel->settings->spacePreview : !panel->settings->dialogJump || !paste::authorized()) return;
-        // KWin 激活和 AT-SPI 注册并不同步，先试一次，只为尚未就绪的窗口留出时间。
-        // 单次查询最长 215 毫秒，时限要容得下一次超时后的重试。
-        QTimer::singleShot(0,this,[this,stamp=generation,dolphin,until=QDeadlineTimer(1000)] {
-            if (stamp == generation && same()) discover(dolphin,until);
+        QTimer::singleShot(0,this,[this,stamp=generation,dolphin] {
+            if (stamp == generation && same()) discover(dolphin);
         });
     }
-    void discover(bool dolphin,QDeadlineTimer until)
+    void discover(bool dolphin)
     {
-        inspect({},[this,dolphin,until](QJsonObject result) {
-            if (result.isEmpty()) {
-                if (!until.hasExpired()) QTimer::singleShot(20,this,[this,dolphin,until,stamp=generation] {
-                    if (stamp == generation && same()) discover(dolphin,until);
+        QElapsedTimer opened;
+        opened.start();
+        discover(dolphin,opened);
+    }
+    // KWin 激活和 AT-SPI 注册并不同步。第一秒密集重试，之后放慢，
+    // 只要窗口还在前台就再等十秒，程序忙过之后仍能登记。
+    // 刚切换时父窗口可能还显示为活动窗口，查到不相关的窗口也要再看几次。
+    void discover(bool dolphin,QElapsedTimer opened)
+    {
+        inspect({},[this,dolphin,opened](QJsonObject result) {
+            if (!result.contains(u"kind"_s)) {
+                const auto waited=opened.elapsed();
+                if (waited<(result.isEmpty() ? 10000 : 3000)) QTimer::singleShot(waited<1000 ? 20 : 400,this,[this,dolphin,opened,stamp=generation] {
+                    if (stamp == generation && same()) discover(dolphin,opened);
                 });
+                // 只影响本功能。普通对话框也会走到这里，不提示用户。
+                else desktop->note(result.isEmpty() ? "dialog-no-accessibility-reply-ms" : "dialog-not-a-file-chooser-ms",int(waited));
                 return;
             }
-            if (!result.contains(u"kind"_s)) return;
             dialog = result;
             if (dolphin && result.value(u"kind"_s).toString() == u"dolphin") {
-                if (!desktop->bind(83,u"Ctrl+Alt+Space"_s,[this]{preview();}))
-                    showDesktopError(tr("Dolphin 预览快捷键 Ctrl+Alt+Space 已被占用。"));
+                previewKey.take([this]{preview();},[]{showDesktopError(tr("Dolphin 预览快捷键 Ctrl+Alt+Space 已被占用。"));});
+                watch();
             } else if (!dolphin && paste::authorized() && panel->settings->dialogJump
                        && (result.value(u"kind"_s).toString() == u"kde" || result.value(u"kind"_s).toString() == u"gtk")) {
-                if (!desktop->bind(82,u"Ctrl+G"_s,[this]{popup();}))
-                    showDesktopError(tr("文件对话框快捷键 Ctrl+G 已被占用。"));
+                jumpKey.take([this]{popup();},[]{showDesktopError(tr("文件对话框快捷键 Ctrl+G 已被占用。"));});
+                watch();
             }
         });
     }
@@ -265,7 +307,7 @@ public:
     {
         if (!same() || copying || !panel->settings->spacePreview) return;
         copying = true;
-        inspect({{u"selection"_s,true}},[this](QJsonObject result) {
+        ask({{u"selection"_s,true}},[this](QJsonObject result) {
             copying=false;
             const auto path=result.value(u"path"_s).toString();
             if (!matches(result) || !path.startsWith(u'/'))
@@ -289,7 +331,7 @@ public:
         }
         if (settings.dialogBarSuggestRecent && settings.recordHistory)
             request.insert(u"recent"_s,QJsonArray::fromStringList(panel->history->items().mid(0,40)));
-        inspect(request,[this](QJsonObject result) {
+        ask(request,[this](QJsonObject result) {
             moving = false;
             if (!matches(result)) return focus();
             dialogbar::SuggestionInputs input;
@@ -371,7 +413,7 @@ public:
             if (stamp!=generation) return;
             returning=false;
             if (!same() || !path.startsWith(u'/') || path.contains(u'\n') || path.contains(u'\r')) return failure("focus");
-            inspect({{u"directory"_s,path}},[this,path](QJsonObject result) {
+            ask({{u"directory"_s,path}},[this,path](QJsonObject result) {
                 if (!matches(result) || !chord(target,KEY_L)) return failure("location shortcut");
                 auto folder=QDir::cleanPath(path);
                 if (!folder.endsWith(u'/')) folder+=u'/';
@@ -449,7 +491,11 @@ void attach(App* app, QTimer* reload, Desktop* desktop, Settings* settings, AppC
     QObject::connect(reload,&QTimer::timeout,jump,&Jump::update,Qt::QueuedConnection);
     QTimer::singleShot(0,jump,[jump] {
         jump->update();
-        observe(jump,[jump]{jump->focus();});
+        observe(jump,[jump] {
+            // 只在隔离测试中模拟通知丢失。
+            if (isolatedTest() && QFileInfo::exists(qEnvironmentVariable("WORK")+u"/deaf"_s)) return;
+            jump->focus();
+        });
     });
 }
 }

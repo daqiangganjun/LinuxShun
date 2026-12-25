@@ -24,12 +24,14 @@ adapt("    id: body\n" [=[    id: body
         id: pages
         anchors.fill: parent
         active: body.preview.kind === FilePreview.Picture && body.preview.pageSource.toString().length > 0
+        // 延后执行时页面可能已随文件切换销毁，经由常驻的 Loader 转发。
+        function refit() { if (item) item.fit() }
         sourceComponent: Pdf.PdfMultiPageView {
             id: reader
             objectName: "documentPages"
             document: Pdf.PdfDocument {
                 source: body.preview.pageSource
-                onPageCountChanged: function() { if (reader.document && reader.document.pageCount > 0) Qt.callLater(reader.fit) }
+                onPageCountChanged: function() { if (reader.document && reader.document.pageCount > 0) Qt.callLater(pages.refit) }
             }
             function fit() {
                 if (width > 32 && document.pageCount)

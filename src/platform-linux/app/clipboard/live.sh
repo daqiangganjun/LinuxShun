@@ -14,7 +14,9 @@ printf '[Desktop Entry]\nType=Application\nName=Clipboard source\nName[zh_CN]=�
 cp "$(dirname "$bin")/../share/applications/org.linuxshun.WinShun.desktop" "$apps/"
 if [[ ${4:-} == hotkeys ]]; then
     # 保留系统监视器的冲突组合键，限制其在冷启动测试中的作用。
-    printf '[Desktop Entry]\nType=Application\nName=System Monitor\nExec=/usr/bin/touch "%s/monitor-called"\nX-KDE-Shortcuts=Meta+Esc\n' "$work" >"$apps/org.kde.plasma-systemmonitor.desktop"
+    # KWin 从 kglobalaccel 目录读取这类快捷键，放在 applications 里不会生效，会打开真正的系统监视器。
+    mkdir -p "$work/home/.local/share/kglobalaccel"
+    printf '[Desktop Entry]\nType=Application\nName=System Monitor\nExec=/usr/bin/touch "%s/monitor-called"\nX-KDE-Shortcuts=Meta+Esc\n' "$work" >"$work/home/.local/share/kglobalaccel/org.kde.plasma-systemmonitor.desktop"
 fi
 if [[ ${4:-} == host2 ]]; then
     prefix=$work/prefix

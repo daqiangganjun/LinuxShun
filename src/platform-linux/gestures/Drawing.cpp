@@ -4,10 +4,64 @@
 #include <QMouseEvent>
 #include <QSurfaceFormat>
 #include "../plugins/Desktop.h"
+#include <qpa/qplatformwindow_p.h>
+#include <QtGui/qguiapplication_platform.h>
+#include <cstring>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
 #include "EdgeMark.h"
 using namespace Qt::StringLiterals;
 
+class Layer;
+namespace {
+// 全程序共用的 1×1 透明缓冲。
+wl_buffer* transparent()
+{
+    static wl_buffer* pixel=[]() -> wl_buffer* {
+        auto* app=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        if (!app) return nullptr;
+        wl_shm* shm=nullptr;
+        auto* queue=wl_display_create_queue(app->display());
+        auto* wrapper=static_cast<wl_display*>(wl_proxy_create_wrapper(app->display()));
+        wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(wrapper),queue);
+        auto* registry=wl_display_get_registry(wrapper);
+        wl_proxy_wrapper_destroy(wrapper);
+        static constexpr wl_registry_listener found{
+            [](void* data,wl_registry* r,uint32_t id,const char* name,uint32_t) {
+                if (!std::strcmp(name,wl_shm_interface.name))
+                    *static_cast<wl_shm**>(data)=static_cast<wl_shm*>(wl_registry_bind(r,id,&wl_shm_interface,1));
+            },[](void*,wl_registry*,uint32_t){}};
+        wl_registry_add_listener(registry,&found,&shm);
+        wl_display_roundtrip_queue(app->display(),queue);
+        wl_buffer* buffer=nullptr;
+        const int fd=::memfd_create("transparent",MFD_CLOEXEC);
+        if (shm && fd>=0 && !::ftruncate(fd,4)) {
+            auto* pool=wl_shm_create_pool(shm,fd,4);
+            buffer=wl_shm_pool_create_buffer(pool,0,1,1,4,WL_SHM_FORMAT_ARGB8888);
+            wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(buffer),nullptr);
+            wl_shm_pool_destroy(pool);
+        }
+        if (fd>=0) ::close(fd);
+        if (shm) wl_shm_destroy(shm);
+        wl_registry_destroy(registry);
+        wl_event_queue_destroy(queue);
+        return buffer;
+    }();
+    return pixel;
+}
+QList<Layer*> leaving;
+std::vector<std::function<void()>> waiting;
+bool confirming=true;
+}
+void whenOverlaysGone(std::function<void()> job)
+{
+    if (!leaving.isEmpty()) waiting.push_back(std::move(job));
+    else job();
+}
+
 class Layer final : public ws::plugins::Layer {
+    wl_callback* composed=nullptr;
 public:
     HWND owner;
     QPointer<QScreen> output;
@@ -17,24 +71,72 @@ public:
     {
         draw=[this](QPainter& painter){painter.drawPicture(offset,picture);};
     }
+    ~Layer() override {settle();}
+    bool usable() const {return owner && !leaving.contains(this);}
+    void settle()
+    {
+        if (composed) wl_callback_destroy(std::exchange(composed,nullptr));
+        if (leaving.removeOne(this) && leaving.isEmpty())
+            for (auto& job:std::exchange(waiting,{})) job();
+    }
+    // 先换成透明内容，合成器画过之后再撤下窗口。直接撤下时 KWin 会对原内容播放关闭动画，
+    // 紧接着的截图就会拍到轨迹。直接提交缓冲，不让 Qt 重画整屏，免得拖慢随后出现的工具条。
+    void retire()
+    {
+        auto* native=nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+        auto* surface=isExposed() && native ? native->surface() : nullptr;
+        auto* clear=confirming && surface ? transparent() : nullptr;
+        if (!confirming && !owner) { delete this; return; }
+        if (!clear) return leave();
+        if (leaving.contains(this)) return;
+        leaving.append(this);
+        composed=wl_surface_frame(surface);
+        static constexpr wl_callback_listener done{[](void* layer,wl_callback*,uint32_t){static_cast<Layer*>(layer)->leave();}};
+        wl_callback_add_listener(composed,&done,this);
+        wl_surface_attach(surface,clear,0,0);
+        wl_surface_damage(surface,0,0,INT_MAX,INT_MAX);
+        wl_surface_commit(surface);
+        // 屏幕关闭时不会再有回执。
+        QTimer::singleShot(1000,this,[this,sent=composed]{
+            if (!sent || composed!=sent) return;
+            qWarning("The compositor did not confirm that an overlay was cleared");
+            leave();
+        });
+    }
+    void leave()
+    {
+        // 可交互的窗口留着复用。
+        if (owner) { hide(); settle(); }
+        else deleteLater();
+    }
     void mouseMoveEvent(QMouseEvent* e) override
     {
         auto pt=e->position().toPoint()-offset;
-        if (owner->hovered) owner->hovered({pt.x(),pt.y()});
+        if (usable() && owner->hovered) owner->hovered({pt.x(),pt.y()});
     }
     void mousePressEvent(QMouseEvent* e) override
     {
-        if (e->button()!=Qt::LeftButton || !owner->pressed) return;
+        if (e->button()!=Qt::LeftButton || !usable() || !owner->pressed) return;
         auto pt=e->position().toPoint()-offset;
         owner->pressed({pt.x(),pt.y()});
     }
     void mouseReleaseEvent(QMouseEvent* e) override
     {
-        if (e->button()!=Qt::LeftButton || !owner->clicked) return;
+        if (e->button()!=Qt::LeftButton || !usable() || !owner->clicked) return;
         auto pt=e->position().toPoint()-offset;
         owner->clicked({pt.x(),pt.y()});
     }
 };
+void confirmOverlays(bool on)
+{
+    confirming=on;
+    if (on) return;
+    waiting.clear();
+    for (auto* layer:QList(leaving)) {
+        if (layer->owner) { layer->hide(); layer->settle(); }
+        else delete layer;
+    }
+}
 namespace {
 std::mutex destinations;
 QMap<HWND,std::shared_ptr<int>> messageReceivers;
@@ -51,8 +153,14 @@ HWND__::~HWND__()
 }
 void HWND__::hide()
 {
-    for (auto& layer:layers) layer->hide();
-    if (!interactive) layers.clear();
+    if (interactive) {
+        for (auto& layer:layers) if (layer->isVisible()) layer->retire();
+        return;
+    }
+    for (auto& layer:std::exchange(layers,{})) {
+        layer->owner=nullptr;
+        layer.release()->retire();
+    }
 }
 void HWND__::present(const QImage& image,POINT at,int alpha)
 {
@@ -77,6 +185,7 @@ void HWND__::present(const QPicture& frame,QSize extent,POINT at)
         auto it=std::ranges::find_if(layers,[&](auto& entry){return entry->output==screen;});
         Layer* layer=it!=layers.end()?it->get():layers.emplace_back(std::make_unique<Layer>(screen,this)).get();
         const auto area=interactive?box.intersected(bounds):bounds;
+        if (leaving.contains(layer)) { layer->hide(); layer->settle(); }
         layer->picture=frame;
         layer->offset=box.topLeft()-area.topLeft();
         if (!layer->isVisible() || interactive || layer->size()!=area.size()) {
