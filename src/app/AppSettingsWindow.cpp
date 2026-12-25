@@ -115,6 +115,7 @@
 
 #else
 #include "Desktop.h"
+#include "LayerFocus.h"
 #include "ClipImportJob.h"
 #include "SavedWindowSize.h"
 #include "FilePreview.h"
@@ -747,6 +748,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
     win::bringToFront(m_settingsWindow);
 #else
     m_settingsWindow->showNormal();
+    layerfocus::yield(m_window);
 #endif
     m_settingsWindow->requestActivate();
 }

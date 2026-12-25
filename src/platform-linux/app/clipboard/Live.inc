@@ -48,12 +48,51 @@
                 QElapsedTimer limit;
                 limit.start();
                 app.showLauncher();
-                CHECK_CLIP(until([&]{ return w->property("focusFailed").toBool() && focus(); },1900));
-                CHECK_CLIP(limit.elapsed()<2000 && input(u"letter"_s));
+                CHECK_CLIP(until([&]{ return w->property("focusFailed").toBool(); },1900) && limit.elapsed()<2000);
+                // 程序已放开键盘，原窗口何时重新激活由 KWin 决定。
+                CHECK_CLIP(until(focus) && input(u"letter"_s));
+                CHECK_CLIP(w->isVisible() && !w->isActive() && app.m_launcher->query().isEmpty());
                 app.hideLauncher();
             }
             CHECK_CLIP(until([&]{ return send(u"inserted"_s)==u"zzzz"; }));
-            w->setProperty("focusFault",{});
+            // 没取到焦点的窗口留在原处。点一下就能打字，之后点别处照常收起。
+            auto lost=[&]{
+                w->setProperty("focusFault",QByteArray("timeout"));
+                app.showLauncher();
+                const bool ok=until([&]{return w->property("focusFailed").toBool();},1900) && until([&]{return focus() && w->isVisible();});
+                w->setProperty("focusFault",{});
+                return ok;
+            };
+            CHECK_CLIP(lost() && step(u"30-unfocused"_s));
+            app.hideLauncher();
+            const auto field=[&]{
+                const auto at=LayerShellQt::Window::get(w)->margins();
+                return u"click-%1-%2"_s.arg(at.left()+w->width()/3).arg(at.top()+32);
+            };
+            CHECK_CLIP(lost() && input(field()));
+            CHECK_CLIP(until([&]{return w->isActive() && w->property("receivedFocus").toBool();}));
+            CHECK_CLIP(input(u"letter"_s) && until([&]{return app.m_launcher->query()==u"z";}));
+            CHECK_CLIP(send(u"inserted"_s)==u"zzzz");
+            // 测试窗口在搜索框下方露出的部分。
+            CHECK_CLIP(input(u"click-%1-%2"_s.arg(w->screen()->size().width()/2).arg(LayerShellQt::Window::get(w)->margins().top()+w->height()+40)));
+            CHECK_CLIP(until([&]{return !w->isVisible() && focus();}));
+            app.m_launcher->setQuery({});
+            // 再按一次快捷键也能取焦。
+            CHECK_CLIP(lost());
+            app.toggleLauncher(true);
+            CHECK_CLIP(until([&]{return w->isVisible() && w->isActive() && w->property("receivedFocus").toBool();}));
+            app.hideLauncher();
+            CHECK_CLIP(until(focus));
+            // 一直没有取焦，换到别的窗口时收起。
+            CHECK_CLIP(lost());
+            waitMs(400);
+            CHECK_CLIP(w->isVisible());
+            QProcess other;
+            other.start(u"/usr/bin/kdialog"_s,{u"--msgbox"_s,u"Another window"_s});
+            CHECK_CLIP(other.waitForStarted() && until([&]{return !w->isVisible();},6000));
+            other.kill();
+            other.waitForFinished(1500);
+            CHECK_CLIP(until(focus));
             CHECK_CLIP(send(u"fullscreen"_s)==u"ok" && until([]{return paste::fullscreen();}));
             app.showLauncher();
             CHECK_CLIP(until([&]{return w->isActive() && w->property("receivedFocus").toBool();}));

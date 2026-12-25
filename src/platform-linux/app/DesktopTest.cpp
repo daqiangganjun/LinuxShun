@@ -625,7 +625,7 @@ public:
         env.remove(u"WINSHUN_APP_TEST"_s);
         other.setProcessEnvironment(env);
         other.start(QCoreApplication::applicationFilePath(), {u"--profile"_s, peer});
-        VERIFY(other.waitForStarted() && until(hidden, 4500));
+        VERIFY(other.waitForStarted() && until(hidden, 15000)); // 另一个实例冷启动，高负载时要好几秒
         VERIFY(second({u"--quit"_s}, peer));
         VERIFY(until([&]{return other.state() == QProcess::NotRunning;}) && other.exitCode() == 0);
         app.showSettings();
@@ -774,16 +774,22 @@ public:
         VERIFY(invoke(1) && until(visible));
         waitMs(250);
         VERIFY(invoke(1) && until(hidden));
-        launcher->setPinned(true);
-        app.showLauncher();
-        VERIFY(until(visible));
-        settings->hide();
-        app.showSettings();
-        VERIFY(until([&]{return settings->isActive();}));
-        waitMs(220);
-        VERIFY(w->isVisible());
-        launcher->setPinned(false);
-        app.hideLauncher();
+        // 搜索框还在取焦时打开设置，设置要拿到焦点并留住。固定的搜索框仍显示，未固定的照常收起。
+        for (const bool pinned : {true,false}) for (const int gap : {0,15,40,80,140}) {
+            settings->hide();
+            launcher->setPinned(pinned);
+            app.showLauncher();
+            if (gap) waitMs(gap);
+            app.showSettings();
+            const bool taken=until([&]{return settings->isActive();});
+            waitMs(350);
+            if (!taken || !settings->isActive() || w->isVisible()!=pinned) {
+                qCritical()<<"Settings focus"<<pinned<<gap<<taken<<settings->isActive()<<w->isVisible();
+                VERIFY(false && "settings keep the focus");
+            }
+            launcher->setPinned(false);
+            app.hideLauncher();
+        }
         editor->setAllDrives(false);
         for (auto row : editor->drives())
             editor->setDriveSelected(row.toMap().value(u"root"_s).toString(), false);

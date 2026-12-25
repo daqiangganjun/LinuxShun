@@ -1,4 +1,5 @@
 #include "LinuxStartup.h"
+#include "../integration/FocusShortcut.h"
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QFileInfo>
@@ -27,6 +28,8 @@ int watchCompositor(int argc, char** argv)
     do events = poll(channels,2,-1); while (events<0 && errno==EINTR);
     if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) qInfo("Session watcher event %d %d", channels[0].revents, channels[1].revents);
     if (events<=0 || (channels[0].revents&POLLIN)) return 0;
+    // 主程序没有道别就断开，替它归还只该在文件对话框里占用的按键。
+    if (channels[0].revents&POLLHUP && argc>2) integration::releaseFocusShortcuts(QString::fromUtf8(argv[2]));
     if (!(channels[1].revents & (POLLHUP|POLLERR))) {
         if (poll(&channels[1],1,250)<=0) return 0;
     }
@@ -40,7 +43,7 @@ int watchCompositor(int argc, char** argv)
             wl_display_disconnect(next);
             if (!QDBusConnection::sessionBus().isConnected()) return 0;
             QStringList args{u"--background"_s};
-            if (argc==3) args << u"--profile"_s << QString::fromUtf8(argv[2]);
+            if (argc==4) args << u"--profile"_s << QString::fromUtf8(argv[3]);
             qunsetenv("WINSHUN_APP_TEST");
             qInfo("Restoring application after Wayland reconnection");
             return QProcess::startDetached(app.applicationFilePath(),args) ? 0 : 1;

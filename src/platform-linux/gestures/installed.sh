@@ -19,7 +19,8 @@ done
 ! grep -r fake_input "$prefix/share/applications" || exit 1
 cp "$out/bin/gesture_device" "$prefix/lib/linuxshun/plugins/winshun.gestures/"
 printf '[Desktop Entry]\nType=Application\nName=Private gesture test\nExec="%s/bin/gesture_live"\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$out" >"$apps/org.linuxshun.gesturetest.desktop"
-printf '[KDE]\nAnimationDurationFactor=0\n' >"$work/home/.config/kdeglobals"
+# 截图流程保留 KWin 默认的窗口动画，轨迹会不会入镜与它有关。
+if [[ $2 != capture ]]; then printf '[KDE]\nAnimationDurationFactor=0\n' >"$work/home/.config/kdeglobals"; fi
 dest=$repo/build/final1-screens/${LANG:-C}
 mkdir -p "$dest"
 status=0

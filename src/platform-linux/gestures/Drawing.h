@@ -162,6 +162,10 @@ inline void UnionRect(RECT* dst,RECT* a,RECT* b){
 }
 inline bool PtInRect(const RECT* r,POINT p){return p.x>=r->left && p.x<r->right && p.y>=r->top && p.y<r->bottom;}
 
+// 等已经收起的轨迹、提示和卡片从合成画面中消失，再执行 job。
+void whenOverlaysGone(std::function<void()> job);
+// 退出时关闭确认：在等的和之后收起的窗口都立即销毁，否则会收到指向已销毁输出的事件。
+void confirmOverlays(bool on);
 class Layer;
 struct HWND__: QObject {
     using Callback=std::function<void(UINT,WPARAM,LPARAM)>;

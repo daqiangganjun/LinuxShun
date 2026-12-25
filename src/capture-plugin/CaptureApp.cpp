@@ -4354,7 +4354,7 @@ void CaptureApp::notify(const QString& title, const QString& text, const QString
 {
 #ifdef Q_OS_LINUX
     if (standalone) {
-        if (title.contains(tr("没能")) || title.contains(tr("失败")))
+        if (title.contains(tr("没能"), Qt::CaseInsensitive) || title.contains(tr("失败"), Qt::CaseInsensitive))
             outputFailed = true;
         return;
     }

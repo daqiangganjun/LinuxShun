@@ -260,6 +260,7 @@ public:
     {
         if (!pending) return;
         auto p=*std::exchange(pending,std::nullopt);
+        if (rawX || rawY) qWarning("Gesture pointer sample was late");
 #ifdef GESTURE_FIXTURE
         qInfo()<<GetTickCount64()<<"tail completion"<<sample<<bool(rawX || rawY);
 #endif

@@ -136,30 +136,46 @@ if (mode == "installed") {
     VERIFY(image(u"11-settings"_s));
     VERIFY(input(u"esc"_s));
     waitMs(200);
-    VERIFY(input(u"capture"_s));
-    waitMs(900);
+    // 高负载时取帧要大半秒，遮罩画出来之前的拖选会落在下面的窗口上。
+    // 程序提交了首帧，KWin 也未必已经映射，所以再等 KWin 报告遮罩出现并成为活动窗口。
+    const auto overlay = [&]{
+        const auto mapped = [&]{
+            QFile log(work + u"/kwin.log"_s);
+            const auto text = log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray();
+            return std::pair(text.count("\"name\":\"WinShunCapture\",\"layer\":9"), text.count("LSACTIVE " + QByteArray::number(state().pid)));
+        };
+        const auto frame = qApp->property("overlayFrame").toLongLong();
+        const auto [shown, activated] = mapped();
+        return input(u"capture"_s) && until([&]{
+            const auto now = mapped();
+            return qApp->property("overlayFrame").toLongLong() > frame && now.first > shown && now.second > activated;
+        }, 8000);
+    };
+    VERIFY(overlay());
     VERIFY(input(u"region"_s) && image(u"12-region"_s));
     VERIFY(input(u"enter"_s));
     VERIFY(until([&]{return std::ranges::any_of(app.m_clipStore->clips(), [](const auto& clip){
         return clip.screenshot && clip.width >= 630 && clip.height >= 390;
     });}));
     VERIFY(image(u"12-copied"_s));
-    VERIFY(input(u"capture"_s));
-    waitMs(450);
+    VERIFY(overlay());
     VERIFY(input(u"region"_s) && input(u"pin"_s));
-    waitMs(600);
-    app.m_settingsWindow->hide();
-    VERIFY(image(u"12-pin"_s));
-    QMetaObject::invokeMethod(d.menu, "aboutToShow");
     const bool freshPin = until([&]{
+        QMetaObject::invokeMethod(d.menu, "aboutToShow");
         return std::ranges::any_of(d.menu->findChildren<QAction*>(), [](const auto* action) {
             return action->text().contains(u"关闭全部贴图") && action->isEnabled();
         });
-    }, 2000);
+    }, 6000);
     qInfo("Review 17 %s", freshPin ? "PASS" : "FAIL");
     VERIFY(freshPin);
-    auto pin = QImage(work + u"/screens/12-pin.png"_s);
-    VERIFY(!pin.isNull() && pin.pixelColor(550,360) != pin.pixelColor(5,5));
+    app.m_settingsWindow->hide();
+    VERIFY(until([&]{
+        const auto file = work + u"/screens/12-pin.png"_s;
+        QFile::remove(file); // image() 不覆盖已有的图
+        if (!image(u"12-pin"_s)) return false;
+        const QImage pin(file);
+        return !pin.isNull() && pin.pixelColor(550,360) != pin.pixelColor(5,5);
+    }, 6000));
     const auto pid = state().pid;
     QElapsedTimer timer;
     timer.start();

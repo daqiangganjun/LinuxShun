@@ -32,6 +32,7 @@ enable_testing()
 
 file(WRITE "${generated}/upstream-blocks.tsv" "")
 add_test(NAME upstream_gaps COMMAND python3 "${port}/check-upstream.py" --build-dir "${generated}")
+add_test(NAME linux_translations COMMAND python3 "${port}/check-translations.py" --build-dir "${generated}")
 
 # 部分纯函数与 Win32 实现同文件。只共享指定的定义，锚点变化时配置失败。
 function(upstream_block output file first after)

@@ -2,6 +2,8 @@
 #include "LayerFocus.h"
 #include "../ActiveOutput.h"
 #include "../WorkArea.h"
+#include "../integration/Bridge.h"
+#include "platform/Paster.h"
 #include <qpa/qplatformwindow_p.h>
 #include <qpa/qwindowsysteminterface.h>
 #include <unistd.h>
@@ -540,10 +542,108 @@ using Layer = LayerShellQt::Window;
 static Ticket current(QQuickWindow* window) { return window->property("revealTicket").toULongLong(); }
 
 static Ticket serial=0;
+// 诊断包只收事件名和数字。
+static Desktop* diary=nullptr;
+static void note(const char* name,int value) { if (diary && !QCoreApplication::closingDown()) diary->note(name,value); }
+
+// 以合成器为准的键盘归属。窗口刚隐藏又显示时，Qt 会把“没有焦点窗口”排在队里，
+// 随后收到的进入通知因为和尚未更新的旧值相同而被略过，焦点就此丢失。
+class KeyboardOwner final : public QObject {
+    wl_keyboard* keyboard;
+    wl_surface* surface=nullptr;
+    void check()
+    {
+        if (!surface || QGuiApplication::focusWindow() || QGuiApplication::applicationState()==Qt::ApplicationSuspended) return;
+        for (auto* window : QGuiApplication::topLevelWindows()) {
+            auto* native=window->isVisible() ? window->nativeInterface<QNativeInterface::Private::QWaylandWindow>() : nullptr;
+            if (!native || native->surface()!=surface) continue;
+            note("keyboard-owner-corrected",window->property("layerWindow").toBool());
+            return QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(window,Qt::ActiveWindowFocusReason);
+        }
+    }
+    void later() { QTimer::singleShot(0,this,[this]{check();}); }
+public:
+    KeyboardOwner(QObject* parent,wl_seat* seat) : QObject(parent), keyboard(wl_seat_get_keyboard(seat))
+    {
+        static constexpr wl_keyboard_listener listener {
+            [](void*,wl_keyboard*,uint32_t,int fd,uint32_t){::close(fd);},
+            [](void* data,wl_keyboard*,uint32_t,wl_surface* entered,wl_array*) {
+                auto* self=static_cast<KeyboardOwner*>(data);
+                self->surface=entered;
+                self->later();
+            },
+            [](void* data,wl_keyboard*,uint32_t,wl_surface*){static_cast<KeyboardOwner*>(data)->surface=nullptr;},
+            [](void*,wl_keyboard*,uint32_t,uint32_t,uint32_t,uint32_t){},
+            [](void*,wl_keyboard*,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t){},
+            [](void*,wl_keyboard*,int32_t,int32_t){}
+        };
+        wl_keyboard_add_listener(keyboard,&listener,this);
+        connect(qGuiApp,&QGuiApplication::focusWindowChanged,this,[this](QWindow* focus){ if (!focus) later(); });
+    }
+    ~KeyboardOwner() override
+    {
+        if (wl_keyboard_get_version(keyboard)>=WL_KEYBOARD_RELEASE_SINCE_VERSION) wl_keyboard_release(keyboard);
+        else wl_keyboard_destroy(keyboard);
+    }
+};
+static void followKeyboard(QObject* parent,Desktop* desktop)
+{
+    diary=desktop;
+    QObject::connect(qGuiApp,&QCoreApplication::aboutToQuit,parent,[]{ diary=nullptr; });
+    auto* wayland=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+    if (wayland && wayland->seat() && wayland->keyboard()) new KeyboardOwner(parent,wayland->seat());
+}
 static bool fault(QQuickWindow* window,const char* name)
 {
     return window->property("focusFault").toByteArray()==name && isolatedTest();
 }
+
+// 没有键盘的窗口照常显示，点一下重新取焦。
+class Waiting final : public QObject {
+    QQuickWindow* window;
+    wl_callback* settled=nullptr;
+    static inline QHash<QQuickWindow*,Waiting*> active;
+    explicit Waiting(QQuickWindow* target) : QObject(target), window(target)
+    {
+        delete active.value(target);
+        active.insert(target,this);
+        window->installEventFilter(this);
+        connect(window,&QWindow::visibleChanged,this,[this](bool on){ if (!on) deleteLater(); });
+    }
+public:
+    ~Waiting() override
+    {
+        active.remove(window);
+        if (settled) wl_callback_destroy(settled);
+    }
+    static void end(QQuickWindow* target) { delete active.value(target); }
+    static bool contains(QQuickWindow* target) { return active.contains(target); }
+    // 没取到焦点。绝不占着键盘，换到别的窗口就收起。合成器不肯给焦点时也只会停在这个状态。
+    static void lost(QQuickWindow* window)
+    {
+        auto* self=new Waiting(window);
+        // 映射要等首帧画完，KWin 可能在放弃之后才把键盘给过来，那时也要还回去。
+        connect(window,&QWindow::activeChanged,self,[window]{ if (window->isActive()) integration::returnFocus(); },Qt::QueuedConnection);
+        integration::returnFocus();
+        auto* wayland=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        if (!wayland) return;
+        // 交还键盘会让原来的窗口重新激活，等这件事完成再开始留意窗口切换。
+        self->settled=wl_display_sync(wayland->display());
+        static constexpr wl_callback_listener listener{[](void* data,wl_callback*,uint32_t) {
+            auto* self=static_cast<Waiting*>(data);
+            wl_callback_destroy(std::exchange(self->settled,nullptr));
+            integration::observe(self,[window=self->window,epoch=paste::focusEpoch()]{ if (paste::focusEpoch()!=epoch) window->hide(); });
+        }};
+        wl_callback_add_listener(self->settled,&listener,self);
+    }
+    // 主动让给自己的另一个窗口。
+    static void yielded(QQuickWindow* window) { new Waiting(window); }
+    bool eventFilter(QObject*,QEvent* event) override
+    {
+        if (event->type()==QEvent::MouseButtonPress) QTimer::singleShot(0,window,[target=window]{acquire(target);});
+        return false;
+    }
+};
 
 static void release(QQuickWindow* window,bool failed)
 {
@@ -560,7 +660,10 @@ static void release(QQuickWindow* window,bool failed)
     if (failed) {
         window->setProperty("focusFailed",true);
         qWarning("Keyboard handoff failed; released the layer keyboard");
-        window->hide();
+        // 十进制各位依次为：已显露、首帧已提交、首帧已合成、Qt 认为是活动窗口。
+        note("keyboard-handoff-failed",1000*window->isExposed()+100*window->property("presented").toBool()
+            +10*window->property("firstFrameAck").isValid()+window->isActive());
+        Waiting::lost(window);
     }
 }
 class Handoff final : public QObject {
@@ -596,6 +699,11 @@ class Handoff final : public QObject {
     }
     bool eventFilter(QObject* receiver, QEvent* event) override
     {
+        if (event->type()==QEvent::Show && receiver!=target) {
+            auto* other=qobject_cast<QWindow*>(receiver);
+            if (other && other->type()==Qt::Window && !other->property("layerWindow").toBool()) yield(target);
+            return false;
+        }
         if ((event->type()!=QEvent::KeyPress && event->type()!=QEvent::KeyRelease)
             || !target->isVisible() || receiver!=target) return false;
         auto* key = static_cast<QKeyEvent*>(event);
@@ -612,6 +720,7 @@ public:
         if (active) active->stop(false);
         window->setProperty("revealTicket",++serial);
         window->setProperty("focusFailed",false);
+        Waiting::end(window);
         active = this;
         observeFocus();
         qApp->installEventFilter(this);
@@ -645,6 +754,7 @@ public:
         }
     }
     static bool pendingFor(QQuickWindow* window) { return active && active->target==window; }
+    static void give(QQuickWindow* window) { if (pendingFor(window)) active->stop(false); }
     static void fail(QQuickWindow* window, Ticket ticket)
     {
         if (active && active->target==window && current(window)==ticket) active->stop(false,true);
@@ -697,6 +807,8 @@ void activated(QQuickWindow* window)
 {
     if (!window || !window->isVisible() || !window->isExposed() || !window->property("presented").toBool()
         || !window->property("composited").toBool()) return;
+    // 让出或放弃之后，迟到的激活不能恢复键盘交互：KWin 会当即把焦点从别的窗口激活回来。
+    if (Waiting::contains(window)) return;
     if (!Handoff::reconcile(window) || !window->isActive() || qApp->focusWindow()!=window) return;
     Handoff::deliver(window);
     window->setProperty("receivedFocus",true);
@@ -764,6 +876,21 @@ public:
     ~FrameAck() override { if (callback) wl_callback_destroy(callback); }
 };
 
+void yield(QQuickWindow* window)
+{
+    if (!window || !Handoff::pendingFor(window)) return;
+    Handoff::give(window);
+    // 当作已经取过焦点，这样另一个窗口拿到焦点后，未固定的窗口照常收起。
+    for (const char* step : {"presented","composited","receivedFocus"}) window->setProperty(step,true);
+    // 可点选的窗口在映射时也会被激活，所以完全不接收键盘，点到它时再重新取焦。
+    auto* layer=Layer::get(window);
+    layer->setActivateOnShow(false);
+    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+    auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+    if (native && native->surface()) wl_surface_commit(native->surface());
+    Waiting::yielded(window);
+}
+
 Ticket losing(QQuickWindow* window)
 {
     return window && window->isVisible() && !window->isActive() && window->property("receivedFocus").toBool()
@@ -779,7 +906,12 @@ void acquire(QQuickWindow* window, std::function<void()> presented)
         new Handoff(window);
         const auto ticket = current(window);
         QObject::connect(window, &QQuickWindow::frameSwapped, window, [window,ticket,presented] {
-            if (current(window)!=ticket || !window->isVisible()) return;
+            if (current(window)!=ticket) {
+                // 中途让出了焦点，窗口仍然显示了。
+                if (presented && window->isVisible() && window->property("receivedFocus").toBool()) presented();
+                return;
+            }
+            if (!window->isVisible()) return;
             if (!window->isExposed() || fault(window,"frame")) { Handoff::fail(window,ticket); return; }
             if (fault(window,"timeout")) return;
             window->setProperty("presented",true);
@@ -790,6 +922,7 @@ void acquire(QQuickWindow* window, std::function<void()> presented)
             if (!window->isActive()) window->requestActivate();
         }, Qt::ConnectionType(Qt::SingleShotConnection | Qt::QueuedConnection));
     }
+    Layer::get(window)->setActivateOnShow(true);
     Layer::get(window)->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
     if (window->isVisible()) {
         window->requestActivate();
@@ -812,6 +945,7 @@ void App::watchFirstFrame()
 
 void App::monitorOutputs()
 {
+    layerfocus::followKeyboard(this,m_desktop.get());
     auto reflow = [this](QScreen* screen) {
         if (!m_window || !screen || m_desktop->stopping) return;
         if (m_launcher->panel()) m_placement->placePanelOn(screen);

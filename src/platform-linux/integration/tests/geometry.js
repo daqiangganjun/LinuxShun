@@ -20,5 +20,6 @@ function observe(w) {
 }
 workspace.windowAdded.connect(observe)
 workspace.windowRemoved.connect(w => print("LSCLOSED", String(w.internalId)))
+workspace.windowActivated.connect(w => print("LSACTIVE", w ? w.pid + (w.transient ? " transient" : "") : "none"))
 workspace.windowList().forEach(observe)
 print("LSWATCH ready")

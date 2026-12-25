@@ -132,6 +132,23 @@ if (mode=="preview2") {
     VERIFY(show(u"probe3.pdf"_s,FilePreview::Picture));
     VERIFY(!preview->pageSource().isEmpty());
     VERIFY(preview->zoom(FilePreview::ZoomIn) && preview->zoom(FilePreview::ZoomOut));
+    {
+        // 页数刚变化、缩放还在排队时换走文件。页面控件此时已销毁，不能再调用它。运行日志里出现 QML 报错即失败。
+        // 先前预览留下、等待回收的控件已没有父项。
+        const auto shownPages=[&]{
+            const auto all=preview->window()->findChildren<QQuickItem*>(u"documentPages"_s);
+            const auto it=std::ranges::find_if(all,[](auto* item){return item->parentItem();});
+            return it==all.end() ? nullptr : *it;
+        };
+        auto* pages=shownPages();
+        VERIFY(pages);
+        auto* document=pages->property("document").value<QObject*>();
+        VERIFY(document && QMetaObject::invokeMethod(document,"pageCountChanged",Q_ARG(int,document->property("pageCount").toInt())));
+        // 等同于换到不是 PDF 的文件，在同一轮事件里撤下页面控件。
+        pages->parentItem()->setProperty("active",false);
+        waitMs(120);
+        VERIFY(!shownPages());
+    }
     VERIFY(show(u"probe4.zip"_s,FilePreview::Archive));
     VERIFY(show(u"probe5.docx"_s,FilePreview::Text) && preview->allText().contains(u"OfficePreview"));
     VERIFY(show(u"picture.jpg"_s,FilePreview::Picture) && preview->zoom(FilePreview::ZoomIn));

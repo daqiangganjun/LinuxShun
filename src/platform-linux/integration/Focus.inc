@@ -17,6 +17,13 @@ QList<qint64> dolphinProcesses()
     return processes;
 }
 
+void returnFocus()
+{
+    if (!paste::manager || paste::screenLocked()) return;
+    for (auto* window : paste::manager->windows())
+        if (window->isValid() && !window->isMinimized() && window->uuid()==paste::lastExternal) return window->requestActivate();
+}
+
 void observe(QObject* observer, std::function<void()> change)
 {
     if (!paste::manager) {

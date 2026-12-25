@@ -2,7 +2,9 @@
     "KPlugin": {
         "Id": "org.linuxshun.search",
         "Name": "Win顺 搜索",
+        "Name[en]": "WinShun Search",
         "Description": "搜索文件、启动应用",
+        "Description[en]": "Find files and start apps",
         "Icon": "org.linuxshun.WinShun",
         "Category": "Application Launchers",
         "Version": "1.0",

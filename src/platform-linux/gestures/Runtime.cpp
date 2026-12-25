@@ -233,12 +233,7 @@ void postUi(std::function<void()> fn)
 void afterOverlay(std::function<void()> request)
 {
     if (!state || state->stopping) return;
-    // 先提交轨迹层的撤销，再给 KWin 两次刷新机会，避免把轨迹截进图里。
-    if (auto* native=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>())
-        wl_display_flush(native->display());
-    const auto* screen=qGuiApp->primaryScreen();
-    const int ms=qCeil(2000.0/qBound(30.0,screen ? screen->refreshRate() : 60.0,60.0));
-    QTimer::singleShot(ms,Qt::PreciseTimer,state,[request=std::move(request)]{
+    whenOverlaysGone([request=std::move(request)]{
         if (state && !state->stopping) request();
     });
 }
@@ -261,6 +256,7 @@ void actionFailed(const QString& stage,const QString& help)
 void start(Hooks hooks,std::function<void()> cancel,std::function<void()> closeBar,Notify notify,
            std::function<void()> denied,std::function<void()> pointerDenied)
 {
+    confirmOverlays(true);
     sharedContext=std::make_shared<Shared>();
     state=new Runtime;
     state->closeBar=closeBar;
@@ -299,6 +295,7 @@ void stop()
     if (!state) return;
     closeKeyboard();
     watchSelection(false);
+    confirmOverlays(false);
     delete std::exchange(state,nullptr);
     jobs=nullptr;
     sharedContext.reset();
