@@ -331,6 +331,7 @@ void App::showSettings(const std::function<void(QQuickWindow*)>& at)
     }
     m_pendingSettings.reset();
 #else
+    if (m_window && m_window->isVisible() && !m_launcher->pinned()) qInfo("Hiding launcher: settings opened");
     if (m_window && m_window->isVisible() && !m_launcher->pinned()) hideLauncher();
 #endif
     showSettingsNow(at);

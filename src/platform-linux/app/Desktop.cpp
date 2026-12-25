@@ -576,10 +576,18 @@ void App::setupTray()
             auto* focus = qApp->focusWindow();
             if (focus && (focus->type()==Qt::Popup || (focus->transientParent()
                 && (focus->transientParent()==m_window || focus->transientParent()==m_clipWindow)))) return;
+            // own：焦点给了本程序的其他窗口；other：本程序已没有焦点窗口。
+            const char* to = focus ? "own window" : "another program";
             if (launcher && launcher==layerfocus::losing(m_window) && !m_launcher->pinned()
-                && (!m_clipWindow || focus!=m_clipWindow)) hideLauncher();
+                && (!m_clipWindow || focus!=m_clipWindow)) {
+                qInfo("Hiding launcher: keyboard focus moved to %s", to);
+                hideLauncher();
+            }
             if (clipboard && clipboard==layerfocus::losing(m_clipWindow) && !m_clipboard->pinned()
-                && !m_clipboard->dragging()) m_clipWindow->hide();
+                && !m_clipboard->dragging()) {
+                qInfo("Hiding clipboard: keyboard focus moved to %s", to);
+                m_clipWindow->hide();
+            }
         });
     });
 }

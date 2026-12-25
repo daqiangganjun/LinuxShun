@@ -13,6 +13,12 @@ inline QString resultFolder(const SearchResult& row)
     QString path = row.isPlugin()
         ? (row.plugin->openKind == PluginRow::OpenKind::Path ? row.plugin->openTarget : QString())
         : row.path;
+#ifdef __linux__
+    if (path.startsWith(u'/')) {
+        const qsizetype cut = path.lastIndexOf(u'/');
+        return cut > 0 ? path.left(cut) : path.left(1);
+    }
+#endif
     path.replace(u'/', u'\\');
     const qsizetype slash = path.lastIndexOf(u'\\');
     return slash < 0 ? QString() : path.left(slash == 2 ? 3 : slash);
@@ -21,6 +27,10 @@ inline QString resultFolder(const SearchResult& row)
 inline QString resultFolderName(const SearchResult& row)
 {
     const QString folder = resultFolder(row);
+#ifdef __linux__
+    if (folder.startsWith(u'/') && folder.size() > 1)
+        return folder.mid(folder.lastIndexOf(u'/') + 1);
+#endif
     const qsizetype slash = folder.lastIndexOf(u'\\');
     return slash < 0 || slash == folder.size() - 1 ? folder : folder.mid(slash + 1);
 }

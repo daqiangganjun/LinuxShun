@@ -136,6 +136,26 @@ int main(int argc, char** argv)
         key(mode=="window-default"?KEY_F:KEY_Y);
         org_kde_kwin_fake_input_keyboard_key(device,KEY_LEFTALT,0);
         org_kde_kwin_fake_input_keyboard_key(device,modifier,0);
+    } else if (mode == "script") {
+        // 实机脚本逐行下发：m 绝对移动，r 相对移动，d/u 按放鼠标键，kd/ku 按放键盘键。
+        QFile in;
+        if (!in.open(STDIN_FILENO, QIODevice::ReadOnly | QIODevice::Unbuffered)) return 7;
+        for (;;) {
+            const auto words = in.readLine().simplified().split(' ');
+            if (words.first().isEmpty()) break;
+            const auto verb = words.first();
+            const auto number = [&](int i) { return words.value(i).toDouble(); };
+            if (verb == "m") org_kde_kwin_fake_input_pointer_motion_absolute(device, wl_fixed_from_double(number(1)), wl_fixed_from_double(number(2)));
+            else if (verb == "r") org_kde_kwin_fake_input_pointer_motion(device, wl_fixed_from_double(number(1)), wl_fixed_from_double(number(2)));
+            else if (verb == "d" || verb == "u")
+                org_kde_kwin_fake_input_button(device, words.value(1) == "right" ? BTN_RIGHT : words.value(1) == "middle" ? BTN_MIDDLE : BTN_LEFT, verb == "d");
+            else if (verb == "kd" || verb == "ku") org_kde_kwin_fake_input_keyboard_key(device, int(number(1)), verb == "kd");
+            else return 5;
+            if (wl_display_roundtrip(display) < 0) return 8;
+            QThread::msleep(20);
+            fputs("ok\n", stdout);
+            fflush(stdout);
+        }
     } else if (mode == "focus") {
         char action;
         while (::read(STDIN_FILENO,&action,1)==1) {

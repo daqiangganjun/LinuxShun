@@ -1,11 +1,13 @@
 #include "Desktop.h"
 #include "LayerFocus.h"
+#include "LayerDrag.h"
 #include "../ActiveOutput.h"
 #include "../WorkArea.h"
 #include "../integration/Bridge.h"
 #include "platform/Paster.h"
 #include <qpa/qplatformwindow_p.h>
 #include <qpa/qwindowsysteminterface.h>
+#include <qpa/qplatformscreen.h>
 #include <unistd.h>
 #include <QtGui/qguiapplication_platform.h>
 #include <wayland-client.h>
@@ -27,6 +29,21 @@
 #include <chrono>
 
 namespace ws {
+static void moveLayer(QWindow* window, const QMargins& margins);
+
+// Qt Quick 的悬停、按下和抓取留在隐藏的窗口里，补发离开和取消。
+static void forgetPointer(QWindow* window)
+{
+    auto* quick = qobject_cast<QQuickWindow*>(window);
+    if (!quick) return;
+    QMetaObject::invokeMethod(quick, [quick = QPointer(quick)] {
+        if (!quick) return;
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(quick, &leave);
+        if (auto* grabber = quick->mouseGrabberItem()) grabber->ungrabMouse();
+    }, Qt::QueuedConnection);
+}
+
 WindowFrame::WindowFrame(bool own, QObject* parent) : QObject(parent), m_ownFrame(own)
 {
     setProperty("dragAvailable", QGuiApplication::platformName() == QStringLiteral("wayland"));
@@ -45,8 +62,42 @@ void WindowFrame::setWindow(QWindow* window)
 bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
 {
     auto* mouse = dynamic_cast<QMouseEvent*>(event);
+    if (m_window && watched == m_window && (event->type() == QEvent::Leave || event->type() == QEvent::Hide)) {
+        if (event->type() == QEvent::Hide) {
+            // 收起时收不到离开和松开：不复位的话下次打开仍显示悬停、提示和按下状态。
+            forgetPointer(static_cast<QWindow*>(m_window.data()));
+            m_handleButton = Qt::NoButton;
+        }
+        if (m_pointer != QPointF(-1, -1)) {
+            m_pointer = {-1, -1};
+            emit pointerChanged();
+        }
+        return false;
+    }
     if (!mouse || !m_window || watched != m_window) return false;
+    if (m_window->property("layerWindow").toBool() || m_window->property("previewLayer").toBool()) layerdrag::prepare();
     const auto point = mouse->position();
+    // 预览窗口也是 layer surface，系统移动对它无效，只改边距。
+    const bool preview = m_window->property("previewLayer").toBool();
+    if (preview && m_window->property("dragPoint").isValid()
+        && (mouse->type() == QEvent::MouseMove || mouse->type() == QEvent::MouseButtonRelease)) {
+        const auto press = m_window->property("dragPoint").toPointF();
+        if (!layerdrag::following(m_window)) {
+            const auto margins = LayerShellQt::Window::get(m_window)->margins();
+            layerdrag::follow(m_window, QHighDpi::toNativeLocalPosition(press, m_window.data()),
+                [window = m_window, origin = QPoint(margins.left(), margins.top())] {
+                    const auto travel = layerdrag::travel();
+                    if (!window || !travel) return;
+                    const auto to = origin + travel->toPoint();
+                    moveLayer(window, {to.x(), to.y(), 0, 0});
+                });
+        }
+        if (mouse->type() == QEvent::MouseButtonRelease) {
+            layerdrag::stop();
+            m_window->setProperty("dragPoint", {});
+        }
+        return true;
+    }
     if (mouse->type() == QEvent::MouseMove) {
         m_pointer = point;
         emit pointerChanged();
@@ -57,7 +108,10 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
         if (m_browserNavigation && mouse->button() == Qt::ForwardButton) { emit navigateForward(); return true; }
         if (mouse->button() == m_handleButton && m_handleButton != Qt::NoButton) {
             m_handleButton = Qt::NoButton;
-            if (!m_window->property("moved").toBool()) emit handleClicked(mouse->button());
+            // 拖动过就放行，Placement 要靠这次松开保存位置。
+            if (m_window->property("moved").toBool()) return false;
+            m_window->setProperty("dragPoint", {});
+            emit handleClicked(mouse->button());
             return true;
         }
         return false;
@@ -92,7 +146,7 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
         } else emit doubleClicked();
         return true;
     }
-    if (!m_window->property("layerWindow").toBool()) return m_window->startSystemMove();
+    if (!preview && !m_window->property("layerWindow").toBool()) return m_window->startSystemMove();
     m_window->setProperty("dragPoint", point);
     return true;
 }
@@ -153,13 +207,32 @@ static QRect areaFor(const QString& group, QScreen* screen)
     return group == u"Launcher" ? workarea::relative(screen) : screen->availableGeometry();
 }
 
+// 窗口挂在哪块屏上。拖出本屏时 Qt 会把 screen() 换成邻屏，边距却仍相对原来的输出。
+static void positionWindow(QWindow* window, QScreen* screen, const QRect& rect);
+
+static QScreen* outputOf(QWindow* window)
+{
+    const auto name = window->property("outputName").toString();
+    for (auto* screen : QGuiApplication::screens())
+        if (screen->name() == name) return screen;
+    return window->screen();
+}
+
 bool Placement::eventFilter(QObject* watched, QEvent* event)
 {
     using namespace Qt::StringLiterals;
     auto* mouse = dynamic_cast<QMouseEvent*>(event);
     if (watched == m_window && m_window) {
+        if (event->type() == QEvent::Hide) {
+            // 拖动中被收起时收不到松开，不清掉会挡住以后的摆放。
+            m_window->setProperty("dragPoint", {});
+            m_window->setProperty("moved", false);
+            if (std::exchange(m_sizing, false)) emit sizingChanged();
+            if (std::exchange(m_windowSizing, false)) emit windowSizingChanged();
+            layerdrag::stop();
+        }
         if (event->type() == QEvent::DevicePixelRatioChange)
-            QTimer::singleShot(0, this, [this] { if (m_window) placeOn(m_window->screen()); });
+            QTimer::singleShot(0, this, [this] { if (m_window) placeOn(outputOf(m_window)); });
         if (event->type() == QEvent::Resize && m_panel && !m_windowSizing && m_window->screen()) {
             // 合成器可能刚确认切换形态前的尺寸，不能把它当作用户调整。
             const auto expected = m_panelFilled ? workarea::relative(m_window->screen()) : panelRect(m_window->screen());
@@ -185,79 +258,147 @@ bool Placement::eventFilter(QObject* watched, QEvent* event)
             return true;
         }
     }
-    if (panel && m_windowSizing) {
-        if (mouse->type() == QEvent::MouseButtonRelease || !mouse->buttons().testFlag(Qt::LeftButton)) {
+    if (mouse->button() == Qt::LeftButton && mouse->type() == QEvent::MouseButtonPress && !panel
+        && m_defaultWidth && (point.x() < 5 || point.x() >= m_window->width()-5)) {
+        m_sizing = true;
+        m_window->setProperty("sizePoint", point);
+        m_window->setProperty("sizeWidth", m_window->width());
+        emit sizingChanged();
+        return true;
+    }
+    if (mouse->button() == Qt::LeftButton && mouse->type() == QEvent::MouseButtonDblClick && !panel
+        && m_defaultWidth && (point.x() < 5 || point.x() >= m_window->width()-5)) {
+        resetWidth();
+        return true;
+    }
+    const auto start = m_window->property("dragPoint");
+    const bool resizing = panel && m_windowSizing;
+    if (!start.isValid() && !m_sizing && !resizing) return false;
+
+    // delta 是指针按下以来的全局位移。有相对指针时它与窗口位置无关；否则由窗口内坐标推算，origin 取当前位置。
+    const auto drag = [this](QPointF delta, QPointF local, bool relative) {
+        const bool panel = m_panel;
+        if (panel && m_windowSizing) {
+            const auto area = workarea::relative(outputOf(m_window));
+            const auto edges = Qt::Edges::fromInt(m_window->property("panelEdges").toInt());
+            const auto moved = relative ? delta.toPoint() : local.toPoint() + m_place - m_moveStart - m_grab;
+            auto rect = QRect(m_moveStart, m_resizeStart);
+            const auto minimum = m_window->minimumSize().boundedTo(area.size());
+            if (edges & Qt::LeftEdge) rect.setLeft(qBound(area.left(),rect.left()+moved.x(),rect.right()-minimum.width()+1));
+            if (edges & Qt::RightEdge) rect.setRight(qBound(rect.left()+minimum.width()-1,rect.right()+moved.x(),area.right()));
+            if (edges & Qt::TopEdge) rect.setTop(qBound(area.top(),rect.top()+moved.y(),rect.bottom()-minimum.height()+1));
+            if (edges & Qt::BottomEdge) rect.setBottom(qBound(rect.top()+minimum.height()-1,rect.bottom()+moved.y(),area.bottom()));
+            m_panelSize = rect.size();
+            m_panelAnchor = {(rect.x()-area.x()+rect.width()/2.)/area.width(), double(rect.y()-area.y())/area.height()};
+            placePanelOn(outputOf(m_window));
+            return;
+        }
+        auto* screen = outputOf(m_window);
+        const auto area = areaFor(m_group, screen);
+        if (m_sizing) {
+            const auto press = m_window->property("sizePoint").toPointF();
+            const int side = press.x() < 5 ? -1 : 1;
+            const double width = relative ? m_window->property("sizeWidth").toInt() + side*2*delta.x()
+                : qAbs(local.x()*2 - m_window->width());
+            m_wantedWidth = qBound(m_minWidth, qRound(width), qMax(m_minWidth, area.width()-16));
+            placeOn(screen);
+            return;
+        }
+        if (panel && m_panelFilled) return;
+        if (!m_window->property("moved").toBool() && delta.manhattanLength() < qApp->styleHints()->startDragDistance()) return;
+        const auto margins = LayerShellQt::Window::get(m_window)->margins();
+        const auto current = QHighDpi::fromNativeLocalPosition(QPoint(margins.left(), margins.top()), m_window.data())
+            + screen->geometry().topLeft() - area.topLeft();
+        if (!m_window->property("moved").toBool()) m_window->setProperty("dragOrigin", current);
+        m_window->setProperty("moved", true);
+        const QPointF to = (relative ? m_window->property("dragOrigin").toPointF() : QPointF(current)) + delta;
+        auto& anchor = panel ? m_panelAnchor : m_anchor;
+        const int width = m_group == u"Clipboard" && m_anchorWidth ? m_anchorWidth : m_window->width();
+        double centre = to.x() + width/2.;
+        if (qAbs(centre - area.width()/2.) <= 12) centre = area.width()/2.;
+        anchor = {centre / area.width(), to.y() / area.height()};
+        // 拖动中不限制在本屏之内，窗口才能跟着指针到另一块屏；松手时再收回来。
+        const QPoint at(qRound(centre - width/2.), qRound(to.y()));
+        if (panel) m_place = area.topLeft() + at;
+        positionWindow(m_window, screen, QRect(area.topLeft() + at, m_window->size()));
+    };
+    const auto pointerDelta = [this]() -> std::optional<QPointF> {
+        const auto travel = layerdrag::travel();
+        if (!travel) return std::nullopt;
+        return QHighDpi::fromNativeLocalPosition(*travel, m_window.data());
+    };
+
+    if (mouse->type() == QEvent::MouseButtonRelease || !mouse->buttons().testFlag(Qt::LeftButton)) {
+        const bool moved = m_window->property("moved").toBool();
+        // 与最后一段位移同批到达的松开，会让那段位移来不及应用。
+        if (moved || m_sizing || resizing)
+            if (const auto delta = pointerDelta()) drag(*delta, point, true);
+        const bool relative = pointerDelta().has_value();
+        const auto cursor = layerdrag::pointer();
+        layerdrag::stop();
+        m_window->setProperty("dragPoint", {});
+        m_window->setProperty("moved", false);
+        auto& state = ini::Store::of(m_stateFile);
+        if (resizing) {
             m_windowSizing = false;
             emit windowSizingChanged();
             savePanel();
             return true;
         }
-        if (mouse->type() != QEvent::MouseMove) return false;
-        const auto area = workarea::relative(m_window->screen());
-        const auto edges = Qt::Edges::fromInt(m_window->property("panelEdges").toInt());
-        const auto delta = point.toPoint() + m_place - m_moveStart - m_grab;
-        auto rect = QRect(m_moveStart, m_resizeStart);
-        const auto minimum = m_window->minimumSize().boundedTo(area.size());
-        if (edges & Qt::LeftEdge) rect.setLeft(qBound(area.left(),rect.left()+delta.x(),rect.right()-minimum.width()+1));
-        if (edges & Qt::RightEdge) rect.setRight(qBound(rect.left()+minimum.width()-1,rect.right()+delta.x(),area.right()));
-        if (edges & Qt::TopEdge) rect.setTop(qBound(area.top(),rect.top()+delta.y(),rect.bottom()-minimum.height()+1));
-        if (edges & Qt::BottomEdge) rect.setBottom(qBound(rect.top()+minimum.height()-1,rect.bottom()+delta.y(),area.bottom()));
-        m_panelSize = rect.size();
-        m_panelAnchor = {(rect.x()-area.x()+rect.width()/2.)/area.width(), double(rect.y()-area.y())/area.height()};
-        placePanelOn(m_window->screen());
-        return true;
-    }
-    if (mouse->button() == Qt::LeftButton && m_defaultWidth && !panel && (point.x() < 5 || point.x() >= m_window->width()-5)) {
-        if (mouse->type() == QEvent::MouseButtonDblClick) { resetWidth(); return true; }
-        if (mouse->type() == QEvent::MouseButtonPress) {
-            m_sizing = true;
-            emit sizingChanged();
-            return true;
-        }
-    }
-    const auto start = m_window->property("dragPoint");
-    if (!start.isValid() && !m_sizing) return false;
-    if (mouse->type() == QEvent::MouseButtonRelease || !mouse->buttons().testFlag(Qt::LeftButton)) {
-        m_window->setProperty("dragPoint", {});
-        auto& state = ini::Store::of(m_stateFile);
         if (m_sizing) {
             m_sizing = false;
             state.setValue(m_group + u"/Width"_s, m_wantedWidth);
             emit sizingChanged();
             return true;
         }
-        if (m_window->property("moved").toBool()) {
-            if (panel) {
-                savePanel();
-                saveDraggedPosition();
+        if (!moved) return false;
+        auto* home = outputOf(m_window);
+        auto* target = home;
+        if (relative) {
+            for (auto* screen : QGuiApplication::screens()) {
+                if (screen->handle()->geometry().contains(cursor.toPoint())) target = screen;
             }
-            else {
-                m_draggedAnchor = m_anchor;
-                state.setValue(m_group + u"/Anchor"_s, m_anchor);
-            }
-            emit userMoved();
         }
+        auto& anchor = panel ? m_panelAnchor : m_anchor;
+        if (target != home) {
+            const auto from = areaFor(m_group, home), area = areaFor(m_group, target);
+            const QPointF at = QPointF(from.topLeft()) + QPointF(anchor.x()*from.width(), anchor.y()*from.height()) - area.topLeft();
+            anchor = {at.x() / area.width(), at.y() / area.height()};
+        }
+        anchor = {qBound(0., anchor.x(), 1.), qBound(0., anchor.y(), 1.)};
+        const bool visible = m_window->isVisible();
+        if (target != home) {
+            // 已映射的 layer surface 不能更换输出，先解除映射。
+            m_window->hide();
+        }
+        if (panel) placePanelOn(target);
+        else placeOn(target);
+        if (target != home && visible) {
+            auto* quick = static_cast<QQuickWindow*>(m_window.data());
+            layerfocus::acquire(quick);
+            quick->show();
+            layerfocus::acquire(quick);
+        }
+        if (panel) {
+            savePanel();
+            saveDraggedPosition();
+        } else {
+            m_draggedAnchor = m_anchor;
+            state.setValue(m_group + u"/Anchor"_s, m_anchor);
+        }
+        emit userMoved();
         return false;
     }
     if (mouse->type() != QEvent::MouseMove) return false;
-    const auto area = areaFor(m_group, m_window->screen());
-    if (m_sizing) {
-        m_wantedWidth = qBound(m_minWidth, qRound(qAbs(point.x() * 2 - m_window->width())), qMax(m_minWidth, area.width()-16));
-    } else {
-        if (panel && m_panelFilled) return true;
-        const auto delta = point - start.toPointF();
-        if (!m_window->property("moved").toBool() && delta.manhattanLength() < qApp->styleHints()->startDragDistance()) return true;
-        m_window->setProperty("moved", true);
-        auto* layer = LayerShellQt::Window::get(m_window);
-        const auto pos = QHighDpi::fromNativeLocalPosition(QPoint(layer->margins().left(), layer->margins().top()), m_window.data())
-            + m_window->screen()->geometry().topLeft() - area.topLeft();
-        auto& anchor = panel ? m_panelAnchor : m_anchor;
-        const int width = m_group == u"Clipboard" && m_anchorWidth ? m_anchorWidth : m_window->width();
-        anchor.setX(qBound(0., (pos.x() + width/2. + delta.x()) / area.width(), 1.));
-        anchor.setY(qBound(0., (pos.y() + delta.y()) / area.height(), 1.));
-        if (qAbs(anchor.x() - 0.5) * area.width() <= 12) anchor.setX(0.5);
+    const auto press = m_sizing ? m_window->property("sizePoint").toPointF() : resizing ? QPointF(m_grab) : start.toPointF();
+    if (!layerdrag::following(m_window)) {
+        layerdrag::follow(m_window, QHighDpi::toNativeLocalPosition(press, m_window.data()),
+            [self = QPointer<Placement>(this), drag, pointerDelta] {
+                if (!self || !self->m_window) return;
+                if (const auto delta = pointerDelta()) drag(*delta, {}, true);
+            });
     }
-    placeOn(m_window->screen());
+    if (!pointerDelta()) drag(point - press, point, false);
     return true;
 }
 int Placement::fitHeight(int height, bool) { return qMin(height, m_room); }
@@ -608,6 +749,8 @@ static bool fault(QQuickWindow* window,const char* name)
 }
 
 // 没有键盘的窗口照常显示，点一下重新取焦。
+// 没取到键盘的窗口在切换到别的程序后收起，走和平时一样的收起流程。
+static std::function<void(QQuickWindow*)> dismissWaiting;
 class Waiting final : public QObject {
     QQuickWindow* window;
     wl_callback* settled=nullptr;
@@ -641,7 +784,11 @@ public:
         static constexpr wl_callback_listener listener{[](void* data,wl_callback*,uint32_t) {
             auto* self=static_cast<Waiting*>(data);
             wl_callback_destroy(std::exchange(self->settled,nullptr));
-            integration::observe(self,[window=self->window,epoch=paste::focusEpoch()]{ if (paste::focusEpoch()!=epoch) window->hide(); });
+            integration::observe(self,[window=self->window,epoch=paste::focusEpoch()]{
+                if (paste::focusEpoch()==epoch || !window->isVisible()) return;
+                if (dismissWaiting) dismissWaiting(window);
+                else window->hide();
+            });
         }};
         wl_callback_add_listener(self->settled,&listener,self);
     }
@@ -940,6 +1087,58 @@ void acquire(QQuickWindow* window, std::function<void()> presented)
 }
 }
 
+// 提示、名称气泡、历史下拉等“不接受焦点”的子窗口。作为普通顶层窗口时，KWin 会把它放到屏幕中央
+// 并交给它键盘：按键丢失，它一关闭搜索框就失去焦点而收起。改成不取键盘的 layer surface。
+class BubbleLayers final : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() != QEvent::Show) return false;
+        auto* bubble = qobject_cast<QWindow*>(object);
+        // 菜单由 PopupReveal 处理，预览和季节提示各有自己的摆放。
+        if (!bubble || !bubble->flags().testFlag(Qt::WindowDoesNotAcceptFocus)
+            || bubble->property("layerWindow").toBool() || bubble->property("previewLayer").toBool()
+            || bubble->property("entries").isValid() || bubble->objectName() == u"seasonalThemePrompt") return false;
+        auto* owner = bubble->property("bubbleOwner").value<QWindow*>();
+        const bool first = !owner;
+        if (first) {
+            owner = bubble->property("layerOwner").value<QWindow*>();
+            if (!owner) owner = bubble->transientParent();
+        }
+        if (!owner || !owner->property("layerWindow").toBool()) return false;
+        using Layer = LayerShellQt::Window;
+        bubble->setProperty("bubbleOwner", QVariant::fromValue(owner));
+        bubble->setTransientParent(nullptr);
+        auto* layer = Layer::get(bubble);
+        layer->setScope(u"linuxshun-bubble"_s);
+        layer->setLayer(Layer::LayerOverlay);
+        layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        layer->setActivateOnShow(false);
+        layer->setExclusiveZone(Layer::get(owner)->exclusionZone());
+        layer->setScreen(owner->screen());
+        const auto place = [bubble = QPointer(bubble), owner = QPointer(owner)] {
+            if (!bubble || !owner) return;
+            const auto origin = Layer::get(owner)->margins();
+            const auto offset = QHighDpi::toNativeLocalPosition(bubble->position() - owner->position(), owner.data());
+            auto* layer = Layer::get(bubble);
+            const auto size = QHighDpi::toNativePixels(bubble->size().expandedTo(QSize(1, 1)), owner.data());
+            if (layer->desiredSize() != size) layer->setDesiredSize(size);
+            moveLayer(bubble, {origin.left() + offset.x(), origin.top() + offset.y(), 0, 0});
+        };
+        if (first) {
+            connect(bubble, &QWindow::xChanged, bubble, place);
+            connect(bubble, &QWindow::yChanged, bubble, place);
+            connect(bubble, &QWindow::widthChanged, bubble, place);
+            connect(bubble, &QWindow::heightChanged, bubble, place);
+            connect(Layer::get(owner), &Layer::marginsChanged, bubble, place);
+        }
+        place();
+        return false;
+    }
+};
+
 void App::watchFirstFrame()
 {
     const auto action = std::exchange(m_desktop->lastAction, 0);
@@ -955,6 +1154,19 @@ void App::watchFirstFrame()
 void App::monitorOutputs()
 {
     layerfocus::followKeyboard(this,m_desktop.get());
+    if (QGuiApplication::platformName() == u"wayland") qApp->installEventFilter(new BubbleLayers(this));
+    layerfocus::dismissWaiting = [this](QQuickWindow* window) {
+        // 固定住的窗口本来就该留着。
+        if (window == m_window) {
+            if (m_launcher->pinned()) return;
+            qInfo("Hiding launcher: another window activated while it had no keyboard");
+            hideLauncher();
+        } else if (window == m_clipWindow) {
+            if (m_clipboard->pinned()) return;
+            qInfo("Hiding clipboard: another window activated while it had no keyboard");
+            m_clipWindow->hide();
+        } else window->hide();
+    };
     auto reflow = [this](QScreen* screen) {
         if (!m_window || !screen || m_desktop->stopping) return;
         if (m_launcher->panel()) m_placement->placePanelOn(screen);
@@ -980,6 +1192,7 @@ void App::monitorOutputs()
         if (isolatedTest()) qInfo() << "Output removed" << lost->name() << m_window->property("outputName");
         if (m_window->property("outputName").toString() != lost->name() && qApp->screens().size() > 1) return;
         const bool visible = m_window->isVisible();
+        if (visible) qInfo("Remapping launcher: output removed");
         m_window->hide();
         m_window->destroy();
         QTimer::singleShot(0, this, [this, visible, reflow] {
@@ -1033,6 +1246,18 @@ void Placement::rememberWidth(int defaultWidth, int minimumWidth)
     m_draggedAnchor = m_anchor;
 }
 
+// 边距要随 surface 提交才生效；画面没有变化时 Qt 不会提交，窗口会停着不动，之后一次跳过去。
+static void moveLayer(QWindow* window, const QMargins& margins)
+{
+    auto* layer = LayerShellQt::Window::get(window);
+    if (layer->margins() == margins) return;
+    layer->setMargins(margins);
+    auto* native = window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+    if (!window->isVisible() || !native || !native->surface()) return;
+    wl_surface_commit(native->surface());
+    wl_display_flush(qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display());
+}
+
 static void selectOutput(QWindow* window, QScreen* screen, bool useWorkArea)
 {
     if (!window->property("layerWindow").toBool()) return;
@@ -1053,7 +1278,7 @@ static void positionWindow(QWindow* window, QScreen* screen, const QRect& rect)
     const auto size = QHighDpi::toNativePixels(rect.size().expandedTo(QSize(1, 1)), window);
     const auto offset = QHighDpi::toNativeLocalPosition(rect.topLeft() - screen->geometry().topLeft(), window);
     if (layer->desiredSize() != size) layer->setDesiredSize(size);
-    layer->setMargins({offset.x(), offset.y(), 0, 0});
+    moveLayer(window, {offset.x(), offset.y(), 0, 0});
 }
 
 void Placement::placeOn(QScreen* screen)
@@ -1061,6 +1286,7 @@ void Placement::placeOn(QScreen* screen)
     if (!m_window) return;
     if (!screen) screen = m_window->screen();
     if (!screen) return;
+    if (m_window->property("dragPoint").isValid() && m_window->property("moved").toBool()) return;
     if (m_panel) return placePanelOn(screen);
     selectOutput(m_window,screen,m_group == u"Launcher");
     const auto area = areaFor(m_group, screen);
@@ -1100,6 +1326,7 @@ void Placement::enterPanel(QScreen* screen)
 void Placement::placePanelOn(QScreen* screen)
 {
     if (!m_panel || !screen || !m_window || screen->availableGeometry().isEmpty()) return;
+    if (m_window->property("dragPoint").isValid() && m_window->property("moved").toBool()) return;
     selectOutput(m_window,screen,true);
     const auto rect = m_panelFilled ? workarea::relative(screen) : panelRect(screen);
     m_place = rect.topLeft();
@@ -1141,6 +1368,7 @@ void Placement::attachNative(const QRect& box) { attach(box); }
 void App::hideClipboard(bool)
 {
     if (!m_clipWindow || m_clipboard->dragging()) return;
+    if (m_clipWindow->isVisible()) qInfo("Hiding clipboard: requested");
     if (m_clipboard->pinned() && m_clipWindow->isVisible()) {
         layerfocus::Handoff::relinquish(m_clipWindow);
         paste::activate(m_clipboard->target());

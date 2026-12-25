@@ -256,6 +256,7 @@ public:
 #include "PageFlow.inc"
 #include "../network/ShareFlow.inc"
 #include "FocusFlow.inc"
+#include "SearchFlow.inc"
 #include "InstalledMedia.inc"
 #include "../gestures/HostTest.inc"
 #include "InstalledFlow.inc"

@@ -50,6 +50,12 @@ using elide::highlighted;
 
 QString parentFolder(const QString& path)
 {
+#ifdef __linux__
+    if (path.startsWith(u'/')) {
+        const qsizetype cut = path.lastIndexOf(u'/');
+        return cut > 0 ? path.left(cut) : u"/"_s;
+    }
+#endif
     const qsizetype slash = path.lastIndexOf(u'\\');
     if (slash < 0)
         return {};
@@ -206,6 +212,10 @@ elide::Ranges compiledFolderMatches(
             continue;
         for (qsizetype from = 0; from < folder.size();) {
             qsizetype to = folder.indexOf(u'\\', from);
+#ifdef __linux__
+            if (folder.startsWith(u'/'))
+                to = folder.indexOf(u'/', from);
+#endif
             if (to < 0)
                 to = folder.size();
             if (const auto span = c.pinyinMatcher.findUtf16(all.substr(from, to - from)))
