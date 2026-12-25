@@ -62,7 +62,7 @@ std::uint64_t Runner::launch(const Spec& spec)
             return id;
         }
     }
-    const bool gestures=!cell && QFileInfo(spec.cwd).fileName()==u"winshun.gestures";
+    const bool gestures=!cell && QFileInfo(spec.cwd).fileName()==u"linuxshun.gestures";
     if (gestures && (spec.strict || std::ranges::any_of(m_children,[&](const auto& pair){
         const auto& process=pair.second->process;
         return process.program()==path && process.state()!=QProcess::NotRunning;
@@ -163,7 +163,7 @@ std::uint64_t Runner::launch(const Spec& spec)
             if (end < 0) break;
             auto text = QString::fromUtf8(child->errors.first(qMin(end,qsizetype(4096))));
             child->errors.remove(0,end+1);
-            if (qEnvironmentVariableIsSet("WINSHUN_NESTED") && qEnvironmentVariableIsSet("WINSHUN_APP_TEST")) {
+            if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED") && qEnvironmentVariableIsSet("LINUXSHUN_APP_TEST")) {
                 if (text.startsWith(u"Editor: settled")) qApp->setProperty("editorShown", true);
                 if (text.startsWith(u"Editor: closed")) qApp->setProperty("editorShown", false);
                 if (text == u"Capture overlay prepared") qApp->setProperty("overlayReady", true);

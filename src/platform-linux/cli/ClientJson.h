@@ -71,18 +71,18 @@ inline QByteArray patch(QByteArray source,const QString& key,const QJsonObject& 
     const auto root=skip(text,0);
     const auto group=field(text,root,key);
     if (group==-2) return {};
-    const auto item=group<0 ? -1 : field(text,group,QStringLiteral("winshun"));
+    const auto item=group<0 ? -1 : field(text,group,QStringLiteral("linuxshun"));
     if (item==-2) return {};
     auto insert=[&](qsizetype parent,QByteArray member) {
         if (text[skip(text,parent+1)]!='}') member+=',';
         source.insert(parent+1,member);
     };
     if (item<0) {
-        QByteArray member="\"winshun\":"+QJsonDocument(managed).toJson(QJsonDocument::Compact);
+        QByteArray member="\"linuxshun\":"+QJsonDocument(managed).toJson(QJsonDocument::Compact);
         if (group<0) member="\""+key.toUtf8()+"\":{"+member+"}";
         insert(group<0?root:group,member);
     } else {
-        const auto old=QJsonDocument::fromJson(text).object()[key].toObject()[u"winshun"].toObject();
+        const auto old=QJsonDocument::fromJson(text).object()[key].toObject()[u"linuxshun"].toObject();
         for (auto it=managed.begin();it!=managed.end();++it) {
             // type 只在创建新服务器时写入，已有项只接管命令和默认启动开关。
             if (it.key()!=u"command" && it.key()!=u"args") continue;

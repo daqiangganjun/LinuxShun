@@ -41,11 +41,11 @@ void CaptureApp::translateTool(const QJsonObject& args, Protocol::Reply reply, b
         });
         return;
     }
-    QString ini = QDir(m_dataDir).filePath(u"WinShun.ini"_s);
-    if (QFileInfo(m_dataDir).fileName() == u"winshun.capture.data")
-        ini = QDir(m_dataDir).absoluteFilePath(u"../../WinShun/WinShun.ini"_s);
+    QString ini = QDir(m_dataDir).filePath(u"linuxshun.ini"_s);
+    if (QFileInfo(m_dataDir).fileName() == u"linuxshun.capture.data")
+        ini = QDir(m_dataDir).absoluteFilePath(u"../../linuxshun/linuxshun.ini"_s);
     if (!QFileInfo::exists(ini))
-        ini = QSettings(QSettings::IniFormat, QSettings::UserScope, u"WinShun"_s, u"WinShun"_s).fileName();
+        ini = QSettings(QSettings::IniFormat, QSettings::UserScope, u"linuxshun"_s, u"linuxshun"_s).fileName();
     capture::dispatch(this, [ini, args, cancel] { return translateWords(ini, args.value(u"text"_s).toString(), cancel); },
         [checked](const QJsonObject& value) { checked(value, {}); });
 }

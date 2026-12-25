@@ -50,7 +50,7 @@ int main(int argc, char** argv)
 #endif
     QTcpServer server;
     if (!server.listen(QHostAddress::LocalHost)) return 2;
-    qputenv("WINSHUN_UPDATE_FEED", "http://127.0.0.1:" + QByteArray::number(server.serverPort()) + "/latest");
+    qputenv("LINUXSHUN_UPDATE_FEED", "http://127.0.0.1:" + QByteArray::number(server.serverPort()) + "/latest");
     int calls = 0, found = 0;
     QByteArray response, request;
     QObject::connect(&server, &QTcpServer::newConnection, &app, [&] {

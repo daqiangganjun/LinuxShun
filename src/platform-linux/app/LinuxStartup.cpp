@@ -79,13 +79,13 @@ std::uint64_t steadyMs()
 
 bool isolatedTest()
 {
-    return qgetenv("WINSHUN_NESTED") == "1" && qgetenv("WAYLAND_DISPLAY") == "wayland-nested"
+    return qgetenv("LINUXSHUN_NESTED") == "1" && qgetenv("WAYLAND_DISPLAY") == "wayland-nested"
         && qgetenv("XDG_RUNTIME_DIR") == qgetenv("WORK") + "/run" && qgetenv("QT_QPA_PLATFORM") == "wayland";
 }
 bool previewRequested(int argc, char** argv)
 {
     if (argc < 2 || !QByteArrayView(argv[1]).startsWith("--preview-")) return false;
-    qputenv("WINSHUN_PREVIEW", "1");
+    qputenv("LINUXSHUN_PREVIEW", "1");
     return true;
 }
 
@@ -175,7 +175,7 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
     if (quit) return winv::giveBack(nullptr) ? 0 : 3;
     if (capture) {
         const auto root = Settings::dataDir() + u"/plugins"_s;
-        const auto path = root + u"/winshun.capture.data"_s;
+        const auto path = root + u"/linuxshun.capture.data"_s;
         if (QFileInfo(root).isSymLink() || QFileInfo(path).isSymLink() || !QDir().mkpath(path)
             || !ws::profile::ownedDirectory(path) || !ws::profile::safeFile(path + u"/capture.ini"_s)) {
             qCritical("Cannot open the capture profile");
@@ -183,8 +183,8 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
         }
         QProcess tool;
         const auto bin=QCoreApplication::applicationDirPath();
-        const auto program=plugin::bundled::program(QDir::cleanPath(bin+u"/../share/linuxshun/plugins/winshun.capture"_s),
-            u"winshun.capture"_s,u"WinShunCapture"_s);
+        const auto program=plugin::bundled::program(QDir::cleanPath(bin+u"/../share/linuxshun/plugins/linuxshun.capture"_s),
+            u"linuxshun.capture"_s,u"LinuxShunCapture"_s);
         if (program.isEmpty()) { qCritical("Missing capture program"); return 2; }
         tool.setProgram(program);
         tool.setArguments({u"--capture"_s});
@@ -204,7 +204,7 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
     server.setSocketOptions(QLocalServer::AbstractNamespaceOption);
     if (!server.listen(name)) { qCritical() << "IPC listen:" << server.errorString(); return 3; }
     listener = &server;
-    QGuiApplication::setDesktopFileName(u"org.linuxshun.WinShun"_s);
+    QGuiApplication::setDesktopFileName(u"org.linuxshun.LinuxShun"_s);
     Backup::applyRestored();
     extern void startTestTray();
     startTestTray();
@@ -278,7 +278,7 @@ void App::handleCommand(const QString& cmd)
     else if (cmd == u"quit") QCoreApplication::quit();
     else if (cmd == u"capture") {
         if (!m_pluginHost || !screenshotPluginOn() ||
-            !m_pluginHost->notify(u"winshun.capture"_s,u"menu"_s,{{u"id"_s,u"capture"_s}},true))
+            !m_pluginHost->notify(u"linuxshun.capture"_s,u"menu"_s,{{u"id"_s,u"capture"_s}},true))
             showDesktopError(tr("截图插件未启用或仍在启动，请检查插件设置后重试。"));
     }
     else if (cmd == u"toggle") toggleLauncher();

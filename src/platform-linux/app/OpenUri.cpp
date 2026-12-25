@@ -10,7 +10,7 @@
 using namespace Qt::StringLiterals;
 namespace ws::opening {
 const char* const privateKeys[] = {"QT_QUICK_CONTROLS_STYLE", "QT_QUICK_BACKEND", "QSG_RHI_BACKEND",
-    "WINSHUN_APP_TEST", "WINSHUN_UPDATE_FEED", "WINSHUN_PREVIEW", "WS_PLUGIN_DIR", "WS_DATA_DIR",
+    "LINUXSHUN_APP_TEST", "LINUXSHUN_UPDATE_FEED", "LINUXSHUN_PREVIEW", "WS_PLUGIN_DIR", "WS_DATA_DIR",
     "WS_COMPONENTS_DIR", "WS_APP_DIR", "WS_LOCALE", "WS_THEME", nullptr};
 GAppLaunchContext* launchContext()
 {

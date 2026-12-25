@@ -3,7 +3,7 @@ set -euo pipefail
 export PATH=/usr/bin:/bin
 unset LD_LIBRARY_PATH LD_PRELOAD
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
-if [[ -n ${WINSHUN_TOOLS:-} ]]; then WINSHUN_TOOLS=$(realpath -e "$WINSHUN_TOOLS"); fi
+if [[ -n ${LINUXSHUN_TOOLS:-} ]]; then LINUXSHUN_TOOLS=$(realpath -e "$LINUXSHUN_TOOLS"); fi
 deps=$root/build/deps
 export TMPDIR=$root/build/native-port/tmp
 mkdir -p "$TMPDIR" "$deps/debs"
@@ -54,9 +54,9 @@ packages=(qmake6=$base qmake6-bin=$base qt6-base-dev=$base qt6-base-private-dev=
     libqt6qmlcompiler6=$qml qt6-declarative-dev=$qml qt6-declarative-private-dev=$qml qt6-declarative-dev-tools=$qml
     qt6-svg-dev=6.10.2-2 qt6-tools-dev=6.10.2-1 qt6-l10n-tools=6.10.2-1 libxkbcommon-dev=1.13.1-1
     libgl-dev=1.7.0-3 libglx-dev=1.7.0-3 libopengl-dev=1.7.0-3)
-if [[ -n ${WINSHUN_TOOLS:-} ]]; then
-    seed=$(realpath -e "$WINSHUN_TOOLS")
-    [[ -x $seed/usr/bin/$arch-g++-15 && -x $seed/usr/bin/cmake && -x $seed/usr/bin/ninja ]] || fail "Invalid WINSHUN_TOOLS"
+if [[ -n ${LINUXSHUN_TOOLS:-} ]]; then
+    seed=$(realpath -e "$LINUXSHUN_TOOLS")
+    [[ -x $seed/usr/bin/$arch-g++-15 && -x $seed/usr/bin/cmake && -x $seed/usr/bin/ninja ]] || fail "Invalid LINUXSHUN_TOOLS"
     [[ $stage != "$seed/"* ]] || fail "Nested toolchain paths"
     while IFS= read -r -d '' link; do
         dest=$(realpath -m "$link")

@@ -1,5 +1,5 @@
 # 只排除依赖窗口句柄、WIC/JXR 或 Win32 文件独占语义的用例。
-set(test_source "${repo}/tests/tst_capture.cpp")
+set(test_source "${renamed}/tests/tst_capture.cpp")
 function(test_section first after)
     upstream_block("captureTest${section}" "${test_source}" "${first}" "${after}")
     file(READ "${generated}/captureTest${section}.inc" code)

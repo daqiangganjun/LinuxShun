@@ -73,13 +73,13 @@ def run(work):
     index = json.loads((library/'index.json').read_text())
     item = index['plugins'][0]
     assert item['author'] == 'daqiangganjun' and item['review'] == 'official' and not item['bundled']
-    assert set(item['files']) == {'plugin.json', 'README.md', 'WinShunDemo', 'desktop/org.linuxshun.demo.desktop',
+    assert set(item['files']) == {'plugin.json', 'README.md', 'LinuxShunDemo', 'desktop/org.linuxshun.demo.desktop',
                                   'mime/org.linuxshun.demo.xml'}, item['files']
     assert 'Copyright (c) 2026 LingCore\nCopyright (c) 2026 daqiangganjun\n' in (library/'LICENSE').read_text()
     # 同样的内容打出同样的包。
-    first = (library/'winshun.demo-1.0.0.wsplugin').read_bytes()
+    first = (library/'linuxshun.demo-1.0.0.wsplugin').read_bytes()
     subprocess.run([sys.executable, HERE/'official.py', work, key], check=True)
-    assert (library/'winshun.demo-1.0.0.wsplugin').read_bytes() == first
+    assert (library/'linuxshun.demo-1.0.0.wsplugin').read_bytes() == first
 
     hub = work/'hub'
     (hub/'releases').mkdir(parents=True)
@@ -101,17 +101,17 @@ def run(work):
     done = publish('--execute')
     assert done.returncode == 0 and 'Published the list' in done.stdout, done
     log = (hub/'log').read_text()
-    assert log.index('release upload winshun.demo-v1.0.0') < log.index('release upload index'), log
+    assert log.index('release upload linuxshun.demo-v1.0.0') < log.index('release upload index'), log
     assert (hub/'releases/index/index.json').read_bytes() == (library/'index.json').read_bytes()
     assert (hub/'files/README.md').is_file()
     again = publish('--execute')
     assert again.returncode == 0 and 'Already published' in again.stdout and 'Unchanged README.md' in again.stdout, again
-    (hub/'releases/winshun.demo-v1.0.0/winshun.demo-1.0.0.wsplugin').write_bytes(b'other')
+    (hub/'releases/linuxshun.demo-v1.0.0/linuxshun.demo-1.0.0.wsplugin').write_bytes(b'other')
     (hub/'releases/index/index.json').write_bytes(b'old list')
     refused = publish('--execute')
     assert refused.returncode and 'different content' in refused.stderr, refused
     assert (hub/'releases/index/index.json').read_bytes() == b'old list'
-    (library/'winshun.demo-1.0.0.wsplugin').write_bytes(b'damaged')
+    (library/'linuxshun.demo-1.0.0.wsplugin').write_bytes(b'damaged')
     damaged = publish()
     assert damaged.returncode and 'does not match' in damaged.stderr, damaged
 

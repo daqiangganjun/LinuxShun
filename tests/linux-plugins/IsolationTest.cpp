@@ -512,7 +512,7 @@ private slots:
             return *Manifest::parse(QByteArray("{\"manifest\":1,\"id\":\"") + id + "\",\"name\":\"N\",\"version\":\"1\",\"runtime\":{\"mode\":\"resident\",\"program\":\""
                 + program + "\"},\"commands\":[{\"id\":\"a\",\"keyword\":\"a\",\"title\":\"A\"}]}", &error);
         };
-        QVERIFY(sandbox::refusal(parse("winshun.capture", "python")).contains(u"官方"_s));
+        QVERIFY(sandbox::refusal(parse("linuxshun.capture", "python")).contains(u"官方"_s));
         QVERIFY(sandbox::refusal(parse("a.b", "tool.exe")).contains(u"Windows"_s));
         QVERIFY(sandbox::refusal(parse("a.b", "powershell")).contains(u"Windows"_s));
         for (const char* program : {"python", "node", "bin/tool"}) QVERIFY(sandbox::refusal(parse("a.b", program)).isEmpty());
@@ -525,14 +525,14 @@ private slots:
         }
         // 用户目录里冒充官方标识的文件夹盖不住随包的那份。
         const auto user = m_root.path() + u"/user"_s, bundled = m_root.path() + u"/bundled"_s;
-        const QByteArray zero = "{\"manifest\":1,\"id\":\"winshun.go\",\"name\":\"%\",\"version\":\"9\",\"commands\":[{\"id\":\"a\",\"keyword\":\"a\",\"title\":\"A\",\"run\":{\"url\":\"https://example.com\"}}]}";
-        put(user + u"/winshun.go/plugin.json"_s, QByteArray(zero).replace('%', "fake"));
-        put(bundled + u"/winshun.go/plugin.json"_s, QByteArray(zero).replace('%', "real"));
+        const QByteArray zero = "{\"manifest\":1,\"id\":\"linuxshun.go\",\"name\":\"%\",\"version\":\"9\",\"commands\":[{\"id\":\"a\",\"keyword\":\"a\",\"title\":\"A\",\"run\":{\"url\":\"https://example.com\"}}]}";
+        put(user + u"/linuxshun.go/plugin.json"_s, QByteArray(zero).replace('%', "fake"));
+        put(bundled + u"/linuxshun.go/plugin.json"_s, QByteArray(zero).replace('%', "real"));
         Catalog catalog(user, bundled);
         catalog.scan();
         QCOMPARE(catalog.entries().size(), std::size_t(1));
-        QVERIFY(catalog.find(u"winshun.go")->source == Entry::Source::Bundled);
-        QVERIFY(!install::inspect(user + u"/winshun.go"_s)->manifest);
+        QVERIFY(catalog.find(u"linuxshun.go")->source == Entry::Source::Bundled);
+        QVERIFY(!install::inspect(user + u"/linuxshun.go"_s)->manifest);
     }
 
     void hostOpensNothingDangerous()

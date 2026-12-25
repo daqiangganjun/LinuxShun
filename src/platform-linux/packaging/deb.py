@@ -102,9 +102,9 @@ def documentation(prefix, version):
                 f'{name} \\- {summary}\n.SH SYNOPSIS\n.B {name}\n.SH DESCRIPTION\n'
                 + ('Use the tray menu to configure search and keyboard shortcuts.\n.SH OPTIONS\n'
                    '.TP\n.B \\-\\-background\nStart without opening the panel.\n.TP\n.B \\-\\-quit\nQuit the running instance.\n'
-                   if name == 'WinShun' else 'Run ws help to list commands and ws help COMMAND for options.\n' if name == 'ws'
-                   else 'Use this program as a local stdio server from a configured MCP client.\n' if name == 'WinShunMcp'
-                   else 'Pass the optional profile to LinuxShun and request a clean shutdown.\n' if name == 'linuxshun-before-uninstall' else 'Helper used by LinuxShun. Start it from the application.\n')
+                   if name == 'linuxshun' else 'Run ws help to list commands and ws help COMMAND for options.\n' if name == 'ws'
+                   else 'Use this program as a local stdio server from a configured MCP client.\n' if name == 'LinuxShunMcp'
+                   else 'Pass the optional profile to linuxshun and request a clean shutdown.\n' if name == 'linuxshun-before-uninstall' else 'Helper used by LinuxShun. Start it from the application.\n')
                 + '.SH AUTHOR\ndaqiangganjun. LinuxShun is a fork of WinShun by LingCore (MIT License).\n')
         (man/f'{name}.1.gz').write_bytes(gzip.compress(page.encode(), mtime=0))
 

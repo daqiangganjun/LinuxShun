@@ -108,7 +108,7 @@ QList<LinuxVolume> snapshot;
 RootPlan currentPlan;
 QString mountFile()
 {
-    if (isolatedTest() && qgetenv("WINSHUN_APP_TEST") == "review") return qEnvironmentVariable("WORK")+u"/mountinfo"_s;
+    if (isolatedTest() && qgetenv("LINUXSHUN_APP_TEST") == "review") return qEnvironmentVariable("WORK")+u"/mountinfo"_s;
     return u"/proc/self/mountinfo"_s;
 }
 QList<LinuxVolume> readVolumes(const QString& path)
@@ -285,7 +285,7 @@ void IndexDesktop::update(QObject* app, IndexService* service, const Settings& s
             if (std::exchange(again,false)) { debounce.start(0); return; }
             const bool refresh = std::exchange(resume,false) || snapshot!=mounts;
             if (refresh && started && isolatedTest()) qInfo("Refreshing mount snapshot");
-            if (isolatedTest() && qgetenv("WINSHUN_APP_TEST")=="indexing") qInfo() << "Submitting scan at" << steadyMs();
+            if (isolatedTest() && qgetenv("LINUXSHUN_APP_TEST")=="indexing") qInfo() << "Submitting scan at" << steadyMs();
             snapshot=std::move(mounts);
             currentPlan=plan=std::move(next);
             if (isolatedTest()) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 只在独立总线上重启第二个虚拟 KWin，主会话仍负责显示。
 set -euo pipefail
-[[ $WINSHUN_NESTED == 1 && $WAYLAND_DISPLAY == wayland-nested && $XDG_RUNTIME_DIR == "$WORK/run" &&
+[[ $LINUXSHUN_NESTED == 1 && $WAYLAND_DISPLAY == wayland-nested && $XDG_RUNTIME_DIR == "$WORK/run" &&
    $HOME == "$WORK/home" && $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/bus* ]] || exit 2
 bin=$1
 helper=$2
@@ -40,7 +40,7 @@ trap 'kill "$peer" 2>/dev/null || true; if [[ -n ${runner:-} ]]; then kill "$run
 wait_flag ready
 timeout_cmd=(timeout 25)
 if [[ $3 == term ]]; then timeout_cmd=(); fi
-WINSHUN_APP_TEST="clipboard-$mode" "${timeout_cmd[@]}" "$bin" --profile "$WORK/profile" --background &
+LINUXSHUN_APP_TEST="clipboard-$mode" "${timeout_cmd[@]}" "$bin" --profile "$WORK/profile" --background &
 runner=$!
 wait_flag bound
 if [[ $3 == keys ]]; then

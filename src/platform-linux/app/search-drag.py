@@ -11,7 +11,7 @@ device = subprocess.Popen([os.environ["NESTED_INPUT"], "script"], stdin=subproce
 with open(work + "/probe.js", "w") as script:
     script.write("""
 function watch(w) {
-    if (!/^WinShun/.test(String(w.resourceName))) return
+    if (!/^linuxshun/i.test(String(w.resourceName))) return
     const id = String(w.internalId)
     const record = why => {
         const c = workspace.cursorPos, g = w.frameGeometry

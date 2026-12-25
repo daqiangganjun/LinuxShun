@@ -79,13 +79,13 @@ private slots:
     {
         const QByteArray original=R"({
             // editor comment
-            "servers":{"other":{"url":"other-service"}, "winshun":{"old":true},},
+            "servers":{"other":{"url":"other-service"}, "linuxshun":{"old":true},},
             "editor.fontSize":14,
         })";
         auto expected=QJsonDocument::fromJson(clientjson::plain(original,true)).object();
         auto group=expected[u"servers"].toObject();
         QJsonObject entry{{u"command"_s,u"LinuxShun"_s}};
-        group[u"winshun"_s]=QJsonObject{{u"command"_s,u"LinuxShun"_s},{u"old"_s,true}};
+        group[u"linuxshun"_s]=QJsonObject{{u"command"_s,u"LinuxShun"_s},{u"old"_s,true}};
         expected[u"servers"_s]=group;
         auto exact=original;
         exact.replace("{\"old\":true}","{\"command\":\"LinuxShun\",\"old\":true}");
@@ -130,7 +130,7 @@ private slots:
             QCOMPARE(parsed[u"theme"].toInt(),42);
             const auto servers=parsed[key].toObject();
             QCOMPARE(servers[u"other"].toObject(),other);
-            QCOMPARE(servers[u"winshun"].toObject()[u"command"].toString(),mcpclients::relayPath());
+            QCOMPARE(servers[u"linuxshun"].toObject()[u"command"].toString(),mcpclients::relayPath());
             QVERIFY(f.open(QIODevice::WriteOnly|QIODevice::Truncate));
             f.write("{invalid");
             f.close();

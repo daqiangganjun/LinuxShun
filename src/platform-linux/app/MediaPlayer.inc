@@ -3,7 +3,7 @@ bool VideoView::open()
     const auto epoch=++m_generation;
     auto* player=new QMediaPlayer(this);
     m_engine=player;
-    if (!qEnvironmentVariableIsSet("WINSHUN_NESTED") && QGuiApplication::platformName()==QStringLiteral("wayland")) {
+    if (!qEnvironmentVariableIsSet("LINUXSHUN_NESTED") && QGuiApplication::platformName()==QStringLiteral("wayland")) {
         m_output=new QAudioOutput(player);
         m_output->setVolume(float(s_volume));
         m_output->setMuted(s_muted);

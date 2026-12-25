@@ -2,7 +2,7 @@
 set -euo pipefail
 bin=$1
 mode=$2
-[[ $WINSHUN_NESTED == 1 && $WAYLAND_DISPLAY == wayland-nested && $XDG_RUNTIME_DIR == "$WORK/run" &&
+[[ $LINUXSHUN_NESTED == 1 && $WAYLAND_DISPLAY == wayland-nested && $XDG_RUNTIME_DIR == "$WORK/run" &&
     $HOME == "$WORK/home" && $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/* ]] || exit 2
 wait_marker() {
     for _ in $(seq 240); do [[ ! -e $WORK/$1 ]] || return 0; sleep .05; done
@@ -32,7 +32,7 @@ case $mode in
         }
         start_accelerator
         trap stop_accelerator EXIT
-        WINSHUN_APP_TEST=service timeout 28 "$bin" --profile "$WORK/profile" --background &
+        LINUXSHUN_APP_TEST=service timeout 28 "$bin" --profile "$WORK/profile" --background &
         pid=$!
         wait_marker bound
         stop_accelerator
@@ -42,23 +42,23 @@ case $mode in
         wait "$pid"
         ;;
     crash)
-        WINSHUN_APP_TEST=crash "$bin" --profile "$WORK/profile" --background &
+        LINUXSHUN_APP_TEST=crash "$bin" --profile "$WORK/profile" --background &
         pid=$!
         wait_marker bound
         [[ $(readlink "/proc/$pid/exe") == "$bin" ]]
         grep -Fzxq "$WORK/profile" "/proc/$pid/cmdline"
         kill -KILL "$pid"
         wait "$pid" || [[ $? == 137 ]]
-        sed -i 's/^Hotkey=Ctrl+Alt+F9$/Hotkey=/' "$WORK/profile/WinShun/WinShun.ini"
-        WINSHUN_APP_TEST=afterkill timeout 22 "$bin" --profile "$WORK/profile" --background
+        sed -i 's/^Hotkey=Ctrl+Alt+F9$/Hotkey=/' "$WORK/profile/linuxshun/linuxshun.ini"
+        LINUXSHUN_APP_TEST=afterkill timeout 22 "$bin" --profile "$WORK/profile" --background
         ;;
     conflict)
-        mkdir -p "$WORK/legacy/WinShun"
-        cp "$WORK/profile/WinShun/WinShun.ini" "$WORK/legacy/WinShun/WinShun.ini"
-        WINSHUN_APP_TEST=legacy timeout 35 "$bin" --profile "$WORK/legacy" --background &
+        mkdir -p "$WORK/legacy/linuxshun"
+        cp "$WORK/profile/linuxshun/linuxshun.ini" "$WORK/legacy/linuxshun/linuxshun.ini"
+        LINUXSHUN_APP_TEST=legacy timeout 35 "$bin" --profile "$WORK/legacy" --background &
         pid=$!
         wait_marker legacy-ready
-        WINSHUN_APP_TEST=conflict timeout 25 "$bin" --profile "$WORK/profile" --background
+        LINUXSHUN_APP_TEST=conflict timeout 25 "$bin" --profile "$WORK/profile" --background
         wait "$pid"
         ;;
 esac

@@ -52,7 +52,7 @@ int render(const QString& type, const QString& file, const QVariantMap& inputs, 
     QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const auto&) { warnings = true; });
     engine.addImageProvider(u"fileicon"_s, new FileIconProvider);
     engine.setInitialProperties(inputs);
-    engine.loadFromModule(u"WinShun"_s, type);
+    engine.loadFromModule(u"LinuxShun"_s, type);
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
     if (!window)
         return failure(2, "QML root window was not created");
@@ -181,7 +181,7 @@ int list(const QString& file, bool clips)
                 return failure(28, "Skill installer did not start, check the bundled ws executable");
             if (!completed([&] { return editor.mcpSkillBusy(); }))
                 return failure(28, "Timed out waiting for the ws skill callback");
-            const auto target = client + u"/skills/winshun/SKILL.md"_s;
+            const auto target = client + u"/skills/linuxshun/SKILL.md"_s;
             if (editor.mcpMessage().isEmpty() || (QFileInfo(target).size() > 0) != (attempt == 1))
                 return failure(28, "Unexpected skill installation result or missing status message");
             if (!attempt && !blocker.remove())
@@ -236,7 +236,7 @@ int main(int argc, char** argv)
     if (argc != 5 || !QByteArray(argv[1]).startsWith("--preview-") || !QByteArray(argv[2]).startsWith('/'))
         return failure(1, "Expected a preview command, absolute output path and profile");
     const auto platform = qgetenv("QT_QPA_PLATFORM");
-    const bool nested = platform == "wayland" && qgetenv("WINSHUN_NESTED") == "1"
+    const bool nested = platform == "wayland" && qgetenv("LINUXSHUN_NESTED") == "1"
         && qgetenv("WAYLAND_DISPLAY") == "wayland-nested"
         && qgetenv("XDG_RUNTIME_DIR") == qgetenv("WORK") + "/run";
     if (argc != 5 || QByteArray(argv[3]) != "--profile" || (!nested && platform != "offscreen")
@@ -249,7 +249,7 @@ int main(int argc, char** argv)
     if (app.platformName().toLatin1() != platform)
         return failure(16, "Unexpected Qt platform");
     qInfo() << "QPA" << app.platformName();
-    app.setApplicationName(u"WinShun"_s);
+    app.setApplicationName(u"linuxshun"_s);
     app.setApplicationDisplayName(u"LinuxShun"_s);
     app.setQuitOnLastWindowClosed(false);
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));

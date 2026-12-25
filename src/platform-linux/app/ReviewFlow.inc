@@ -120,10 +120,10 @@ if (mode == "review") {
     VERIFY(launchDesktop(work+u"/tools/sample.AppImage"_s));
     const auto places=app.m_places->places();
     auto location=[&](QStringView k) {return std::ranges::any_of(*places,[&](auto& p){return p.key==k;});};
-    check("20", location(u"winshun/this-pc") && location(u"winshun/recycle-bin")
+    check("20", location(u"linuxshun/this-pc") && location(u"winshun/recycle-bin")
         && std::ranges::any_of(*places,[](auto& p){return p.command.startsWith(u"kcmshell6 ");})
         && std::ranges::any_of(*places,[](auto& p){return isOwnPlace(p);}));
-    const auto plugin=u"winshun.capture"_s;
+    const auto plugin=u"linuxshun.capture"_s;
     auto& keys = *app.m_pluginKeyRelay;
     const auto chord = u"Ctrl+Alt+F7"_s;
     VERIFY(keys.replace(plugin,{chord}).isEmpty());

@@ -34,7 +34,7 @@ public:
 int main(int argc, char** argv)
 {
     auto path = qEnvironmentVariable("WORK");
-    if (path.isEmpty() || qEnvironmentVariable("WINSHUN_NESTED") != u"1" ||
+    if (path.isEmpty() || qEnvironmentVariable("LINUXSHUN_NESTED") != u"1" ||
         qEnvironmentVariable("WAYLAND_DISPLAY") != u"wayland-nested" || QDir::homePath() != path + u"/home" ||
         qEnvironmentVariable("XDG_RUNTIME_DIR") != path + u"/run" ||
         !qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").startsWith(u"unix:path="_s + path + u"/run/bus")) return 2;

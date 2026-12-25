@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-assert os.environ["WINSHUN_NESTED"] == "1"
+assert os.environ["LINUXSHUN_NESTED"] == "1"
 out = Path(sys.argv[1])
 work = Path(os.environ["WORK"])
 data = out / "offline"
@@ -58,7 +58,7 @@ def request(path, payload=None):
     return conn.getresponse()
 
 try:
-    lm = Plugin("winshun.localmodel","WinShunLocalModel")
+    lm = Plugin("linuxshun.localmodel","LinuxShunLocalModel")
     settings = dict(model=model,idleMinutes=1,gpu="off" if "cpu" in sys.argv else "auto")
     lm.call("initialize",locale="zh",settings=settings,dataDir=str(data),capabilities=dict(statusCards=True))
     if not (data / "llama-b12359/llama-server").exists():
@@ -103,7 +103,7 @@ try:
         assert "vulkan" not in Path(f"/proc/{child}/maps").read_text().lower()
         print("CPU backend verified")
     print("Cold first %.3fs, %d chunks, %.2f chunks/s, RSS %s"%(first-start,count,(count-1)/(time.monotonic()-first),rss),result,flush=True)
-    tr=Plugin("winshun.translate","WinShunTranslate")
+    tr=Plugin("linuxshun.translate","LinuxShunTranslate")
     tr.call("initialize",locale="zh",settings=dict(provider="zhipu"),dataDir=str(work/"translate"))
     for i,(source,expected) in enumerate([("Please open the window.","窗"),("我们明天去北京。","beijing")]):
         if i:

@@ -21,6 +21,6 @@ for view in "${views[@]}"; do
     esac
     session=$(mktemp -d "$out/profiles/$view.XXXXXXXX")
     echo "Running $view with $session"
-    "$out/bin/WinShun" "--preview-$view" "$out/screens" --profile "$session/profile" 2>&1 | tee "$out/$view.log" || status=$?
+    "$out/bin/linuxshun" "--preview-$view" "$out/screens" --profile "$session/profile" 2>&1 | tee "$out/$view.log" || status=$?
 done
 exit "$status"

@@ -1,6 +1,6 @@
 # 由 live.sh 在隔离的安装前缀和会话下加载。
 plugin() {
-    "$bin/ws" plugin "$1" "winshun.$2" --no-start
+    "$bin/ws" plugin "$1" "linuxshun.$2" --no-start
 }
 prepare_plugin() {
     folder="$HOME/目标"
@@ -31,17 +31,17 @@ prepare_plugin() {
             owner=models; name=models ;;
         ocr_menu) owner=ocr-search; name=find ;;
     esac
-    entry=$menus/linuxshun-plugin-winshun.$owner-$name.desktop
+    entry=$menus/linuxshun-plugin-linuxshun.$owner-$name.desktop
     [[ ! -e $entry ]]
     plugin enable "$owner"
     wait_for test -x "$entry"
-    grep -F -- "--plugin-files winshun.$owner/$name " "$entry"
+    grep -F -- "--plugin-files linuxshun.$owner/$name " "$entry"
 }
 run_plugin() {
     open_menu 1
     key "$(head -1 rows)" 272
     case $mode in
-        json_menu) wait_for grep -sF "winshun.$owner/WinShun" "$data/plugins.log"; sleep .55 ;;
+        json_menu) wait_for grep -sF "linuxshun.$owner/LinuxShun" "$data/plugins.log"; sleep .55 ;;
         send_menu) wait_for view rows 'document & 1.json' ;;
         plugin_menus|md5_menu|sha1_menu)
             expected=$("${hash}sum" "$folder/file & 1.txt" | cut -d" " -f1)
@@ -56,7 +56,7 @@ run_plugin() {
             if [[ $mode != plugin_menus ]]; then return; fi
             for pair in localsend:send devtools:json models:models ocr-search:find archive:find; do
                 owner=${pair%:*}
-                entry="$menus/linuxshun-plugin-winshun.$owner-${pair#*:}.desktop"
+                entry="$menus/linuxshun-plugin-linuxshun.$owner-${pair#*:}.desktop"
                 plugin enable "$owner"
                 wait_for test -x "$entry"
                 plugin disable "$owner"
@@ -70,11 +70,11 @@ run_plugin() {
             ;;
         model_menu)
             sleep .95
-            grep -F "winshun.models/WinShunModels" "$data/plugins.log"
+            grep -F "linuxshun.models/LinuxShunModels" "$data/plugins.log"
             ;;
         ocr_menu)
-            wait_for grep -q '^folders=' "$data/plugins/winshun.ocr-search.data/ocr-search.ini"
-            grep -F 'known' "$data/plugins/winshun.ocr-search.data/ocr-search.ini"
+            wait_for grep -q '^folders=' "$data/plugins/linuxshun.ocr-search.data/ocr-search.ini"
+            grep -F 'known' "$data/plugins/linuxshun.ocr-search.data/ocr-search.ini"
             ;;
     esac
     sleep .45

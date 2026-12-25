@@ -138,7 +138,7 @@ PlaceList settings(const std::stop_token& stop)
         place.prepare();
         places.push_back(std::move(place));
     };
-    add(u"winshun/this-pc"_s, QCoreApplication::translate("ws::FavoritesSettings","此电脑"),u"computer"_s,u"file:///"_s);
+    add(u"linuxshun/this-pc"_s, QCoreApplication::translate("ws::FavoritesSettings","此电脑"),u"computer"_s,u"file:///"_s);
     add(u"winshun/recycle-bin"_s, QCoreApplication::translate("ws::FavoritesSettings","回收站"),u"user-trash"_s,u"trash:/"_s);
     return places;
 }

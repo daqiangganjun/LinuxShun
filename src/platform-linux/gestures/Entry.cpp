@@ -26,7 +26,7 @@ int run(int argc,char** argv,std::function<int()> task)
     if (!paste && (argc!=2 || std::string_view(argv[1])!="--plugin")) return 2;
     signal(SIGPIPE,SIG_IGN);
     QGuiApplication app(argc,argv);
-    app.setApplicationName(u"WinShunGestures"_s);
+    app.setApplicationName(u"LinuxShunGestures"_s);
     app.setDesktopFileName(u"org.linuxshun.gestures"_s);
     app.setQuitOnLastWindowClosed(false);
     if (paste) return holdPaste(QString::fromUtf8(argv[2]));

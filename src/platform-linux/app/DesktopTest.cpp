@@ -115,13 +115,13 @@ static TestTray* watcher = nullptr;
 static bool testProfile()
 {
     const auto root = qEnvironmentVariable("WORK");
-    if (qgetenv("WINSHUN_APP_TEST") == "config")
+    if (qgetenv("LINUXSHUN_APP_TEST") == "config")
         return Settings::profile().isEmpty() && Settings::dataDir().startsWith(root + u"/home/"_s);
     return Settings::profile() == root + u"/profile"_s;
 }
 void startTestTray()
 {
-    if (!isolatedTest() || !qEnvironmentVariableIsSet("WINSHUN_APP_TEST")
+    if (!isolatedTest() || !qEnvironmentVariableIsSet("LINUXSHUN_APP_TEST")
         || !testProfile()) return;
     watcher = new TestTray;
     watcher->setParent(qApp);
@@ -185,7 +185,7 @@ bool second(const QStringList& args, const QString& profile = Settings::profile(
 {
     QProcess process;
     auto environment = QProcessEnvironment::systemEnvironment();
-    environment.remove(u"WINSHUN_APP_TEST"_s);
+    environment.remove(u"LINUXSHUN_APP_TEST"_s);
     process.setProcessEnvironment(environment);
     process.start(QCoreApplication::applicationFilePath(), QStringList{u"--profile"_s, profile} + args);
     if (!process.waitForStarted() || !until([&]{return process.state() == QProcess::NotRunning;}, 6500)) return false;
@@ -218,7 +218,7 @@ public:
     {
         const auto base=qEnvironmentVariable("WORK");
         if (base.isEmpty() || !Settings::dataDir().startsWith(base+u"/home/"_s)
-                || QCoreApplication::applicationFilePath()!=base+u"/prefix/bin/WinShun"_s) return;
+                || QCoreApplication::applicationFilePath()!=base+u"/prefix/bin/linuxshun"_s) return;
         auto* timer=new QTimer(app);
         QObject::connect(timer,&QTimer::timeout,app,[app,base,before=QByteArray()]() mutable {
             auto* launcher=app->m_launcher.get();
@@ -249,7 +249,7 @@ public:
         const auto visible = [w] { return w && w->isVisible() && w->isExposed() && w->isActive(); };
         const auto hidden = [w] { return !w->isVisible(); };
 #define VERIFY(test) do { if (!(test)) { qCritical() << "Desktop test failed" << __LINE__ << #test << w << w->isVisible() << w->isActive() << w->size() << qApp->focusWindow() << launcher->query() << launcher->results()->count() << d.shortcuts.keys() << d.errors; return false; } } while (false)
-        const auto mode = qgetenv("WINSHUN_APP_TEST");
+        const auto mode = qgetenv("LINUXSHUN_APP_TEST");
 #include "ToolFlow.inc"
 #include "HostFlow.inc"
 #include "PreviewFlow.inc"
@@ -315,7 +315,7 @@ public:
             QTcpServer feed;
             VERIFY(feed.listen(QHostAddress::LocalHost));
             const auto base = u"http://127.0.0.1:%1/"_s.arg(feed.serverPort());
-            qputenv("WINSHUN_UPDATE_FEED", (base + u"latest"_s).toLatin1());
+            qputenv("LINUXSHUN_UPDATE_FEED", (base + u"latest"_s).toLatin1());
             int calls = 0;
             QObject::connect(&feed, &QTcpServer::newConnection, &feed, [&] {
                 auto* socket = feed.nextPendingConnection();
@@ -448,7 +448,7 @@ public:
             VERIFY(qAbs(layer->margins().left() - (w->screen()->availableSize().width()-w->width())/2) <= 1);
             VERIFY(w->grabWindow().save(work + u"/mixed.png"_s));
             launcher->setPinned(true);
-            VERIFY(until([&]{ return app.m_trayMenus.contains(u"winshun.capture"_s); }));
+            VERIFY(until([&]{ return app.m_trayMenus.contains(u"linuxshun.capture"_s); }));
             app.showTrayMenu();
             QAction* grab = nullptr;
             for (auto* action : d.menu->findChildren<QAction*>())
@@ -482,14 +482,14 @@ public:
             qInfo("Output removal, reconnect and live scale change passed");
             return true;
         }
-        if (qgetenv("WINSHUN_APP_TEST") == "degraded" || qgetenv("WINSHUN_APP_TEST") == "disabled") {
+        if (qgetenv("LINUXSHUN_APP_TEST") == "degraded" || qgetenv("LINUXSHUN_APP_TEST") == "disabled") {
             VERIFY(!app.m_clipStore->isOpen());
             VERIFY(until(visible));
             launcher->setQuery(u"linuxshunfixture"_s);
             VERIFY(until([&] { return launcher->results()->count() == 2; }));
             return true;
         }
-        if (qgetenv("WINSHUN_APP_TEST") == "restart") {
+        if (qgetenv("LINUXSHUN_APP_TEST") == "restart") {
             VERIFY(app.m_settings.terminal == u"kitty");
             VERIFY(app.m_clipStore->isOpen() && app.m_clipStore->clips().size() == 321);
             if (!w || !until(hidden) || app.m_settings.hotkey != u"Ctrl+Alt+F9" || app.m_settings.usageReport
@@ -519,7 +519,7 @@ public:
             return true;
         }
         VERIFY(w->rendererInterface()->graphicsApi() == QSGRendererInterface::OpenGL);
-        if (qgetenv("WINSHUN_APP_TEST") == "scale") return true;
+        if (qgetenv("LINUXSHUN_APP_TEST") == "scale") return true;
         TestFileManager files;
         auto bus = QDBusConnection::sessionBus();
         VERIFY(bus.registerObject(u"/org/freedesktop/FileManager1"_s, &files, QDBusConnection::ExportAllSlots));
@@ -624,9 +624,9 @@ public:
         VERIFY(!owned.exists() && QFileInfo::exists(work + u"/home/.local/share/Trash/files/fixture file.txt"_s));
         VERIFY(w->isVisible());
         const auto peer = work + u"/peer"_s;
-        VERIFY(QDir().mkpath(peer + u"/WinShun"_s));
+        VERIFY(QDir().mkpath(peer + u"/linuxshun"_s));
         {
-            QSettings prefs(peer + u"/WinShun/WinShun.ini"_s, QSettings::IniFormat);
+            QSettings prefs(peer + u"/linuxshun/linuxshun.ini"_s, QSettings::IniFormat);
             prefs.setValue(u"Launcher/DoubleCtrl"_s, false);
             prefs.setValue(u"Launcher/ExplorerMenu"_s, false);
             prefs.setValue(u"Launcher/UriProtocol"_s, false);
@@ -634,7 +634,7 @@ public:
         }
         QProcess other;
         auto env = QProcessEnvironment::systemEnvironment();
-        env.remove(u"WINSHUN_APP_TEST"_s);
+        env.remove(u"LINUXSHUN_APP_TEST"_s);
         other.setProcessEnvironment(env);
         other.start(QCoreApplication::applicationFilePath(), {u"--profile"_s, peer});
         VERIFY(other.waitForStarted() && until(hidden, 15000)); // 另一个实例冷启动，高负载时要好几秒
@@ -728,7 +728,7 @@ public:
         app.m_sync->syncNow([&]{completed=true;});
         VERIFY(until([&]{return completed;}));
         VERIFY(app.m_sync->state().value(u"on"_s).toBool());
-        VERIFY(!QDir(syncFolder).entryList({u"WinShun-sync-*.json"_s}, QDir::Files).isEmpty());
+        VERIFY(!QDir(syncFolder).entryList({u"LinuxShun-sync-*.json"_s}, QDir::Files).isEmpty());
         editor->setSettingsSync(false);
         editor->stopBackups();
         const auto clipZip = work + u"/history.zip"_s;
@@ -863,19 +863,19 @@ public:
 };
 void launchTest(App* app)
 {
-    if (!isolatedTest() || !qEnvironmentVariableIsSet("WINSHUN_APP_TEST")) return;
-    if (qgetenv("WINSHUN_APP_TEST") == "legacy" && Settings::profile() == qEnvironmentVariable("WORK") + u"/legacy"_s) {
+    if (!isolatedTest() || !qEnvironmentVariableIsSet("LINUXSHUN_APP_TEST")) return;
+    if (qgetenv("LINUXSHUN_APP_TEST") == "legacy" && Settings::profile() == qEnvironmentVariable("WORK") + u"/legacy"_s) {
         QFile marker(qEnvironmentVariable("WORK") + u"/legacy-ready"_s);
         if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) qFatal("Cannot signal legacy instance");
         return;
     }
-    if (qgetenv("WINSHUN_APP_TEST")=="integration") return DesktopTest::watchIntegration(app);
+    if (qgetenv("LINUXSHUN_APP_TEST")=="integration") return DesktopTest::watchIntegration(app);
     if (!testProfile()) return;
     QTimer::singleShot(0, app, [app] {
-        if (!DesktopTest::run(*app) || (qgetenv("WINSHUN_APP_TEST").startsWith("installed")
+        if (!DesktopTest::run(*app) || (qgetenv("LINUXSHUN_APP_TEST").startsWith("installed")
             && !DesktopTest::checkLauncher(*app))) QCoreApplication::exit(1);
-        else if (qgetenv("WINSHUN_APP_TEST")=="clipboard-service" || qgetenv("WINSHUN_APP_TEST")=="clipboard-quit") return;
-        else if (qgetenv("WINSHUN_APP_TEST") != "restart" && qgetenv("WINSHUN_APP_TEST") != "crash" && qgetenv("WINSHUN_APP_TEST") != "installed" && qgetenv("WINSHUN_APP_TEST") != "installed-clip") QCoreApplication::exit(0);
+        else if (qgetenv("LINUXSHUN_APP_TEST")=="clipboard-service" || qgetenv("LINUXSHUN_APP_TEST")=="clipboard-quit") return;
+        else if (qgetenv("LINUXSHUN_APP_TEST") != "restart" && qgetenv("LINUXSHUN_APP_TEST") != "crash" && qgetenv("LINUXSHUN_APP_TEST") != "installed" && qgetenv("LINUXSHUN_APP_TEST") != "installed-clip") QCoreApplication::exit(0);
     });
 }
 }

@@ -8,7 +8,7 @@ import dbus
 from PIL import Image
 from protocol import Plugin, case, root, screens, locale, until
 
-assert os.environ['WINSHUN_NESTED'] == '1'
+assert os.environ['LINUXSHUN_NESTED'] == '1'
 assert os.environ['WAYLAND_DISPLAY'] == 'wayland-nested'
 assert os.environ['DBUS_SESSION_BUS_ADDRESS'].startswith('unix:path='+os.environ['WORK']+'/run/bus')
 device = root/'app/nested_input'
@@ -153,7 +153,7 @@ def test_pin(win):
 def test_break(win):
     win('f')
     until(lambda: win('?')[6])
-    with Plugin('break',{'interval':1,'headsUp':0,'away':20},WINSHUN_BREAK_FAST='1') as p:
+    with Plugin('break',{'interval':1,'headsUp':0,'away':20},LINUXSHUN_BREAK_FAST='1') as p:
         def status():
             return p.query()[0]['title']
         until(lambda: '全屏' in status() or 'full screen' in status())

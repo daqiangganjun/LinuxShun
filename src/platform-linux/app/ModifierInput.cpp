@@ -98,13 +98,13 @@ ModifierInput::ModifierInput(const QString& key, std::function<void(quint64,quin
 ModifierInput::~ModifierInput() = default;
 void ModifierInput::action()
 {
-    if (qgetenv("WINSHUN_APP_TEST")=="instant") qInfo() << "Action at" << steadyMs();
+    if (qgetenv("LINUXSHUN_APP_TEST")=="instant") qInfo() << "Action at" << steadyMs();
     m_actions.push_back(steadyMs());
     check();
 }
 void ModifierInput::release(quint64 time, quint64 first)
 {
-    if (qgetenv("WINSHUN_APP_TEST")=="instant") qInfo() << "Release at" << time << first << "delivered" << steadyMs();
+    if (qgetenv("LINUXSHUN_APP_TEST")=="instant") qInfo() << "Release at" << time << first << "delivered" << steadyMs();
     m_releases.push_back({time,first,steadyMs()});
     check();
 }

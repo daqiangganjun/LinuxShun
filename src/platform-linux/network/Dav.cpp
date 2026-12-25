@@ -388,7 +388,7 @@ private:
             request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
             request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
             request.setTransferTimeout(kStallMs);
-            request.setHeader(QNetworkRequest::UserAgentHeader, u"WinShun"_s);
+            request.setHeader(QNetworkRequest::UserAgentHeader, u"LinuxShun"_s);
             QHttp1Configuration http;
             http.setNumberOfConnectionsPerHost(kConnections);
             request.setHttp1Configuration(http);

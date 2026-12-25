@@ -21,8 +21,8 @@ elseif(method STREQUAL "contentIntake")
     fixture([[root + u"\\project"]] [[root + u"/project"]])
     fixture([[root + u"\\project2\\a.txt"]] [[root + u"/project2/a.txt"]])
 elseif(method STREQUAL "contentIndexerIdleOnly")
-    fixture([[::SetEnvironmentVariableW(L"WINSHUN_USER", who);]]
-        [[if (who) qputenv("WINSHUN_USER", QString::fromWCharArray(who).toUtf8()); else qunsetenv("WINSHUN_USER");]])
+    fixture([[::SetEnvironmentVariableW(L"LINUXSHUN_USER", who);]]
+        [[if (who) qputenv("LINUXSHUN_USER", QString::fromWCharArray(who).toUtf8()); else qunsetenv("LINUXSHUN_USER");]])
 elseif(method STREQUAL "contentAutoSearchReadsFreshText")
     fixture([[folder = index->addRoot(top.left(2).toStdString());
             for (const QString& name : top.mid(3).split(u'\\', Qt::SkipEmptyParts))

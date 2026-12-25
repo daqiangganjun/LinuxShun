@@ -38,7 +38,7 @@ int main(int argc,char** argv)
     editor.useSample();
     ws::WindowFrame frame(true);
     QQmlApplicationEngine engine;
-    QQmlComponent component(&engine,QUrl(u"qrc:/qt/qml/WinShun/GesturesWindow.qml"_s));
+    QQmlComponent component(&engine,QUrl(u"qrc:/qt/qml/LinuxShun/GesturesWindow.qml"_s));
     std::unique_ptr<QObject> object(component.createWithInitialProperties(
         {{u"editor"_s,QVariant::fromValue(&editor)},{u"frame"_s,QVariant::fromValue(&frame)}}));
     auto* window=qobject_cast<QQuickWindow*>(object.get());

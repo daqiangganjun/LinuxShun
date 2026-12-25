@@ -66,7 +66,7 @@ void refreshTasks()
         row.windowHandle=id;
         row.windowProcess=window->pid();
         row.target=window->appId()+u".desktop"_s;
-        row.path=u"winshun-window:"_s+QString::fromLatin1(window->uuid());
+        row.path=u"linuxshun-window:"_s+QString::fromLatin1(window->uuid());
         if (window->isActive()) rows.prepend(std::move(row));
         else rows.append(std::move(row));
         if (rows.size()==256) break;

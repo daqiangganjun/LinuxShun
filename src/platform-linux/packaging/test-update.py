@@ -45,9 +45,9 @@ class Release(BaseHTTPRequestHandler):
 
 def test(work, server):
     env = dict(os.environ, HOME=str(work), XDG_RUNTIME_DIR=str(work), TMPDIR=str(work),
-               WINSHUN_UPDATE_FEED=f'http://127.0.0.1:{server.server_port}/latest',
+               LINUXSHUN_UPDATE_FEED=f'http://127.0.0.1:{server.server_port}/latest',
                LINUXSHUN_TEST_INSTALLED='1', LINUXSHUN_TEST_INSTALLER=str(work/'fake-installer'))
-    env.pop('WINSHUN_PREVIEW', None)
+    env.pop('LINUXSHUN_PREVIEW', None)
     for name in ['test', 'other']:
         key = work/name
         subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', key], check=True)

@@ -220,7 +220,7 @@ adapt([=[                SettingRow { // GitHub #412
 
                 SettingRow { // GitHub #412
                     id: searchShadowRow]=])
-adapt("没找到 WinShunSearch.exe，重新安装 Win顺 就有了" "链接处理程序由桌面安装包注册")
+adapt("没找到 LinuxShunSearch.exe，重新安装 Win顺 就有了" "链接处理程序由桌面安装包注册")
 adapt("Windows 11 在“显示更多选项”里" "由文件管理器的服务菜单提供")
 adapt("例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面" "例如搜 report 时 report.pdf 排在文件夹 report 和 report.txt 前面")
 adapt("比如 curl.exe 排在同名文件夹前" "比如 report.pdf 排在同名文件夹前")
@@ -585,13 +585,13 @@ translation(ws::FilePreview [=[读不到服务器上的文件，请检查网络�
 translation(ws::App [=[这个账户没有权限访问，请换一个账户]=] [=[This account has no access. Use another one]=] [=[У этой учётной записи нет доступа. Используйте другую]=])
 include("${port}/packaging/Translations.cmake")
 foreach(lang IN ITEMS en ru)
-    copy_source("i18n/winshun_${lang}.ts")
+    copy_source("i18n/linuxshun_${lang}.ts")
     adapt("</TS>" "${messages_${lang}}</TS>")
-    set(catalog "${CMAKE_CURRENT_BINARY_DIR}/linux/winshun_${lang}")
+    set(catalog "${CMAKE_CURRENT_BINARY_DIR}/linux/linuxshun_${lang}")
     file(CONFIGURE OUTPUT "${catalog}.ts" CONTENT "${body}" @ONLY)
     add_custom_command(OUTPUT "${catalog}.qm" COMMAND "${repo}/build/deps/tools/usr/lib/qt6/bin/lrelease"
         "${catalog}.ts" -qm "${catalog}.qm" DEPENDS "${catalog}.ts" VERBATIM)
     list(APPEND catalogs "${catalog}.qm")
 endforeach()
-qt_add_resources(WinShun translations PREFIX /i18n BASE "${CMAKE_CURRENT_BINARY_DIR}/linux" FILES ${catalogs})
+qt_add_resources(linuxshun translations PREFIX /i18n BASE "${CMAKE_CURRENT_BINARY_DIR}/linux" FILES ${catalogs})
 include("${BRAND_DIR}/Tests.cmake")

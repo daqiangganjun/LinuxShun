@@ -22,7 +22,7 @@ private slots:
     {
         for (const auto& name : {"go","web","bookmarks","devtools","switches","archive","kill","tools","expander","topmost","break"}) {
             QString error;
-            auto value = plugin::Manifest::load(QStringLiteral(PLUGIN_DIR)+u"/winshun."_s+QString::fromLatin1(name)+u"/plugin.json",&error);
+            auto value = plugin::Manifest::load(QStringLiteral(PLUGIN_DIR)+u"/linuxshun."_s+QString::fromLatin1(name)+u"/plugin.json",&error);
             QVERIFY2(value,qPrintable(QString::fromLatin1(name)+u' '+error));
             if (value->webSearch) {
                 auto urls = defaultWebShortcuts();

@@ -15,7 +15,7 @@ cd "$root"
 { "$CXX" --version; cmake --version; ninja --version; "$prefix/lib/qt6/libexec/moc" -v; } 2>&1 | tee -a "$out/toolchain.log"
 cmake -S src/platform-linux -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" 2>&1 | tee "$out/config.log"
 cmake --build "$out" --parallel "$jobs" 2>&1 | tee "$out/app.log"
-ldd -r "$out/bin/WinShun" > "$out/ldd.log" 2>&1
+ldd -r "$out/bin/linuxshun" > "$out/ldd.log" 2>&1
 if grep -E 'not found|undefined symbol' "$out/ldd.log"; then
     exit 1
 fi

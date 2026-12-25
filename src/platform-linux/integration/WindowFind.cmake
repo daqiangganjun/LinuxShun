@@ -17,10 +17,10 @@ port_patch([=[        if (id == "search" && m_popup) {]=] [=[        if (id == "
         }
         if (id == "search" && m_popup) {]=])
 file(CONFIGURE OUTPUT "${generated}/upstream/window-find-plugin/main.cpp" CONTENT "#include \"WindowPermission.h\"\n${body}" @ONLY)
-get_target_property(sources WinShunWindowFind SOURCES)
+get_target_property(sources LinuxShunWindowFind SOURCES)
 list(FILTER sources EXCLUDE REGEX "(^|/)window-find-plugin/main[.]cpp$")
-set_property(TARGET WinShunWindowFind PROPERTY SOURCES "${sources}")
-target_sources(WinShunWindowFind PRIVATE "${generated}/upstream/window-find-plugin/main.cpp")
+set_property(TARGET LinuxShunWindowFind PROPERTY SOURCES "${sources}")
+target_sources(LinuxShunWindowFind PRIVATE "${generated}/upstream/window-find-plugin/main.cpp")
 add_library(window_permission STATIC "${integration}/WindowPermission.h")
 target_link_libraries(window_permission PUBLIC Qt6::DBus)
 target_link_libraries(window_access PUBLIC window_permission)

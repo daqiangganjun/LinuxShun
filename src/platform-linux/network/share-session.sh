@@ -12,7 +12,7 @@ echo "Share session: $work"
 cmake --install "$out" --prefix "$prefix" > "$work/install.log"
 unset LD_LIBRARY_PATH CMAKE_PREFIX_PATH LD_PRELOAD
 export PATH=/usr/bin:/bin
-mkdir -p "$apps" "$work"/{owned,nosmb,tools,screens,control,profile/WinShun,dav/照片,smb/docs/项目} "$work/home/.config/menus"
+mkdir -p "$apps" "$work"/{owned,nosmb,tools,screens,control,profile/linuxshun,dav/照片,smb/docs/项目} "$work/home/.config/menus"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
 printf '第一条 甲方应当按时付款\n第二条 乙方应当按期交付\n' > "$work/smb/docs/项目/季度合同.txt"
 printf 'notes\n' > "$work/smb/docs/会议 记录.md"
@@ -23,7 +23,7 @@ printf '[Desktop Entry]\nType=Application\nName=Text opener\nNoDisplay=true\nExe
 printf '[Default Applications]\nx-scheme-handler/smb=share-opener.desktop\n' > "$work/home/.config/mimeapps.list"
 printf '[Wallet]\nFirst Use=false\nEnabled=true\nDefault Wallet=kdewallet\nPrompt on Open=false\n[org.freedesktop.secrets]\napiEnabled=true\n' > "$work/home/.config/kwalletrc"
 printf '[Desktop Entry]\nType=Application\nName=Private input tool\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$out/app/nested_input" > "$apps/nested_input.desktop"
-cat > "$work/profile/WinShun/WinShun.ini" <<INI
+cat > "$work/profile/linuxshun/linuxshun.ini" <<INI
 [Launcher]
 ExplorerMenu=false
 UriProtocol=false
@@ -41,14 +41,14 @@ Enabled=false
 [Update]
 Automatic=false
 UsageReport=false
-[Plugin.winshun.capture]
+[Plugin.linuxshun.capture]
 Enabled=false
 INI
 cat > "$work/run.sh" <<'SH'
 set -uo pipefail
 here=$1 samba=$2 out=$3 part=$4
 export LANG=zh_CN.UTF-8 LC_ALL=zh_CN.UTF-8 QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LINUXSHUN_NO_LAN=1
-export INPUT_TOOL="$out/app/nested_input" WINSHUN_UPDATE_FEED=http://127.0.0.1:1/latest WINSHUN_USER=away
+export INPUT_TOOL="$out/app/nested_input" LINUXSHUN_UPDATE_FEED=http://127.0.0.1:1/latest LINUXSHUN_USER=away
 export SHARE_USER=$(id -un) SHARE_PASSWORD='Pa55 word 密码'
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 export SHARE_SMB=$(free_port)
@@ -74,7 +74,7 @@ if [[ $part != add ]]; then
     missing) scenarios=(shares-missing) ;;
     esac
     printf '[Shares]\nsize=%s\n1\\Path=%s\n1\\Content=true\n2\\Path=%s\n' "$shares" \
-        "\\\\\\\\127.0.0.1:$SHARE_SMB\\\\docs" "\\\\\\\\127.0.0.1@$SHARE_DAV\\\\DavWWWRoot" >> "$WORK/profile/WinShun/WinShun.ini"
+        "\\\\\\\\127.0.0.1:$SHARE_SMB\\\\docs" "\\\\\\\\127.0.0.1@$SHARE_DAV\\\\DavWWWRoot" >> "$WORK/profile/linuxshun/linuxshun.ini"
 fi
 for scenario in "${scenarios[@]}"; do
     libraries=""
@@ -85,7 +85,7 @@ for scenario in "${scenarios[@]}"; do
     elif [[ $scenario == shares-missing ]]; then # 加载失败，等同于没有安装
         : > "$WORK/nosmb/libsmbclient.so.0"; libraries=$WORK/nosmb
     fi
-    LD_LIBRARY_PATH=$libraries WINSHUN_APP_TEST=$scenario "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --background & program=$!
+    LD_LIBRARY_PATH=$libraries LINUXSHUN_APP_TEST=$scenario "$WORK/prefix/bin/linuxshun" --profile "$WORK/profile" --background & program=$!
     while kill -0 "$program" 2>/dev/null; do
         for action in "$WORK"/control/smb-*; do
             [[ -e $action ]] || continue

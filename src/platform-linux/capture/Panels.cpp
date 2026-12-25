@@ -189,7 +189,7 @@ void CaptureApp::addReaderSettings(QQuickItem* card)
     auto* parent = hotkey->parentItem();
     auto* package = readerPackage();
     auto add = [&](const QString& type, const QString& key, QVariant value) {
-        QQmlComponent component(&m_qml, u"WinShun"_s, type);
+        QQmlComponent component(&m_qml, u"LinuxShun"_s, type);
         auto* item = qobject_cast<QQuickItem*>(component.createWithInitialProperties(
             {{key, value}, {u"parent"_s, QVariant::fromValue(parent)}}));
         if (!item) {

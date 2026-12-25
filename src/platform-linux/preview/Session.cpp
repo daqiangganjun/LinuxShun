@@ -38,10 +38,10 @@ bool prepareSession(const QString& path)
     if (mkdirat(current.fd, name, 0700) || !current.enter(name))
         return false;
     // 先在新会话内独占创建所有可写根，再初始化 Qt。
-    for (auto folder : {"WinShun", "history", "cache", "config", "data", "run", "state", "tmp"})
+    for (auto folder : {"linuxshun", "history", "cache", "config", "data", "run", "state", "tmp"})
         if (mkdirat(current.fd, folder, 0700))
             return false;
-    QFile ini(path + QStringLiteral("/WinShun/WinShun.ini"));
+    QFile ini(path + QStringLiteral("/linuxshun/linuxshun.ini"));
     const QByteArray values("[Launcher]\nExplorerMenu=false\nUriProtocol=false\n");
     if (!ini.open(QIODevice::NewOnly | QIODevice::WriteOnly) || ini.write(values) != values.size() || !ini.flush())
         return false;

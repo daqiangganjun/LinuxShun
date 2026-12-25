@@ -1,5 +1,5 @@
 set(share "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share")
-set(executable "${CMAKE_INSTALL_PREFIX}/bin/WinShun")
+set(executable "${CMAKE_INSTALL_PREFIX}/bin/linuxshun")
 function(menu command text english mime field)
     set(action "linuxshun-${command}")
     set(limit "")
@@ -16,7 +16,7 @@ ${limit}
 [Desktop Action ${action}]
 Name=${text}
 Name[en]=${english}
-Icon=org.linuxshun.WinShun
+Icon=org.linuxshun.LinuxShun
 Exec=\"${executable}\" --${command} ${field}
 ")
     file(CHMOD "${share}/kio/servicemenus/${action}.desktop" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
@@ -32,13 +32,13 @@ Name=LinuxShun URL Handler
 Name[zh_CN]=LinuxShun 链接
 NoDisplay=true
 Exec=\"${executable}\" %u
-Icon=org.linuxshun.WinShun
+Icon=org.linuxshun.LinuxShun
 X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
 X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
-MimeType=x-scheme-handler/winshun;
+MimeType=x-scheme-handler/linuxshun;
 ")
 if(CMAKE_INSTALL_PREFIX STREQUAL "/usr")
-    set(start "/usr/bin/WinShun --background")
+    set(start "/usr/bin/linuxshun --background")
 else()
     # 本地前缀由 XDG 解析；重定位时只需更新 desktop 的 Exec。
     file(WRITE "${share}/applications/org.linuxshun.Background.desktop" "[Desktop Entry]
@@ -48,7 +48,7 @@ X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
 X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
 NoDisplay=true
 Exec=\"${executable}\" --background
-Icon=org.linuxshun.WinShun
+Icon=org.linuxshun.LinuxShun
 ")
     set(start "/usr/bin/gtk-launch org.linuxshun.Background")
 endif()

@@ -128,7 +128,7 @@ private slots:
         QVERIFY(source.write("[Launcher]\nHotkey=Ctrl+Alt+F9\n") > 0);
         source.close();
         const auto now = QDateTime::currentDateTime();
-        QList<File> payload {{u"WinShun.ini"_s, name}, {u"data/plugins/Alpha/Logo.svg"_s, name}};
+        QList<File> payload {{u"linuxshun.ini"_s, name}, {u"data/plugins/Alpha/Logo.svg"_s, name}};
         auto good = pack(payload, u"1"_s, now);
         QCOMPARE(write(dir, good, now, {.keep=1}), QString());
         const auto original = list(dir).first().path;
@@ -219,7 +219,7 @@ private slots:
         };
         change(path, u"before"_s);
         change(output, u"keep"_s);
-        QCOMPARE(exportTo(zip, pack({{u"WinShun.ini"_s, path}}, u"1"_s, QDateTime::currentDateTime())), QString());
+        QCOMPARE(exportTo(zip, pack({{u"linuxshun.ini"_s, path}}, u"1"_s, QDateTime::currentDateTime())), QString());
         QCOMPARE(unpack(zip, legacy), QString());
         QVERIFY(!unpack(zip, legacy).isEmpty());
         QVERIFY(!apply(legacy, output, session.path()).isEmpty());
@@ -230,7 +230,7 @@ private slots:
             QVERIFY(txn);
             QCOMPARE(txn->extract(zip), QString());
             QCOMPARE(txn->confirm(Part::Settings), QString());
-            if (corrupt) change(txn->folder + u"/WinShun.ini"_s, u"tamper"_s);
+            if (corrupt) change(txn->folder + u"/linuxshun.ini"_s, u"tamper"_s);
             QCOMPARE(profile::consume(session.path(), output).isEmpty(), !corrupt);
             QCOMPARE(QSettings(output, QSettings::IniFormat).value(u"Launcher/Test"_s).toString(), corrupt ? u"keep"_s : u"before"_s);
             change(output, u"keep"_s);

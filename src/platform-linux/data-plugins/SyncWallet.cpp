@@ -38,7 +38,7 @@ std::optional<Bytes> protectForUser(std::string_view secret)
     const auto key=wrappingKey();
     if (!key) return {};
     const auto nonce=randomBytes(12);
-    auto body=AesGcm(*key).seal(nonce,"winshun.sync",secret);
+    auto body=AesGcm(*key).seal(nonce,"linuxshun.sync",secret);
     if (body.empty()) return {};
     return nonce+body;
 }
@@ -46,6 +46,6 @@ std::optional<Bytes> unprotectForUser(std::string_view blob)
 {
     const auto key=wrappingKey();
     if (!key || blob.size()<28) return {};
-    return AesGcm(*key).open(blob.substr(0,12),"winshun.sync",blob.substr(12));
+    return AesGcm(*key).open(blob.substr(0,12),"linuxshun.sync",blob.substr(12));
 }
 }

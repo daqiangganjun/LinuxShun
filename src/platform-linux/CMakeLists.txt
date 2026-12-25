@@ -3,7 +3,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../../CMakeLists.txt" version_line REGEX "^ +VERSION [0-9]+\\.[0-9]+\\.[0-9]+" LIMIT_COUNT 1)
 string(STRIP "${version_line}" version_line)
 string(REPLACE "VERSION " "" upstream_version "${version_line}")
-project(WinShun VERSION ${upstream_version} LANGUAGES C CXX)
+project(LinuxShun VERSION ${upstream_version} LANGUAGES C CXX)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
@@ -16,7 +16,14 @@ find_package(Qt6 6.10.2 EXACT REQUIRED COMPONENTS Test Core CorePrivate Gui GuiP
 qt_standard_project_setup(REQUIRES 6.8)
 
 get_filename_component(repo "../.." ABSOLUTE)
-set(src ${repo}/src)
+# 内部标识改名：上游源码原样不动，编译用按 brand/identifiers.py 生成的镜像。
+set(renamed "${CMAKE_CURRENT_BINARY_DIR}/mirror")
+file(GLOB_RECURSE originals CONFIGURE_DEPENDS "${repo}/src/*" "${repo}/plugins/*" "${repo}/tests/*" "${repo}/skills/*")
+list(FILTER originals EXCLUDE REGEX "/src/platform-linux/|/__pycache__/")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${originals}
+    "${CMAKE_CURRENT_SOURCE_DIR}/brand/identifiers.py" "${CMAKE_CURRENT_SOURCE_DIR}/brand/sources.py")
+execute_process(COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/brand/identifiers.py" mirror "${renamed}" COMMAND_ERROR_IS_FATAL ANY)
+set(src ${renamed}/src)
 set(core ${src}/core)
 set(app ${src}/app)
 configure_file(${repo}/cmake/Version.h.in Version.h @ONLY)
@@ -51,7 +58,10 @@ function(upstream_block output file first after)
     string(SUBSTRING "${code}" ${begin} ${length} body)
     file(CONFIGURE OUTPUT "${generated}/${output}.inc" CONTENT "${body}" @ONLY)
     # 记录调用展开后的锚点，检查时从当前源码重新定位，不能沿用旧行号。
-    file(RELATIVE_PATH relative "${repo}" "${file}")
+    file(RELATIVE_PATH relative "${renamed}" "${file}")
+    if(relative MATCHES "^[.][.]/")
+        file(RELATIVE_PATH relative "${repo}" "${file}")
+    endif()
     string(HEX "${first}" start_hex)
     string(HEX "${after}" end_hex)
     file(APPEND "${generated}/upstream-blocks.tsv" "${relative}\t${start_hex}\t${end_hex}\n")
@@ -61,7 +71,7 @@ endfunction()
 function(winshun_recorder_keys target)
     target_sources(${target} PRIVATE "${port}/RecorderInhibit.cpp")
     target_link_libraries(${target} PRIVATE Qt6::GuiPrivate -l:libwayland-client.so.0)
-    if(target STREQUAL "WinShun")
+    if(target STREQUAL "linuxshun")
         return()
     endif()
     set(wayland "${repo}/build/deps/kde/usr")
@@ -107,7 +117,7 @@ add_subdirectory(cli)
 set_source_files_properties("${core}/FileIndex.cpp" DIRECTORY "${port}/core" PROPERTIES COMPILE_OPTIONS "-UNDEBUG")
 target_compile_options(tst_core_index PRIVATE -UNDEBUG)
 foreach(header QFile QDir QTimer QQuickWindow QQmlEngine QJsonObject)
-    target_precompile_headers(WinShun PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
+    target_precompile_headers(linuxshun PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
 endforeach()
 target_precompile_headers(wscore PRIVATE <QString> <QFile> <QDir> <QTimer> <vector> <functional> <thread>)
 target_precompile_headers(wscapture PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<QFile$<ANGLE-R>>"
@@ -147,12 +157,3 @@ function(winshun_fail_on_script_errors directory)
     endforeach()
 endfunction()
 winshun_fail_on_script_errors("${CMAKE_CURRENT_SOURCE_DIR}")
-
-# 插件程序、命令行和 AI 说明里直接写在代码里的名称。
-brand_sources(app/AppAi.cpp app/AppPlugins.cpp app/DropPie.cpp app/PluginSettings.cpp app/main.cpp archive-plugin/main.cpp capture-plugin/PluginMain.cpp
-    cloudbackup-plugin/Cloud.cpp cloudbackup-plugin/main.cpp devtools-plugin/DevMain.cpp expander-plugin/main.cpp explorer-tabs-plugin/main.cpp
-    gestures-plugin/Gesture.cpp gestures-plugin/main.cpp gestures-plugin/editor/EditorMain.cpp kill-plugin/main.cpp
-    localsend-plugin/main.cpp mcp/McpTools.cpp mic-feedback-plugin/main.cpp modelview-plugin/ModelsMain.cpp
-    ocr-search-plugin/OcrMain.cpp plugin/AiBridge.cpp plugin/Host.cpp plugin/Manifest.cpp plugin/Programs.cpp plugin/Updates.cpp
-    semantic-plugin/main.cpp switches-plugin/platform/SwitchKeepAwake.cpp topmost-plugin/main.cpp
-    "${repo}/tests/tst_cli.cpp" "${CMAKE_BINARY_DIR}/cli/tst_mcp.cpp" "${CMAKE_BINARY_DIR}/app/upstream/tst_plugin.cpp")

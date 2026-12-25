@@ -43,7 +43,7 @@
             text.drawText(scan.rect(),Qt::AlignCenter,u"SCREEN 2026"_s);
         }
         VERIFY(scan.save(dir+u"/letter.png"_s));
-        const auto data=host.dataDir(u"winshun.ocr-search"_s);
+        const auto data=host.dataDir(u"linuxshun.ocr-search"_s);
         VERIFY(QDir().mkpath(data));
         QSettings options(data+u"/ocr-search.ini"_s,QSettings::IniFormat);
         options.setValue(u"folders"_s,QStringList{dir});

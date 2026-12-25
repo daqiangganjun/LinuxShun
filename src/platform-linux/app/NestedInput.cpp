@@ -40,7 +40,7 @@ bool nested(wl_display* display)
     QFile wrapper(u"/proc/%1/cmdline"_s.arg(QString::fromLatin1(parent)));
     return !cmd.isEmpty() && cmd.first() == "kwin_wayland" && cmd.contains("--virtual")
         && cmd.contains("--socket") && cmd.contains("wayland-nested") && wrapper.open(QIODevice::ReadOnly)
-        && wrapper.readAll().contains("export WINSHUN_NESTED=1");
+        && wrapper.readAll().contains("export LINUXSHUN_NESTED=1");
 }
 void added(void*, wl_registry* registry, uint32_t id, const char* name, uint32_t version)
 {
@@ -51,7 +51,7 @@ void added(void*, wl_registry* registry, uint32_t id, const char* name, uint32_t
 int main(int argc, char** argv)
 {
 
-    if (argc != 2 || qgetenv("WINSHUN_NESTED") != "1" || qgetenv("WAYLAND_DISPLAY") != "wayland-nested"
+    if (argc != 2 || qgetenv("LINUXSHUN_NESTED") != "1" || qgetenv("WAYLAND_DISPLAY") != "wayland-nested"
         || !qgetenv("WAYLAND_SOCKET").isEmpty()) return 2;
     auto* display = wl_display_connect("wayland-nested");
     if (!display || !nested(display)) { qCritical("Refusing non-private input session"); return 3; }

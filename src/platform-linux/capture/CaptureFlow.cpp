@@ -297,7 +297,7 @@ private slots:
         QTcpServer local;
         QVERIFY(local.listen(QHostAddress::LocalHost));
         QProcess translator;
-        translator.start(qApp->applicationDirPath()+u"/../lib/linuxshun/plugins/winshun.translate/WinShunTranslate"_s,QStringList{});
+        translator.start(qApp->applicationDirPath()+u"/../lib/linuxshun/plugins/linuxshun.translate/LinuxShunTranslate"_s,QStringList{});
         QVERIFY(translator.waitForStarted());
         const auto stop=qScopeGuard([&]{translator.closeWriteChannel(); translator.waitForFinished(2000);});
         int ticket=0;
@@ -626,11 +626,11 @@ private slots:
         QVERIFY(!pin->textMode());
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
-        QFile file(data.filePath(u"WinShun.ini"_s));
+        QFile file(data.filePath(u"linuxshun.ini"_s));
         QVERIFY(file.open(QIODevice::WriteOnly));
         const bool offline=qEnvironmentVariableIsSet("LINUXSHUN_OFFLINE");
-        if (offline) file.write("[Plugin.winshun.translate]\nSetting.provider=local\n");
-        else file.write("[Plugin.winshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:" +
+        if (offline) file.write("[Plugin.linuxshun.translate]\nSetting.provider=local\n");
+        else file.write("[Plugin.linuxshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:" +
             QByteArray::number(server.serverPort()) + "/v1\nSetting.model=example\n");
         file.close();
         connect(&server, &QTcpServer::newConnection, &app, [&] {
@@ -1199,7 +1199,7 @@ private slots:
         QTest::qWait(350);
         route.move(410, 200);
         QProcess full;
-        full.start(QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s, {u"--fullscreen"_s});
+        full.start(QCoreApplication::applicationDirPath() + u"/LinuxShunCapture"_s, {u"--fullscreen"_s});
         QTRY_COMPARE_WITH_TIMEOUT(full.state(), QProcess::NotRunning, 10000);
         QCOMPARE(full.exitCode(), 0);
         pollfd pfd{owner, POLLIN, 0};
@@ -1400,7 +1400,7 @@ private slots:
 
     void singleInstance()
     {
-        const auto program = QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s;
+        const auto program = QCoreApplication::applicationDirPath() + u"/LinuxShunCapture"_s;
         const auto root = qEnvironmentVariable("WORK") + u"/commands"_s;
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert(u"WS_DATA_DIR"_s, root);
@@ -1536,7 +1536,7 @@ private slots:
     void plugin()
     {
         QProcess plugin;
-        plugin.start(QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s, {u"--plugin"_s});
+        plugin.start(QCoreApplication::applicationDirPath() + u"/LinuxShunCapture"_s, {u"--plugin"_s});
         QVERIFY(plugin.waitForStarted());
         plugin.write(R"({"id":1,"method":"initialize","params":{"capabilities":{"hostHotkeys":true}}}
 {"id":2,"method":"query","params":{"text":"pin"}}
@@ -1558,7 +1558,7 @@ private slots:
                 responses.insert(object.value(u"id"_s).toInt(), object.value(u"result"_s).toObject());
         }
         QCOMPARE(responses.size(), 6);
-        QCOMPARE(responses[1].value(u"name"_s).toString(), u"winshun.capture"_s);
+        QCOMPARE(responses[1].value(u"name"_s).toString(), u"linuxshun.capture"_s);
         QVERIFY(!responses[2].value(u"items"_s).toArray().isEmpty());
         QVERIFY(!responses[3].value(u"items"_s).toArray().isEmpty());
         QVERIFY(responses[5].value(u"pinned"_s).toBool());

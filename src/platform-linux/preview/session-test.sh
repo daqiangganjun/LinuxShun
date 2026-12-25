@@ -5,9 +5,9 @@ root=$2
 work=$(mktemp -d "$root/session-check.XXXXXXXX")
 export HOME=$work TMPDIR=$work XDG_RUNTIME_DIR=$work QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-mkdir "$work/owned" "$work/owned/WinShun" "$work/owned/history" "$work/owned/history/dragged"
+mkdir "$work/owned" "$work/owned/linuxshun" "$work/owned/history" "$work/owned/history/dragged"
 echo sentinel > "$work/owned/history/dragged/keep"
-echo sentinel > "$work/owned/WinShun/WinShun.ini"
+echo sentinel > "$work/owned/linuxshun/linuxshun.ini"
 touch "$work/owned/.preview"
 ln -s owned "$work/link"
 reject() {
@@ -16,7 +16,7 @@ reject() {
         exit 1
     fi
     grep -q 'Refusing preview profile' "$work/rejection.log"
-    grep -qx sentinel "$work/owned/WinShun/WinShun.ini"
+    grep -qx sentinel "$work/owned/linuxshun/linuxshun.ini"
     grep -qx sentinel "$work/owned/history/dragged/keep"
 }
 reject "$work/owned" settings

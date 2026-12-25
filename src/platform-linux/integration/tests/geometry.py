@@ -70,7 +70,7 @@ if __name__ == "__main__":
             if item["frame"][2:] == [0, 0] and item["first"][2:] == [0, 0]:
                 continue
             bounds(item)
-            if not bar and item["name"] == "WinShun" and item["layer"] == 3:
+            if not bar and item["name"] == "linuxshun" and item["layer"] == 3:
                 _, _, w, h = item["frame"]
                 _, _, aw, ah = item["area"]
                 assert w >= min(640, aw) and h >= min(80, ah), item
@@ -81,7 +81,7 @@ if __name__ == "__main__":
         print("Checked installed window bounds:", len(items))
     else:
         candidates = [item for item in items if (item["name"], item["layer"]) ==
-                      ({"ocr": ("WinShunCapture", 9), "at": ("WinShun", 9)}.get(kind, ("WinShun", 3)))]
+                      ({"ocr": ("LinuxShunCapture", 9), "at": ("linuxshun", 9)}.get(kind, ("linuxshun", 3)))]
         assert candidates, (kind, items)
         item = candidates[-1]
         if kind == "at":

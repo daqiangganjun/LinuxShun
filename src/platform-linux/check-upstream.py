@@ -15,6 +15,9 @@ import sys
 PORT = Path(__file__).resolve().parent
 ROOT = PORT.parents[1]
 MANIFEST = PORT / 'upstream-gaps.json'
+sys.path.insert(0, str(PORT / 'brand'))
+import identifiers
+
 DIRECTIVE = re.compile(r'^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)')
 WINDOWS = {'WIN32', '_WIN32', '_WIN64', '_MSC_VER', 'Q_OS_WIN', 'Q_OS_WIN32', 'Q_OS_WIN64', '0'}
 LINUX = {'__linux__', 'Q_OS_LINUX', '__unix__', 'Q_OS_UNIX', '1'}
@@ -119,12 +122,21 @@ def show_changes(path, old, current, rows):
         print(f'{path}: uncovered boundaries changed: {current["ranges"]}')
 
 
+def mirrored(build):
+    """改名镜像里的文件 -> 源码树里的原件。"""
+    table = build / 'mirror/files.tsv'
+    rows = (line.split('\t') for line in table.read_text(encoding='utf-8').splitlines()) if table.is_file() else ()
+    return {build / 'mirror' / copy: ROOT / original for copy, original in rows}
+
+
 def build_sources(build, commands):
     """翻译单元和 Ninja 记录的实际包含文件。忽略旧配置残留的目标。"""
     files, objects = set(), set()
+    originals = mirrored(build)
     for cmd in commands:
         base = Path(cmd["directory"])
         source = (base / cmd["file"]).resolve()
+        source = originals.get(source, source)
         files.add(source)
         if cmd.get("output"):
             objects.add((base / cmd["output"]).resolve())
@@ -140,7 +152,7 @@ def build_sources(build, commands):
     ninja = re.search(r'^CMAKE_MAKE_PROGRAM:FILEPATH=(.+)$', cache, re.M)
     if ninja and (build / '.ninja_deps').is_file():
         deps = subprocess.check_output([ninja[1], '-t', 'deps'], cwd=build)
-        prefix = b'    ' + bytes(ROOT / 'src') + b'/'
+        prefix = b'    ' + bytes(build / 'mirror/src') + b'/'
         headers = set()
         active = True
         for line in deps.splitlines():
@@ -148,7 +160,7 @@ def build_sources(build, commands):
                 active = (not objects or (build / line.partition(b': #deps ')[0].decode()).resolve() in objects)
             elif active and line.startswith(prefix):
                 headers.add(line[4:])
-        files.update(Path(p.decode()) for p in headers)
+        files.update(originals.get(Path(p.decode()), Path(p.decode())) for p in headers)
     # 构建前也能检查头文件，不受预编译头和增量构建缓存影响。
     for path in (ROOT / 'src').rglob('*.h'):
         if PORT not in path.parents and re.search(rb'(?m)^\s*#\s*if.*(?:_WIN32|Q_OS_WIN|__linux__|Q_OS_LINUX)', path.read_bytes()):
@@ -183,6 +195,7 @@ def main():
         if name in blocks or name in direct:
             path = ROOT / name
             source = path.read_bytes().replace(b'\r\n', b'\n')
+            source = identifiers.rename(source.decode('utf-8'), path.suffix).encode('utf-8')
             try:
                 rows = list(gaps(source, blocks.get(name, []), path.resolve() in compiled))
             except ValueError as exc:

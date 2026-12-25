@@ -5,7 +5,7 @@ export LC_ALL=C PATH=/usr/bin:/bin
 unset LD_LIBRARY_PATH LD_PRELOAD
 prefix=$(realpath "${1:?Usage: runtime-packages.sh PREFIX}")
 qt=/usr/lib/x86_64-linux-gnu/qt6/plugins
-binaries=("$prefix"/bin/WinShun{,Capture,Extract})
+binaries=("$prefix"/bin/linuxshun{,Capture,Extract})
 plugins=("$qt"/{platforms/libqwayland,sqldrivers/libqsqlite,imageformats/libqsvg,tls/libqopensslbackend}.so
     "$qt"/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so "$qt"/platformthemes/KDEPlasmaPlatformTheme6.so
     "$qt"/../qml/QtQuick/{Controls/Basic,Layouts,Effects,Templates,Window}/*.so)

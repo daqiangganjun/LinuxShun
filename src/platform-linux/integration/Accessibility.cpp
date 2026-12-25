@@ -25,7 +25,7 @@ const auto acquired=u"accessibilityOwned"_s;
 
 QString fileName()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + u"/WinShun/integration.ini"_s;
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + u"/linuxshun/integration.ini"_s;
 }
 
 bool persist(bool requested, bool owned)

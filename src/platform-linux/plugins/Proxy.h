@@ -19,11 +19,11 @@ inline QString settingsPath(const QString& data={})
     if (!data.isEmpty()) {
         const QDir folder(data);
         const auto path=folder.absoluteFilePath(folder.dirName().endsWith(u".data") ?
-            u"../../WinShun/WinShun.ini"_s : u"WinShun.ini"_s);
+            u"../../linuxshun/linuxshun.ini"_s : u"linuxshun.ini"_s);
         if (QFileInfo::exists(path)) profile=QDir::cleanPath(path);
     }
     if (!profile.isEmpty()) return profile;
-    return QSettings(QSettings::IniFormat,QSettings::UserScope,u"WinShun"_s,u"WinShun"_s).fileName();
+    return QSettings(QSettings::IniFormat,QSettings::UserScope,u"linuxshun"_s,u"linuxshun"_s).fileName();
 }
 inline bool local(const QUrl& url)
 {

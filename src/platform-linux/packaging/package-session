@@ -12,7 +12,7 @@ import sys
 import time
 import threading
 
-program = '/usr/bin/WinShun'
+program = '/usr/bin/linuxshun'
 pending = Path('/run/linuxshun.pending')
 
 
@@ -83,12 +83,12 @@ def package_programs():
     programs = {}
     for entry in entries:
         if not (entry.startswith('/usr/lib/linuxshun/plugins/') or entry in (
-                '/usr/bin/WinShunCapture', '/usr/bin/WinShunMcp', '/usr/bin/WinShunClipboard',
-                '/usr/lib/linuxshun/WinShunMouse', '/usr/lib/linuxshun/access-worker')):
+                '/usr/bin/LinuxShunCapture', '/usr/bin/LinuxShunMcp', '/usr/bin/LinuxShunClipboard',
+                '/usr/lib/linuxshun/LinuxShunMouse', '/usr/lib/linuxshun/access-worker')):
             continue
         path = Path(entry)
         if path.is_file() and not path.is_symlink() and os.access(path,os.X_OK):
-            programs[entry] = path.parent.name == 'winshun.localmodel'
+            programs[entry] = path.parent.name == 'linuxshun.localmodel'
     return programs
 
 

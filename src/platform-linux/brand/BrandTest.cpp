@@ -12,17 +12,17 @@ private slots:
     {
         QTranslator catalog;
         const auto text = [](const char* source) { return QCoreApplication::translate("SettingsWindow", source); };
-        ws::uiLanguage::apply(catalog, u"winshun"_s, u"zh"_s);
+        ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"zh"_s);
         QCOMPARE(text("欢迎使用 Win顺"), u"欢迎使用 LinuxShun"_s);
         QCOMPARE(text("在资源管理器和桌面按 Ctrl+V"), u"在文件管理器和桌面按 Ctrl+V"_s);
         QCOMPARE(text("用 Win+V 打开剪贴板历史"), u"用 Meta+V 打开剪贴板历史"_s);
         QCOMPARE(text("让 Windows 用起来更顺手"), u"让 Linux 用起来更顺手"_s);
-        QCOMPARE(text("winshun://search 与 WinShun-diagnostics.zip"), u"winshun://search 与 WinShun-diagnostics.zip"_s);
+        QCOMPARE(text("linuxshun://search 与 LinuxShun-diagnostics.zip"), u"linuxshun://search 与 LinuxShun-diagnostics.zip"_s);
         QCOMPARE(text("语言"), u"语言"_s);
-        ws::uiLanguage::apply(catalog, u"winshun"_s, u"en"_s);
+        ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"en"_s);
         QCOMPARE(text("语言"), u"Language"_s);
         QCOMPARE(QCoreApplication::translate("OnboardingWindow", "欢迎使用 Win顺"), u"Welcome to LinuxShun"_s);
-        ws::uiLanguage::apply(catalog, u"winshun"_s, u"zh"_s);
+        ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"zh"_s);
         QCOMPARE(text("语言"), u"语言"_s);
     }
 };

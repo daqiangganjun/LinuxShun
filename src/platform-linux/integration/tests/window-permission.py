@@ -6,7 +6,7 @@ import sys
 from PIL import Image
 
 work = Path(os.environ['WORK'])
-assert os.environ.get('WINSHUN_NESTED') == '1' and os.environ.get('HOME') == str(work/'home')
+assert os.environ.get('LINUXSHUN_NESTED') == '1' and os.environ.get('HOME') == str(work/'home')
 assert os.environ.get('WAYLAND_DISPLAY') == 'wayland-nested'
 assert os.environ['DBUS_SESSION_BUS_ADDRESS'].startswith(f'unix:path={work}/run/bus')
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]/'tests/linux-plugins'))
@@ -60,6 +60,6 @@ with Plugin('window-find', {'hotkey':'Ctrl+Shift+F8'}, {'hostHotkeys':True}) as 
     key('integration:904,260 272')
     # 宿主先撤销插件读取权，再归还系统开关。两个状态都要等到。
     until(lambda: state_is(False) and plugin.query('test')[0]['id']=='accessibility',4)
-    record=Path(os.environ['XDG_CONFIG_HOME'])/'WinShun/integration.ini'
+    record=Path(os.environ['XDG_CONFIG_HOME'])/'linuxshun/integration.ini'
     until(lambda: 'accessibilityOwned=false' in record.read_text(),2)
     print('Window Find followed the host permission, including revocation')

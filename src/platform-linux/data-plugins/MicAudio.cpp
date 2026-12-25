@@ -118,7 +118,7 @@ public:
             PW_KEY_MEDIA_ROLE,current==DeviceRole::Console?"Production":"Communication",
             PW_KEY_NODE_NAME,"linuxshun.mic.feedback",PW_KEY_NODE_LATENCY,"480/48000",nullptr);
         if (!choice.empty()) pw_properties_set(props,PW_KEY_TARGET_OBJECT,QString::fromStdWString(choice).toUtf8());
-        stream=pw_stream_new(core,"WinShunMicFeedback",props);
+        stream=pw_stream_new(core,"LinuxShunMicFeedback",props);
         if (!stream) return;
         static const pw_stream_events events=[] {
             pw_stream_events e{};e.version=PW_VERSION_STREAM_EVENTS;e.process=sample;return e;

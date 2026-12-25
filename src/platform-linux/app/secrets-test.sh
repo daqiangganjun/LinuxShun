@@ -9,7 +9,7 @@ trap 'rm -rf --one-file-system "$WORK"' EXIT
 mkdir -p -m 700 "$WORK/run" "$WORK/home"
 sed "s@unix:tmpdir=/tmp@unix:path=$WORK/run/bus@;/<standard_session_servicedirs/d" /usr/share/dbus-1/session.conf >"$WORK/dbus.conf"
 unset DISPLAY WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME LD_LIBRARY_PATH
-export HOME=$WORK/home XDG_RUNTIME_DIR=$WORK/run TMPDIR=$WORK WINSHUN_NESTED=1 DATA_SECRETS=1
+export HOME=$WORK/home XDG_RUNTIME_DIR=$WORK/run TMPDIR=$WORK LINUXSHUN_NESTED=1 DATA_SECRETS=1
 dbus-run-session --config-file="$WORK/dbus.conf" -- bash -euc '
     /usr/bin/python3 -B "$1/tests/linux-host/Secrets.py" >"$WORK/service.log" 2>&1 &
     service=$!

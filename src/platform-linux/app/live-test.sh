@@ -6,16 +6,16 @@ base=$(realpath "$port/../../build")
 work=$(mktemp -d "$base/live.XXXXXX")
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
-mkdir -p "$apps" "$work/profile/WinShun" "$work/tools"
-printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nUsageReport=true\nAutomatic=false\n' >"$work/profile/WinShun/WinShun.ini"
+mkdir -p "$apps" "$work/profile/linuxshun" "$work/tools"
+printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nUsageReport=true\nAutomatic=false\n' >"$work/profile/linuxshun/linuxshun.ini"
 mkdir -p "$work/owned"
-printf '[Index]\nScope=folders\nFolders=%s/owned\n[Plugin.winshun.capture]\nEnabled=false\n' "$work" >>"$work/profile/WinShun/WinShun.ini"
+printf '[Index]\nScope=folders\nFolders=%s/owned\n[Plugin.linuxshun.capture]\nEnabled=false\n' "$work" >>"$work/profile/linuxshun/linuxshun.ini"
 for x in 1 2; do
     printf '[Desktop Entry]\nType=Application\nName=LinuxShunFixture%s\nName[zh_CN]=紫色飞船%s\nExec=/usr/bin/touch "%s/started%s"\nIcon=system-search\n' "$x" "$x" "$work" "$x" >"$apps/fixture$x.desktop"
 done
 if [[ ${4:-desktop} =~ ^(focus|stress)$ ]]; then
-    sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Shift+F9' "$work/profile/WinShun/WinShun.ini"
-    sed -i '/^\[Clipboard\]/a Hotkey=Ctrl+Shift+F8' "$work/profile/WinShun/WinShun.ini"
+    sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Shift+F9' "$work/profile/linuxshun/linuxshun.ini"
+    sed -i '/^\[Clipboard\]/a Hotkey=Ctrl+Shift+F8' "$work/profile/linuxshun/linuxshun.ini"
 fi
 if [[ ${4:-desktop} == preview2 ]]; then
     cat >"$work/tools/自选程序 A" <<'SH'
@@ -28,10 +28,10 @@ SH
     ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x200:rate=10 -t 3 -an -threads 1 -codec:v mpeg4 "$work/owned/movie.mp4"
 fi
 if [[ ${4:-desktop} == config ]]; then
-    mkdir -p "$work/dotfiles/WinShun"
+    mkdir -p "$work/dotfiles/linuxshun"
     ln -s "$work/dotfiles" "$work/home/.config"
-    cp "$work/profile/WinShun/WinShun.ini" "$work/dotfiles/WinShun/"
-    printf '\n[Results]\nTerminal=kitty\n' >>"$work/dotfiles/WinShun/WinShun.ini"
+    cp "$work/profile/linuxshun/linuxshun.ini" "$work/dotfiles/linuxshun/"
+    printf '\n[Results]\nTerminal=kitty\n' >>"$work/dotfiles/linuxshun/linuxshun.ini"
 fi
 mkdir -p "$work/home/.config/menus"
 cat > "$work/tools/kitty" <<'SH'
@@ -54,15 +54,15 @@ SH
 chmod +x "$work/tools/open-fixture"
 printf '[Desktop Entry]\nType=Application\nName=Fixture opener\nNoDisplay=true\nExec="%s/tools/open-fixture" %%f\nMimeType=text/plain;\n' "$work" >"$apps/opener.desktop"
 printf '[Default Applications]\ntext/plain=opener.desktop;\n' >"$work/home/.config/mimeapps.list"
-printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
+printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$bin" >"$apps/org.linuxshun.LinuxShun.desktop"
 input=$(realpath "$(dirname "$bin")/../app/nested_input")
 printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$input" >"$apps/nested_input.desktop"
 if [[ ${4:-desktop} == indexing ]]; then
     perl -e 'chdir $ARGV[0] or die; for my $i (1..500) {mkdir "$i" or die; open my $empty,">","$i/seed" or die; close $empty; for my $j (1..1000) {link "$i/seed","$i/$j" or die}}' "$work/owned"
 fi
 if [[ ${4:-desktop} == measure || ${4:-desktop} == quota ]]; then
-    sed -i '/^Scope=folders$/d; /^Folders=/d' "$work/profile/WinShun/WinShun.ini"
-    printf '[Content]\nEnabled=false\n' >>"$work/profile/WinShun/WinShun.ini"
+    sed -i '/^Scope=folders$/d; /^Folders=/d' "$work/profile/linuxshun/linuxshun.ini"
+    printf '[Content]\nEnabled=false\n' >>"$work/profile/linuxshun/linuxshun.ini"
     total=500
     if [[ ${4:-desktop} == quota ]]; then total=1; fi
     perl -e 'chdir $ARGV[0] or die; for my $i (1..$ARGV[1]) {mkdir "batch$i" or die; for my $j (1..1000) {open my $f,">","batch$i/report-$j.txt" or die; close $f}}' "$work/home" "$total"
@@ -86,7 +86,7 @@ SH
     chmod +x "$work/tools/sample.AppImage"
 fi
 if [[ ${4:-desktop} == search ]]; then
-    sed -i '/^\[Launcher\]/a ClearOnOpen=true' "$work/profile/WinShun/WinShun.ini"
+    sed -i '/^\[Launcher\]/a ClearOnOpen=true' "$work/profile/linuxshun/linuxshun.ini"
     mkdir -p "$work/owned/sub"
     echo x >"$work/owned/sub/hello-nested.txt"
 fi
@@ -95,10 +95,10 @@ outputs="--width 1800 --height 1200"
 if [[ ${4:-desktop} == mixed ]]; then
     outputs="--output-count 2 --width 1600 --height 1050"
     export NESTED_DATA_DIRS="$(realpath "$(dirname "$bin")/../share"):/usr/share"
-    sed -i '/^\[Plugin.winshun.capture\]/,$d' "$work/profile/WinShun/WinShun.ini"
-    sed -i '/^\[Clipboard\]/a Screenshots=all' "$work/profile/WinShun/WinShun.ini"
+    sed -i '/^\[Plugin.linuxshun.capture\]/,$d' "$work/profile/linuxshun/linuxshun.ini"
+    sed -i '/^\[Clipboard\]/a Screenshots=all' "$work/profile/linuxshun/linuxshun.ini"
 fi
-if [[ ${4:-desktop} =~ ^(latency|service|crash)$ ]]; then sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Alt+F9' "$work/profile/WinShun/WinShun.ini"; fi
+if [[ ${4:-desktop} =~ ^(latency|service|crash)$ ]]; then sed -i '/^\[Launcher\]/a Hotkey=Ctrl+Alt+F9' "$work/profile/linuxshun/linuxshun.ini"; fi
 NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
     export PATH="$WORK/tools:$PATH"
@@ -115,7 +115,7 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
     if [[ $3 == fallback ]]; then export __EGL_VENDOR_LIBRARY_FILENAMES="$WORK/no-egl-driver.json"; fi
     args=()
     if [[ $3 == config ]]; then
-        WINSHUN_APP_TEST=config timeout 25 "$1" --background
+        LINUXSHUN_APP_TEST=config timeout 25 "$1" --background
         exit $?
     fi
     if [[ $3 == mixed ]]; then
@@ -131,17 +131,17 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
         for ((i=0;i<$(nproc);i++)); do nice -n 19 yes >/dev/null & load+=("$!"); done
         cleanup_load() { kill "${load[@]}" 2>/dev/null || true; wait || true; }
         trap cleanup_load EXIT
-        WINSHUN_APP_TEST=stress timeout 360 "$1" --profile "$WORK/profile" --background
+        LINUXSHUN_APP_TEST=stress timeout 360 "$1" --profile "$WORK/profile" --background
         exit
     fi
-    WINSHUN_APP_TEST="$3" timeout 55 "$1" --profile "$WORK/profile" "${args[@]}"
+    LINUXSHUN_APP_TEST="$3" timeout 55 "$1" --profile "$WORK/profile" "${args[@]}"
     if [[ $3 == review ]]; then
         touch "$WORK/closed"
         for i in $(seq 50); do [[ ! -f "$WORK/survived" ]] || break; sleep .04; done
         [[ -f $WORK/survived ]]
     fi
     if [[ $3 == desktop ]]; then
-        WINSHUN_APP_TEST=restart timeout 25 "$1" --profile "$WORK/profile" --background &
+        LINUXSHUN_APP_TEST=restart timeout 25 "$1" --profile "$WORK/profile" --background &
         pid=$!
         for i in $(seq 180); do [[ ! -f $WORK/ready ]] || break; sleep 0.05; done
         [[ -f $WORK/ready ]]
@@ -151,12 +151,12 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
         timeout 7 "$1" --profile "$WORK/profile" --quit
         wait "$pid"
         mv "$WORK/profile/clipboard" "$WORK/intact"
-        sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^Enabled=true$/Enabled=false/" "$WORK/profile/WinShun/WinShun.ini"
-        WINSHUN_APP_TEST=disabled timeout 15 "$1" --profile "$WORK/profile"
+        sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^Enabled=true$/Enabled=false/" "$WORK/profile/linuxshun/linuxshun.ini"
+        LINUXSHUN_APP_TEST=disabled timeout 15 "$1" --profile "$WORK/profile"
         [[ ! -e $WORK/profile/clipboard/clipboard.db ]]
         mkdir -p "$WORK/profile/clipboard/clipboard.db"
-        sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^Enabled=false$/Enabled=true/" "$WORK/profile/WinShun/WinShun.ini"
-        WINSHUN_APP_TEST=degraded timeout 15 "$1" --profile "$WORK/profile"
+        sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^Enabled=false$/Enabled=true/" "$WORK/profile/linuxshun/linuxshun.ini"
+        LINUXSHUN_APP_TEST=degraded timeout 15 "$1" --profile "$WORK/profile"
     fi
 ' run "$bin" "${3:-1}" "${4:-desktop}" "$port/app" "${LANG:-C.UTF-8}" >"$work/runtime.log" 2>&1 || status=$?
 cat "$work/runtime.log"

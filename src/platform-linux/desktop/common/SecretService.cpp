@@ -183,7 +183,7 @@ public:
         qDBusRegisterMetaType<WsSecret>();
         qDBusRegisterMetaType<Attributes>();
         static std::atomic<int> serial {0};
-        m_name = u"winshun-secrets-%1"_s.arg(++serial);
+        m_name = u"linuxshun-secrets-%1"_s.arg(++serial);
         // 自己的连接：主连接关闭或忙碌时互不影响。
         auto bus = m_options.address.isEmpty() ? QDBusConnection::connectToBus(QDBusConnection::SessionBus, m_name)
                                                : QDBusConnection::connectToBus(m_options.address, m_name);

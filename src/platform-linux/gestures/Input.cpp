@@ -23,11 +23,11 @@ namespace desktop {
 bool nestedDevice()
 {
     const auto work=qEnvironmentVariable("WORK");
-    return qEnvironmentVariable("WINSHUN_NESTED")==u"1" && qEnvironmentVariable("WAYLAND_DISPLAY")==u"wayland-nested"
+    return qEnvironmentVariable("LINUXSHUN_NESTED")==u"1" && qEnvironmentVariable("WAYLAND_DISPLAY")==u"wayland-nested"
         && !work.isEmpty() && QDir::homePath()==work+u"/home"
         && qEnvironmentVariable("XDG_RUNTIME_DIR")==work+u"/run"
         && qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").startsWith(u"unix:path="_s+work+u"/run/bus")
-        && QCoreApplication::applicationDirPath()==work+u"/prefix/lib/linuxshun/plugins/winshun.gestures";
+        && QCoreApplication::applicationDirPath()==work+u"/prefix/lib/linuxshun/plugins/linuxshun.gestures";
 }
 namespace {
 using mouse::Kind;
@@ -161,11 +161,11 @@ public:
         shared->emergency=false;
         if (id.isEmpty()) {feedback({});return;}
 #ifdef GESTURE_FIXTURE
-        if (qEnvironmentVariable("WINSHUN_NESTED")!=u"1" || qEnvironmentVariable("WAYLAND_DISPLAY")!=u"wayland-nested"
+        if (qEnvironmentVariable("LINUXSHUN_NESTED")!=u"1" || qEnvironmentVariable("WAYLAND_DISPLAY")!=u"wayland-nested"
             || QDir::homePath()!=qEnvironmentVariable("WORK")+u"/home"_s) return;
         QDBusConnection::sessionBus().registerService(u"org.linuxshun.GestureProbe"_s);
 #else
-        if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) {
+        if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) {
             // 只在测试前缀用同目录的管道设备。心跳和其余输入裁决照常经过宿主。
             if (!nestedDevice() || id!=u"fixture" || pulse<0) return;
             const auto transport=QCoreApplication::applicationDirPath()+u"/gesture_device"_s;
@@ -177,11 +177,11 @@ public:
             return;
         }
         if (pulse<0) {feedback(u"未收到宿主心跳。请从 LinuxShun 插件页重新启用手势。"_s);return;}
-        const QString assistant=u"/usr/lib/linuxshun/WinShunMouse"_s;
+        const QString assistant=u"/usr/lib/linuxshun/LinuxShunMouse"_s;
         const QFileInfo exe(assistant);
         if (!exe.isFile() || !exe.isExecutable() || exe.ownerId()!=0 || exe.canonicalFilePath()!=assistant ||
             (exe.permissions() & (QFile::WriteGroup|QFile::WriteOther))) {
-            feedback(u"未找到受保护的系统鼠标助手。请安装系统包并检查 /usr/lib/linuxshun/WinShunMouse 的所有者和权限。"_s);
+            feedback(u"未找到受保护的系统鼠标助手。请安装系统包并检查 /usr/lib/linuxshun/LinuxShunMouse 的所有者和权限。"_s);
             return;
         }
         const auto devices=mouse::enumerate();

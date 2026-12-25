@@ -39,8 +39,8 @@
         VERIFY(begin(u"expander"_s));
         app.showPluginSettings(id);
         VERIFY(until([&]{
-            auto* box=control(u"pluginControl-winshun.expander/instant"_s);
-            auto* hint=control(u"pluginSettingHint-winshun.expander/instant"_s);
+            auto* box=control(u"pluginControl-linuxshun.expander/instant"_s);
+            auto* hint=control(u"pluginSettingHint-linuxshun.expander/instant"_s);
             return box && box->isVisible() && !box->isEnabled() && hint && hint->property("text").toString().contains(u"Wayland");
         }));
         setting(u"instant"_s,true);
@@ -109,6 +109,6 @@
             VERIFY(until([&]{return frame()>0;}) && input(u"text-region"_s));
             VERIFY(finished(2) && shot(u"screen"_s));
         }
-        VERIFY(stop(id) && stop(u"winshun.translate"_s));
+        VERIFY(stop(id) && stop(u"linuxshun.translate"_s));
         return true;
     }

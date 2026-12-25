@@ -6,7 +6,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 work = Path(os.environ["WORK"])
-assert os.environ["WINSHUN_NESTED"] == "1" and Path.home() == work/"home"
+assert os.environ["LINUXSHUN_NESTED"] == "1" and Path.home() == work/"home"
 mode, *args = sys.argv[1:]
 if mode == 'draw':
     image = Image.new('RGB',(480,240),'#ef8124')

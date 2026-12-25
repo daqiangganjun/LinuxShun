@@ -166,7 +166,12 @@ QString optionKey(QStringView text)
 Request parse(const QString& link)
 {
     QStringView rest = QStringView(link).trimmed();
+#ifdef __linux__
+    // Deep links are "linuxshun:"; "winshun:" stays for the links plugins return (their protocol).
+    const QStringView scheme = rest.startsWith(u"linuxshun:", Qt::CaseInsensitive) ? u"linuxshun:" : u"winshun:";
+#else
     constexpr QStringView scheme = u"winshun:";
+#endif
     if (!rest.startsWith(scheme, Qt::CaseInsensitive))
         return {};
     rest = rest.mid(scheme.size());

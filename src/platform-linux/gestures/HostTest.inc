@@ -21,11 +21,11 @@ if (mode=="gestures-history") {
     return true;
 }
 if (mode=="gestures-save" || mode=="gestures-restart") {
-    const auto id=u"winshun.gestures"_s;
+    const auto id=u"linuxshun.gestures"_s;
     auto host=app.m_pluginHost.get();
     VERIFY(host && !app.m_settingsEditor);
     VERIFY(until([&]{return host->state(id).status==plugin::Host::State::Status::Running;}));
-    const auto capture=u"winshun.capture"_s;
+    const auto capture=u"linuxshun.capture"_s;
     VERIFY(QFileInfo(host->dataDir(capture)).isSymLink());
     VERIFY(!host->catalog().enabled(capture) && !host->state(capture).pid);
     VERIFY(!QFileInfo::exists(work+u"/owned/capture.ini"_s));
@@ -42,11 +42,11 @@ if (mode=="gestures-save" || mode=="gestures-restart") {
     return true;
 }
 if (mode=="gestures") {
-    const auto id=u"winshun.gestures"_s;
+    const auto id=u"linuxshun.gestures"_s;
     auto host=app.m_pluginHost.get();
     VERIFY(host && host->catalog().find(id));
     auto running=[&](QString id) {return host->state(id).status==plugin::Host::State::Status::Running;};
-    VERIFY(until([&]{return running(id) && running(u"winshun.capture"_s);}));
+    VERIFY(until([&]{return running(id) && running(u"linuxshun.capture"_s);}));
     bool replied=false;
     VERIFY(host->request(id,u"query"_s,{{u"command"_s,u"gestures"_s},{u"queryId"_s,1}},
         [&](bool ok,const QJsonValue& data){replied=ok && data.toObject().value(u"items"_s).toArray().size()>1;}));
@@ -69,6 +69,6 @@ if (mode=="gestures") {
         for (int x=0;x<after.width();x+=4)
             if (after.pixel(x,y)!=before.pixel(x,y)) ++changed;
     VERIFY(changed>1500);
-    VERIFY(running(id) && running(u"winshun.capture"_s));
+    VERIFY(running(id) && running(u"linuxshun.capture"_s));
     return true;
 }

@@ -36,7 +36,7 @@ except RuntimeError as error:
 with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[3]/'build',prefix='package-workers-') as folder:
     directory=Path(folder)
     server=directory/'llama-server'
-    helper=directory/'WinShunMouse'
+    helper=directory/'LinuxShunMouse'
     model=directory/'fixture'
     shutil.copy('/usr/bin/python3', server)
     shutil.copy('/usr/bin/python3', helper)

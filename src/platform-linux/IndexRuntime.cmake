@@ -34,7 +34,7 @@ file(CONFIGURE OUTPUT "${generated}/IndexStorage.inc" CONTENT "${storage}" @ONLY
 set(path "${generated}/index/shared/Save_WriteSnapshot.inc")
 file(READ "${path}" body)
 port_patch([=[        if (!writeScopeFile(path, scope))
-            qWarning("WinShun: cannot save the chosen folders' state beside %ls", qUtf16Printable(QDir::toNativeSeparators(path)));
+            qWarning("LinuxShun: cannot save the chosen folders' state beside %ls", qUtf16Printable(QDir::toNativeSeparators(path)));
         return Save::Written;]=] [=[        if (!writeScopeFile(path, scope)) {
             m_dirty = true;
             m_storageFailed.store(true);
@@ -44,7 +44,7 @@ port_patch([=[        if (!writeScopeFile(path, scope))
         m_lastSavedMs.store(QDateTime::currentMSecsSinceEpoch());
         m_storageFailed.store(false);
         return Save::Written;]=])
-port_patch([=[    qWarning("WinShun: cannot save the index to %ls: %ls", qUtf16Printable(QDir::toNativeSeparators(path)), qUtf16Printable(whyNot));]=]
+port_patch([=[    qWarning("LinuxShun: cannot save the index to %ls: %ls", qUtf16Printable(QDir::toNativeSeparators(path)), qUtf16Printable(whyNot));]=]
            [=[    m_storageFailed.store(true);
     qWarning("Index snapshot write failed (errno %d)", errno);]=])
 file(CONFIGURE OUTPUT "${path}" CONTENT "${body}" @ONLY)

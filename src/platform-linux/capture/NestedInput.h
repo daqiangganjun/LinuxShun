@@ -16,7 +16,7 @@ public:
     static bool isolated()
     {
         const auto root = qEnvironmentVariable("WORK");
-        return !root.isEmpty() && qEnvironmentVariable("WINSHUN_NESTED") == u"1"
+        return !root.isEmpty() && qEnvironmentVariable("LINUXSHUN_NESTED") == u"1"
             && qEnvironmentVariable("HOME") == root + QStringLiteral("/home")
             && qEnvironmentVariable("XDG_RUNTIME_DIR") == root + QStringLiteral("/run")
             && qEnvironmentVariable("WAYLAND_DISPLAY") == u"wayland-nested"

@@ -61,7 +61,7 @@ bool updatePluginMenus(plugin::Host* host)
         const auto action=u"linuxshun-plugin-"_s+id+u'-'+cmd;
         const auto body=u"MimeType=%1;\nActions=%2;\nX-KDE-Protocols=file\nX-KDE-Priority=TopLevel\n"
                         "X-KDE-MaxNumberOfUrls=%3\nTryExec=%4\n[Desktop Action %2]\nName=%5\nName[en]=%6\n"
-                        "Icon=org.linuxshun.WinShun\nExec=\"%7\" --plugin-files %8/%9 %10\n"_s
+                        "Icon=org.linuxshun.LinuxShun\nExec=\"%7\" --plugin-files %8/%9 %10\n"_s
             .arg(mime.join(u';'),action,QString::number(limit),escape(program),escape(name)+u"（LinuxShun）",
                  escape(english)+u" (LinuxShun)",quoted,id,cmd,limit==1?u"%f"_s:u"%F"_s);
         wanted.insert(action+u".desktop",marker+body.toUtf8());
@@ -78,7 +78,7 @@ bool updatePluginMenus(plugin::Host* host)
                     add(e.id,cmd.id,title.pick(u"zh"_s),title.pick(u"en"_s),types(trigger.extensions,trigger.fileKind),trigger.maxFiles);
                 }
             }
-            if (e.id==u"winshun.archive")
+            if (e.id==u"linuxshun.archive")
                 add(e.id,u"find"_s,u"在压缩包内搜索"_s,u"Search inside archive"_s,types(archives,{}),1);
         }
     }

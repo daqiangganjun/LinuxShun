@@ -36,7 +36,7 @@ const AppInfo* findApp(const AppList& apps, QStringView path)
 #include "appQuery.inc"
 #include "appRank.inc"
 }
-constexpr QStringView kPathPrefix = u"winshun-place:";
+constexpr QStringView kPathPrefix = u"linuxshun-place:";
 #include "placeQuery.inc"
 #include "placePredicates.inc"
 namespace {

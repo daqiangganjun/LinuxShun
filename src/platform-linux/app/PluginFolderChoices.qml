@@ -1,5 +1,5 @@
 import QtQuick
-import WinShun
+import LinuxShun
 
 // 清单点名要读的个人文件夹。只开放勾选的，默认都不勾。
 Rectangle {

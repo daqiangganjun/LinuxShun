@@ -24,7 +24,7 @@ PlasmoidItem {
     Layout.preferredHeight: vertical ? 44 : 40
     toolTipMainText: "LinuxShun"
     toolTipSubText: problem || "搜索文件和应用"
-    Plasmoid.icon: "org.linuxshun.WinShun"
+    Plasmoid.icon: "org.linuxshun.LinuxShun"
 
     function call(method, args, success) {
         DBus.SessionBus.asyncCall({service:"org.linuxshun.Search", path:"/Search",
@@ -88,7 +88,7 @@ PlasmoidItem {
             }
             Kirigami.Icon {
                 id: search
-                source: root.logo || "org.linuxshun.WinShun"
+                source: root.logo || "org.linuxshun.LinuxShun"
                 width: box.compact ? Math.min(24,box.side - 4) : 16; height: width
                 x: box.compact ? (parent.width-width)/2 : 12
                 anchors.verticalCenter: parent.verticalCenter

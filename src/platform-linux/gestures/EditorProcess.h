@@ -16,7 +16,7 @@ inline bool openEditor(DWORD& pid,HANDLE& input,HANDLE& output)
     int in[2],out[2];
     if (pipe2(in,O_CLOEXEC)) return false;
     if (pipe2(out,O_CLOEXEC)) {close(in[0]);close(in[1]);return false;}
-    auto path=QFile::encodeName(QCoreApplication::applicationDirPath()+QStringLiteral("/WinShunGesturesEditor"));
+    auto path=QFile::encodeName(QCoreApplication::applicationDirPath()+QStringLiteral("/LinuxShunGesturesEditor"));
     char* args[]={path.data(),nullptr};
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);

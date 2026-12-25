@@ -15,7 +15,7 @@ using namespace Qt::StringLiterals;
 QJsonObject translateWords(const QString& ini, const QString& input, const Cancel& cancel)
 {
     QSettings file(ini, QSettings::IniFormat);
-    file.beginGroup(u"Plugin.winshun.translate"_s);
+    file.beginGroup(u"Plugin.linuxshun.translate"_s);
     winshun::Json::Object fields;
     QFile manifest(u":/translate/plugin.json"_s);
     if (!manifest.open(QIODevice::ReadOnly))

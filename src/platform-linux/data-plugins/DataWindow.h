@@ -39,13 +39,13 @@ inline QString applicationDir(const QStringList& args)
 template<class... T> void prepare()
 {
     WindowFrame::setIcon(QStringLiteral("qrc:/branding/logo.svg"));
-    qmlRegisterTypesAndRevisions<SystemTheme,StyleHook,PhosphorGlyph,WindowFrame,T...>("WinShun",1);
-    QDir resources(QStringLiteral(":/qt/qml/WinShun"));
+    qmlRegisterTypesAndRevisions<SystemTheme,StyleHook,PhosphorGlyph,WindowFrame,T...>("LinuxShun",1);
+    QDir resources(QStringLiteral(":/qt/qml/LinuxShun"));
     for (const auto& file:resources.entryList({QStringLiteral("ModelToolbar.qml"),QStringLiteral("Ocr*Pane.qml"),
          QStringLiteral("Ocr*Row.qml"),QStringLiteral("OcrIssuesPopup.qml")},QDir::Files)) {
         const auto name=file.chopped(4).toLatin1();
-        if (qmlTypeId("WinShun",1,0,name.constData())<0)
-            qmlRegisterType(QUrl(QStringLiteral("qrc:/qt/qml/WinShun/")+file),"WinShun",1,0,name.constData());
+        if (qmlTypeId("LinuxShun",1,0,name.constData())<0)
+            qmlRegisterType(QUrl(QStringLiteral("qrc:/qt/qml/LinuxShun/")+file),"LinuxShun",1,0,name.constData());
     }
 }
 }

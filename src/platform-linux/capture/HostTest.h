@@ -35,7 +35,7 @@ public:
         file.write("[Capture]\nHotkey=Ctrl+Alt+A\nPinKeep=false\nHistoryCount=0\n");
         file.close();
         process.setProcessChannelMode(QProcess::MergedChannels);
-        process.start(QCoreApplication::applicationDirPath() + u"/WinShunCapture"_s, {u"--plugin"_s});
+        process.start(QCoreApplication::applicationDirPath() + u"/LinuxShunCapture"_s, {u"--plugin"_s});
         if (!process.waitForStarted())
             return false;
         send({{u"id"_s, 1}, {u"method"_s, u"initialize"_s}, {u"params"_s, QJsonObject{
@@ -66,7 +66,7 @@ public:
                 diagnostic += line + '\n';
             const auto message = QJsonDocument::fromJson(line).object();
             if (message.value(u"id"_s).toInt() == 1)
-                ready = message.value(u"result"_s).toObject().value(u"name"_s).toString() == u"winshun.capture";
+                ready = message.value(u"result"_s).toObject().value(u"name"_s).toString() == u"linuxshun.capture";
             if (message.value(u"method"_s).toString() != u"winshun/tool")
                 continue;
             const auto params = message.value(u"params"_s).toObject();

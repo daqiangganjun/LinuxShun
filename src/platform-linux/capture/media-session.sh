@@ -15,7 +15,7 @@ mkdir -p "$services"
 printf '[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=/usr/bin/false\n' >"$services/org.freedesktop.portal.Desktop.service"
 entry=org.linuxshun.capture.desktop
 cp "$out/share/applications/$entry" "$apps"
-sed '/^X-KDE-Wayland-Interfaces=/s/$/,org_kde_kwin_fake_input/;s@/WinShunCapture"@/capture_flow"@' "$out/share/applications/$entry" > "$apps/org.linuxshun.capture.flow.desktop"
+sed '/^X-KDE-Wayland-Interfaces=/s/$/,org_kde_kwin_fake_input/;s@/LinuxShunCapture"@/capture_flow"@' "$out/share/applications/$entry" > "$apps/org.linuxshun.capture.flow.desktop"
 cat >"$work/home/.config/wireplumber/wireplumber.conf.d/capture.conf" <<'CONFIG'
 wireplumber.profiles = {
   main = {

@@ -20,4 +20,4 @@ clip_rule(clipImageRead "        const QList<UINT>& candidates = imageFormats();
 clip_rule(clipPack "    if (!object.isEmpty()) {\n        // Listed by the picture" "    if (tooBig > 0 || (picture.firstFrame.isNull()")
 clip_rule(clipResult "    if (tooBig > 0 || (picture.firstFrame.isNull()" "    if (capture.text.isEmpty() && capture.imageData.isEmpty())")
 clip_rule(clipMisread "    const bool plainText = capture.imageData.isEmpty()" "    if (capture.hash.isEmpty()) // here")
-target_sources(WinShun PRIVATE clipboard/CaptureRules.cpp)
+target_sources(linuxshun PRIVATE clipboard/CaptureRules.cpp)

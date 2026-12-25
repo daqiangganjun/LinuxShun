@@ -3,6 +3,6 @@ Type=Application
 Name=LinuxShun Model Preview
 Name[zh_CN]=LinuxShun 模型预览
 NoDisplay=true
-Exec=WinShunModels %F
+Exec=LinuxShunModels %F
 MimeType=model/fbx;model/obj;
 Terminal=false

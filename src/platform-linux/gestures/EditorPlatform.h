@@ -21,7 +21,7 @@ inline void registerTypes()
 {
     signal(SIGPIPE,SIG_IGN);
     qmlRegisterTypesAndRevisions<SystemTheme,StyleHook,PhosphorGlyph,WindowFrame,gestureseditor::GestureEditor,HotkeyRule,
-        gestureseditor::PadReader,gestureseditor::RulesModel,gestureseditor::RulesFilter>("WinShun",1);
+        gestureseditor::PadReader,gestureseditor::RulesModel,gestureseditor::RulesFilter>("LinuxShun",1);
 }
 inline void writeToStderr(QByteArray text){fwrite(text.data(),1,text.size(),stderr);}
 inline void logToStderrAsUtf8(QtMsgType,const QMessageLogContext&,const QString& text){writeToStderr(text.toUtf8()+'\n');}

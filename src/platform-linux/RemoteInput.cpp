@@ -87,7 +87,7 @@ QList<QList<unsigned>> RemoteInput::strokes(const QString& text)
         QByteArray keys(int(ei_keymap_get_size(map)),0);
         if (::pread(ei_keymap_get_fd(map),keys.data(),keys.size(),0)==keys.size())
             layout=xkb_keymap_new_from_string(context,keys.constData(),XKB_KEYMAP_FORMAT_TEXT_V1,XKB_KEYMAP_COMPILE_NO_FLAGS);
-    } else if (!map && qEnvironmentVariableIsSet("WINSHUN_NESTED")) {
+    } else if (!map && qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) {
         xkb_rule_names rules{};
         rules.layout="us";
         layout=xkb_keymap_new_from_names(context,&rules,XKB_KEYMAP_COMPILE_NO_FLAGS);

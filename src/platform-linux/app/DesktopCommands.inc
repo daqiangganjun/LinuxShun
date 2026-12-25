@@ -3,7 +3,7 @@ void addDesktopOptions(QCommandLineParser& parser)
     for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s})
         parser.addOption({QString(name),QStringLiteral("Open a desktop action."),QStringLiteral("path")});
     parser.addOption({u"plugin-files"_s,u"Open a bundled plugin file action."_s,u"plugin/command"_s});
-    parser.addPositionalArgument(u"links"_s,u"More image paths or a winshun:// link."_s);
+    parser.addPositionalArgument(u"links"_s,u"More image paths or a linuxshun:// link."_s);
 }
 
 static bool validDesktopCount(QStringView verb, qsizetype count)
@@ -30,7 +30,7 @@ std::optional<QString> desktopCommand(const QCommandLineParser& parser)
     }
     if (verb.isEmpty()) {
         if (paths.isEmpty()) return QString();
-        if (paths.size()!=1 || !paths.front().startsWith(u"winshun://",Qt::CaseInsensitive)) return {};
+        if (paths.size()!=1 || !paths.front().startsWith(u"linuxshun://",Qt::CaseInsensitive)) return {};
         verb=u"url"_s;
     } else {
         if (!validDesktopCount(verb,paths.size())) return {};
@@ -71,7 +71,7 @@ void App::runDesktopCommand(const QString& encoded)
         if (!entry || !entry->usable() || !entry->trusted() || !m_pluginHost->catalog().enabled(id))
             return showDesktopError(tr("插件未启用，请检查插件设置。"));
         auto& catalog=m_pluginHost->catalog();
-        if (id==u"winshun.archive" && command==u"find" && paths.size()==1 && integration::archiveFile(path)) {
+        if (id==u"linuxshun.archive" && command==u"find" && paths.size()==1 && integration::archiveFile(path)) {
             const auto keyword=catalog.keywordsOf(id,command).value(0);
             if (keyword.isEmpty()) return showDesktopError(tr("请先在插件设置中为压缩包搜索指定关键词。"));
             m_launcher->setScope(Launcher::All);
@@ -83,7 +83,7 @@ void App::runDesktopCommand(const QString& encoded)
         for (const auto& name:paths) folders.append(QFileInfo(name).isDir());
         if (!plugin::Catalog::hasFileCommand(catalog.fileCommands(paths,folders),id,command))
             return showDesktopError(tr("插件不支持当前选择，请检查文件类型、数量和插件设置。"));
-        if (id==u"winshun.localsend" && command==u"send") return lanSend({},paths,false);
+        if (id==u"linuxshun.localsend" && command==u"send") return lanSend({},paths,false);
         m_launcher->runPluginCommand(id,command,u"files"_s,{},paths);
     } else if (verb==u"show-preview") {
         if (!m_standalonePreview) {
@@ -110,7 +110,7 @@ void App::runDesktopCommand(const QString& encoded)
         };
         if (!m_pluginHost || !screenshotPluginOn()) return showDesktopError(tr("请先在设置里启用截图插件。"));
         const auto ready=[this] {
-            return m_pluginHost->state(u"winshun.capture"_s).status==plugin::Host::State::Status::Running;
+            return m_pluginHost->state(u"linuxshun.capture"_s).status==plugin::Host::State::Status::Running;
         };
         if (ready()) return dispatch();
         auto* wait=new QTimer(this);

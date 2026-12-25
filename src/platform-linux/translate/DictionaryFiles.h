@@ -21,7 +21,7 @@ public:
 inline std::string testDictionaryUrl()
 {
 #ifdef TRANSLATION_FIXTURE
-    const QUrl url(qEnvironmentVariable("WINSHUN_TEST_CEDICT_URL"));
+    const QUrl url(qEnvironmentVariable("LINUXSHUN_TEST_CEDICT_URL"));
     if (loopbackUrl(url)) return url.toString().toStdString();
 #endif
     return {};

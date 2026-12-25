@@ -21,12 +21,12 @@ int watchCompositor(int argc, char** argv)
         return 2;
     auto* connection = wl_display_connect(nullptr);
     if (!connection) return 1;
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) qInfo("Session watcher connected");
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) qInfo("Session watcher connected");
     const auto socket = wl_display_get_fd(connection);
     pollfd channels[]{{STDIN_FILENO,POLLIN,0},{socket,0,0}};
     int events;
     do events = poll(channels,2,-1); while (events<0 && errno==EINTR);
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) qInfo("Session watcher event %d %d", channels[0].revents, channels[1].revents);
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) qInfo("Session watcher event %d %d", channels[0].revents, channels[1].revents);
     if (events<=0 || (channels[0].revents&POLLIN)) return 0;
     // 主程序没有道别就断开，替它归还只该在文件对话框里占用的按键。
     if (channels[0].revents&POLLHUP && argc>2) integration::releaseFocusShortcuts(QString::fromUtf8(argv[2]));
@@ -44,7 +44,7 @@ int watchCompositor(int argc, char** argv)
             if (!QDBusConnection::sessionBus().isConnected()) return 0;
             QStringList args{u"--background"_s};
             if (argc==4) args << u"--profile"_s << QString::fromUtf8(argv[3]);
-            qunsetenv("WINSHUN_APP_TEST");
+            qunsetenv("LINUXSHUN_APP_TEST");
             qInfo("Restoring application after Wayland reconnection");
             return QProcess::startDetached(app.applicationFilePath(),args) ? 0 : 1;
         }

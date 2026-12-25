@@ -26,7 +26,7 @@ bool LineClient::connect(std::wstring_view name,DWORD timeoutMs,DWORD* error)
         if (code) return fail(code);
     }
     ucred owner{};
-    if (!peer(fd,owner) || (name == defaultName() && !sameImage(owner.pid,sibling(u"WinShun"))))
+    if (!peer(fd,owner) || (name == defaultName() && !sameImage(owner.pid,sibling(u"linuxshun"))))
         return fail(EACCES);
     m_fd = std::exchange(fd,-1);
     return true;

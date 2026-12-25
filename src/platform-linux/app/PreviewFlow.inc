@@ -207,6 +207,6 @@ if (mode=="preview2") {
     VERIFY(second({u"--search-in"_s,folder}));
     VERIFY(until([&]{return !launcher->folderFilter().isEmpty();}));
     app.hideLauncher();
-    VERIFY(second({u"winshun://search/hello%20world"_s}) && until([&]{return launcher->query()==u"hello world";}));
+    VERIFY(second({u"linuxshun://search/hello%20world"_s}) && until([&]{return launcher->query()==u"hello world";}));
     return true;
 }

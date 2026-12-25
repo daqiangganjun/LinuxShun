@@ -11,18 +11,19 @@ import sys
 
 SHARE = Path('share/linuxshun/plugins')
 PRIVATE = Path('lib/linuxshun/plugins')
-MOUSE = Path('lib/linuxshun/WinShunMouse')
+MOUSE = Path('lib/linuxshun/LinuxShunMouse')
 APPLICATIONS = Path('share/applications')
 MIME = Path('share/mime/packages')
 # 随安装包提供的插件，按编号去掉前缀写；其余的打成 .wsplugin 从插件库安装（library.py）。
 BUNDLED = frozenset({'go', 'kill', 'tools', 'capture', 'translate', 'gestures'})
-PROGRAMS = ('WinShun', 'WinShunExtract', 'WinShunSmb', 'WinShunClipboard', 'ws', 'WinShunMcp')
+PROGRAMS = ('linuxshun', 'LinuxShunExtract', 'LinuxShunSmb', 'LinuxShunClipboard', 'ws', 'LinuxShunMcp')
 SCREEN = 'org.kde.KWin.ScreenShot2'
 WINDOWS = 'org_kde_plasma_window_management'
 # 还在用的 KDE 库。去掉一个就从这里删掉一个，只减不增；做法见各自的替代接口。
 KDE_LIBRARIES = {
     'libKF6GlobalAccel.so.6',
     'libKF6StatusNotifierItem.so.6',
+    'libKF6WindowSystem.so.6',  # 窗口阴影（KWindowShadow），只在 decor 里用
     'libKWaylandClient.so.6',
     'libLayerShellQtInterface.so.6',
 }
@@ -119,7 +120,7 @@ def plugins(prefix, installed=False):
     for item in sorted((prefix/SHARE).glob('*/plugin.json')):
         name = item.parent.name
         meta = json.loads(item.read_text(encoding='utf-8'))
-        check(re.fullmatch(r'winshun\.[\w.-]+',name) and meta.get('id') == name, f'Invalid plugin ID: {item}')
+        check(re.fullmatch(r'linuxshun\.[\w.-]+',name) and meta.get('id') == name, f'Invalid plugin ID: {item}')
         if 'runtime' not in meta:
             check(meta.get('commands') or meta.get('webSearch'), f'Empty declarative plugin: {name}')
             catalog[name] = None
@@ -131,14 +132,14 @@ def plugins(prefix, installed=False):
     # 装好的系统里可能是还带着全部插件的旧版本（verify-deb.sh 先装旧包）。
     names = {name.split('.', 1)[1] for name in catalog}
     check(BUNDLED <= names if installed else names == BUNDLED, f'Unexpected bundled plugin set: {sorted(names)}')
-    check(not (prefix/'bin/WinShunCapture').exists(), 'Duplicate capture entry')
+    check(not (prefix/'bin/LinuxShunCapture').exists(), 'Duplicate capture entry')
     check(not (prefix/'share/applications/org.linuxshun.capture.plugin.desktop').exists(), 'Stale capture grant')
     return catalog
 
 
 def desktop_entries(prefix, programs):
     entries = prefix/'share/applications'
-    main = entries/'org.linuxshun.WinShun.desktop'
+    main = entries/'org.linuxshun.LinuxShun.desktop'
     check(main.is_file(), 'Missing application entry')
     for entry in entries.glob('org.linuxshun.*.desktop'):
         fields = dict(line.split('=',1) for line in entry.read_text().splitlines() if '=' in line)
@@ -147,12 +148,12 @@ def desktop_entries(prefix, programs):
         program = Path(args[0]).relative_to('/usr')
         check(program in programs and program!=MOUSE, f'Unexpected desktop executable: {entry}: {program}')
         if entry==main:
-            check(program==Path('bin/WinShun'), 'Wrong WinShun desktop Exec')
+            check(program==Path('bin/linuxshun'), 'Wrong LinuxShun desktop Exec')
         screen = fields.get('X-KDE-DBUS-Restricted-Interfaces','')
-        needs_screen = program.name in ('WinShun','WinShunCapture')
+        needs_screen = program.name in ('linuxshun','LinuxShunCapture')
         check(screen==(SCREEN if needs_screen else ''), f'Incorrect ScreenShot2 grant: {entry}')
         allowed = {WINDOWS}
-        if program.name=='WinShunCapture':
+        if program.name=='LinuxShunCapture':
             allowed.add('zkde_screencast_unstable_v1')
         interfaces = set(filter(None,fields.get('X-KDE-Wayland-Interfaces','').split(',')))
         check(interfaces <= allowed, f'Unexpected Wayland grant: {entry}')
@@ -166,7 +167,7 @@ def validate(prefix, installed=False):
     programs.update(p for p in catalog.values() if p)
     if (prefix/MOUSE).exists():
         programs.add(MOUSE)
-    if 'winshun.gestures' in catalog:
+    if 'linuxshun.gestures' in catalog:
         check((prefix/MOUSE).is_file(), 'Missing root-owned mouse helper')
     for folder in (prefix/PRIVATE).iterdir():
         check(folder.is_dir() and catalog.get(folder.name), f'Unmatched plugin directory: {folder}')

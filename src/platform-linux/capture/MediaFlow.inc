@@ -276,7 +276,7 @@ void CaptureFlow::mediaCrash()
 {
     if (!qEnvironmentVariableIsSet("MEDIA_FLOW")) QSKIP("Private PipeWire session required");
     QProcess proc;
-    proc.start(qApp->applicationDirPath()+u"/WinShunCapture"_s,{u"--recording-worker"_s});
+    proc.start(qApp->applicationDirPath()+u"/LinuxShunCapture"_s,{u"--recording-worker"_s});
     QVERIFY(proc.waitForStarted());
     const auto path=work(u"recovery"_s)+u"/clip.mp4"_s;
     const QJsonObject request{{u"operation"_s,u"record"_s},{u"path"_s,path},{u"temporary"_s,path+u".partial.mp4"_s},
@@ -296,7 +296,7 @@ void CaptureFlow::mediaCrash()
         const rlimit limit{56*1024,56*1024};
         if (setrlimit(RLIMIT_FSIZE,&limit)) _exit(2);
     });
-    limited.start(qApp->applicationDirPath()+u"/WinShunCapture"_s,{u"--recording-worker"_s});
+    limited.start(qApp->applicationDirPath()+u"/LinuxShunCapture"_s,{u"--recording-worker"_s});
     QVERIFY(limited.waitForStarted());
     auto full=request;
     full[u"path"_s]=path+u"-full.mp4"_s;
@@ -366,7 +366,7 @@ void CaptureFlow::selectedTranslation()
     const QString root=work(u"selection"_s);
     QTcpServer service;
     QVERIFY(service.listen(QHostAddress::LocalHost));
-    QVERIFY(put(root+u"/WinShun.ini"_s,"[Plugin.winshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:"
+    QVERIFY(put(root+u"/linuxshun.ini"_s,"[Plugin.linuxshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:"
         +QByteArray::number(service.serverPort())+"/v1\nSetting.model=example\n"));
     Protocol channel({});
     CaptureApp app(channel,qApp->applicationDirPath(),root);

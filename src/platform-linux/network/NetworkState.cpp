@@ -1,5 +1,5 @@
 // 上游 NetworkNotifier 的 Linux 实现。优先听 NetworkManager，没有时定时比较本机地址。
-#include "../../app/platform/NetworkNotifier.h"
+#include "platform/NetworkNotifier.h"
 #include "RemoteFs.h"
 
 #include <QCoreApplication>
@@ -26,7 +26,7 @@ public:
     explicit NetworkState(std::function<void()> changed) : m_changed(std::move(changed))
     {
         // 隔离测试里没有系统总线，替身放在会话总线上。
-        auto bus = qEnvironmentVariableIsSet("WINSHUN_NESTED") ? QDBusConnection::sessionBus() : QDBusConnection::systemBus();
+        auto bus = qEnvironmentVariableIsSet("LINUXSHUN_NESTED") ? QDBusConnection::sessionBus() : QDBusConnection::systemBus();
         bus.connect(manager, managerPath, u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s, this,
             SLOT(propertiesChanged(QString,QVariantMap,QStringList)));
         auto* const watcher = new QDBusServiceWatcher(manager, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
