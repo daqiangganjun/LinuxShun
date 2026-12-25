@@ -2,10 +2,12 @@
 #include "ServiceMenus.h"
 #include "Accessibility.h"
 #include "Probe.h"
+#include "DialogHost.h"
+#include "IndexService.h"
 #include "FocusShortcut.h"
 #include "Desktop.h"
 #include "DesktopSearch.h"
-#include "Suggestions.h"
+#include "DialogBarSuggestions.h"
 #include "platform/Paster.h"
 #include <QDBusConnection>
 #include <QBuffer>
@@ -170,6 +172,13 @@ public:
     quint64 generation = 0;
     bool jumpEnabled = false, previewEnabled = false;
     bool copying = false, moving = false, returning = false;
+    DialogHost* bar = nullptr;
+    HWND handle = nullptr;                  // 前台对话框在搜索条里的句柄
+    std::unique_ptr<QObject> following;     // 盯着它的位置和关闭
+    qint64 lastDolphin = 0;
+    QHash<QByteArray,QString> seen;         // 对话框上次自动转到的文件夹
+    bool fromManager = false;
+    bool warnedPermission = false;
     bool visible() const { return window && window->isVisible(); }
     QVariantList rows() const { return entries; }
     void update()
@@ -189,8 +198,11 @@ public:
         }
         if (!desktop->bind(81,s.taskbarWinS ? u"Meta+S"_s : QString(),[this]{panel->Open({});}))
             showDesktopError(tr("Meta+S 已被占用，请先在 KDE 系统设置中解除冲突。"));
-        if (jumpEnabled != s.dialogJump || previewEnabled != s.spacePreview) {
-            jumpEnabled=s.dialogJump;
+        bar->apply();
+        if (handle && s.dialogBar) bar->show(handle);
+        const bool dialogs=s.dialogJump || s.dialogBar || s.dialogAutoJump;
+        if (jumpEnabled != dialogs || previewEnabled != s.spacePreview) {
+            jumpEnabled=dialogs;
             previewEnabled=s.spacePreview;
             focus();
         }
@@ -202,7 +214,7 @@ public:
             const auto free=FocusShortcut::State::Free;
             if (jumpKey.state()==free && previewKey.state()==free) return guard.stop();
             const bool alive=QFileInfo::exists(u"/proc/%1"_s.arg(target.pid));
-            if (alive && front()==target) return;
+            if (alive && (front()==target || bar->holds())) return;
             // 十进制各位依次为：程序仍在、列表显示中、正在返回对话框、当前有活动窗口。
             desktop->note("focus-shortcut-left-behind",1000*alive+100*visible()+10*returning+(front().pid>0));
             qWarning("Focus shortcut was still held after its window lost focus");
@@ -244,12 +256,20 @@ public:
         const auto current = front();
         // layer-shell 独占键盘期间，KWin 仍可能报告原对话框或暂时没有活动窗口。
         const bool allowed=accessibility().enabled() && !paste::screenLocked() && !desktop->stopping;
-        if (allowed && (visible() || returning) && (!current.pid || current == target)
-            && paste::authorized() && panel->settings->dialogJump) {
-            if (!current.pid) jumpKey.release();
-            else if (!visible() && jumpKey.state()==FocusShortcut::State::Free) discover(false);
+        // 已经认出的对话框只补登记按键：再查一次会顶掉正在进行的跳转请求。
+        if (allowed && handle && current == target) {
+            if (!visible()) holdJumpKey();
             return;
         }
+        // 搜索条拿着键盘时，对话框仍是正在处理的那个。
+        if (allowed && (visible() || returning || bar->holds()) && (!current.pid || current == target)) {
+            if (!current.pid) jumpKey.release();
+            else if (!visible() && !bar->holds() && jumpKey.state()==FocusShortcut::State::Free) discover(false);
+            return;
+        }
+        if (target.pid) fromManager = isDolphin(target.id);
+        if (isDolphin(current.id)) lastDolphin=current.pid;
+        dropDialog();
         ++generation;
         returning=false;
         probe.cancel(!allowed);
@@ -260,13 +280,14 @@ public:
         if (visible()) dismiss();
         target = current;
         dialog = {};
+        if (!allowed && !paste::screenLocked() && !desktop->stopping && isPortal(target.id)) hintAccess();
         if (!allowed || !target.pid || target.pid == QCoreApplication::applicationPid()
             || target.id.contains(u"kscreenlocker") || target.id == u"org.kde.plasmashell") return;
-        const bool dolphin = !target.transient && (target.id == u"org.kde.dolphin" || target.id == u"dolphin");
-        const bool portal = target.id == u"org.freedesktop.impl.portal.desktop.kde"
-            || target.id == u"xdg-desktop-portal-kde" || target.id == u"org.kde.xdg-desktop-portal-kde";
+        const bool dolphin = !target.transient && isDolphin(target.id);
+        const bool portal = isPortal(target.id);
         if (!dolphin && !portal && !target.transient) return;
-        if (dolphin ? !panel->settings->spacePreview : !panel->settings->dialogJump || !paste::authorized()) return;
+        const auto& s=*panel->settings;
+        if (dolphin ? !s.spacePreview : !s.dialogJump && !s.dialogBar && !s.dialogAutoJump) return;
         QTimer::singleShot(0,this,[this,stamp=generation,dolphin] {
             if (stamp == generation && same()) discover(dolphin);
         });
@@ -296,12 +317,170 @@ public:
             if (dolphin && result.value(u"kind"_s).toString() == u"dolphin") {
                 previewKey.take([this]{preview();},[]{showDesktopError(tr("Dolphin 预览快捷键 Ctrl+Alt+Space 已被占用。"));});
                 watch();
-            } else if (!dolphin && paste::authorized() && panel->settings->dialogJump
-                       && (result.value(u"kind"_s).toString() == u"kde" || result.value(u"kind"_s).toString() == u"gtk")) {
-                jumpKey.take([this]{popup();},[]{showDesktopError(tr("文件对话框快捷键 Ctrl+G 已被占用。"));});
-                watch();
+            } else if (!dolphin && isDialog(result.value(u"kind"_s).toString())) {
+                holdJumpKey();
             }
+            // 放在登记快捷键之后：建搜索条的界面不拖慢 Ctrl+G。
+            if (!dolphin) dialogFound();
         });
+    }
+    static bool isDolphin(const QString& id) { return id == u"org.kde.dolphin" || id == u"dolphin"; }
+    static bool isPortal(const QString& id)
+    {
+        return id == u"org.freedesktop.impl.portal.desktop.kde"
+            || id == u"xdg-desktop-portal-kde" || id == u"org.kde.xdg-desktop-portal-kde";
+    }
+    static bool isDialog(const QString& kind) { return kind == u"kde" || kind == u"kdedir" || kind == u"gtk"; }
+    // 辅助功能没开就认不出对话框，只说一次。
+    void hintAccess()
+    {
+        const auto& s=*panel->settings;
+        if (accessibility().enabled() || (!s.dialogBar && !s.dialogJump)) return;
+        QSettings file(optionsFile(),QSettings::IniFormat);
+        if (file.value(u"accessHint"_s).toBool()) return;
+        file.setValue(u"accessHint"_s,true);
+        showDesktopError(tr("要在“打开”“另存为”对话框旁显示搜索框，请到设置 › 系统整合 › 对话框联动，打开“允许读取 Dolphin 选中项和文件对话框”。已经打开的程序不用重启。"));
+    }
+    void dropDialog()
+    {
+        following.reset();
+        if (!handle) return;
+        bar->hide();
+        forgetDialog(handle);
+        handle=nullptr;
+    }
+    void dialogFound()
+    {
+        const auto kind=dialog.value(u"kind"_s).toString();
+        if (!isDialog(kind)) return;
+        if (!paste::authorized() && !warnedPermission) {
+            warnedPermission=true;
+            showDesktopError(tr("还没有模拟键盘的授权，选中后只能复制路径。请到设置 › 剪贴板授权自动粘贴。"));
+        }
+        DialogInfo info;
+        info.uuid=target.uuid;
+        info.kind=kind==u"kdedir" ? filedialog::Kind::Folder
+            : dialog.value(u"save"_s).toBool() ? filedialog::Kind::Save : filedialog::Kind::Open;
+        info.folder=dialog.value(u"current"_s).toString();
+        info.program=QString::fromUtf8(parentProgram());
+        info.frame=frameOf(target.uuid);
+        handle=rememberDialog(info);
+        following=std::make_unique<QObject>();
+        follow(target.uuid,following.get(),[this](QRect frame) {
+            moveDialog(handle,frame);
+            bar->moved();
+        },[this] {
+            if (!handle) return;
+            seen.remove(target.uuid);
+            QMetaObject::invokeMethod(this,[this]{ dropDialog(); focus(); },Qt::QueuedConnection);
+        });
+        if (panel->settings->dialogBar) bar->show(handle);
+        listFolders();
+    }
+    // Dolphin 打开着的文件夹：搜索条的建议、“跳到”按钮和自动跳转都用它。
+    void listFolders()
+    {
+        QJsonArray managers;
+        auto processes=dolphinProcesses();
+        if (processes.removeOne(lastDolphin)) processes.prepend(lastDolphin);
+        for (auto pid : std::as_const(processes)) managers.append(pid);
+        setOpenFolders({});
+        if (managers.isEmpty()) return bar->refresh();
+        inspect({{u"folders"_s,managers}},[this](QJsonObject result) {
+            if (!matches(result) || !handle) return;
+            QStringList folders;
+            for (const auto& value : result.value(u"folders"_s).toArray())
+                if (value.toString().startsWith(u'/')) folders.append(value.toString());
+            setOpenFolders(folders);
+            bar->refresh();
+            autoJump(folders.value(0));
+        });
+    }
+    void autoJump(const QString& folder)
+    {
+        const auto& s=*panel->settings;
+        if (!s.dialogAutoJump || folder.isEmpty() || moving || !paste::authorized()) return;
+        const auto info=dialogInfo(handle);
+        if (!info || s.dialogBarExcludedApps.contains(info->program,Qt::CaseInsensitive)) return;
+        const bool first=!seen.contains(target.uuid);
+        // 只是看了一眼文件管理器：对话框留在用户后来走到的地方。
+        const bool again=!first && seen.value(target.uuid)==folder;
+        seen.insert(target.uuid,folder);
+        if (again) return;
+        // 与上游 jumptargets::goesByItself 同义（那个头文件依赖 Windows 头）。
+        if (!(fromManager || (first && s.dialogAutoJumpWhen != u"back")) || folder==info->folder) return;
+        bar->origin(handle,info->folder);
+        go(handle,folder,filedialog::Destination::Folder);
+    }
+    // 搜索条、Ctrl+G 菜单和自动跳转共用：先回到对话框，再按种类填路径。
+    void go(HWND to,const QString& path,filedialog::Destination destination)
+    {
+        if (to!=handle || moving) return;
+        if (!paste::authorized()) return bar->copyPath(to,path);
+        moving=returning=true;
+        activateDialog(target.uuid);
+        QTimer::singleShot(160,this,[this,path,destination,stamp=generation] {
+            if (stamp!=generation) return;
+            returning=false;
+            if (!same() || !path.startsWith(u'/') || path.contains(u'\n') || path.contains(u'\r')) return failure("focus");
+            Move move;
+            move.directory=QDir::cleanPath(path);
+            if (destination!=filedialog::Destination::Folder) {
+                const QFileInfo info(move.directory);
+                move.name=info.fileName();
+                move.directory=info.absolutePath();
+                move.open=destination==filedialog::Destination::OpenFile
+                    && dialogInfo(handle).value_or(DialogInfo{}).kind==filedialog::Kind::Open;
+            }
+            ask({{u"directory"_s,move.directory}},[this,move](QJsonObject result) {
+                if (!matches(result)) return failure("location shortcut");
+                const auto kind=dialog.value(u"kind"_s).toString();
+                if (kind==u"kdedir") return putField(u"directory"_s,move.directory,true,generation,QDeadlineTimer(1500));
+                if (!chord(target,KEY_L)) return failure("location shortcut");
+                auto folder=move.directory.endsWith(u'/') ? move.directory : move.directory+u'/';
+                // GTK 的选文件夹窗口在辅助功能里和打开窗口一样，而在那里回车就等于按确定。
+                // 不是另存为的 GTK 窗口只填路径，回车由用户自己按；点名要打开的文件除外。
+                const bool picker=kind==u"gtk" && !dialog.value(u"save"_s).toBool();
+                const bool whole=picker && !move.name.isEmpty();
+                if (whole) folder+=move.name;
+                Move next=move;
+                if (whole) next.name.clear();
+                enterFolder(folder,next,!picker || (whole && move.open),generation,QDeadlineTimer(800));
+            });
+        });
+    }
+    // 不经地址快捷键，直接写进辅助进程找到的输入框；enter 表示写好后按回车。
+    void putField(const QString& field,const QString& value,bool enter,quint64 stamp,QDeadlineTimer until)
+    {
+        QTimer::singleShot(40,this,[this,field,value,enter,stamp,until] {
+            if (stamp!=generation) return;
+            if (!same() || !paste::authorized()) return failure("edit permission");
+            if (paste::modifiersDown()) {
+                if (until.hasExpired()) return failure("modifier release");
+                return putField(field,value,enter,stamp,until);
+            }
+            auto edit=dialog;
+            edit.insert(u"text"_s,value);
+            edit.insert(u"into"_s,field);
+            edit.insert(u"focus"_s,enter);
+            inspect(edit,[this,field,value,enter,stamp,until](QJsonObject changed) {
+                if (changed.value(u"waiting"_s).toBool() && !until.hasExpired())
+                    return putField(field,value,enter,stamp,until);
+                if (!matches(changed)) return failure("location confirmation");
+                if (enter && !chord(target,KEY_ENTER)) return failure("enter key");
+                moving=false;
+                if (handle && field==u"directory") if (auto info=dialogInfo(handle)) {
+                    info->folder=value;
+                    rememberDialog(*info);
+                }
+            });
+        });
+    }
+    void holdJumpKey()
+    {
+        if (jumpKey.state()!=FocusShortcut::State::Free || !paste::authorized() || !panel->settings->dialogJump) return;
+        jumpKey.take([this]{popup();},[]{showDesktopError(tr("文件对话框快捷键 Ctrl+G 已被占用。"));});
+        watch();
     }
     void preview()
     {
@@ -399,7 +578,7 @@ public:
     Q_INVOKABLE void dismiss() { emit hideRequested(); }
     void failure(const char* stage)
     {
-        moving=false;
+        moving=returning=false;
         qWarning("File dialog navigation interrupted at %s",stage);
         if (!same()) focus();
         showDesktopError(tr("文件对话框焦点已变更或缺少辅助功能、键盘权限，已停止跳转。"));
@@ -407,41 +586,49 @@ public:
     Q_INVOKABLE void trigger(QString path,bool)
     {
         if (!visible() || moving) return;
-        moving=returning=true;
+        returning=true;
         dismiss();
-        QTimer::singleShot(160,this,[this,path,stamp=generation] {
-            if (stamp!=generation) return;
-            returning=false;
-            if (!same() || !path.startsWith(u'/') || path.contains(u'\n') || path.contains(u'\r')) return failure("focus");
-            ask({{u"directory"_s,path}},[this,path](QJsonObject result) {
-                if (!matches(result) || !chord(target,KEY_L)) return failure("location shortcut");
-                auto folder=QDir::cleanPath(path);
-                if (!folder.endsWith(u'/')) folder+=u'/';
-                enterFolder(folder,generation,QDeadlineTimer(800));
-            });
-        });
+        go(handle,path,filedialog::Destination::Folder);
     }
-    void enterFolder(const QString& folder,quint64 stamp,QDeadlineTimer until)
+    struct Move {
+        QString directory, name; // name 非空：到了文件夹之后再填文件名
+        bool open = false;
+    };
+    void enterFolder(const QString& folder,const Move& move,bool enter,quint64 stamp,QDeadlineTimer until)
     {
-        QTimer::singleShot(40,this,[this,folder,stamp,until] {
+        QTimer::singleShot(40,this,[this,folder,move,enter,stamp,until] {
             if (stamp!=generation) return;
             if (!same() || !paste::authorized()) return failure("edit permission");
             if (paste::modifiersDown()) {
                 if (until.hasExpired()) return failure("modifier release");
-                return enterFolder(folder,stamp,until);
+                return enterFolder(folder,move,enter,stamp,until);
             }
             auto edit=dialog;
             edit.insert(u"text"_s,folder);
-            inspect(edit,[this,folder,stamp,until](QJsonObject changed) {
+            inspect(edit,[this,folder,move,enter,stamp,until](QJsonObject changed) {
                 // 只有还没找到地址框、尚未写入时才等下一次，绝不重发按键或覆盖输入。
                 if (changed.value(u"waiting"_s).toBool() && !until.hasExpired())
-                    return enterFolder(folder,stamp,until);
+                    return enterFolder(folder,move,enter,stamp,until);
                 if (!matches(changed)) return failure("location confirmation");
-                if (!chord(target,KEY_ENTER)) return failure("enter key");
-                moving=changed.contains(u"field"_s);
-                if (!moving) return;
+                if (enter && !chord(target,KEY_ENTER)) return failure("enter key");
+                // “当前位置”标记和“只搜当前文件夹”跟着换过去的文件夹走。
+                if (enter && handle) if (auto info=dialogInfo(handle)) {
+                    info->folder=move.directory;
+                    rememberDialog(*info);
+                }
+                if (!changed.contains(u"field"_s)) {
+                    moving=false;
+                    // KDE 的文件名框在下面，换完文件夹再填。
+                    if (!move.name.isEmpty()) {
+                        moving=true;
+                        QTimer::singleShot(300,this,[this,move,stamp] {
+                            if (stamp==generation) putField(u"name"_s,move.name,move.open,stamp,QDeadlineTimer(1500));
+                        });
+                    }
+                    return;
+                }
                 auto restore=dialog;
-                restore.insert(u"text"_s,changed.value(u"filename"_s));
+                restore.insert(u"text"_s,move.name.isEmpty() ? changed.value(u"filename"_s) : QJsonValue(move.name));
                 restore.insert(u"restore"_s,changed.value(u"field"_s));
                 restore.insert(u"entered"_s,folder);
                 restoreName(restore,stamp,QDeadlineTimer(2000));
@@ -471,7 +658,9 @@ signals:
 }
 
 void attach(App* app, QTimer* reload, Desktop* desktop, Settings* settings, AppCatalog* apps, History* history, Favorites* favorites,
-            std::function<QQmlEngine*()> engine, std::function<void(QString)> command, plugin::Host* host)
+            std::function<QQmlEngine*()> engine, std::function<void(QString)> command, plugin::Host* host,
+            IndexService* index, SystemCatalog* places, std::function<void(const std::function<void(Settings&)>&)> change,
+            std::function<void()> historyRecorded)
 {
     auto* jump = new Jump(app);
     menuHost=host;
@@ -480,6 +669,9 @@ void attach(App* app, QTimer* reload, Desktop* desktop, Settings* settings, AppC
     auto* panel=jump->panel=new Panel(jump);
     panel->apps=apps; panel->history=history; panel->settings=settings; panel->favorites=favorites;
     panel->command=std::move(command);
+    jump->bar=new DialogHost({settings,index,apps,places,history,favorites,[jump]{ return jump->engine(); },std::move(change),
+        [panel]{ panel->command(u"settings:integration,3"_s); },std::move(historyRecorded)},
+        [jump](HWND to,const QString& path,filedialog::Destination destination) { jump->go(to,path,destination); },jump);
     auto bus=QDBusConnection::sessionBus();
     if (bus.registerService(u"org.linuxshun.Search"_s))
         bus.registerObject(u"/Search"_s,panel,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals);

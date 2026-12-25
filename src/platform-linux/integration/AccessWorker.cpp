@@ -16,11 +16,11 @@ using namespace Qt::StringLiterals;
 namespace {
 // AT-SPI 的 Role 编号和 StateType 位序，与桌面语言无关。
 enum Role : uint {
-    Dialog=16, FileChooser=19, Frame=23, List=31, Menu=33, MenuBar=34, Table=55,
+    CheckBox=7, Dialog=16, FileChooser=19, Frame=23, List=31, Menu=33, MenuBar=34, Table=55,
     Text=61, Tree=65, TreeTable=66, Web=95
 };
 enum State : uint {
-    Active=1u<<1, Editable=1u<<7, Enabled=1u<<8, Focused=1u<<12, Selected=1u<<23, Sensitive=1u<<24
+    Active=1u<<1, Editable=1u<<7, Enabled=1u<<8, Focused=1u<<12, Selected=1u<<23, Sensitive=1u<<24, Showing=1u<<25
 };
 const auto accessible=u"org.a11y.atspi.Accessible"_s;
 const auto properties=u"org.freedesktop.DBus.Properties"_s;
@@ -132,12 +132,74 @@ QString kindOf(const Node& window,uint role,bool discovery)
     if (role!=Dialog) return {};
     const auto id=window.id();
     if (id==u"GtkFileChooserDialog") return u"gtk"_s;
+    // KDE 选文件夹用的是另一个窗口：一棵目录树和下面的路径框。
+    if (id.endsWith(u".KDirSelectDialog")) return u"kdedir"_s;
     if (discovery && id.endsWith(u".KDEPlatformFileDialog")) return u"kde"_s;
     bool kde=false;
     window.walk([&](const Node&,uint,const QString& id,const QStringList&) {
         return kde=id.split(u'.').contains(u"KFileWidget"_s);
     });
     return kde ? u"kde"_s : QString();
+}
+
+// 路径框和文件名框靠结构里的类名认，与界面语言无关。
+bool kdeField(const QString& kind,const QString& into,const QString& id)
+{
+    if (kind==u"kdedir") return id.endsWith(u".KDirSelectDialog.QSplitter.QWidget.QWidget.KHistoryComboBox.KLineEdit");
+    if (into==u"name") return id.contains(u".KFileWidget.") && !id.contains(u".KUrlNavigator.")
+        && id.endsWith(u".QWidget.KUrlComboBox.KLineEdit");
+    return id.contains(u".KFileWidget.") && id.endsWith(u".KUrlNavigator.KUrlComboBox.KLineEdit");
+}
+
+// 对话框刚出现时读一次：是不是另存为，现在在哪个文件夹。
+void describe(const Node& window,const QString& kind,QJsonObject& result)
+{
+    bool save=false;
+    QString current;
+    const bool gtk4=window.id()==u"GtkFileChooserDialog";
+    window.walk([&](const Node& node,uint role,const QString& id,const QStringList& parents) {
+        if (kind==u"gtk") {
+            // GTK 另存为的文件名框摆在外面；打开和选文件夹没有可见的输入框。
+            if (role==Text && node.has(Editable|Showing)
+                && (gtk4 ? parents.contains(u"headerbar"_s) : !parents.contains(u"file-chooser-widget"_s))) save=true;
+            return false;
+        }
+        // “自动选择扩展名”只在另存为里有文字。
+        if (role==CheckBox && id.contains(u".KFileWidget.") && id.endsWith(u".QWidget.QCheckBox"))
+            save=!node.property(u"Name"_s).isEmpty();
+        if (role==Text && kdeField(kind,u"directory"_s,id)) {
+            auto path=node.call(text,u"GetText"_s,{0,-1}).value(0).toString();
+            if (path.startsWith(u"file://"_s)) path=QUrl(path).toLocalFile();
+            if (QFileInfo(path).isDir()) current=QDir::cleanPath(path);
+        }
+        return false;
+    });
+    result.insert(u"save"_s,save);
+    result.insert(u"current"_s,current);
+}
+
+// 直接写进 KDE 对话框里指定的输入框。要接着按回车的，先确认焦点确实落在它上面。
+QJsonObject put(const Node& window,const QJsonObject& query,const QJsonObject& result)
+{
+    const auto kind=result.value(u"kind"_s).toString();
+    const auto into=query.value(u"into"_s).toString();
+    std::optional<Node> field;
+    window.walk([&](const Node& node,uint role,const QString& id,const QStringList&) {
+        if (role!=Text || !kdeField(kind,into,id) || !node.has(Editable|Enabled)) return false;
+        field=node;
+        return true;
+    });
+    if (!field || !window.has(Active)) return {{u"waiting"_s,true}};
+    const bool focus=query.value(u"focus"_s).toBool();
+    if (focus && !field->has(Focused)) {
+        field->call(u"org.a11y.atspi.Component"_s,u"GrabFocus"_s);
+        if (!field->has(Focused)) return {{u"waiting"_s,true}};
+    }
+    const auto value=query.value(u"text"_s).toString();
+    if (!field->call(u"org.a11y.atspi.EditableText"_s,u"SetTextContents"_s,{value}).value(0).toBool()) return {};
+    const auto updated=field->call(text,u"GetText"_s,{0,-1}).value(0);
+    if (!updated.isValid() || updated.toString()!=value || !window.has(Active) || (focus && !field->has(Focused))) return {};
+    return result;
 }
 
 QJsonObject edit(const Node& window,const QJsonObject& query,QJsonObject result)
@@ -241,7 +303,9 @@ public:
         if (query.contains(u"window"_s) && (query.value(u"window"_s)!=result.value(u"window"_s)
             || query.value(u"kind"_s)!=result.value(u"kind"_s))) return {};
         if (query.contains(u"directory"_s) && !QFileInfo(query.value(u"directory"_s).toString()).isDir()) return {};
+        if (query.contains(u"into"_s)) return put(window,query,result);
         if (query.contains(u"text"_s)) return edit(window,query,result);
+        if (query.size()==1) describe(window,kind,result);
         if (query.contains(u"folders"_s)) {
             QJsonArray paths;
             const auto managers=query.value(u"folders"_s).toArray();

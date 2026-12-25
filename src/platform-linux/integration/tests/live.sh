@@ -50,6 +50,7 @@ WORKER
         case $2 in
             geometry_mixed) export NESTED_KWIN_ARGS="--output-count 2 --width 1536 --height 960" ;;
             geometry_small) export NESTED_KWIN_ARGS="--width 640 --height 340" ;;
+            bar_mixed) export NESTED_KWIN_ARGS="--output-count 2 --width 2560 --height 1440" ;;
             geometry_reserved) export NESTED_KWIN_ARGS="--width 1440 --height 1100" ;;
             geometry_state|geometry_full|geometry_resize) export NESTED_KWIN_ARGS="--width 1440 --height 900" ;;
         esac
@@ -72,6 +73,8 @@ export QT_QPA_PLATFORMTHEME=kde QT_QUICK_BACKEND=software LINUXSHUN_ROUTE_TEST=1
 export MESA_SHADER_CACHE_DIR="$root/build/cc/test-cache/mesa" QML_DISK_CACHE_PATH="$root/build/cc/test-cache/qml"
 mkdir -p "$MESA_SHADER_CACHE_DIR" "$QML_DISK_CACHE_PATH"
 mode=$2
+# 几何审计：除面板用例外，都可能出现对话框旁的搜索条。
+[[ $mode == geometry_* ]] || touch "$WORK/dialog-search-bar"
 plugin_menu=false
 case $mode in
     archive_menu|ocr_menu|model_menu|json_menu|send_menu|plugin_menus|md5_menu|sha1_menu) plugin_menu=true ;;
@@ -129,7 +132,7 @@ mkdir -p "$XDG_CONFIG_HOME/WinShun"
 if ! $plugin_menu; then
     case $mode in
         reader) busctl --user set-property "${status[@]}" b true; wait_for access_is true ;;
-        settings|consent|restart|images*|plasma|window_find|panel-*|search_menu|geometry_*) ;;
+        settings|consent|restart|images*|plasma|window_find|panel-*|search_menu|geometry_*|bar_off) ;;
         *) printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/WinShun/integration.ini" ;;
     esac
 fi
@@ -168,6 +171,8 @@ SpacePreviewFolders=true
 UriProtocol=true
 SpacePreview=true
 DialogJump=true
+DialogAutoJump=$([[ $mode == bar_auto ]] && echo true || echo false)
+DialogAutoJumpAsked=true
 [Appearance]
 Language=$language
 TaskbarIcon=color
@@ -203,6 +208,9 @@ view() { [[ -s view.json ]] && python3 "$here/check-view.py" "$@"; }
 if [[ $mode == geometry_* ]]; then
     source "$here/panel.sh"
     exit
+fi
+if [[ $mode == bar_* ]]; then
+    touch "$HOME/目标/zebra.txt"
 fi
 if [[ $mode == release ]]; then
     kwin_wayland --virtual --socket private-keys --no-lockscreen >keys.log.kwin 2>&1 &
@@ -328,6 +336,10 @@ if [[ $mode == ordinary ]]; then
 fi
 if [[ $mode == release ]]; then
     source "$here/release.sh"
+    exit
+fi
+if [[ $mode == bar_* ]]; then
+    source "$here/bar.sh"
     exit
 fi
 folder=$HOME/目标
@@ -520,11 +532,23 @@ wait_for menu_ready
 sleep .15
 photo "$mode-list"
 key 108 28
-wait_for grep -q '^28$' keys.log
+if [[ $mode == gtk || $mode == gtk4 ]]; then
+    wait_for grep -q '^29+38$' keys.log
+else
+    wait_for grep -q '^28$' keys.log
+fi
 sleep .9
 photo "$mode"
 cat keys.log
-[[ $(cat keys.log) == $'29+38\n28' ]]
+if [[ $mode == gtk || $mode == gtk4 ]]; then
+    # 这两种可能是选文件夹窗口，程序只填路径，回车留给用户。
+    [[ $(cat keys.log) == '29+38' ]]
+    ! grep -Fx "$HOME/目标" result
+    key 28
+    sleep .9
+else
+    [[ $(cat keys.log) == $'29+38\n28' ]]
+fi
 if [[ $mode == gtk* ]]; then
     grep -Fx "$HOME/目标" result
     if [[ $mode == gtks || $mode == gtk4s ]]; then python3 "$here/check-dialog.py" save-this.txt; fi

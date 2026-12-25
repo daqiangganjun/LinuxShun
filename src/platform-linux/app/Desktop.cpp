@@ -431,7 +431,14 @@ void App::attachDesktop()
     });
     integration::attach(this, &m_settingsReload, m_desktop.get(), &m_settings, m_apps.get(), m_history.get(), m_favorites.get(),
         [this]() -> QQmlEngine* { if (!m_qml && !createWindow()) return nullptr; return m_qml.get(); },
-        [this](const QString& command) { handleCommand(command); }, m_pluginHost.get());
+        [this](const QString& command) { handleCommand(command); }, m_pluginHost.get(), m_index.get(), m_places.get(),
+        [this](const std::function<void(Settings&)>& change) {
+            change(m_settings);
+            m_settings.save();
+            applySettings(false);
+            if (m_settingsEditor) m_settingsEditor->setSettings(m_settings);
+        },
+        [this] { if (m_launcher) m_launcher->markHistoryDirty(); });
     m_launcher->setTextCopier([this](const QString& text){
         if (QGuiApplication::focusWindow()) return shell::copyText(text);
         if (!m_clipboard || !m_clipWatcher || !m_clipWatcher->running()) {
@@ -613,6 +620,7 @@ bool App::prepareToQuit()
 void App::resetDesktop()
 {
     m_desktop->stopping = true;
+    integration::detachDialogs(); // 搜索条的引擎和界面要先于索引和 QML 引擎撤掉
     if (m_index) disconnect(m_index.get(), nullptr, this, nullptr);
     m_desktop->cancelTranslations();
     if (m_pluginHost) m_pluginHost->shutdown(true);
