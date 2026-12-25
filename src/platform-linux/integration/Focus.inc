@@ -7,6 +7,43 @@ Front front()
     return {active->pid(), active->uuid(), active->appId(),bool(active->parentWindow())};
 }
 
+QByteArray parentProgram()
+{
+    auto* active = paste::manager ? paste::manager->activeWindow() : nullptr;
+    if (!active) return {};
+    auto parent = active->parentWindow();
+    return (parent && parent->isValid() ? parent->appId() : active->appId()).toUtf8();
+}
+
+namespace {
+paste::PlasmaWindow* window(const QByteArray& uuid)
+{
+    if (paste::manager)
+        for (auto* item : paste::manager->windows())
+            if (item->isValid() && item->uuid()==uuid) return item;
+    return nullptr;
+}
+}
+
+QRect frameOf(const QByteArray& uuid)
+{
+    auto* found=window(uuid);
+    return found ? found->geometry() : QRect();
+}
+
+void follow(const QByteArray& uuid,QObject* context,std::function<void(QRect)> moved,std::function<void()> closed)
+{
+    auto* found=window(uuid);
+    if (!found) return;
+    QObject::connect(found,&paste::PlasmaWindow::geometryChanged,context,[found,moved=std::move(moved)]{ moved(found->geometry()); });
+    QObject::connect(found,&paste::PlasmaWindow::unmapped,context,std::move(closed));
+}
+
+void activateDialog(const QByteArray& uuid)
+{
+    if (auto* found=window(uuid); found && !paste::screenLocked()) found->requestActivate();
+}
+
 QList<qint64> dolphinProcesses()
 {
     QList<qint64> processes;

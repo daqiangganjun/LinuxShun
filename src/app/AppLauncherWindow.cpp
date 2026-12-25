@@ -79,6 +79,9 @@
 
 #else
 #include "Desktop.h"
+#ifdef __linux__
+#include "integration/DialogWin.h"
+#endif
 #endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
@@ -147,6 +150,9 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
     if (!m_window) return;
     if (m_clipWindow && m_clipWindow->isVisible()) hideClipboard(false);
     if (m_prewarming.load()) finishPrewarm();
+#ifdef __linux__
+    if (integration::toggleDialogBar()) return; // 文件对话框在前：进出它旁边的搜索框
+#endif
     const auto at = pressedAt.value_or(steadyMs());
     if (byShortcut && !m_window->isVisible() && !m_desktop->lastAction) m_desktop->lastAction = steadyMs();
 #endif

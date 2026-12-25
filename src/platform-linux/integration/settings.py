@@ -81,22 +81,18 @@ edit('Ctrl+G 转到文件管理器的文件夹','Ctrl+G 跳转到文件夹')
 edit('在“打开”“另存为”里按 Ctrl+G，转到文件管理器当前的文件夹',
      '仅在识别出的 KDE 和 GTK 文件对话框中启用。请开启桌面辅助功能，并在剪贴板设置授权自动粘贴所需的键盘权限。')
 edit('在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去',
-     'Wayland 无法可靠定位外部对话框并保持键盘焦点，请使用 Ctrl+G。')
-edit('checked: window.editor.dialogBar\n','checked: false\n')
+     '在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去；GTK 自带的打开窗口只填好路径，回车由你按。需要上面的辅助功能开关和键盘授权。')
 for name in ('arkePreviewRow','explorerTypingRow','explorerTypingFrameRow','desktopTypingRow','opusTypingRow',
-             'oneCommanderTypingRow','arkeTypingRow','opusScopeRow','folderTypingRow','dialogBarRow','dialogTypingRow',
-             'dialogBarPlaceRow','dialogBarScopeRow','dialogBarSuggestionsRow','dialogBarHoverRow','dialogAutoJumpWhenRow',
-             'dialogBarAppsRow','dialogRulesRow'):
-    edit('id: '+name+'\n','id: '+name+'\n                    enabled: false\n'+
-         ('' if name == 'dialogBarRow' else '                    linuxUnavailable: true\n'))
-for title in ('对话框自动转到文件管理器的文件夹','让其他软件把 Win顺 当作 Everything 搜索'):
+             'oneCommanderTypingRow','arkeTypingRow','opusScopeRow','folderTypingRow','dialogTypingRow','dialogRulesRow'):
+    edit('id: '+name+'\n','id: '+name+'\n                    enabled: false\n                    linuxUnavailable: true\n')
+for title in ('让其他软件把 Win顺 当作 Everything 搜索',):
     edit('title: qsTr("'+title+'")','enabled: false\n                    linuxUnavailable: true\n                    title: qsTr("'+title+'")')
 between('id: dialogBarSuggestionSourcesRow','                    ScopeTabs {','''id: dialogBarSuggestionSourcesRow
                     sub: true
-                    shown: window.editor.dialogJump
+                    shown: DesktopOptions.access && (window.editor.dialogBar || window.editor.dialogJump)
                     stackControl: true
                     title: qsTr("常用位置里列出的内容")
-                    description: qsTr("Ctrl+G 列出 Dolphin 当前打开的文件夹、收藏夹和 Win顺 最近使用的位置。")
+                    description: qsTr("搜索框没打字时和 Ctrl+G 列出 Dolphin 打开着的文件夹、收藏夹和 Win顺 最近使用的位置。")
 
 ''')
 edit('qsTr("已打开文件夹"), qsTr("剪贴板"), qsTr("收藏夹")','qsTr("已打开文件夹"), qsTr("收藏夹")')
@@ -148,8 +144,13 @@ between('                    description: qsTr("在 Dolphin 中右键预览，',
         '                    description: DesktopOptions.access ? qsTr("选中文件后按 Ctrl+Alt+Space。Wayland 不监听单独的空格键，预览不会改动剪贴板。") : '+hint+'\n')
 edit('description: qsTr("仅在识别出的 KDE 和 GTK 文件对话框中启用。请开启桌面辅助功能，并在剪贴板设置授权自动粘贴所需的键盘权限。")',
      'description: DesktopOptions.access ? qsTr("仅在识别出的 KDE 和 GTK 文件对话框中启用。还需在剪贴板设置中授权自动粘贴所用的键盘权限。") : '+hint)
-for key in ('spacePreview','dialogJump'):
+edit('id: dialogBarRow\n','id: dialogBarRow\n                    enabled: DesktopOptions.access\n')
+edit('description: qsTr("在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去；GTK 自带的打开窗口只填好路径，回车由你按。需要上面的辅助功能开关和键盘授权。")',
+     'description: DesktopOptions.access ? qsTr("在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去；GTK 自带的打开窗口只填好路径，回车由你按。需要上面的辅助功能开关和键盘授权。") : '+hint)
+edit('title: qsTr("对话框自动转到文件管理器的文件夹")','enabled: DesktopOptions.access\n                    title: qsTr("对话框自动转到文件管理器的文件夹")')
+for key in ('spacePreview','dialogJump','dialogBar','dialogAutoJump'):
     edit('checked: window.editor.'+key+'\n','checked: DesktopOptions.access && window.editor.'+key+'\n')
+for key in ('spacePreview','dialogBar'):
     edit('shown: window.editor.'+key+'\n','shown: DesktopOptions.access && window.editor.'+key+'\n')
 edit('destination: window.editor.spacePreview ?','destination: !DesktopOptions.access ? qsTr("需先允许读取选中项") : window.editor.spacePreview ?')
 edit('spacePreviewKey: window.editor.spacePreview ?', 'spacePreviewKey: DesktopOptions.access && window.editor.spacePreview ?')
@@ -176,9 +177,7 @@ for title in ('在文件管理器里直接打字搜索','在桌面上直接打�
 for title in ('Arke 空格预览','在 Directory Opus 里直接打字搜索','在 OneCommander 里直接打字搜索',
               '在 Arke 里直接打字搜索','在 Directory Opus 里搜索的范围'):
     reasons[title]='此选项针对 Windows 文件管理器。Linux 版支持 Dolphin。'
-for title in ('搜索框的位置','搜索的范围','点进来就列出常用位置','鼠标停上去就展开列表','对话框自动转到文件管理器的文件夹',
-              '什么时候转','在这些程序的对话框里停用','程序自己的选文件窗口'):
-    reasons[title]='依赖外部窗口定位或自动联动。请在支持的文件对话框中按 Ctrl+G。'
+reasons['程序自己的选文件窗口']='依赖外部窗口定位或自动联动。请在支持的文件对话框中按 Ctrl+G。'
 for match in reversed(list(re.finditer('linuxUnavailable: true',body))):
     title=re.search(r'title: qsTr\("([^"]+)"',body[match.end():])[1]
     body=body[:match.end()]+'\n                    linuxReason: qsTr("'+reasons[title]+'")'+body[match.end():]

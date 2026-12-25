@@ -18,8 +18,22 @@ function observe(w) {
     record()
     w.frameGeometryChanged.connect(record)
 }
+// 别的程序的对话框单独记，供核对搜索条贴着谁。
+function observeDialog(w) {
+    // 门户没有父窗口时的对话框算普通窗口。
+    if (/^WinShun/.test(String(w.resourceName)) || (w.windowType !== 0 && !w.dialog))
+        return
+    function record() {
+        if (w.output)
+            print("DLGFRAME", JSON.stringify({name: String(w.resourceName), screen: w.output.name, frame: rect(w.frameGeometry)}))
+    }
+    record()
+    w.frameGeometryChanged.connect(record)
+}
+workspace.windowAdded.connect(observeDialog)
 workspace.windowAdded.connect(observe)
 workspace.windowRemoved.connect(w => print("LSCLOSED", String(w.internalId)))
 workspace.windowActivated.connect(w => print("LSACTIVE", w ? w.pid + (w.transient ? " transient" : "") : "none"))
 workspace.windowList().forEach(observe)
+workspace.windowList().forEach(observeDialog)
 print("LSWATCH ready")

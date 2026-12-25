@@ -63,9 +63,11 @@ if __name__ == "__main__":
     if translate:
         kind = "ocr"
     if kind == "audit":
+        # 对话框旁的搜索条和主搜索框同层，大小另有规则。
+        bar = (Path(path).parent/"dialog-search-bar").exists()
         for item in items:
             bounds(item)
-            if item["name"] == "WinShun" and item["layer"] == 3:
+            if not bar and item["name"] == "WinShun" and item["layer"] == 3:
                 _, _, w, h = item["frame"]
                 _, _, aw, ah = item["area"]
                 assert w >= min(640, aw) and h >= min(80, ah), item

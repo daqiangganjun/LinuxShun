@@ -6,7 +6,9 @@
 #include "SearchEngine.h"
 #include "platform/IniStore.h"
 #include "platform/Integrity.h"
+#ifdef _WIN32
 #include "platform/DialogOwner.h"
+#endif
 #include "platform/WindowEffects.h"
 
 #include <QClipboard>
@@ -22,18 +24,24 @@
 #include <QStyleHints>
 #include <QTimeZone>
 
+#ifdef _WIN32
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#else
+#include "integration/DialogWin.h"
+#endif
 
 #include <algorithm>
 #include <optional>
 #include <tuple>
 #include <utility>
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 using namespace std::chrono_literals;
 using namespace Qt::StringLiterals;
 
@@ -84,7 +92,11 @@ QString managerName(filemanager::Kind kind)
     case filemanager::Kind::Explorer:
         break;
     }
+#ifdef _WIN32
     return DialogBar::tr("资源管理器");
+#else
+    return u"Dolphin"_s;
+#endif
 }
 
 QString favoriteTag(const QString& keyword, const QString& group = {})
@@ -96,6 +108,7 @@ QString favoriteTag(const QString& keyword, const QString& group = {})
     return keyword.isEmpty() ? DialogBar::tr("收藏") : DialogBar::tr("收藏 · %1").arg(keyword);
 }
 
+#ifdef _WIN32
 QScreen* screenOf(HMONITOR monitor)
 {
     for (QScreen* screen : QGuiApplication::screens()) {
@@ -105,6 +118,7 @@ QScreen* screenOf(HMONITOR monitor)
     }
     return QGuiApplication::primaryScreen();
 }
+#endif
 
 // A window's visible frame, the work area of its screen and the whole
 // screen, in physical pixels.
@@ -117,6 +131,7 @@ struct Placing {
 
 std::optional<Placing> placingOf(HWND hwnd)
 {
+#ifdef _WIN32
     RECT frame {};
     if (FAILED(::DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof frame)))
         ::GetWindowRect(hwnd, &frame);
@@ -125,6 +140,17 @@ std::optional<Placing> placingOf(HWND hwnd)
     if (!::GetMonitorInfoW(monitor, &info))
         return std::nullopt;
     return Placing {frame, info.rcWork, info.rcMonitor, screenOf(monitor)};
+#else
+    // KWin 报告的是全局逻辑坐标，这里和后面的计算一律按缩放 1 进行。
+    const std::optional<QRect> frame = integration::dialogFrame(hwnd);
+    if (!frame)
+        return std::nullopt;
+    QScreen* screen = QGuiApplication::screenAt(frame->center());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const auto rect = [](const QRect& r) { return RECT {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()}; };
+    return Placing {rect(*frame), rect(integration::workAreaOf(screen)), rect(screen->geometry()), screen};
+#endif
 }
 
 // Another program's strip by a dialog, topmost as the bar is and put up after
@@ -140,13 +166,19 @@ constexpr const wchar_t* kPulseStripClass = L"Pulse.DialogJump";
 Placing aroundStrips(Placing at, dialogbar::Taken& taken)
 {
     const dialogbar::Box frame {at.frame.left, at.frame.top, at.frame.right, at.frame.bottom};
+#ifdef _WIN32
     const int slack = qRound(2 * kGap * at.screen->devicePixelRatio());
+#else
+    const int slack = 2 * kGap;
+#endif
+#ifdef _WIN32
     for (HWND strip = nullptr; (strip = ::FindWindowExW(nullptr, strip, kPulseStripClass, nullptr));) {
         RECT r {};
         if (!::IsWindowVisible(strip) || !::GetWindowRect(strip, &r))
             continue;
         dialogbar::keepTaken(taken, dialogbar::takenByStrip(frame, {r.left, r.top, r.right, r.bottom}, slack));
     }
+#endif
     at.frame.top -= taken.above;
     at.frame.bottom += taken.below;
     return at;
@@ -156,7 +188,11 @@ Placing aroundStrips(Placing at, dialogbar::Taken& taken)
 // Beside it, the bar goes up as far as the list needs.
 bool fitsBy(const Placing& at, DialogBar::Place side)
 {
+#ifdef _WIN32
     const qreal scale = at.screen->devicePixelRatio();
+#else
+    constexpr qreal scale = 1;
+#endif
     switch (side) {
     case DialogBar::Place::Left:
         return at.frame.left - qRound((kGap + kSideWidth) * scale) >= at.work.left;
@@ -171,7 +207,11 @@ bool fitsBy(const Placing& at, DialogBar::Place side)
 // `ask`: the room kept for the line that asks under the bar (logical pixels).
 std::optional<int> barTopUnder(const Placing& at, int ask = 0)
 {
+#ifdef _WIN32
     const qreal scale = at.screen->devicePixelRatio();
+#else
+    constexpr qreal scale = 1;
+#endif
     return dialogbar::barTopUnder(at.frame.bottom, at.work.bottom, at.monitor.bottom, qRound(kGap * scale),
         qRound(DialogBar::metrics().barHeight * scale), qRound(ask * scale));
 }
@@ -183,7 +223,11 @@ std::optional<int> barTopUnder(const Placing& at, int ask = 0)
 // nothing but a taskbar left, a bar free to pick goes beside instead.
 DialogBar::Place sideFor(const Placing& at, DialogBar::Place set, DialogBar::Place current, bool stripUnder)
 {
+#ifdef _WIN32
     const qreal scale = at.screen->devicePixelRatio();
+#else
+    constexpr qreal scale = 1;
+#endif
     const bool under = dialogbar::fitsUnder(at.frame.bottom, at.work.bottom, at.monitor.bottom, qRound(kGap * scale),
         qRound(DialogBar::metrics().barHeight * scale), stripUnder && set == DialogBar::Place::Auto);
     return dialogbar::chooseSide(under, at.work.bottom - at.frame.bottom, at.frame.left - at.work.left,
@@ -204,6 +248,7 @@ std::pair<int, int> roomAlong(int first, int last, int start, int end, int room,
     return {moved, moved + length};
 }
 
+#ifdef _WIN32
 // "C:\Users\me\file.txt" -> "C:\Users\me"; "C:\file.txt" -> "C:\".
 QString parentOf(const QString& path)
 {
@@ -244,9 +289,42 @@ bool hasFolderAbove(const QString& folder)
     return parent.size() >= 3 && parent[1] == u':';
 }
 
+#else
+QString parentOf(const QString& path)
+{
+    const qsizetype slash = path.lastIndexOf(u'/');
+    return slash < 0 ? QString() : path.left(std::max<qsizetype>(slash, 1));
+}
+
+QString nameOf(const QString& path)
+{
+    const QString trimmed = path.endsWith(u'/') && path.size() > 1 ? path.chopped(1) : path;
+    const qsizetype slash = trimmed.lastIndexOf(u'/');
+    return slash < 0 || slash == trimmed.size() - 1 ? trimmed : trimmed.mid(slash + 1);
+}
+
+QString withSlash(const QString& folder) { return folder.endsWith(u'/') ? folder : folder + u'/'; }
+
+QString withoutSlash(QString folder)
+{
+    while (folder.size() > 1 && folder.endsWith(u'/'))
+        folder.chop(1);
+    return folder;
+}
+
+bool hasFolderAbove(const QString& folder) { return withoutSlash(folder).size() > 1; }
+
+#endif
 DWORD attributesOf(const QString& path)
 {
+#ifdef _WIN32
     return ::GetFileAttributesW(reinterpret_cast<const wchar_t*>(path.utf16()));
+#else
+    const QFileInfo info(path);
+    if (!path.startsWith(u'/') || !info.exists())
+        return INVALID_FILE_ATTRIBUTES;
+    return info.isDir() ? FILE_ATTRIBUTE_DIRECTORY : 0;
+#endif
 }
 
 // The path on the clipboard: of the (first) file or folder copied in File
@@ -254,6 +332,7 @@ DWORD attributesOf(const QString& path)
 // Nothing while another program holds the clipboard: no waiting for it.
 QString clipboardPath()
 {
+#ifdef _WIN32
     const bool files = ::IsClipboardFormatAvailable(CF_HDROP);
     if ((!files && !::IsClipboardFormatAvailable(CF_UNICODETEXT)) || !::OpenClipboard(nullptr))
         return {};
@@ -273,11 +352,16 @@ QString clipboardPath()
     }
     ::CloseClipboard();
     return path;
+#else
+    // 没有键盘焦点时 Wayland 不给读剪贴板，这个来源在设置里也没有列出。
+    return {};
+#endif
 }
 
 // The program file of a window's process, "notepad.exe".
 QString programOf(HWND hwnd)
 {
+#ifdef _WIN32
     DWORD pid = 0;
     ::GetWindowThreadProcessId(hwnd, &pid);
     const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -291,6 +375,9 @@ QString programOf(HWND hwnd)
         return {};
     path.resize(size);
     return QString::fromStdWString(path.substr(path.find_last_of(L'\\') + 1));
+#else
+    return integration::dialogProgram(hwnd);
+#endif
 }
 
 } // namespace
@@ -556,10 +643,12 @@ void DialogBar::setDialog(HWND dialog)
     follow();
     // Pulse puts its strip up as the dialog comes to the front, often after the
     // bar is placed: looked for again shortly (only while Pulse runs).
+#ifdef _WIN32
     if (::FindWindowW(kPulseStripClass, nullptr)) {
         for (const int ms : {50, 100, 150, 200, 300, 450, 700, 1000, 1500})
             QTimer::singleShot(ms, this, &DialogBar::lookForStrip);
     }
+#endif
 }
 
 void DialogBar::lookForStrip()
@@ -581,6 +670,7 @@ void DialogBar::dialogMoved()
 
 void DialogBar::dialogRestacked()
 {
+#ifdef _WIN32
     // Its thread put windows in another Z-order, which it does often (a click
     // into it, a menu, an editor raising its panels): the bar is topmost
     // (win::followDialog) and stays where it is. A whole follow() only when it
@@ -594,6 +684,9 @@ void DialogBar::dialogRestacked()
     if (m_inFront && bar && m_visibility.isRevealed() && !m_dragged && !m_movingTo && stacked)
         return;
     dialogMoved();
+#else
+    dialogMoved();
+#endif
 }
 
 void DialogBar::dialogDragged(bool dragged)
@@ -651,6 +744,7 @@ void DialogBar::follow()
 // stays.
 void DialogBar::makeRoom()
 {
+#ifdef _WIN32
     if (m_elevated) // never resize or move an elevated dialog's window across UIPI
         return;
     std::erase_if(m_roomMade, [](HWND dialog) { return !::IsWindow(dialog); });
@@ -715,6 +809,9 @@ void DialogBar::makeRoom()
     ::SetWindowPos(m_dialog, nullptr, left, top, window.right + to.right - frame.right - left,
         window.bottom + to.bottom - frame.bottom - top,
         SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+#else
+    // Wayland 不允许移动或缩放别的程序的窗口；搜索条放不下时换到上方或两侧。
+#endif
 }
 
 void DialogBar::toggleFocus()
@@ -1940,13 +2037,17 @@ void DialogBar::prepareMenuWindow(QWindow* menu) const
     // Showing it must not take the focus from the bar, which keeps handling the keys.
     menu->setProperty("_q_showWithoutActivating", true);
     menu->setTransientParent(nullptr);
+#ifdef _WIN32
     win::followOwner(reinterpret_cast<HWND>(menu->winId()), nullptr);
+#endif
     menu->setFlag(Qt::WindowStaysOnTopHint, false);
     menu->setTransientParent(m_window);
     const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
     win::styleFramelessWindow(menu);
     win::setDarkFrame(menu, dark);
+#ifdef _WIN32
     win::followOwner(reinterpret_cast<HWND>(menu->winId()), reinterpret_cast<HWND>(m_window->winId()));
+#endif
 }
 
 void DialogBar::showWindow()
@@ -1998,7 +2099,11 @@ void DialogBar::place()
     const RECT& frame = at->frame;
     const RECT& work = at->work;
     QScreen* screen = at->screen;
+#ifdef _WIN32
     const qreal scale = screen->devicePixelRatio();
+#else
+    constexpr qreal scale = 1;
+#endif
     const QPoint origin = screen->geometry().topLeft(); // the same in logical and physical pixels
     const auto physical = [scale](int logical) { return qRound(logical * scale); };
     const auto logical = [scale](int physical) { return static_cast<int>(physical / scale); };
@@ -2093,6 +2198,10 @@ void DialogBar::place()
         geometry.translate(0, -1);
     for (int i = 0; i < 2 && start(origin.y(), geometry.y()) < work.top; ++i)
         geometry.translate(0, 1);
+#ifdef __linux__
+    integration::placeDialogBar(m_window, screen, geometry); // layer-shell 只认边距
+    return;
+#endif
     if (m_window->geometry() != geometry)
         m_window->setGeometry(geometry);
 }

@@ -5,6 +5,9 @@
 #include "Query.h"
 #include "SearchTypes.h"
 
+#ifdef __linux__
+#include <QDir>
+#endif
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -103,6 +106,10 @@ struct SuggestionList {
 // different separators. Keep drive roots intact and let pathKey handle WSL.
 inline QString suggestionPath(QString path)
 {
+#ifdef __linux__
+    if (path.startsWith(u'/'))
+        return QDir::cleanPath(path);
+#endif
     path.replace(u'/', u'\\');
     while (path.size() > 3 && path.endsWith(u'\\'))
         path.chop(1);

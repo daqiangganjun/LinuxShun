@@ -19,12 +19,18 @@ try:
             break
         time.sleep(.05)
     portal = bus.get_object(service, '/org/freedesktop/portal/desktop')
-    method = portal.get_dbus_method('OpenFile' if sys.argv[1]=='portal' else 'SaveFile',
+    mode = sys.argv[1]
+    method = portal.get_dbus_method('SaveFile' if mode in ('portals', 'bar_save') else 'OpenFile',
                                     'org.freedesktop.impl.portal.FileChooser')
     opts = dbus.Dictionary({'modal':dbus.Boolean(True),
         'current_folder':dbus.ByteArray((os.environ['HOME']+'/资料\0').encode())},signature='sv')
+    if mode == 'bar_folder':
+        opts['directory'] = dbus.Boolean(True)
+    def answered(response, results):
+        print(response, *results.get('uris', []), flush=True)
+        loop.quit()
     method(dbus.ObjectPath('/org/freedesktop/portal/desktop/request/1_42/test'),
-           'org.example.Sample','','File test',opts,reply_handler=lambda *args: loop.quit(),
+           'org.example.Sample','','File test',opts,reply_handler=answered, timeout=600,
            error_handler=lambda error: loop.quit())
     loop.run()
 finally:
