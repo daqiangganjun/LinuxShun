@@ -932,7 +932,11 @@ void Placement::placeOn(QScreen* screen)
     positionWindow(m_window,screen,QRect(area.topLeft()+QPoint(x,y),m_window->size()));
 }
 
-void App::wake() { layerfocus::acquire(m_window); }
+void App::wake()
+{
+    layerfocus::acquire(m_window);
+    if (m_index) m_index->shares().lookedAt(); // WebDAV 不通知停机，打开搜索框时确认一次
+}
 void Placement::resized() { if (m_window) placeOn(m_window->screen()); }
 void Placement::keepHere() { ini::Store::of(m_stateFile).setValue(m_group+u"/Anchor"_s, m_anchor); }
 #include "panelRect.inc"

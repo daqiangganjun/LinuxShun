@@ -4,6 +4,10 @@
 #include "PiePlatform.h"
 #include "platform/ContentOpen.h"
 #include "NativePath.h"
+#include "RemoteCopy.h"
+#include "RemoteFs.h"
+#include "ShareOpen.h"
+#include "Unc.h"
 #include "Unsupported.h"
 #include <fcntl.h>
 #include <QClipboard>
@@ -132,6 +136,33 @@ bool launchDesktop(const QString& path)
     return ok;
 }
 
+namespace {
+void tell(const QString& title, const QString& text = {}, std::function<void()> clicked = {})
+{
+    QMetaObject::invokeMethod(qApp, [=] {
+        qWarning("Cannot open a file on a server");
+        if (const auto offer = qApp->property("offerAction").value<std::shared_ptr<OfferAction>>()) (*offer)(title, text, clicked);
+    }, Qt::QueuedConnection);
+}
+// 先问再下载。通知点了才开始，下载在工作线程，完成后用默认程序打开只读副本。
+void offerDownload(const QString& path)
+{
+    const auto name = path.section(u'\\', -1);
+    const auto say = [](const char* text) { return QCoreApplication::translate("ws::Launcher", text); };
+    tell(say("没有能直接打开“%1”的程序").arg(name), say("点此下载到本机后打开。打开的是只读副本，改动不会写回服务器。"), [path, name, say] {
+        QThreadPool::globalInstance()->start([path, name, say] {
+            const auto copy = net::fetch(path, 0, [] { return QCoreApplication::closingDown(); });
+            if (copy.path.isEmpty()) return tell(say("没能下载“%1”（错误 %2），请检查网络和本机的剩余空间。").arg(name).arg(copy.error));
+            auto* const file = g_file_new_for_path(copy.path.toUtf8());
+            char* const uri = g_file_get_uri(file);
+            if (!launchUri(uri)) tell(say("没有能打开“%1”的程序").arg(name));
+            g_free(uri);
+            g_object_unref(file);
+        });
+    });
+}
+}
+
 namespace shell {
 namespace {
 using Done = std::function<void(bool)>;
@@ -159,11 +190,52 @@ bool openLocal(const QString& path)
     if (!QDir::isAbsolutePath(path) || !nativeExists(path)) return false;
     return launchUri(fileUri(path));
 }
+// 有程序能处理这种地址才算能打开。
+bool openAddress(const QUrl& url)
+{
+    auto* const info = g_app_info_get_default_for_uri_scheme(url.scheme().toUtf8());
+    if (!info) return false;
+    g_object_unref(info);
+    return launchUri(url.toEncoded(QUrl::FullyEncoded));
+}
+// WebDAV 文件夹先交给认识 dav 地址的文件管理器，没有再用浏览器。
+QList<QUrl> addresses(const QString& path, bool folder)
+{
+    QUrl url = net::urlOf(path.toStdWString());
+    QList<QUrl> list;
+    if (folder && url.scheme().startsWith(u"http"))
+        for (const auto& scheme : {u"webdav"_s, u"dav"_s}) {
+            list << url;
+            list.last().setScheme(url.scheme() == u"https" ? scheme + u's' : scheme);
+        }
+    list << url;
+    return list;
+}
+// 服务器上的文件：已挂载的路径、系统里处理这种地址的程序。都没有时由用户决定是否下载。
+bool openRemote(const QString& path)
+{
+    const auto local = QString::fromStdWString(unc::preferredOpenPath(path.toStdWString()));
+    if (local.startsWith(u'/')) return openLocal(local);
+    net::Item item;
+    const bool folder = !net::stat(path.toStdWString(), item) && (item.attributes & FILE_ATTRIBUTE_DIRECTORY);
+    for (const auto& url : addresses(path, folder))
+        if (openAddress(url)) return true;
+    if (folder) {
+        tell(QCoreApplication::translate("ws::Launcher", "没有能打开 %1 地址的程序，请安装支持它的文件管理器，或先在系统里挂载这个共享。")
+            .arg(net::urlOf(path.toStdWString()).scheme()));
+        return true;
+    }
+    offerDownload(path);
+    return true;
+}
 void setFiles(const QStringList& paths, bool cut)
 {
     auto* mime = new QMimeData;
     QList<QUrl> urls;
-    for (const auto& path : paths) urls << QUrl::fromEncoded(fileUri(path));
+    for (const auto& path : paths) {
+        const auto local = QString::fromStdWString(unc::preferredOpenPath(path.toStdWString()));
+        urls << (local.startsWith(u'/') ? QUrl::fromEncoded(fileUri(local)) : net::urlOf(path.toStdWString()));
+    }
     mime->setUrls(urls);
     mime->setData(u"application/x-kde-cutselection"_s, cut ? "1" : "0");
     QGuiApplication::clipboard()->setMimeData(mime);
@@ -175,11 +247,11 @@ void launchApp(const QString& path, bool admin, Done done)
 }
 void open(const QString& path, bool admin, Done done)
 {
-    perform([=] { return !admin && openLocal(path); }, std::move(done));
+    perform([=] { return !admin && (path.startsWith(u"\\\\") ? openRemote(path) : openLocal(path)); }, std::move(done));
 }
 void openWith(const QString& program, const QString& path, Done done)
 {
-    perform([=] { return !program.isEmpty() && posix::native(path) == path.toUtf8() && QFileInfo::exists(path) && detached(program, {path}); }, std::move(done));
+    perform([program, path = QString::fromStdWString(unc::preferredOpenPath(path.toStdWString()))] { return !program.isEmpty() && posix::native(path) == path.toUtf8() && QFileInfo::exists(path) && detached(program, {path}); }, std::move(done));
 }
 void run(const QString& command, Done done)
 {
@@ -245,10 +317,15 @@ void reveal(const QStringList& paths)
     if (paths.isEmpty()) return;
     perform([paths] {
         QStringList urls;
-        for (const auto& path : paths) urls << QString::fromLatin1(fileUri(path));
+        const auto first = QString::fromStdWString(unc::preferredOpenPath(paths.first().toStdWString()));
+        if (!first.startsWith(u'/')) { // 服务器上的：打开所在的文件夹
+            const auto parent = first.section(u'\\', 0, -2);
+            return openRemote(parent.count(u'\\') > 2 ? parent : first);
+        }
+        for (const auto& path : paths) urls << QString::fromLatin1(fileUri(QString::fromStdWString(unc::preferredOpenPath(path.toStdWString()))));
         QDBusInterface manager(u"org.freedesktop.FileManager1"_s, u"/org/freedesktop/FileManager1"_s, u"org.freedesktop.FileManager1"_s);
         QDBusReply<void> reply = manager.call(u"ShowItems"_s, urls, QString());
-        return reply.isValid() || openLocal(QFileInfo(paths.first()).absolutePath());
+        return reply.isValid() || openLocal(QFileInfo(first).absolutePath());
     }, {});
 }
 void reveal(const QString& path) { reveal(QStringList{path}); }
@@ -289,7 +366,12 @@ void openTerminalIn(const QString& choice, const QString& command, const QString
         if (choice.isEmpty() || choice == u"auto" || row.id == choice) { program = row.id; break; }
     }
     if (choice == u"custom") program = command;
-    openTerminalProgram(choice, program, folder, std::move(done), admin);
+    const auto place = QString::fromStdWString(unc::preferredOpenPath(folder.toStdWString()));
+    if (net::isRemote(place)) {
+        tell(QCoreApplication::translate("ws::Launcher", "终端只能在本机路径里打开，请先在系统里挂载这个共享。"));
+        return;
+    }
+    openTerminalProgram(choice, program, place, std::move(done), admin);
 }
 
 QStringList prepareRecyclePaths(const QStringList& paths)
@@ -350,7 +432,8 @@ QString pickSaveFile(HWND, const QString& title, const QString& name, const QStr
 
 void contentopen::open(const QString& path, int line, std::function<void(bool)> done)
 {
-    shell::perform([path,line] {
+    shell::perform([path = QString::fromStdWString(unc::preferredOpenPath(path.toStdWString())),line] {
+        if (net::isRemote(path)) return shell::openRemote(path);
         const auto raw = posix::native(path);
         if (!raw.startsWith('/')) return false;
         if (line > 0 && raw == path.toUtf8()) {

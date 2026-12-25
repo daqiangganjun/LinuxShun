@@ -66,7 +66,15 @@ using namespace std::chrono_literals;
 #include "Desktop.h"
 #include "IndexFolder.h"
 #include "ProfileSafety.h"
+#include "SettingsEditor.h"
+#include "Unc.h"
+#include "WebDav.h"
+#include "platform/Credentials.h"
+#include "ShareLogin.h"
+#include "Login.h"
 #include <QStorageInfo>
+#include <QQuickWindow>
+#include <thread>
 using namespace Qt::StringLiterals;
 #endif
 namespace ws {
@@ -175,6 +183,7 @@ void App::refreshContentIndexStatus()
     m_settingsEditor->setContentIndexStatus(status, tone, progress);
 }
 
+#endif
 void App::refreshShareStatuses()
 {
     using State = ShareIndexer::State;
@@ -209,6 +218,9 @@ void App::signInToServer(const QString& path, unsigned long error, const QString
         return;
     const HWND owner = m_settingsWindow ? reinterpret_cast<HWND>(m_settingsWindow->winId()) : nullptr;
     auto entered = std::make_shared<credentials::Entered>();
+#ifdef __linux__
+    credentials::askFor(host);
+#endif
     const QString server = QString::fromStdWString(host);
     if (!credentials::prompt(owner, tr("连接到 %1").arg(server).toStdWString(),
             tr("输入 %1 上的账户（例如 NAS 的用户名）和密码。勾选“记住我的凭据”，资源管理器以后也不用再输入。")
@@ -245,6 +257,10 @@ void App::signInToServer(const QString& path, unsigned long error, const QString
                     : p == share::Problem::NotFound     ? tr("服务器上没有这个共享文件夹")
                                                         : tr("没有连上（错误 %1）").arg(result);
             }
+#ifdef __linux__
+            if (result == NO_ERROR) problem = credentials::saveProblem(); // 登录成功但没能保存
+            if (result == ERROR_ACCESS_DENIED) problem = tr("这个账户没有权限访问，请换一个账户");
+#endif
             if (m_settingsEditor)
                 m_settingsEditor->setSignedIn(path, problem);
             if (result != NO_ERROR)
@@ -254,11 +270,17 @@ void App::signInToServer(const QString& path, unsigned long error, const QString
             for (const ShareIndexer::Status& s : m_index->shares().statuses()) {
                 if (s.state == ShareIndexer::State::Problem && unc::sameHost(s.path, signedIn))
                     m_index->shares().verifyNow(s.path);
+#ifdef __linux__
+                // 密钥环刚解锁：别的服务器保存过的密码也能读了。
+                else if (s.state == ShareIndexer::State::Problem && net::loginLocked(unc::host(s.path)))
+                    m_index->shares().verifyNow(s.path);
+#endif
             }
         });
     }).detach();
 }
 
+#ifdef _WIN32
 QString App::startIndexFolder()
 {
     const QString dataDir = folderPath(Settings::dataDir());

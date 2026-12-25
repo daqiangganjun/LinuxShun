@@ -1,5 +1,6 @@
 #include "StableFile.h"
 #include "PosixPath.h"
+#include "Unc.h"
 #include "Wtf8.h"
 #include <sys/file.h>
 #include <sys/xattr.h>
@@ -106,7 +107,7 @@ QStringList files(QStringView value)
     return list;
 }
 
-std::wstring_view leaf(std::wstring_view path) { return path.substr(path.rfind(L'/') + 1); }
+std::wstring_view leaf(std::wstring_view path) { return path.substr(path.rfind(separator(path)) + 1); }
 std::wstring join(std::wstring_view parent, std::wstring_view name)
 {
     if (parent.starts_with(L"\\\\"))
@@ -119,6 +120,7 @@ std::wstring join(std::wstring_view parent, std::wstring_view name)
 
 bool under(std::wstring_view path, std::wstring_view root)
 {
+    if (separator(root) == L'\\') return unc::contains(root, path);
     while (root.size() > 1 && root.back() == L'/')
         root.remove_suffix(1);
     return !root.empty() && path.starts_with(root)

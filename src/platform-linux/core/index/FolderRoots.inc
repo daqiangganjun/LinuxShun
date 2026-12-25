@@ -6,7 +6,7 @@
         return posix::bounded([child] {
             struct stat st {};
             return !::lstat(posix::native(child), &st) && !S_ISLNK(st.st_mode);
-        }, {}, 100ms).value_or(false);
+        }, {}, 100ms, posix::ioLane(child)).value_or(false);
     };
     for (auto path : folders.value_or(std::vector{QDir::homePath().toStdWString()})) {
         path = QDir::cleanPath(QString::fromStdWString(path)).toStdWString();

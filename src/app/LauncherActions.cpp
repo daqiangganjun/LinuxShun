@@ -742,6 +742,10 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         forgetRecent({r.path});
         break;
     case Recycle: {
+#ifdef __linux__
+        if (r.path.startsWith(u"\\\\"_s))
+            flash(tr("服务器上的文件没有回收站，请在文件管理器里删除"));
+#endif
         if (!isDeletablePath(r))
             break;
         recycleFiles({r.path}, [this, r](bool ok) { onRecycled(r, ok); });
@@ -1504,6 +1508,10 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
         QStringList paths;
         QSet<QString> seen;
         for (const SearchResult& r : items) {
+#ifdef __linux__
+            if (r.path.startsWith(u"\\\\"_s))
+                flash(tr("服务器上的文件没有回收站，请在文件管理器里删除"));
+#endif
             if (!isDeletablePath(r))
                 continue;
             const QString key = pathtext::pathKey(r.path);

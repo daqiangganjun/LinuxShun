@@ -3,6 +3,9 @@
 // LauncherPlugins.cpp and LauncherHints.cpp.
 #include "Launcher.h"
 #include "LauncherParts.h"
+#ifdef __linux__
+#include "Mounted.h"
+#endif
 #include "Crawler.h"
 #include "FilePreview.h"
 #include "UiLanguage.h"
@@ -131,11 +134,19 @@ bool serverAnswers(const QString& path)
 bool onServer(const QString& path)
 {
     const std::wstring p = path.toStdWString();
+#ifdef __linux__
+    if (mounted::network(p))
+        return true;
+#endif
     return unc::isUnc(p) && unc::wslDistribution(p).empty();
 }
 
 QString serverName(const QString& path)
 {
+#ifdef __linux__
+    if (path.startsWith(u'/'))
+        return mounted::server(path.toStdWString());
+#endif
     return QString::fromStdWString(webdav::displayHost(unc::host(path.toStdWString())));
 }
 
@@ -185,6 +196,8 @@ QString folderOf(const QString& file)
         return {};
     return slash == 2 && path[1] == u':' ? path.left(3) : path.left(slash);
 #else
+    if (file.startsWith(u"\\\\"_s))
+        return file.left(file.lastIndexOf(u'\\'));
     return QFileInfo(file).absolutePath();
 #endif
 }

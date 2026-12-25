@@ -575,9 +575,8 @@ QString Launcher::excludableFolder(const SearchResult& r) const
 #ifdef _WIN32
     const QString folder = pathtext::excludeTarget(r.path, r.isDir);
 #else
-    if (!r.path.startsWith(u'/')) return {};
-    const QString folder = r.isDir ? QDir::cleanPath(r.path) : QFileInfo(r.path).absolutePath();
-    if (folder == u"/") return {};
+    if (!r.path.startsWith(u'/') && !r.path.startsWith(u"\\\\")) return {};
+    const QString folder = pathtext::excludeTarget(r.path, r.isDir);
 #endif
     const std::wstring key = folder.isEmpty() ? std::wstring() : Settings::excludedCompareKey(folder);
     if (key.empty() || m_ownFolders.holds(key) || (m_excludedCrawler && m_excludedCrawler->isExcludedPath(key)))
@@ -641,7 +640,7 @@ void Launcher::widenExcludedFolder()
 #ifdef _WIN32
     if (const QString above = pathtext::excludeAbove(was); !above.isEmpty())
 #else
-    if (const QString above = QFileInfo(was).absolutePath(); !was.isEmpty() && above != u"/")
+    if (const QString above = was.isEmpty() ? QString() : pathtext::excludeAbove(was); !above.isEmpty())
 #endif
         excludeFolder(above, was);
 }

@@ -12,7 +12,11 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <lm.h>
+#else
+#include "RemoteFs.h"
+#endif
 
 #include <algorithm>
 #include <condition_variable>
@@ -460,7 +464,14 @@ Answer probe(std::wstring_view host, std::chrono::milliseconds timeout, bool fre
                 return it->second.answer;
         }
     }
+#ifdef _WIN32
     const Answer answer = probeAt({key}, 445, timeout);
+#else
+    const auto [name, port] = net::smbAddress(key); // "nas:1445"
+    const auto smb = net::transport(net::Kind::Smb);
+    // 没有 libsmbclient 时服务器应答也没用：显示为连不上，由设置页说明原因。
+    const Answer answer = smb && !smb->available() ? Answer::None : probeAt({name}, port, timeout);
+#endif
     heard(key, answer != Answer::None);
     std::lock_guard lock(mutex);
     known[key] = {answer, Clock::now()};
@@ -471,6 +482,7 @@ std::vector<std::wstring> listShares(std::wstring_view host, unsigned long* erro
 {
     std::vector<std::wstring> shares;
     const std::wstring server(host);
+#ifdef _WIN32
     DWORD_PTR resume = 0;
     NET_API_STATUS status = 0;
     do {
@@ -491,12 +503,21 @@ std::vector<std::wstring> listShares(std::wstring_view host, unsigned long* erro
         if (buffer)
             ::NetApiBufferFree(buffer);
     } while (status == ERROR_MORE_DATA);
+#else
+    unsigned long status = net::shares(server, shares);
+    constexpr unsigned long NERR_Success = 0;
+#endif
     if (status != NERR_Success && classify(status, true) != Problem::NeedsSignIn) {
         // NetShareEnum calls a guest refused "not found" (53); the server's
         // IPC$ tells why, as opening a share would (1272, 1326, ...).
         const std::wstring ipc = L"\\\\" + server + L"\\IPC$";
+#ifdef _WIN32
         if (::GetFileAttributesW(ipc.c_str()) == INVALID_FILE_ATTRIBUTES) {
             const unsigned long why = ::GetLastError();
+#else
+        net::Item ignored;
+        if (const unsigned long why = net::stat(ipc, ignored)) {
+#endif
             const Problem p = classify(why, true);
             if (p != Problem::Offline && p != Problem::Dropped && p != Problem::Other)
                 status = why;
@@ -507,7 +528,13 @@ std::vector<std::wstring> listShares(std::wstring_view host, unsigned long* erro
     if (error)
         *error = status == NERR_Success ? 0 : status;
     std::sort(shares.begin(), shares.end(),
+#ifdef _WIN32
         [](const std::wstring& a, const std::wstring& b) { return ::lstrcmpiW(a.c_str(), b.c_str()) < 0; });
+#else
+        [](const std::wstring& a, const std::wstring& b) {
+            return QString::localeAwareCompare(QString::fromStdWString(a), QString::fromStdWString(b)) < 0;
+        });
+#endif
     return shares;
 }
 
@@ -609,7 +636,12 @@ WindowsMemory& windowsMemory()
 // What Windows says of `path`: 0 when it is there, else why not.
 unsigned long attributesError(const std::wstring& path)
 {
+#ifdef _WIN32
     return ::GetFileAttributesW(win32::longPath(path).c_str()) != INVALID_FILE_ATTRIBUTES ? 0 : ::GetLastError();
+#else
+    net::Item ignored;
+    return net::stat(path, ignored);
+#endif
 }
 
 // What Windows said of something on `host` (0, or why not), for whoever asks next.
@@ -636,12 +668,17 @@ unsigned long openRoot(std::wstring_view path)
         windowsSaid(unc::host(path), error);
         return error;
     }
+#ifdef _WIN32
     // As Lister opens it: "\\?\UNC\host\share\" is the share itself.
     const std::wstring root = win32::longPath(path) + L'\\';
     const win32::UniqueHandle h(::CreateFileW(root.c_str(), FILE_LIST_DIRECTORY | SYNCHRONIZE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
         nullptr));
     const unsigned long error = h.valid() ? 0 : ::GetLastError();
+#else
+    net::Item ignored;
+    const unsigned long error = net::stat(path, ignored);
+#endif
     if (smbPath(path))
         windowsSaid(unc::host(path), error);
     return error;
@@ -682,6 +719,7 @@ bool Lister::listWithFind(const Crawler::Root& dir, DirListing& out, bool wsl)
     // and WebDAV's counts the closing null in the name's length ("a.txt\0", ".\0").
     // FindFirstFile also supplies reparse tags, so Linux symlink loops are not followed.
     const bool atRoot = unc::equal(dir.path, m_root);
+#ifdef _WIN32
     WIN32_FIND_DATAW data {};
     const win32::UniqueFind find(::FindFirstFileExW((win32::longPath(dir.path) + L"\\*").c_str(),
         FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0));
@@ -706,6 +744,37 @@ bool Lister::listWithFind(const Crawler::Root& dir, DirListing& out, bool wsl)
     } while (::FindNextFileW(find.get(), &data));
     if (const auto error = ::GetLastError(); error != ERROR_NO_MORE_FILES)
         return fail(error, atRoot);
+#else
+    Q_UNUSED(wsl);
+    std::vector<net::Item> found;
+    const unsigned long error = net::list(dir.path, found, [&] { return m_stopPass.stop_requested(); });
+    if (m_stopPass.stop_requested())
+        return false;
+    if (error) {
+        // 与下面 Windows 的处理相同：整台服务器里一个失效的共享不影响其余共享。
+        if (!atRoot && unc::isServer(m_root) && unc::equal(dir.path, unc::shareRoot(dir.path))
+            && (error == ERROR_BAD_NET_NAME || error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+            m_denied.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        // 根目录列不出来就是出了问题，不认识的错误也不能显示成“在线，0 项”。
+        const Problem p = classify(error, atRoot);
+        if (atRoot && !affectsShare(p) && davRefusal(m_root, p, error) == DavRefusal::None) {
+            qWarning("WinShun: cannot list a share (error %lu)", error);
+            return fail(ERROR_UNEXP_NET_ERR, true);
+        }
+        return fail(error, atRoot);
+    }
+    for (const net::Item& item : found) {
+        const bool isDir = item.attributes & FILE_ATTRIBUTE_DIRECTORY;
+        if (!isDir && excludedFile(item.name))
+            continue;
+        // 协议没有给出重解析标记，指向别处的文件夹一律不进入，避免循环。
+        m_crawler.addToListing(out, dir, {}, item.name, Crawler::attributeFlags(item.attributes),
+            isDir && !(item.attributes & FILE_ATTRIBUTE_REPARSE_POINT), 0, item.written ? fileTimeOf(item.written) : 0,
+            packSize(item.size), item.created ? fileTimeOf(item.created) : 0);
+    }
+#endif
     m_inARow = 0;
     m_items.fetch_add(out.items.size(), std::memory_order_relaxed);
     if (m_options.progress)
@@ -752,6 +821,7 @@ bool Lister::operator()(const Crawler::Root& dir, DirListing& out)
             m_options.progress->fetch_add(out.items.size(), std::memory_order_relaxed);
         return true;
     }
+#ifdef _WIN32
     const bool atShareRoot = win32::equalsIgnoreCase(dir.path, unc::shareRoot(dir.path));
     std::wstring path = win32::longPath(dir.path);
     if (atRoot || atShareRoot)
@@ -814,6 +884,10 @@ bool Lister::operator()(const Crawler::Root& dir, DirListing& out)
     if (m_options.progress)
         m_options.progress->fetch_add(out.items.size(), std::memory_order_relaxed);
     return true;
+#else
+    Q_UNUSED(atRoot);
+    return listWithFind(dir, out, false);
+#endif
 }
 
 } // namespace ws::share

@@ -1,6 +1,8 @@
 #include "ChangeWatcher.h"
 #include "IndexService.h"
 #include "Scan.h"
+#include "../network/Mounted.h"
+#include "../network/RemoteFs.h"
 #include <map>
 #include <poll.h>
 #include <set>
@@ -118,7 +120,28 @@ struct Root {
 };
 }
 
+// 网络共享没有 inotify，由服务器推送变化。每个共享一个线程。
+struct Follow {
+    enum class State { Starting, Watching, Ended };
+    std::mutex mutex;
+    std::condition_variable cv;
+    State state = State::Starting;
+    std::jthread thread; // 最后声明：先于其余成员结束
+    void set(State next)
+    {
+        std::lock_guard lock(mutex);
+        state = next;
+        cv.notify_all();
+    }
+    bool ended()
+    {
+        std::lock_guard lock(mutex);
+        return state == State::Ended;
+    }
+};
+
 struct ChangeWatcher::Platform {
+    std::map<std::wstring, std::shared_ptr<Follow>> follows;
     posix::Fd event {eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
     std::map<std::wstring, std::shared_ptr<Root>> roots;
     struct Gap {
@@ -171,6 +194,12 @@ void ChangeWatcher::shutdown()
     m_thread.request_stop();
     m_platform->wake();
     if (m_thread.joinable()) m_thread.join();
+    decltype(m_platform->follows) follows;
+    {
+        std::lock_guard guard(m_mutex);
+        follows.swap(m_platform->follows);
+    }
+    for (const auto& [path, follow] : follows) follow->thread.request_stop();
 }
 void ChangeWatcher::setTell(Tell tell) { std::lock_guard guard(m_mutex); m_tell = tell; }
 std::vector<std::wstring> ChangeWatcher::roots() const
@@ -194,8 +223,66 @@ void enroll(ChangeWatcher& watcher, const std::wstring& path)
 }
 }
 
+void ChangeWatcher::followShares(const std::vector<std::wstring>& roots)
+{
+    std::vector<std::shared_ptr<Follow>> dropped, made;
+    ChangeWatcher::Tell tell;
+    {
+        std::lock_guard guard(m_mutex);
+        tell = m_tell;
+        std::erase_if(m_platform->follows, [&](const auto& pair) {
+            const bool gone = std::ranges::find(roots, pair.first) == roots.end() || pair.second->ended();
+            if (gone) dropped.push_back(pair.second);
+            return gone;
+        });
+        for (const auto& path : roots) {
+            if (m_platform->follows.contains(path)) continue;
+            auto follow = std::make_shared<Follow>();
+            m_platform->follows[path] = follow;
+            made.push_back(std::move(follow));
+        }
+    }
+    dropped.clear(); // 停下并等它们结束。处理函数会取锁，因此在锁外
+    for (const auto& follow : made) {
+        std::wstring path;
+        {
+            std::lock_guard guard(m_mutex);
+            for (const auto& [key, value] : m_platform->follows) if (value == follow) path = key;
+        }
+        follow->thread = std::jthread([this, path, tell, f = follow.get()](std::stop_token stop) {
+            bool told = false;
+            const auto transport = net::transport(net::Kind::Smb);
+            const auto error = !transport ? ERROR_NOT_SUPPORTED : transport->follow(path, tell, stop,
+                [&] { told = true; f->set(Follow::State::Watching); },
+                [&](std::vector<FsChange>&& changes) { m_handler(std::move(changes)); });
+            f->set(Follow::State::Ended);
+            if (stop.stop_requested()) return;
+            {
+                std::lock_guard guard(m_mutex);
+                std::erase(m_watching, path);
+            }
+            // 从未接受过监听的服务器按定时核对处理。中途断开则可能漏掉了变化。
+            if (told) {
+                qInfo("Share notifications ended (error %lu)", static_cast<unsigned long>(error));
+                m_handler({{Kind::Overflow, path}});
+            }
+        });
+    }
+    const auto until = Clock::now() + 10s;
+    for (const auto& follow : made) {
+        std::unique_lock lock(follow->mutex);
+        follow->cv.wait_until(lock, until, [&] { return follow->state != Follow::State::Starting; });
+        if (follow->state == Follow::State::Starting) follow->thread.request_stop();
+    }
+}
+
 void ChangeWatcher::setRoots(std::vector<std::wstring> roots, std::vector<Fallback> instead)
 {
+    const auto wanted = roots;
+    const auto shares = std::ranges::stable_partition(roots, [](const auto& root) { return !root.starts_with(L"\\\\"); });
+    const std::vector<std::wstring> remote(shares.begin(), shares.end());
+    roots.erase(shares.begin(), shares.end());
+    followShares(remote);
     std::unique_lock guard(m_mutex);
     m_instead = std::move(instead);
     auto& p = *m_platform;
@@ -205,12 +292,15 @@ void ChangeWatcher::setRoots(std::vector<std::wstring> roots, std::vector<Fallba
     }
     std::erase_if(p.gaps, [&](const auto& pair) { return !p.owner(pair.first); });
     std::erase_if(p.skipped, [&](const auto& path) { return !p.owner(path); });
-    m_watching = roots;
+    m_watching.clear();
+    for (const auto& root : wanted)
+        if (!root.starts_with(L"\\\\") || (p.follows.contains(root) && !p.follows[root]->ended())) m_watching.push_back(root);
     p.wake();
     const bool managed = p.managed;
     guard.unlock();
     if (!managed) {
         for (const auto& name : roots) {
+            if (mounted::network(name)) continue;
             ancestors(name, name);
             enroll(*this, name);
         }

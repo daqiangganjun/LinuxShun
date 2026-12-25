@@ -66,6 +66,71 @@ adapt("value.compare(QDir::fromNativeSeparators(Settings::dataDir()), Qt::CaseIn
 adapt("folder.compare(QDir::fromNativeSeparators(other), Qt::CaseInsensitive)" "folder.compare(QDir::fromNativeSeparators(other), Qt::CaseSensitive)")
 adapt("m_settings.usageReport = on;" "m_settings.usageReport = false;")
 adapt("if (m_settings.usageReport == on)" "if (!m_settings.usageReport)")
+# 网络共享：SMB 用 libsmbclient，WebDAV 直接访问，登录信息存进密钥环。
+adapt([=[#include "SettingsEditor.h"
+#include "IndexDesktop.h"]=] [=[#include "SettingsEditor.h"
+#include "Login.h"
+#include "RemoteFs.h"
+#include "IndexDesktop.h"]=])
+adapt([=[    // WebDAV goes through Windows' WebClient service: with it disabled, no address opens.
+]=] [=[    if (share::smbPath(s.path) && !net::available(net::Kind::Smb))
+        return SettingsEditor::missingSmbText();
+    if (s.problem == P::NeedsSignIn && net::loginLocked(unc::host(s.path)))
+        return SettingsEditor::tr("密钥环已锁定，点“登录”解锁后继续");
+    if (s.problem == P::Signing && webdav::isWebDavPath(s.path))
+        return SettingsEditor::tr("%1 的证书不受信任：请换用有效的证书，或把它的证书装进系统的信任列表").arg(host);
+    // WebDAV goes through Windows' WebClient service: with it disabled, no address opens.
+]=])
+adapt([=[需要登录：Windows 还没有 %1 的用户名和密码]=] [=[需要登录：还没有 %1 的用户名和密码，或者不正确]=])
+adapt([=[%1 不支持 Windows 要求的 SMB 签名，多见于老 NAS：请升级它的固件，或请管理员调整签名设置]=] [=[%1 不支持要求的 SMB 签名，多见于老 NAS：请升级它的固件，或请管理员调整签名设置]=])
+adapt([=[%1 只支持老旧的 SMB1，Windows 不再用它连接：请在 %1 上启用 SMB 2 或 SMB 3]=] [=[%1 只支持老旧的 SMB1，系统默认不用它连接：请在 %1 上启用 SMB 2 或 SMB 3]=])
+adapt([=[可能需要登录：%1 不让 Windows 读取，点“登录”输入用户名和密码试试]=] [=[可能需要登录：%1 拒绝读取，点“登录”输入用户名和密码试试]=])
+adapt([=[这是网络或 WSL 位置，请在“网络与 WSL”里添加]=] [=[这是网络位置，请在“网络”里添加]=])
+adapt([=[请选择本地文件夹。网络共享可在「网络与 WSL」中设置。]=] [=[请选择本地文件夹。网络共享可在「网络」中设置。]=])
+adapt([=[            return tr("请使用带发行版名的 WSL 路径，例如 %1；可以从资源管理器复制文件夹路径")
+                .arg(u"\\\\wsl.localhost\\"_s
+                    + (m_knownWsl.empty() ? u"Ubuntu"_s : QString::fromStdWString(m_knownWsl.front().name)) + u"\\home"_s);
+        if (t.size()]=] [=[            return tr("这是本机上的文件夹。已经挂载好的网络目录，请到“文件夹”页添加");
+        if (t.size()]=])
+adapt([=[WebDAV 网址要以 http:// 或 https:// 开头，例如 https://192.168.1.10:5006/资料]=] [=[地址要以 smb://、https:// 或 http:// 开头，例如 smb://192.168.1.10/资料、https://192.168.1.10:5006/资料]=])
+adapt([=[请输入服务器、共享路径或 WebDAV 网址，例如 \\\\192.168.1.10、\\\\192.168.1.10\\资料、https://192.168.1.10:5006/资料]=] [=[请输入服务器、共享路径或 WebDAV 网址，例如 smb://192.168.1.10、smb://192.168.1.10/资料、https://192.168.1.10:5006/资料]=])
+adapt([=[QString SettingsEditor::addShare(const QString& text)
+{
+    const QString path = Settings::sharePath(text);
+]=] [=[QString SettingsEditor::missingSmbText()
+{
+    return tr("没有安装 libsmbclient，打不开 SMB 共享。请从系统的软件源安装它（Debian、Ubuntu 的包名是 libsmbclient0，Fedora、Arch 分别是 libsmbclient、smbclient），再重新启动本程序。WebDAV 不受影响");
+}
+
+QString SettingsEditor::addShare(const QString& text)
+{
+    if (net::hasPassword(text.toStdWString()))
+        return tr("地址里不要写密码。请删掉它再添加，然后点“登录”输入");
+    const QString path = Settings::sharePath(text);
+    if (share::smbPath(path.toStdWString()) && !net::available(net::Kind::Smb))
+        return missingSmbText();
+]=])
+adapt([=[        t = t.mid(1, t.size() - 2).trimmed();
+    t = QDir::toNativeSeparators(t);
+    if (!t.startsWith(u"\\\\"_s))]=] [=[        t = t.mid(1, t.size() - 2).trimmed();
+    if (const auto smb = net::fromSmbUrl(t.toStdWString()); !smb.empty()) t = QString::fromStdWString(smb);
+    else if (t.startsWith(u"//"_s)) t.replace(u'/', u'\\');
+    if (!t.startsWith(u"\\\\"_s))]=])
+adapt([=[                    status = tr("所在的磁盘现在不在，接上后再索引");
+]=] [=[                    status = tr("所在的磁盘现在不在，接上后再索引");
+                    if (s.network) {
+                        verifiable = true; // 马上再试一次
+                        status = tr("离线：没有挂载，或服务器没有应答。恢复后自动核对");
+                        if (s.items > 0) status += u'\n' + tr("已收录的 %1照常能搜到").arg(itemsText(s.items));
+                    }
+]=])
+adapt([=[                if (!s.watching && (s.state == State::Ready || s.state == State::Waiting))
+]=] [=[                if (s.network && (s.state == State::Ready || s.state == State::Waiting)) {
+                    const int hours = m_settings.networkVerifyHoursUnwatched;
+                    status += u'\n' + (hours <= 0 ? tr("服务器不会通知变化，只在启动时核对")
+                        : hours == 1 ? tr("服务器不会通知变化，每小时核对一次") : tr("服务器不会通知变化，每 %n 小时核对一次", "", hours));
+                } else if (!s.watching && (s.state == State::Ready || s.state == State::Waiting))
+]=])
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" CONTENT "${body}" @ONLY)
 
 copy_source(qml/SettingsWindow.qml)
@@ -108,7 +173,7 @@ foreach(title IN ITEMS "任务栏入口" "系统搜索接管" "文件管理器�
 
          "默认使用系统右键菜单" "在资源管理器里按空格预览" "记住以管理员身份运行"
         "打开时切换为英文输入"
-          "网络与 WSL 文件夹" "记录浏览器无痕窗口里的复制"
+          "记录浏览器无痕窗口里的复制"
         "任务栏搜索框里的常用应用" "透明效果")
     adapt("title: qsTr(\"${title}\")" "linuxUnavailable: true\n                    enabled: false\n                    title: qsTr(\"${title}\")")
 endforeach()
@@ -152,8 +217,24 @@ adapt("用 Windows 设置里的代理（包括自动检测和 PAC 脚本）" "�
 adapt("Windows、Program Files、AppData 等" "系统、程序和用户数据目录等")
 adapt("，和 Windows 10 一样" "")
 adapt("结果上的“在终端中打开”用哪个。选“Windows 终端”就用它里面设的默认配置" "选择在结果所在目录中打开的终端；管理员终端需要通过系统身份验证")
-adapt("统一限制所有网络与 WSL 位置的自动扫描时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各位置也可单独覆盖" "限制已索引文件夹的自动核对时段。手动核对、首次扫描和实时文件监听不受影响。")
-adapt("默认只收录文件名和文件夹名；打开“搜索文件内容”的，会在电脑空闲时读取文件内容。服务器离线或 WSL 停止时，收录过的照样能搜到；恢复后自动更新。" "已挂载的位置可在文件夹列表中选择。Linux 暂不支持直接连接 WSL 与 Windows 网络共享。")
+adapt([=[qsTr("网络与 WSL")]=] [=[qsTr("网络")]=])
+adapt([=[没有选择本机磁盘，只搜索你添加的网络和 WSL 位置]=] [=[没有选择本机磁盘，只搜索你添加的网络位置]=])
+adapt([=[qsTr("网络与 WSL 文件夹")]=] [=[qsTr("网络文件夹")]=])
+adapt([=[映射;网络驱动器;WSL;Linux;Ubuntu;子系统;WebDAV]=] [=[映射;网络驱动器;WebDAV]=])
+adapt([=[qsTr("添加整台服务器（如 %1）、共享文件夹或 WSL 目录，和本机文件一起搜索").arg("\\\\192.168.1.10")]=] [=[qsTr("添加整台服务器（如 %1）、共享文件夹或 WebDAV 网址，和本机文件一起搜索。已经挂载好的网络目录请到“文件夹”页添加").arg("smb://192.168.1.10")]=])
+adapt([=[粘贴服务器、共享路径、WebDAV 或 WSL 路径]=] [=[粘贴 smb:// 地址、共享路径或 WebDAV 网址]=])
+adapt([=[                            FlatButton {
+                                dpr: window.dpr
+                                text: qsTr("选择文件夹…")
+                                onClicked: {
+                                    const path = window.editor.pickFolder(qsTr("选择要搜索的网络或 WSL 文件夹"))]=] [=[                            FlatButton {
+                                dpr: window.dpr
+                                visible: false // 系统的选择窗口只给出本机路径，那些在“文件夹”页添加
+                                text: qsTr("选择文件夹…")
+                                onClicked: {
+                                    const path = window.editor.pickFolder(qsTr("选择要搜索的网络或 WSL 文件夹"))]=])
+adapt([=[统一限制所有网络与 WSL 位置的自动扫描时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各位置也可单独覆盖]=] [=[统一限制所有网络位置和本机文件夹的自动核对时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各网络位置也可单独覆盖]=])
+adapt([=[服务器离线或 WSL 停止时，收录过的照样能搜到；恢复后自动更新。]=] [=[读取内容需要下载文件。服务器离线时，收录过的照样能搜到；恢复后自动更新。]=])
 save_qml()
 foreach(section AiAccessSection AiCommandLineSection AiClientsSection)
     copy_source(qml/${section}.qml)
@@ -287,7 +368,6 @@ translation(ws::Launcher "粘贴未完成，请检查目标权限、同名文件
 translation(SettingsWindow "原版透明材质依赖 DWM，Plasma 的模糊效果由合成器控制。" "The original material requires DWM. Plasma blur is controlled by the compositor." "Исходный эффект требует DWM. Размытием в Plasma управляет композитор.")
 translation(SettingsWindow "Linux 使用普通用户权限扫描目录并通过 inotify 监听变更。" "Linux scans folders as the current user and tracks changes with inotify." "В Linux папки сканируются от текущего пользователя, изменения отслеживает inotify.")
 translation(SettingsWindow "Linux 不使用 Windows 索引服务。可在上方更改索引位置。" "Linux does not use the Windows indexing service. Change the index location above." "Служба индексирования Windows не используется. Путь к индексу можно изменить выше.")
-translation(SettingsWindow "请先挂载共享目录，再把挂载路径加入搜索范围。Linux 不枚举 WSL。" "Mount a share and add its path to search. WSL discovery is unavailable on Linux." "Смонтируйте общую папку и добавьте путь в область поиска. Поиск WSL недоступен.")
 translation(SettingsWindow "Dolphin 的原生菜单不能嵌入搜索结果。可在 Dolphin 中打开所在位置。" "Use Open containing folder for Dolphin’s own context menu." "Откройте папку с файлом для доступа к контекстному меню Dolphin.")
 translation(SettingsWindow "Wayland 没有统一的按窗口切换输入法接口。" "Wayland has no standard per-window input method switch." "В Wayland нет стандартного переключения метода ввода для отдельного окна.")
 translation(SettingsWindow "主程序只以普通用户身份启动应用。" "Applications run as the current user." "Приложения запускаются от текущего пользователя.")
@@ -336,7 +416,6 @@ translation(SettingsWindow "输入应用标识或程序名，例如 org.kde.kons
 translation(SettingsWindow "连按两下打开，再连按两下收起。KDE 支持 Ctrl、Alt 或 Shift，不区分左右。" "Double tap Ctrl, Alt or Shift to toggle. KDE combines both sides." "Дважды нажмите Ctrl, Alt или Shift, чтобы открыть или закрыть. KDE не различает стороны.")
 translation(SettingsWindow "需先授权模拟键盘。仅支持当前键盘布局可直接输入的字符，切换窗口即停止，不改动剪贴板。" "Allow keyboard input first. Only characters in the current layout can be typed. Switching windows stops typing. The clipboard stays unchanged." "Разрешите ввод с клавиатуры. Доступны только символы текущей раскладки. При смене окна ввод прекращается. Буфер обмена не меняется.")
 translation(SettingsWindow "文件扫描和索引位置" "File scans and index location" "Сканирование файлов и расположение индекса")
-translation(SettingsWindow "限制已索引文件夹的自动核对时段。手动核对、首次扫描和实时文件监听不受影响。" "Limit automatic folder verification. Initial scans, manual checks and file monitoring are unaffected." "Ограничить время автоматической проверки папок. Не влияет на первое сканирование, ручную проверку и отслеживание изменений.")
 translation(SettingsWindow "Linux 使用 Win顺 内置预览，文档格式由本地提取器读取。" "Linux uses the built-in preview and local document extractor." "В Linux используется встроенный просмотр и локальное извлечение документов.")
 translation(FavoritesSection "用快捷键打开收藏圆盘" "Open the favorites wheel with a shortcut" "Открывать круговое меню избранного сочетанием клавиш")
 translation(FavoritesSection "选中文件后按下方快捷键，点文件夹移动或复制，点收藏可添加或取消收藏。Wayland 不支持拦截其他程序的拖放。" "Press the shortcut on selected files, then click a folder to move or copy, or toggle favorites. Wayland cannot intercept drags from other applications." "Выберите файлы, нажмите сочетание клавиш и выберите папку или избранное. Wayland не перехватывает перетаскивание из других приложений.")
@@ -349,6 +428,51 @@ translation(UpdateDialog "打开 Release 页面" "Open release page" "Откры
 translation(ws::Updater "GitHub 请求已达限额，请在 %1 后重试。" "GitHub rate limit reached. Try again after %1." "Достигнут лимит запросов GitHub. Повторите после %1.")
 translation(ws::Updater "GitHub 发布信息格式错误" "Invalid GitHub release data" "Неверный формат данных о выпуске GitHub")
 translation(ws::Updater "检查更新失败，请检查网络连接（HTTP %1，%2）。" "Check your connection (HTTP %1, %2)." "Проверьте подключение к сети (HTTP %1, %2).")
+# 网络共享
+translation(ws::SettingsEditor [=[密钥环已锁定，点“登录”解锁后继续]=] [=[The keyring is locked. Click Sign in to unlock it]=] [=[Связка ключей заблокирована. Нажмите «Войти», чтобы разблокировать]=])
+translation(ws::SettingsEditor [=[%1 的证书不受信任：请换用有效的证书，或把它的证书装进系统的信任列表]=] [=[The certificate of %1 is not trusted. Use a valid certificate or add it to the system trust store]=] [=[Сертификат %1 не является доверенным. Используйте действительный сертификат или добавьте его в системное хранилище]=])
+translation(ws::SettingsEditor [=[需要登录：还没有 %1 的用户名和密码，或者不正确]=] [=[Sign in required: no valid user name and password for %1]=] [=[Требуется вход: нет верного имени пользователя и пароля для %1]=])
+translation(ws::SettingsEditor [=[%1 不支持要求的 SMB 签名，多见于老 NAS：请升级它的固件，或请管理员调整签名设置]=] [=[%1 does not support the required SMB signing. Update its firmware or ask its administrator]=] [=[%1 не поддерживает требуемую подпись SMB. Обновите прошивку или обратитесь к администратору]=])
+translation(ws::SettingsEditor [=[%1 只支持老旧的 SMB1，系统默认不用它连接：请在 %1 上启用 SMB 2 或 SMB 3]=] [=[%1 only supports SMB 1, which is disabled by default. Enable SMB 2 or SMB 3 on %1]=] [=[%1 поддерживает только SMB 1, отключённый по умолчанию. Включите на %1 SMB 2 или SMB 3]=])
+translation(ws::SettingsEditor [=[可能需要登录：%1 拒绝读取，点“登录”输入用户名和密码试试]=] [=[%1 refused access. Try signing in]=] [=[%1 отказал в доступе. Попробуйте войти]=])
+translation(ws::SettingsEditor [=[这是网络位置，请在“网络”里添加]=] [=[This is a network location. Add it under Network]=] [=[Это сетевое расположение. Добавьте его в разделе «Сеть»]=])
+translation(ws::SettingsEditor [=[请选择本地文件夹。网络共享可在「网络」中设置。]=] [=[Choose a local folder. Network shares are set up under Network.]=] [=[Выберите локальную папку. Сетевые папки настраиваются в разделе «Сеть».]=])
+translation(ws::SettingsEditor [=[这是本机上的文件夹。已经挂载好的网络目录，请到“文件夹”页添加]=] [=[This is a folder on this computer. Add mounted network folders on the Folders page]=] [=[Это папка на этом компьютере. Подключённые сетевые папки добавляйте на странице «Папки»]=])
+translation(ws::SettingsEditor [=[地址要以 smb://、https:// 或 http:// 开头，例如 smb://192.168.1.10/资料、https://192.168.1.10:5006/资料]=] [=[Addresses start with smb://, https:// or http://, for example smb://192.168.1.10/docs or https://192.168.1.10:5006/docs]=] [=[Адрес должен начинаться с smb://, https:// или http://, например smb://192.168.1.10/docs или https://192.168.1.10:5006/docs]=])
+translation(ws::SettingsEditor [=[请输入服务器、共享路径或 WebDAV 网址，例如 smb://192.168.1.10、smb://192.168.1.10/资料、https://192.168.1.10:5006/资料]=] [=[Enter a server, a share or a WebDAV address, for example smb://192.168.1.10, smb://192.168.1.10/docs or https://192.168.1.10:5006/docs]=] [=[Введите сервер, общую папку или адрес WebDAV, например smb://192.168.1.10, smb://192.168.1.10/docs или https://192.168.1.10:5006/docs]=])
+translation(ws::SettingsEditor [=[没有安装 libsmbclient，打不开 SMB 共享。请从系统的软件源安装它（Debian、Ubuntu 的包名是 libsmbclient0，Fedora、Arch 分别是 libsmbclient、smbclient），再重新启动本程序。WebDAV 不受影响]=] [=[libsmbclient is not installed, so SMB shares cannot be opened. Install it from your distribution (libsmbclient0 on Debian and Ubuntu, libsmbclient on Fedora, smbclient on Arch) and restart. WebDAV is not affected]=] [=[Библиотека libsmbclient не установлена, папки SMB недоступны. Установите её из репозитория (libsmbclient0 в Debian и Ubuntu, libsmbclient в Fedora, smbclient в Arch) и перезапустите программу. WebDAV работает]=])
+translation(ws::SettingsEditor [=[地址里不要写密码。请删掉它再添加，然后点“登录”输入]=] [=[Do not put a password in the address. Remove it, add the address, then click Sign in]=] [=[Не указывайте пароль в адресе. Удалите его, добавьте адрес и нажмите «Войти»]=])
+translation(ws::SettingsEditor [=[离线：没有挂载，或服务器没有应答。恢复后自动核对]=] [=[Offline: not mounted, or the server does not answer. Checked again once it is back]=] [=[Не в сети: папка не подключена или сервер не отвечает. Проверка возобновится автоматически]=])
+translation(SettingsWindow [=[网络]=] [=[Network]=] [=[Сеть]=])
+translation(SettingsWindow [=[没有选择本机磁盘，只搜索你添加的网络位置]=] [=[No local drives selected. Only your network locations are searched]=] [=[Локальные диски не выбраны. Поиск только в сетевых расположениях]=])
+translation(SettingsWindow [=[网络文件夹]=] [=[Network folders]=] [=[Сетевые папки]=])
+translation(SettingsWindow [=[添加整台服务器（如 %1）、共享文件夹或 WebDAV 网址，和本机文件一起搜索。已经挂载好的网络目录请到“文件夹”页添加]=] [=[Add a whole server (such as %1), a share or a WebDAV address to search it with your local files. Add mounted network folders on the Folders page]=] [=[Добавьте сервер (например, %1), общую папку или адрес WebDAV для поиска вместе с локальными файлами. Подключённые папки добавляйте на странице «Папки»]=])
+translation(SettingsWindow [=[粘贴 smb:// 地址、共享路径或 WebDAV 网址]=] [=[Paste an smb:// address, share path or WebDAV address]=] [=[Вставьте адрес smb://, путь к папке или адрес WebDAV]=])
+translation(SettingsWindow [=[统一限制所有网络位置和本机文件夹的自动核对时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各网络位置也可单独覆盖]=] [=[Limit when network locations and local folders are checked automatically. Outside these hours, background checks and content reading pause and existing results stay searchable. Each network location below can override this]=] [=[Ограничить время автоматической проверки сетевых расположений и локальных папок. В другое время проверка и чтение содержимого приостановлены, найденное остаётся доступным. Для каждого расположения ниже можно задать своё время]=])
+translation(SettingsWindow [=[默认只收录文件名和文件夹名；打开“搜索文件内容”的，会在电脑空闲时读取文件内容。读取内容需要下载文件。服务器离线时，收录过的照样能搜到；恢复后自动更新。]=] [=[Only file and folder names are indexed by default. With “Search file contents” on, contents are read while the computer is idle, which downloads the files. Indexed items stay searchable while a server is offline and update once it is back.]=] [=[По умолчанию индексируются только имена. Если включён поиск по содержимому, файлы читаются во время простоя, для этого они загружаются. Когда сервер недоступен, найденное остаётся в поиске и обновится после восстановления.]=])
+translation(ShareLogin [=[用户名（域账户写成 %1）]=] [=[User name (%1 for a domain account)]=] [=[Имя пользователя (%1 для домена)]=])
+translation(ShareLogin [=[用户名]=] [=[User name]=] [=[Имя пользователя]=])
+translation(ShareLogin [=[密码]=] [=[Password]=] [=[Пароль]=])
+translation(ShareLogin [=[取消]=] [=[Cancel]=] [=[Отмена]=])
+translation(ShareLogin [=[登录]=] [=[Sign in]=] [=[Войти]=])
+translation(ShareLogin [=[记住我的凭据，保存到系统密钥环]=] [=[Remember my credentials in the system keyring]=] [=[Сохранить в системной связке ключей]=])
+translation(ShareLogin [=[只在本次运行期间有效。]=] [=[Valid until this program exits.]=] [=[Действует до выхода из программы.]=])
+translation(ShareLogin [=[没有可用的密钥服务。]=] [=[No keyring service is available.]=] [=[Служба связки ключей недоступна.]=])
+translation(ShareLogin [=[输入服务器上的账户，例如 NAS 的用户名和密码。]=] [=[Enter an account on the server, such as your NAS user name and password.]=] [=[Введите учётную запись на сервере, например имя и пароль для NAS.]=])
+translation(ShareLogin [=[用户名或密码不正确，请重新输入。]=] [=[The user name or password is incorrect. Try again.]=] [=[Неверное имя пользователя или пароль. Повторите попытку.]=])
+translation(ShareLogin [=[这个地址没有加密，密码会以明文传送。服务器支持时请改用 https 地址。]=] [=[This address is not encrypted and the password is sent in plain text. Use an https address if the server supports it.]=] [=[Соединение не шифруется, пароль передаётся открытым текстом. Если сервер поддерживает https, используйте его.]=])
+translation(ShareLogin [=[已登录，但没有保存密码：%1本次运行期间有效，下次启动需要重新登录。]=] [=[Signed in, but the password was not saved: %1 It stays valid until this program exits.]=] [=[Вход выполнен, но пароль не сохранён: %1 Он действует до выхода из программы.]=])
+translation(ws::Launcher [=[没有能打开 %1 地址的程序，请安装支持它的文件管理器，或先在系统里挂载这个共享。]=] [=[No program opens %1 addresses. Install a file manager that does, or mount the share first.]=] [=[Нет программы для адресов %1. Установите подходящий файловый менеджер или подключите папку в системе.]=])
+translation(ws::Launcher [=[没有能直接打开“%1”的程序]=] [=[No program can open “%1” directly]=] [=[Нет программы, которая откроет «%1» напрямую]=])
+translation(ws::Launcher [=[点此下载到本机后打开。打开的是只读副本，改动不会写回服务器。]=] [=[Click to download and open it. This is a read-only copy, changes are not written back.]=] [=[Нажмите, чтобы загрузить и открыть. Это копия только для чтения, изменения не попадут на сервер.]=])
+translation(ws::Launcher [=[没能下载“%1”（错误 %2），请检查网络和本机的剩余空间。]=] [=[Cannot download “%1” (error %2). Check the network and free disk space.]=] [=[Не удалось загрузить «%1» (ошибка %2). Проверьте сеть и свободное место.]=])
+translation(ws::Launcher [=[没有能打开“%1”的程序]=] [=[No program can open “%1”]=] [=[Нет программы для открытия «%1»]=])
+translation(ws::Launcher [=[服务器上的文件没有回收站，请在文件管理器里删除]=] [=[Files on a server have no trash. Delete them in your file manager.]=] [=[Для файлов на сервере нет корзины. Удалите их в файловом менеджере.]=])
+translation(ws::Launcher [=[终端只能在本机路径里打开，请先在系统里挂载这个共享。]=] [=[A terminal needs a local path. Mount this share first.]=] [=[Терминалу нужен локальный путь. Сначала подключите эту папку.]=])
+translation(ws::FilePreview [=[服务器上的文件夹，按回车打开]=] [=[Folder on a server. Press Enter to open]=] [=[Папка на сервере. Нажмите Enter, чтобы открыть]=])
+translation(ws::FilePreview [=[文件超过 %1，不自动下载预览]=] [=[Larger than %1, not downloaded for preview]=] [=[Больше %1, для просмотра не загружается]=])
+translation(ws::FilePreview [=[读不到服务器上的文件，请检查网络和登录状态（错误 %1）]=] [=[Cannot read the file on the server. Check the network and sign-in (error %1)]=] [=[Не удаётся прочитать файл на сервере. Проверьте сеть и вход (ошибка %1)]=])
+translation(ws::App [=[这个账户没有权限访问，请换一个账户]=] [=[This account has no access. Use another one]=] [=[У этой учётной записи нет доступа. Используйте другую]=])
 include("${port}/packaging/Translations.cmake")
 foreach(lang IN ITEMS en ru)
     copy_source("i18n/winshun_${lang}.ts")

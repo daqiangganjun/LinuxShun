@@ -1,5 +1,7 @@
 #include "Scan.h"
 #include "Unsupported.h"
+#include "../network/Mounted.h"
+#include "../network/RemoteFs.h"
 #include <QStorageInfo>
 #include <QDir>
 #include <dirent.h>
@@ -107,9 +109,9 @@ std::vector<std::wstring> rootRoute(const std::wstring& path)
     return route;
 }
 
-bool Tree::bindRoot(const std::wstring& path)
+bool Tree::bindRoot(const std::wstring& path, std::stop_token stop)
 {
-    const auto route = bounded([path] { return rootRoute(path); });
+    const auto route = bounded([path] { return rootRoute(path); }, [stop] { return stop.stop_requested(); }, std::chrono::seconds(4), ioLane(path));
     const auto& physical = route ? route->back() : path;
     std::unique_lock lock(mutex);
     if (roots[path] == physical) return false;
@@ -216,7 +218,7 @@ Listing enumerate(const Crawler& crawler, const Crawler::Root& root, const std::
     std::unique_ptr<DIR, decltype(closeDir)> dir(fdopendir(fd));
     if (!dir) { ::close(fd); return {{}, errno}; }
     auto tree = crawler.tree;
-    if (tree)
+    if (tree && !mounted::network(disk)) // 网络挂载收不到远端的改动，靠定时核对
         if (auto watcher = tree->watcher.load().lock()) watcher->track(fd, root.path);
     while (!stop.stop_requested()) {
         errno = 0;
@@ -255,29 +257,54 @@ Listing enumerate(const Crawler& crawler, const Crawler::Root& root, const std::
 }
 }
 
+namespace {
+PathProbe probeOf(const net::Item& item)
+{
+    const bool folder = item.attributes & FILE_ATTRIBUTE_DIRECTORY;
+    PathProbe p;
+    p.attributes = item.attributes;
+    p.modified = item.written ? fileTimeOf(item.written) : 0;
+    p.created = item.created ? fileTimeOf(item.created) : 0;
+    p.size = folder ? kUnknownSize : packSize(item.size);
+    return p;
+}
+bool remote(std::wstring_view path) { return path.starts_with(L"\\\\"); }
+}
+
 bool list(const Crawler& crawler, const Crawler::Root& root, DirListing& out, std::stop_token stop)
 {
     out.clear();
+    if (remote(root.path)) { // 用户输入的服务器文件夹
+        std::vector<net::Item> items;
+        if (net::list(root.path, items, [&] { return stop.stop_requested(); })) return false;
+        for (const auto& item : items) {
+            const auto p = probeOf(item);
+            crawler.addToListing(out, root, {}, item.name, Crawler::attributeFlags(p.attributes),
+                (p.attributes & FILE_ATTRIBUTE_DIRECTORY) && !(p.attributes & FILE_ATTRIBUTE_REPARSE_POINT), 0, p.modified, p.size, p.created);
+        }
+        return true;
+    }
     if (crawler.isExcludedPath(root.path)) return false;
     const auto tree = crawler.tree;
     const auto disk = tree ? tree->real(root.path) : root.path;
     if (disk != root.path && crawler.isExcludedPath(disk)) return false;
     if (tree && !tree->allowed(root.path, disk)) return false;
     auto result = bounded([crawler, root, disk, stop] { return enumerate(crawler, root, disk, stop); },
-        [stop] { return stop.stop_requested(); }, std::chrono::seconds(30));
+        [stop] { return stop.stop_requested(); }, std::chrono::seconds(30), ioLane(disk));
     if (!result || result->error) {
-        if (tree && !stop.stop_requested())
+        if (tree && !stop.stop_requested() && !mounted::network(disk))
             if (auto watcher = tree->watcher.load().lock()) watcher->failed(root.path, result ? result->error : ETIMEDOUT);
         return false;
     }
     out = std::move(result->out);
-    if (tree && !out.unreadable.empty())
+    if (tree && !out.unreadable.empty() && !mounted::network(disk))
         if (auto watcher = tree->watcher.load().lock()) watcher->failed(root.path, EACCES);
     return true;
 }
 
 PathProbe probe(const Crawler& crawler, const std::wstring& path)
 {
+    if (remote(path)) return probePath(path);
     auto tree = crawler.tree;
     const auto disk = tree ? tree->real(path, false) : path;
     if (disk != path && crawler.isExcludedPath(disk)) return {};
@@ -292,13 +319,14 @@ PathProbe probe(const Crawler& crawler, const std::wstring& path)
 namespace ws {
 PathProbe probePath(const std::wstring& path)
 {
+    if (net::Item item; posix::remote(path)) return net::stat(path, item) ? PathProbe {} : posix::probeOf(item);
     return posix::bounded([path]() -> PathProbe {
         const auto slash = path.rfind(L'/');
         if (slash == path.npos) return {};
         posix::Fd parent(posix::openPath(posix::native(path.substr(0, std::max<std::size_t>(1, slash))), O_DIRECTORY | O_PATH));
         if (parent.fd < 0) return {};
         return posix::metadata(parent.fd, posix::native(posix::leaf(path)).constData());
-    }).value_or(PathProbe{});
+    }, {}, std::chrono::seconds(4), posix::ioLane(path)).value_or(PathProbe{});
 }
 
 std::wstring directoryLinkTarget(std::wstring_view path)
@@ -309,7 +337,7 @@ std::wstring directoryLinkTarget(std::wstring_view path)
         auto target = posix::canonical(path, true);
         if (target.empty() || stat(posix::native(target), &st) || !S_ISDIR(st.st_mode)) return {};
         return target;
-    }).value_or(std::wstring{});
+    }, {}, std::chrono::seconds(4), posix::ioLane(path)).value_or(std::wstring{});
 }
 
 bool hasDirectoryLink(std::wstring_view path, std::wstring_view)
@@ -342,10 +370,11 @@ std::vector<VolumeInfo> listLocalVolumes(bool, const std::vector<std::wstring>& 
 }
 bool volumeReadyNow(std::wstring_view path)
 {
+    if (net::Item item; posix::remote(path)) return net::stat(path, item) == 0;
     return posix::bounded([path = std::wstring(path)]() -> bool {
         posix::Fd fd(posix::openPath(posix::native(path), O_DIRECTORY | O_PATH));
         return fd.fd >= 0;
-    }).value_or(bool{});
+    }, {}, std::chrono::seconds(4), posix::ioLane(path)).value_or(bool{});
 }
 bool driveLetterExists(std::wstring_view root) { return root.starts_with(L'/'); }
 VolumePlacement placementOf(std::wstring_view root)
@@ -369,7 +398,7 @@ void ws::posix::Tree::watchExisting(const FileIndex& index, std::stop_token stop
     for (auto& path : paths) {
         if (stop.stop_requested()) return;
         const auto disk = real(path);
-        if (!allowed(path, disk)) continue;
+        if (!allowed(path, disk) || mounted::network(disk)) continue;
         auto fd = bounded([disk] { return std::make_shared<Fd>(openPath(native(disk), O_RDONLY | O_DIRECTORY)); },
             [stop] { return stop.stop_requested(); });
         if (fd && (*fd)->fd >= 0) watching->track((*fd)->fd, path);

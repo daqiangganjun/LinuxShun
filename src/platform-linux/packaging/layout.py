@@ -10,7 +10,7 @@ import sys
 SHARE = Path('share/linuxshun/plugins')
 PRIVATE = Path('lib/linuxshun/plugins')
 MOUSE = Path('lib/linuxshun/WinShunMouse')
-PROGRAMS = ('WinShun', 'WinShunExtract', 'WinShunClipboard', 'ws', 'WinShunMcp')
+PROGRAMS = ('WinShun', 'WinShunExtract', 'WinShunSmb', 'WinShunClipboard', 'ws', 'WinShunMcp')
 SCREEN = 'org.kde.KWin.ScreenShot2'
 WINDOWS = 'org_kde_plasma_window_management'
 

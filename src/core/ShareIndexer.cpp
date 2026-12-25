@@ -12,6 +12,10 @@
 #include <QTime>
 #include <QtGlobal>
 
+#ifdef __linux__
+#include "Mounted.h"
+#include <QDateTime>
+#endif
 #include <windows.h>
 
 #include <algorithm>
@@ -89,16 +93,24 @@ std::string toUtf8(std::wstring_view s)
 
 std::wstring wideName(const FileIndex& index, EntryId id)
 {
+#ifdef _WIN32
     std::u16string wide;
     wtf8::decodeAppend(wide, index.name(id));
     return std::wstring(wide.begin(), wide.end());
+#else
+    return wtf8::toQString(index.name(id)).toStdWString();
+#endif
 }
 
 FileTime now() noexcept
 {
+#ifdef _WIN32
     FILETIME t;
     ::GetSystemTimeAsFileTime(&t);
     return fileTimeOf(win32::ticks(t));
+#else
+    return static_cast<FileTime>(QDateTime::currentSecsSinceEpoch());
+#endif
 }
 
 // Entries in the subtree of `id`, itself included. Read lock held.
@@ -565,6 +577,10 @@ std::vector<ShareIndexer::Status> ShareIndexer::statuses() const
 
 bool ShareIndexer::offline(std::wstring_view path) const
 {
+#ifdef __linux__
+    if (path.starts_with(L'/'))
+        return mounted::away(path);
+#endif
     std::lock_guard lock(m_mutex);
     for (const auto& s : m_shares) {
         if (unc::contains(s->config.path, path))
@@ -577,6 +593,9 @@ std::vector<std::wstring> ShareIndexer::offlineRoots() const
 {
     std::lock_guard lock(m_mutex);
     std::vector<std::wstring> roots;
+#ifdef __linux__
+    roots = mounted::awayRoots();
+#endif
     for (const auto& s : m_shares) {
         if (s->status.state == State::Problem && unreachable(s->status.problem))
             roots.push_back(s->config.path);
@@ -1248,7 +1267,11 @@ bool ShareIndexer::pass(std::stop_token stop, Share& share, bool building, bool 
         if (missing == 0)
             return;
         if (!believesGone(missing, live, read)) {
+#ifdef _WIN32
             qWarning("WinShun: %ls has %zu of %zu items no more, in a pass cut short: left", path.c_str(), missing, live);
+#else
+            qWarning("WinShun: %ls has %zu of %zu items no more, in a pass cut short: left", qUtf16Printable(QString::fromStdWString(path)), missing, live);
+#endif
             return;
         }
         removeGone();
@@ -1294,7 +1317,11 @@ bool ShareIndexer::pass(std::stop_token stop, Share& share, bool building, bool 
         if ((problem == share::Problem::NotFound || unreachable(problem) || problem == share::Problem::Other)
             && webdav::httpSignInBlocked(path) && webdav::wantsClearPassword(path))
             problem = share::Problem::NeedsSignIn;
+#ifdef _WIN32
         qWarning("WinShun: cannot read %ls (error %lu)", path.c_str(), error);
+#else
+        qWarning("WinShun: cannot read %ls (error %lu)", qUtf16Printable(QString::fromStdWString(path)), error);
+#endif
         setStatus(share, [&](Status& s) {
             s.state = State::Problem;
             s.problem = problem;
@@ -1327,7 +1354,11 @@ bool ShareIndexer::pass(std::stop_token stop, Share& share, bool building, bool 
         }
     }
     if (!accept) {
+#ifdef _WIN32
         qWarning("WinShun: %ls has %zu of %zu items no more: not believed yet", path.c_str(), missing, live);
+#else
+        qWarning("WinShun: %ls has %zu of %zu items no more: not believed yet", qUtf16Printable(QString::fromStdWString(path)), missing, live);
+#endif
         setStatus(share, [&](Status& s) {
             s.state = State::Suspect;
             s.problem = share::Problem::None;

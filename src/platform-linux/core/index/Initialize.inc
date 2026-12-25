@@ -1,4 +1,5 @@
 #include "index/shared/Initialize_LinkWatchTable.inc"
+#include "index/Network.inc"
 static void localOptions(IndexService::Options& options, const QString& folder)
 {
     if (!options.folders)
@@ -15,7 +16,6 @@ static void localOptions(IndexService::Options& options, const QString& folder)
 #include "index/shared/Initialize_Constructor.inc"
     m_local = std::make_unique<Local>();
     setProperty("available", false);
-    setProperty("sharesAvailable", false);
     m_access.store(std::make_shared<ntfs::NoVolumeAccess>());
     m_folder = folder.isEmpty() ? QString{} : posix::dataPath(m_folder);
     if (!m_folder.isEmpty()) m_local->lock.fd = posix::storage(m_folder);
@@ -35,5 +35,4 @@ static void localOptions(IndexService::Options& options, const QString& folder)
     m_index.store(m_options.initialIndex ? m_options.initialIndex : std::make_shared<FileIndex>());
     m_local->attach(*index());
 #include "index/shared/Initialize_Content.inc"
-    m_shares = std::make_unique<ShareIndexer>(ShareIndexer::Source{}, m_options.shares, ShareIndexer::Callbacks{});
-    m_shareContent = std::make_unique<remotecontent::Indexer>(remotecontent::Indexer::Source{}, remotecontent::Indexer::Callbacks{});
+#include "index/shared/Initialize_Shares.inc"

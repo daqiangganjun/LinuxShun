@@ -1,5 +1,6 @@
 #pragma once
 #include "Crawler.h"
+#include "FileAttributes.h"
 #include "PosixPath.h"
 #include "BoundedIo.h"
 #include <map>
@@ -7,10 +8,6 @@
 #include <sys/resource.h>
 
 namespace ws {
-inline constexpr unsigned long FILE_ATTRIBUTE_DIRECTORY = 16, FILE_ATTRIBUTE_REPARSE_POINT = 1024;
-inline constexpr unsigned long FILE_ATTRIBUTE_HIDDEN = 2, FILE_ATTRIBUTE_OFFLINE = 4096, FILE_ATTRIBUTE_SYSTEM = 4;
-inline constexpr unsigned long FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x40000, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000;
-inline constexpr unsigned long INVALID_FILE_ATTRIBUTES = 0xffffffff;
 inline constexpr unsigned DRIVE_FIXED = 3, DRIVE_REMOVABLE = 2;
 constexpr bool IsReparseTagNameSurrogate(unsigned long tag) { return tag & 0x20000000; }
 
@@ -27,7 +24,7 @@ struct Tree {
     std::atomic<std::weak_ptr<ChangeWatcher>> watcher;
     std::atomic<std::shared_ptr<const Mounts>> mounts {std::make_shared<Mounts>()};
     std::wstring real(std::wstring_view path, bool includeLast = true) const;
-    bool bindRoot(const std::wstring& path);
+    bool bindRoot(const std::wstring& path, std::stop_token stop = {});
     bool allowed(std::wstring_view path, std::wstring_view disk) const;
     void forget(const std::wstring& path);
     bool acceptLink(const std::wstring& alias, const std::wstring& target);

@@ -1,4 +1,6 @@
 #include "PosixPath.h"
+#include "../network/RemoteFs.h"
+#include "Scan.h"
 #include "Unc.h"
 #include "Win32Util.h"
 
@@ -17,6 +19,16 @@ std::uint64_t ticks(const statx_timestamp& time)
 unsigned long localStat(std::wstring_view input, bool* dir, std::int64_t* size,
                         std::uint64_t* modified, std::uint64_t* created)
 {
+    if (isUnc(input)) {
+        net::Item item;
+        if (const auto error = net::stat(input, item)) return error;
+        const bool folder = item.attributes & FILE_ATTRIBUTE_DIRECTORY;
+        if (dir) *dir = folder;
+        if (size) *size = folder ? -1 : std::int64_t(item.size);
+        if (modified) *modified = item.written;
+        if (created) *created = item.created;
+        return ERROR_SUCCESS;
+    }
     if (!input.starts_with(L"/") || input.find(L'\0') != std::wstring_view::npos)
         return ERROR_NOT_SUPPORTED;
     const auto path = QString::fromWCharArray(input.data(), input.size());
@@ -49,8 +61,13 @@ PathProbeResult probePath(std::wstring_view path, const DiskProbe& probe)
     if (!probe.stat)
         return result;
     auto error = probe.stat(path, &result.isDir, &result.size, &result.writtenTicks, &result.createdTicks);
-    if (error != ERROR_SUCCESS)
-        return {.gone = error == ERROR_FILE_NOT_FOUND || error == 3};
+    if (error != ERROR_SUCCESS) {
+        result.gone = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        // 共享文件夹自己还在，才能断定里面的文件已删除。
+        if (const auto share = shareRoot(path); result.gone && isUnc(path))
+            result.gone = share.size() < path.size() && probe.stat(share, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+        return {.gone = result.gone};
+    }
     result.found = true;
     return result;
 }

@@ -22,6 +22,7 @@
 #else
 #include "SettingsPaths.h"
 #include "LinuxMigration.h"
+#include "RemoteFs.h"
 #endif
 
 #include <QCoreApplication>
@@ -683,6 +684,15 @@ QString Settings::sharePath(const QString& text)
     QString trimmed = text.trimmed();
     if (trimmed.size() >= 2 && trimmed.startsWith(u'"') && trimmed.endsWith(u'"'))
         trimmed = trimmed.mid(1, trimmed.size() - 2).trimmed();
+#ifdef __linux__
+    // Linux 上常见的写法：smb://nas/docs、//nas/docs
+    if (const std::wstring smb = net::fromSmbUrl(trimmed.toStdWString()); !smb.empty())
+        trimmed = QString::fromStdWString(smb);
+    else if (trimmed.startsWith(u"//"_s))
+        trimmed.replace(u'/', u'\\');
+    else if (trimmed.startsWith(u'/'))
+        return {};
+#endif
     // A WebDAV folder's web address too ("https://nas:5006/dav/"): as WebClient opens it.
     if (const std::wstring dav = webdav::uncFromUrl(trimmed.toStdWString()); !dav.empty())
         return QString::fromStdWString(dav);

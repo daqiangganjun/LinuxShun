@@ -2,6 +2,10 @@
 #include "Desktop.h"
 #include "HealthMonitor.h"
 #include "ProfileSafety.h"
+#include "Mounted.h"
+#include "RemoteFs.h"
+#include "ShareLister.h"
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QtCore/private/qzipwriter_p.h>
@@ -23,6 +27,14 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
         {u"clipboard"_s,m_clipWatcher->diagnosticStatus()},{u"shortcut_errors"_s,int(m_desktop->errors.size())},
         {u"index_state"_s,int(m_index->state())},{u"watch_limit"_s,m_index->watchLimitReached()},
         {u"storage_error"_s,m_index->property("storageError").toBool()}};
+    // 网络共享只写状态和错误码，不写地址和账号。
+    QJsonArray shares;
+    for (const auto& s : m_index->shares().statuses())
+        shares.append(QJsonObject{{u"dav"_s,!share::smbPath(s.path)},{u"state"_s,int(s.state)},{u"problem"_s,int(s.problem)},
+            {u"error"_s,qint64(s.error)},{u"items"_s,qint64(s.items)},{u"watching"_s,s.watching}});
+    facts.insert(u"shares"_s,shares);
+    facts.insert(u"smb_library"_s,net::available(net::Kind::Smb));
+    facts.insert(u"mounted_away"_s,int(mounted::awayRoots().size()));
     // 只导出允许的结构化字段，不处理可能包含用户输入、路径或插件输出的原始日志。
     const auto timeline=m_desktop->events;
     QThreadPool::globalInstance()->start([self=QPointer(this),facts,timeline,path,done=std::move(done)]() mutable {

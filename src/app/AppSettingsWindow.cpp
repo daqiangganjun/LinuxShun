@@ -558,19 +558,19 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             m_placement->resetWidth();
             editor->setLauncherWidthSet(m_placement->customWidth());
         });
-#ifdef _WIN32
         connect(editor, &SettingsEditor::shareVerifyRequested, this,
             [this](const QString& path) { m_index->shares().verifyNow(path.toStdWString()); });
         connect(editor, &SettingsEditor::shareAcceptRequested, this,
             [this](const QString& path) { m_index->shares().acceptMissing(path.toStdWString()); });
+#ifdef _WIN32
         connect(editor, &SettingsEditor::folderVerifyRequested, this,
             [this](const QString& path) { m_index->verifyFolder(path.toStdWString()); });
 #else
         connect(editor, &SettingsEditor::folderVerifyRequested, m_index.get(),
             [service=m_index.get()](const QString& path) { service->verifyFolder(path.toStdWString()); });
 #endif
-#ifdef _WIN32
         connect(editor, &SettingsEditor::signInRequested, this, [this](const QString& path) { signInToServer(path); });
+#ifdef _WIN32
         connect(editor, &SettingsEditor::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s, u"--settings-at"_s, u"indexAccess"_s}, Elevation::Elevated); });
         connect(editor, &SettingsEditor::indexServiceInstallRequested, this, &App::installIndexService);

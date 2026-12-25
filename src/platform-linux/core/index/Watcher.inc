@@ -7,6 +7,7 @@
 #include "index/shared/Watcher_Tell.inc"
     if (watcher) {
         for (const auto& root : m_watchRoots)
-            watcher->ancestors(root, m_local->tree->real(root));
+            if (const auto disk = m_local->tree->real(root); !mounted::network(disk)) // 网络挂载的变化看挂载表
+                watcher->ancestors(root, disk);
     }
     const auto watched = watcher ? watcher->roots() : std::vector<std::wstring>{};

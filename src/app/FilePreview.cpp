@@ -68,6 +68,9 @@
 
 #ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#else
+#include "RemoteCopy.h"
+#include "RemoteFs.h"
 #endif
 using namespace Qt::StringLiterals;
 
@@ -75,6 +78,9 @@ namespace ws {
 
 namespace {
 
+#ifdef __linux__
+constexpr qint64 kRemoteBytes = 50'000'000; // 预览时自动下载的上限
+#endif
 constexpr std::size_t kTextBytes = 1u << 20; // the start of a text file shown: 1 MB
 constexpr qsizetype kPieceChars = 2000; // a longer line goes in pieces (one row of the list each)
 constexpr int kLargestPicture = 4096; // pixels on the longer side; larger ones are scaled down as decoded
@@ -1286,7 +1292,11 @@ void FilePreview::load(const Item& item, bool followed)
         const std::wstring native = item.inPlace() ? asked : jumptargets::destination(asked, false, drives);
         const QString path = native == asked ? item.path : QString::fromStdWString(native);
 #else
-        const auto& path=item.path;
+        // 服务器上的文件先下载到本机。大小与上游 WebClient 的上限相同。
+        const auto remote=net::isRemote(item.path) && !item.inPlace();
+        const auto copy=remote ? net::fetch(item.path,kRemoteBytes,stale) : net::Copy{};
+        if (stale()) return;
+        const auto path=copy.path.isEmpty() ? item.path : copy.path;
         const auto native=path.toStdWString();
         const QFileInfo info(path);
 #endif
@@ -1298,6 +1308,12 @@ void FilePreview::load(const Item& item, bool followed)
         step("the file's attributes");
         if (!item.message.isEmpty()) {
             loaded->message = item.message;
+#ifdef __linux__
+        } else if (remote && copy.path.isEmpty()) {
+            loaded->message=copy.folder ? tr("服务器上的文件夹，按回车打开")
+                : copy.tooLarge ? tr("文件超过 %1，不自动下载预览").arg(QLocale().formattedDataSize(kRemoteBytes,0,QLocale::DataSizeTraditionalFormat))
+                : tr("读不到服务器上的文件，请检查网络和登录状态（错误 %1）").arg(copy.error);
+#endif
         } else if (item.text) {
             // A plugin's own text (GitHub #202): its start, as a text file's.
             QString text = item.text->left(static_cast<qsizetype>(kTextBytes / 2));
@@ -1645,7 +1661,7 @@ void FilePreview::load(const Item& item, bool followed)
                 fact(QCoreApplication::translate("ws::FilePreview", "位置"), QFileInfo(item.path).absolutePath().replace(u'/', u'\\'));
 #else
                 fact(tr("创建时间"),info.birthTime().toString(u"yyyy-MM-dd HH:mm"_s));
-                fact(tr("位置"),info.absolutePath());
+                fact(tr("位置"),remote ? item.path.section(u'\\',0,-2) : info.absolutePath());
                 if (!isDir) fact(tr("预览"),tr("无法解码，文件可能损坏或此格式尚不支持。"));
 #endif
                 if (cloudOnly)

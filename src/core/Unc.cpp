@@ -7,6 +7,8 @@
 
 #ifdef _WIN32
 #include <winnetwk.h>
+#else
+#include "PosixPath.h"
 #endif
 
 #include <algorithm>
@@ -92,9 +94,20 @@ std::wstring normalizeServer(std::wstring_view path)
         || server.find(L'@') != std::wstring_view::npos)
         return {};
     if (std::any_of(server.begin(), server.end(), [](wchar_t c) {
+#ifdef _WIN32
             return c < 32 || std::wstring_view(L"<>\"|?*:").find(c) != std::wstring_view::npos;
+#else
+            return c < 32 || std::wstring_view(L"<>\"|?*").find(c) != std::wstring_view::npos;
+#endif
         }))
         return {};
+#ifdef __linux__
+    // "nas:1445" 可以带端口，其余位置的冒号不行
+    if (const auto colon = server.find(L':'); colon != std::wstring_view::npos
+        && (colon == 0 || server.size() - colon < 2 || server.size() - colon > 6
+            || !std::ranges::all_of(server.substr(colon + 1), [](wchar_t c) { return c >= L'0' && c <= L'9'; })))
+        return {};
+#endif
     return out;
 }
 
@@ -171,6 +184,10 @@ std::wstring_view shareRoot(std::wstring_view path) noexcept
 
 bool contains(std::wstring_view folder, std::wstring_view path) noexcept
 {
+#ifdef __linux__
+    if (folder.starts_with(L'/')) // 已挂载的网络目录
+        return posix::under(path, folder);
+#endif
     const auto distro = wslDistribution(folder);
     if (!distro.empty()) {
         const auto other = wslDistribution(path);

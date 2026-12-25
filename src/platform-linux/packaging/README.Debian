@@ -45,6 +45,14 @@ sha256sum --strict --check SHA256SUMS
 
 命令行可用 `ws --version` 和 `ws help` 检查。使用 AI 助手前请在设置里开启对应权限。MCP 的 stdio 程序为 `/usr/bin/WinShunMcp`。AI 截屏仍需逐次确认。桌面菜单与 MIME 数据库由 desktop-file-utils 和 shared-mime-info 的 dpkg 触发器更新。LibreOffice、Vulkan 和 ffmpeg 等可选功能依赖列为 Suggests。
 
+## 网络共享
+
+在“设置 → 搜索范围 → 网络”里添加 smb://、https:// 或 http:// 地址，由主程序直接访问，不需要先挂载，也不依赖某个桌面的文件管理器。WebDAV 用 Qt 自带的网络功能。SMB 需要系统的 libsmbclient0，没有安装时这一部分停用，其余照常。每个 SMB 连接由单独的 WinShunSmb 进程持有，空闲后退出。
+
+密码通过 org.freedesktop.secrets 存进系统的密钥环，GNOME Keyring、KWallet、KeePassXC 任选其一。没有密钥服务时可以登录，但只在本次运行期间有效。
+
+已经挂载好的网络目录（cifs、nfs、sshfs、rclone、davfs 等）在“文件夹”页添加。它们收不到远端的改动通知，按间隔核对。断开期间保留索引并标明离线，重新挂载后自动核对。挂在 /run/user 下的目录（gvfs、kio-fuse）不收录，请直接添加服务器地址。
+
 ## 桌面入口
 
 在“设置 → 系统整合”里开启 Dolphin 菜单、winshun:// 链接或 Meta+S。关闭菜单会在用户的 XDG 数据目录留下对应的 Hidden 覆盖项，重新启用时只删除本程序写入的覆盖项。Dolphin 右键预览可独立使用。Ctrl+Alt+Space 快捷键只读选区，保留剪贴板。

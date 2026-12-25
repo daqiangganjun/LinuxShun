@@ -1,10 +1,9 @@
 #include "PathText.h"
-#ifdef __linux__
-#include "PosixPath.h"
-#endif
 
 #ifdef __linux__
 #include "Crawler.h"
+#include "PosixPath.h"
+#include "RemoteFs.h"
 #endif
 #include "Query.h"
 #include "ShellDisplayName.h"
@@ -107,8 +106,14 @@ QString normalized(QString path)
     out.reserve(path.size());
     for (qsizetype i = 0; i < path.size(); ++i) {
         const QChar c = path[i];
+#ifdef _WIN32
         if (c.unicode() < 32 || u"<>\"|?*"_s.contains(c) || (c == u':' && i != 1))
             return {};
+#else
+        // "\\nas:1445\docs"：共享可以带端口
+        if (c.unicode() < 32 || u"<>\"|?*"_s.contains(c) || (c == u':' && i != 1 && !(share && path.indexOf(u'\\', 2) > i)))
+            return {};
+#endif
         if (c == u'\\' && i >= 2 && out.endsWith(u'\\'))
             continue;
         out += c;
@@ -182,6 +187,8 @@ TypedPath splitTyped(const QString& text)
         const auto slash = text.lastIndexOf(u'/');
         return {QDir::cleanPath(text.left(slash + 1)), text.mid(slash + 1)};
     }
+    if (const auto smb = net::fromSmbUrl(text.toStdWString()); !smb.empty())
+        return splitTyped(QString::fromStdWString(smb));
 #endif
     QString line = unwrapped(text);
     line.replace(u'/', u'\\');
@@ -278,7 +285,8 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
 #ifdef _WIN32
     const QString prefix = typed.folder.endsWith(u'\\') ? typed.folder : typed.folder + u'\\';
 #else
-    const QString prefix = typed.folder.endsWith(u'/') ? typed.folder : typed.folder + u'/';
+    const QChar slashOf = posix::separator(typed.folder);
+    const QString prefix = typed.folder.endsWith(slashOf) ? typed.folder : typed.folder + slashOf;
 #endif
     const NameMatcher matcher(parseQuery(typed.name));
     const bool all = typed.name.trimmed().isEmpty();
@@ -364,7 +372,7 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
 #ifdef _WIN32
         const qsizetype slash = typed.folder.lastIndexOf(u'\\');
 #else
-        const qsizetype slash = typed.folder.lastIndexOf(u'/');
+        const qsizetype slash = typed.folder.lastIndexOf(slashOf);
 #endif
         const QString diskName = slash < 0 || slash == typed.folder.size() - 1 ? typed.folder : typed.folder.mid(slash + 1);
 #ifdef _WIN32

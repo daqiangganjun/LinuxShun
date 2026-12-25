@@ -1371,6 +1371,9 @@ public:
     // Why signing in to an http WebDAV address fails (webdav::httpSignInBlocked):
     // `failed`, once it did; else, as it asks for a sign-in.
     static QString httpSignInText(bool failed);
+#ifdef __linux__
+    static QString missingSmbText(); // 没有安装 libsmbclient
+#endif
 
     void setSettings(const Settings& settings); // the file was changed outside this editor
     void setWindow(QWindow* window) { m_window = window; }

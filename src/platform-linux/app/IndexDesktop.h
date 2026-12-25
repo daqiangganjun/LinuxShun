@@ -10,6 +10,7 @@ struct LinuxVolume {
     bool external;
     bool local = true;
     QString device;
+    bool network = false; // cifs、nfs、sshfs 等
     bool operator==(const LinuxVolume&) const = default;
 };
 struct RootPlan {

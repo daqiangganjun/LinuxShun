@@ -38,19 +38,5 @@ std::wstring win32::expandEnvironment(std::wstring_view text)
     return path.toStdWString();
 }
 
-std::wstring unc::fromMappedDrive(std::wstring_view)
-{
-    unsupported("unc::fromMappedDrive");
-    return {};
-}
-
-std::vector<unc::Known> unc::knownShares()
-{
-    unsupported("unc::knownShares");
-    return {};
-}
-
-std::wstring unc::preferredOpenPath(std::wstring_view path) { return std::wstring(path); }
-
 #include "cleanName.inc"
 }
