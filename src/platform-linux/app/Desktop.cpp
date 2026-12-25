@@ -113,6 +113,15 @@ Desktop::~Desktop()
     for (int id : shortcuts.keys()) unbind(id);
 }
 
+ShortcutHolder shortcutHolder(const QString& keys)
+{
+    const auto key = QKeySequence::fromString(QString(keys).replace(u"Win+"_s, u"Meta+"_s), QKeySequence::PortableText);
+    if (key.isEmpty()) return {};
+    for (const auto& info : KGlobalAccel::globalShortcutsByKey(key))
+        return {info.componentFriendlyName(), info.friendlyName(), info.componentUniqueName() == instanceId()};
+    return {};
+}
+
 void Desktop::unbind(int id)
 {
     if (id==6) { winv::detach(*this); return; }

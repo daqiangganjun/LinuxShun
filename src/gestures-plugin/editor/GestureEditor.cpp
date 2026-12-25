@@ -367,6 +367,19 @@ void GestureEditor::setBrightnessStep(int step)
     emit saveRequested({{u"brightnessStep"_s, clamped}});
 }
 
+#ifdef __linux__
+void GestureEditor::setVolumeStep(int step)
+{
+    const int clamped = std::clamp(step, 0, 25);
+    if (m_volumeStep == clamped)
+        return;
+    m_volumeStep = clamped;
+    remember(m_pendingVolumeStep, QString::number(clamped));
+    emit volumeStepChanged();
+    emit saveRequested({{u"volumeStep"_s, clamped}});
+}
+
+#endif
 void GestureEditor::setCornersInExcluded(bool on)
 {
     if (m_cornersInExcluded == on)
@@ -516,6 +529,21 @@ void GestureEditor::applyState(const QJsonObject& state, bool first)
             emit brightnessStepChanged();
         }
     }
+#ifdef __linux__
+    if (state.value(u"volumeStep"_s).isDouble()) {
+        const int incoming = std::clamp(state.value(u"volumeStep"_s).toInt(), 0, 25);
+        const QString text = QString::number(incoming);
+        if (first) {
+            m_pendingVolumeStep.clear();
+            m_heardVolumeStep = text;
+        }
+        if ((first || accept(m_pendingVolumeStep, m_heardVolumeStep, text, QString::number(m_volumeStep)))
+            && m_volumeStep != incoming) {
+            m_volumeStep = incoming;
+            emit volumeStepChanged();
+        }
+    }
+#endif
     // Only the plugin knows this one (nothing here saves it): taken as it comes.
     if (state.value(u"taken"_s).isArray()) {
         QStringList taken;

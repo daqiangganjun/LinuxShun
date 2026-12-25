@@ -33,6 +33,11 @@ elif plugin == 'winshun.gestures':
         'Draw with a mouse button, or use corners, edges and selected text. Choose a mouse in General. Press Ctrl+Alt+Shift+F12 to release it.')
     for key in ('mouse', 'keyboard', 'pointer'):
         manifest['settings'].append(dict(key=key, type='text' if key == 'mouse' else 'bool', title=key, hidden=True))
+    at = next(i for i, s in enumerate(manifest['settings']) if s['key'] == 'brightnessStep') + 1
+    manifest['settings'].insert(at, dict(key='volumeStep', type='number', min=0, max=25, step=1, unit='%', default=0,
+        title=label('音量调节步长', 'Volume step'),
+        hint=label('每次“音量加”或“音量减”调整的百分比（1%–25%）。0 为跟随系统的音量步长',
+                   'Percentage change per Volume up or down action (1%–25%). 0 follows the system step')))
 elif plugin == 'winshun.switches':
     settings['powerCommands']['hint'] = label('关机、重启、睡眠、休眠、锁屏、注销和关闭屏幕。除锁屏外会先确认',
         'Shut down, restart, sleep, hibernate, lock, sign out and turn off the display. All but lock ask first')

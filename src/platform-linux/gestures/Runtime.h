@@ -17,6 +17,8 @@ bool IsWindow(HWND w);
 void GetCursorPos(POINT* point);
 int GetAsyncKeyState(int key);
 namespace desktop {
+// 桌面与面板（plasmashell）共用的句柄：和原版一样可以起笔，窗口类动作不作用于它。
+inline const HWND shellSurface=reinterpret_cast<HWND>(~uintptr_t(0));
 using Notify=std::function<void(const std::wstring&)>;
 void sync(std::function<void()> fn);
 void afterOverlay(std::function<void()> request);
@@ -36,6 +38,7 @@ bool publishCode(const QImage& image);
 void send(HWND w,const std::vector<uint16_t>& keys);
 void window(HWND root,gestures::Builtin action);
 void brightness(int delta);
+void volume(int delta);
 void lock();
 bool copyCode(const gestures::QrCode& code);
 void keyboard(bool on,Notify report,std::function<void()> denied);

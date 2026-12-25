@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QPointer>
 #include <cmath>
 #include <functional>
@@ -184,6 +185,14 @@ struct HWND__: QObject {
     void present(const QPicture& picture,QSize size,POINT at);
     void present(const QImage& image,POINT at,int alpha=255);
     void hide();
+    // 淡入淡出（约 150 毫秒），中途改向时从当前透明度接着走。
+    void fade(const QImage& image,POINT at,int alpha);
+    void fadeOut();
+    void finishFade();
+    void ramp(int target,int ms);
+    std::unique_ptr<QVariantAnimation> fading;
+    QImage faded;
+    int opacity=0;
 };
 inline bool GetWindowRect(HWND window,RECT* out){
     *out={window->origin.x,window->origin.y,window->origin.x+window->size.width(),window->origin.y+window->size.height()};

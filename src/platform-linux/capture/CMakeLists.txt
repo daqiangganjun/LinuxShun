@@ -201,7 +201,7 @@ function(capture_ui)
     winshun_window_qml(files images OWN ${sources}
         SHARED OcrPackageRow OcrModelRow OcrLanguageRow FormulaModelRow CopyLinkButton ChoiceBox ComboPopup ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead
         SettingRow SettingSlider SettingRowMarks SettingRowTip PageTabs ScopeTabs ScopeTabSub ScopeTabPluginSub)
-    qt_add_library(capture_ui STATIC ${cap}/Capture.cpp ${plugin}/CaptureApp.cpp ${app}/SavedWindowSize.h
+    qt_add_library(capture_ui STATIC ${cap}/Capture.cpp ${plugin}/CaptureApp.cpp ${app}/SavedWindowSize.h ${app}/HotkeyRule.h
         WaylandOverlay.cpp Platform.cpp Output.cpp Entry.cpp Deferred.cpp Countdown.cpp)
     qt_add_qml_module(capture_ui URI WinShun VERSION 1.0 NO_PLUGIN NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" NO_CACHEGEN QML_FILES ${files} RESOURCES ${images})
@@ -213,6 +213,7 @@ capture_ui()
 
 qt_add_executable(WinShunCapture ${plugin}/PluginMain.cpp)
 target_link_libraries(WinShunCapture PRIVATE capture_ui)
+winshun_recorder_keys(WinShunCapture)
 set_target_properties(WinShunCapture PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
 set(executable "${generated}/bin/WinShunCapture")
 configure_file(org.linuxshun.capture.desktop.in "${generated}/share/applications/org.linuxshun.capture.desktop" @ONLY)
@@ -225,7 +226,9 @@ install(FILES "${repo}/resources/fonts/AlibabaPuHuiTi-3-55-Regular.ttf" DESTINAT
 
 upstream_block(captureQr "${repo}/tests/tst_capturecodes.cpp" "QImage qrPicture(" "} // namespace")
 qt_add_executable(capture_flow CaptureFlow.cpp TestPortal.h)
-target_link_libraries(capture_flow PRIVATE capture_ui Qt6::Test)
+target_link_libraries(capture_flow PRIVATE capture_ui Qt6::Test -l:libKF6GlobalAccel.so.6)
+target_include_directories(capture_flow PRIVATE "${repo}/build/deps/kde/usr/include/KF6/KGlobalAccel")
+winshun_recorder_keys(capture_flow)
 target_include_directories(capture_flow PRIVATE "${kde}/usr/include")
 set_target_properties(capture_flow PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
 function(capture_session name cases)
@@ -233,6 +236,7 @@ function(capture_session name cases)
     set_tests_properties(capture_${name} PROPERTIES TIMEOUT 30)
 endfunction()
 capture_session(layout "layout")
+capture_session(recorders "recorders")
 capture_session(wayland "flow")
 capture_session(displays "displays")
 capture_session(recovery "recovery,topology,storage")

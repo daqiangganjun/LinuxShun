@@ -14,6 +14,7 @@ function(client_protocol target name xml)
 endfunction()
 
 target_sources(WinShun PRIVATE ModifierInput.cpp)
+winshun_recorder_keys(WinShun)
 client_protocol(WinShun keystate "${protocols}/keystate.xml")
 client_protocol(WinShun activity "${kde}/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml")
 target_link_libraries(WinShun PRIVATE -l:libwayland-client.so.0)

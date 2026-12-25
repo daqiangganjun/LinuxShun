@@ -1,4 +1,5 @@
 #include "Platform.h"
+#include "HotkeyRule.h"
 #include "Presenter.h"
 #include "LaserTrailItem.h"
 #include "Recorder.h"
@@ -53,7 +54,7 @@ void registerCaptureTypes()
     qmlRegisterUncreatableMetaObject(presenterQml::staticMetaObject, "WinShun", 1, 0, "PresenterState", u"Enums"_s);
     qmlRegisterTypesAndRevisions<Presenter, PresenterScreen, LaserTrailItem, Recorder, SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
         CaptureImage, CaptureLoupe, CapturePointer, CaptureScreen, CaptureSession, CaptureSettings,
-        CaptureOcr, CaptureFormula, CaptureCollage, FormulaView, PictureView, LongCapture, OcrPackage, OcrModel, FormulaModel,
+        HotkeyRule, CaptureOcr, CaptureFormula, CaptureCollage, FormulaView, PictureView, LongCapture, OcrPackage, OcrModel, FormulaModel,
         AnnotationModel, AnnotationCanvas, CaptureEditor>("WinShun", 1);
 }
 

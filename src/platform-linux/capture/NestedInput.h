@@ -75,6 +75,15 @@ public:
         org_kde_kwin_fake_input_button(input, BTN_LEFT, press);
         sync();
     }
+    // 按顺序按下，倒序松开。
+    void chord(std::initializer_list<uint32_t> codes)
+    {
+        for (auto it = codes.begin(); it != codes.end(); ++it)
+            org_kde_kwin_fake_input_keyboard_key(input, *it, 1);
+        for (auto it = codes.end(); it != codes.begin();)
+            org_kde_kwin_fake_input_keyboard_key(input, *--it, 0);
+        sync();
+    }
     void key(uint32_t code)
     {
         org_kde_kwin_fake_input_keyboard_key(input, code, 1);

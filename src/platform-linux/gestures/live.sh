@@ -35,8 +35,11 @@ fi
 if [[ $2 == live ]]; then
     printf '[KDE]\nAnimationDurationFactor=0\n' >"$work/home/.config/kdeglobals"
 fi
+# 与真机相同的两块屏布局。动画放慢四倍，任何入场缩放都会被截到。
+if [[ $2 == overlay ]]; then printf '[KDE]\nAnimationDurationFactor=20\n' >"$work/home/.config/kdeglobals"; fi
 outputs="--width 1440 --height 1000"
 if [[ $2 != host && $2 != save ]]; then outputs="--width 1280 --height 900 --output-count 2"; fi
+if [[ $2 == overlay ]]; then outputs="--width 3840 --height 2160 --output-count 2"; fi
 NESTED_KWIN_ARGS="$outputs" bash "$port/nested-session.sh" "$work" bash -euc '
     export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LANG="$3" LC_ALL="$3" LP_NUM_THREADS=2
     export MESA_SHADER_CACHE_DIR="$1/test-cache/mesa" QML_DISK_CACHE_PATH="$1/test-cache/qml"
@@ -44,9 +47,14 @@ NESTED_KWIN_ARGS="$outputs" bash "$port/nested-session.sh" "$work" bash -euc '
     export WINSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
     if [[ $2 != host && $2 != save ]]; then
         sleep .4
-        kscreen-doctor output.Virtual-1.scale.1.5 output.Virtual-1.position.1280,0
+        if [[ $2 == overlay ]]; then
+            kscreen-doctor output.Virtual-0.scale.1.75 output.Virtual-0.position.0,0 \
+                output.Virtual-1.scale.1.25 output.Virtual-1.position.2195,130
+        else
+            kscreen-doctor output.Virtual-1.scale.1.5 output.Virtual-1.position.1280,0
+        fi
         sleep .2
-        timeout 21 "$1/bin/gesture_live" "$2"
+        timeout 24 "$1/bin/gesture_live" "$2"
     elif [[ $2 == host ]]; then
         WINSHUN_APP_TEST=gestures timeout 23 "$1/bin/WinShun" --profile "$WORK/profile" --background
     else

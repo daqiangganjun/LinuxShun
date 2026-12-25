@@ -115,6 +115,10 @@ gestures::Settings settingsFrom(const Json& s)
         out.cornerDwellMs = gestures::clampCornerDwell(static_cast<int>(s["cornerDelay"].toInt()));
     if (s["brightnessStep"].isNumber())
         out.brightnessStep = gestures::clampBrightnessStep(static_cast<int>(s["brightnessStep"].toInt()));
+#ifdef __linux__
+    if (s["volumeStep"].isNumber())
+        out.volumeStep = std::clamp(static_cast<int>(s["volumeStep"].toInt()), 0, 25);
+#endif
     out.altDrag = s["altDrag"].toBool();
     out.barOnly = s["barOnly"].toBool();
     out.bar = out.barOnly || s["bar"].toBool();
@@ -418,6 +422,9 @@ private:
         state.set("altDrag", g.altDrag);
         state.set("cornerDelay", g.cornerDwellMs);
         state.set("brightnessStep", g.brightnessStep);
+#ifdef __linux__
+        state.set("volumeStep", g.volumeStep);
+#endif
         state.set("bar", g.bar);
         state.set("barOnly", g.barOnly);
         state.set("paused", m_engine && m_engine->paused());

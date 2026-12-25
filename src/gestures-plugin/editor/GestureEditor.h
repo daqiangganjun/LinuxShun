@@ -42,6 +42,9 @@ class GestureEditor : public QObject {
     Q_PROPERTY(bool barOnly READ barOnly WRITE setBarOnly NOTIFY barOnlyChanged)
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
     Q_PROPERTY(int brightnessStep READ brightnessStep WRITE setBrightnessStep NOTIFY brightnessStepChanged)
+#ifdef __linux__
+    Q_PROPERTY(int volumeStep READ volumeStep WRITE setVolumeStep NOTIFY volumeStepChanged)
+#endif
     // The corners and edges work in the programs left alone too (GitHub #651).
     Q_PROPERTY(bool cornersInExcluded READ cornersInExcluded WRITE setCornersInExcluded NOTIFY cornersInExcludedChanged)
     // Alt + the middle button drags the window under the pointer (GitHub #717).
@@ -96,6 +99,10 @@ public:
     Q_INVOKABLE void removeBarButton(int row);
     bool paused() const { return m_paused; }
     int brightnessStep() const { return m_brightnessStep; }
+#ifdef __linux__
+    int volumeStep() const { return m_volumeStep; }
+    void setVolumeStep(int step);
+#endif
     bool cornersInExcluded() const { return m_cornersInExcluded; }
     bool altDrag() const { return m_altDrag; }
     int cornerDelay() const { return m_cornerDelay; }
@@ -181,6 +188,9 @@ signals:
     void barOnlyChanged();
     void pausedChanged();
     void brightnessStepChanged();
+#ifdef __linux__
+    void volumeStepChanged();
+#endif
     void cornersInExcludedChanged();
     void altDragChanged();
     void cornerDelayChanged();
@@ -220,6 +230,11 @@ private:
     QString m_heardBarOnly;
     bool m_paused = false;
     int m_brightnessStep = 5;
+#ifdef __linux__
+    int m_volumeStep = 0;
+    QStringList m_pendingVolumeStep;
+    QString m_heardVolumeStep;
+#endif
     bool m_cornersInExcluded = false;
     bool m_altDrag = false;
     int m_cornerDelay = gestures::kDefaultCornerDwellMs;
