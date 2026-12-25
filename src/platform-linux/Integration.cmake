@@ -73,7 +73,7 @@ configure_file("${port}/org.linuxshun.WinShun.desktop.in" "${generated}/share/ap
 install(TARGETS WinShun WinShunExtract RUNTIME DESTINATION bin)
 set(pdfium "${repo}/build/deps/pdfium-8086")
 install(FILES "${pdfium}/lib/libpdfium.so" DESTINATION lib/linuxshun)
-install(FILES "${repo}/resources/logo.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME org.linuxshun.WinShun.svg)
+install(FILES "${BRAND_DIR}/logo.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME org.linuxshun.WinShun.svg)
 install(CODE "
     set(executable \"\${CMAKE_INSTALL_PREFIX}/bin/WinShun\")
     configure_file(\"${port}/org.linuxshun.WinShun.desktop.in\"

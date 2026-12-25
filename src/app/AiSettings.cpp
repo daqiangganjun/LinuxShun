@@ -1,4 +1,7 @@
 #include "AiSettings.h"
+#ifdef __linux__
+#include "../platform-linux/brand/Brand.h"
+#endif
 
 #include "WebShortcut.h"
 #include "PreviewShortcut.h"
@@ -2281,6 +2284,9 @@ QJsonObject entryJson(const Entry& e, const State& current, const State& default
     QJsonObject o {{u"key"_s, e.key}, {u"title"_s, e.titleText()}, {u"section"_s, e.section}, {u"type"_s, typeName(e.type)},
         {u"value"_s, valueOf(e, current)}, {u"writable"_s, e.writable()},
         {u"effect"_s, QString::fromLatin1(effectName(e.effect))}, {u"about"_s, e.about}};
+#ifdef __linux__
+    o[u"about"_s] = brand::rewrite(e.about);
+#endif
     if (hasDefault)
         o.insert(u"default"_s, valueOf(e, defaults));
     if (e.access == Access::AlwaysAsk || e.widens != Widens::No) {

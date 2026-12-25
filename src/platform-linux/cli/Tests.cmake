@@ -32,7 +32,7 @@ target_compile_definitions(tst_mcp PRIVATE WINSHUN_MCP_RELAY="$<TARGET_FILE:WinS
 add_dependencies(tst_mcp WinShunMcp)
 access_unit(cli)
 target_link_libraries(tst_cli PRIVATE wsmcp ws_commands)
-target_compile_definitions(tst_cli PRIVATE WINSHUN_CLI="$<TARGET_FILE:ws>" WINSHUN_CLI_SKILL="${repo}/skills/winshun/SKILL.md")
+target_compile_definitions(tst_cli PRIVATE WINSHUN_CLI="$<TARGET_FILE:ws>" WINSHUN_CLI_SKILL="${generated}/brand/skill/SKILL.md")
 add_dependencies(tst_cli ws)
 access_unit(aisettings ${port}/app/SettingsPlatform.cpp ${app}/AiSettings.cpp ${app}/Settings.cpp ${port}/app/IniWrites.cpp)
 target_include_directories(tst_aisettings PRIVATE ${port}/app ${port}/core ${app} ${app}/platform ${src}/plugin ${mcp} ${repo}/third_party/miniz)

@@ -1,16 +1,44 @@
 #pragma once
+#include "../brand/Brand.h"
 #include <QCoreApplication>
+#include <QDebug>
+#include <QMutex>
 #include <QHash>
 #include <QPointer>
 #include <QTranslator>
 
 namespace ws::linuxtexts {
-// 上游目录里没有的文案问到这里。俄语界面也用英文，不回落到中文。
-class Fallback final : public QTranslator {
+// 界面文字的统一出口，中文界面也装它：先问本语言的目录和 Linux 对照表，再按 brand 的规则改写名称和平台说法。
+class Translator final : public QTranslator {
 public:
-    using QTranslator::QTranslator;
+    Translator(const QTranslator* catalog, QLatin1StringView language, QObject* parent)
+        : QTranslator(parent), m_catalog(catalog), m_language(language) {}
     bool isEmpty() const override { return false; }
-    QString translate(const char*,const char* source,const char*,int) const override
+    QString translate(const char* context, const char* source, const char* disambiguation, int n) const override
+    {
+        const bool chinese = m_language == QLatin1StringView("zh");
+        if (const auto* fixed = brand::overrideFor(source))
+            return QString::fromUtf8(chinese ? fixed->zh : fixed->en);
+        auto spoken = m_language;
+        QString text = m_catalog ? m_catalog->translate(context, source, disambiguation, n) : QString();
+        if (!chinese && text.isNull()) {
+            // 上游目录里没有的文案问到这里。俄语界面也用英文，不回落到中文。
+            if (const char* added = linuxText(source)) {
+                text = QString::fromUtf8(added);
+                spoken = QLatin1StringView("en");
+            }
+        }
+        const bool untranslated = text.isNull();
+        const QString base = untranslated ? QString::fromUtf8(source) : text;
+        if (untranslated) spoken = QLatin1StringView("zh");
+        const QMutexLocker lock(&m_lock);
+        auto cached = m_rewritten.constFind(base);
+        if (cached == m_rewritten.constEnd()) cached = m_rewritten.insert(base, brand::rewrite(base, spoken));
+        // 没改动时交回原样：空结果让 Qt 继续问别的翻译器。
+        return *cached == base ? text : *cached;
+    }
+private:
+    static const char* linuxText(const char* source)
     {
         static constexpr struct { const char *source, *text; } entries[] {
 #include "Texts.inc"
@@ -20,18 +48,28 @@ public:
             for (const auto& entry : entries) found.insert(entry.source,entry.text);
             return found;
         }();
-        const auto text=table.value(QByteArray::fromRawData(source,qstrlen(source)));
-        return text ? QString::fromUtf8(text) : QString();
+        return table.value(QByteArray::fromRawData(source,qstrlen(source)));
     }
+    QPointer<const QTranslator> m_catalog;
+    QLatin1StringView m_language;
+    mutable QMutex m_lock;
+    mutable QHash<QString, QString> m_rewritten;
 };
-// 后装的翻译先查，所以要在主目录之前安装。
-inline void use(bool on)
+
+// catalog 由调用者持有，这里只向它查询，不单独安装。
+inline void use(QTranslator& catalog, const QString& name, const QString& language)
 {
-    static QPointer<Fallback> current;
-    if (!on) delete current.data();
-    else if (!current) {
-        current=new Fallback(QCoreApplication::instance());
-        QCoreApplication::installTranslator(current);
+    using namespace Qt::StringLiterals;
+    static QPointer<Translator> current;
+    delete current.data();
+    const auto spoken = language == u"ru" ? "ru"_L1 : language == u"zh" ? "zh"_L1 : "en"_L1;
+    const QTranslator* loaded = nullptr;
+    if (language != u"zh") {
+        const QString path = u":/i18n/"_s + name + u"_"_s + language + u".qm"_s;
+        if (catalog.load(path)) loaded = &catalog;
+        else qWarning() << "Missing translation" << path;
     }
+    current = new Translator(loaded, spoken, QCoreApplication::instance());
+    QCoreApplication::installTranslator(current);
 }
 }

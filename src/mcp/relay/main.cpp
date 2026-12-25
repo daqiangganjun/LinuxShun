@@ -18,6 +18,9 @@
 //       --pipe: the pipe's name, for tests (default: Pipe.h's);
 //       --start-winshun: a tool call may start Win顺 when it is not running
 
+#ifdef __linux__
+#include "../../platform-linux/brand/Brand.h"
+#endif
 #include "JsonRpc.h"
 #include "Launch.h"
 #include "Pipe.h"
@@ -101,6 +104,10 @@ QString cachePath()
 using launch::startWinShun;
 using launch::winShunRunning;
 
+#ifdef __linux__
+#define offlineText upstreamOfflineText
+#define statusTool upstreamStatusTool
+#endif
 QString offlineText()
 {
     if (winShunRunning()) {
@@ -137,6 +144,12 @@ QJsonObject statusTool()
         {u"annotations"_s,
             QJsonObject {{u"readOnlyHint"_s, true}, {u"destructiveHint"_s, false}, {u"idempotentHint"_s, true}, {u"openWorldHint"_s, false}}}};
 }
+#ifdef __linux__
+#undef offlineText
+#undef statusTool
+QString offlineText() { return brand::rewrite(upstreamOfflineText()); }
+QJsonObject statusTool() { return brand::metadata(upstreamStatusTool()); }
+#endif
 
 class Relay {
 public:
@@ -323,7 +336,11 @@ private:
             if (method == u"initialize")
                 writeOut(jsonrpc::response(id, localInitialize()));
             else if (method == u"tools/call")
+#ifdef __linux__
+                writeOut(jsonrpc::response(id, toolError(brand::rewrite(u"Win顺 (WinShun) stopped while answering. "_s) + offlineText())));
+#else
                 writeOut(jsonrpc::response(id, toolError(u"Win顺 (WinShun) stopped while answering. "_s + offlineText())));
+#endif
             else
                 writeOut(jsonrpc::errorResponse(id, jsonrpc::kUnavailable, u"Win顺 (WinShun) stopped while answering"_s));
         }

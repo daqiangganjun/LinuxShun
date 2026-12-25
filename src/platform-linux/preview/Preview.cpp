@@ -250,7 +250,7 @@ int main(int argc, char** argv)
         return failure(16, "Unexpected Qt platform");
     qInfo() << "QPA" << app.platformName();
     app.setApplicationName(u"WinShun"_s);
-    app.setApplicationDisplayName(u"Win顺"_s);
+    app.setApplicationDisplayName(u"LinuxShun"_s);
     app.setQuitOnLastWindowClosed(false);
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     Settings::useProfile(app.arguments().at(4));

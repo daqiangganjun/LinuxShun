@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=LinuxShun
-Name[zh_CN]=Win顺
+Name[zh_CN]=LinuxShun
 Comment=Search files and launch applications
 Comment[zh_CN]=搜索文件和启动应用
 Exec="@executable@"

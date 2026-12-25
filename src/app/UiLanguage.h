@@ -28,7 +28,8 @@ inline void apply(QTranslator& translator, const QString& catalog, const QString
     QCoreApplication::removeTranslator(&translator);
     QLocale::setDefault(QLocale(id));
 #ifdef __linux__
-    linuxtexts::use(id != u"zh");
+    linuxtexts::use(translator, catalog, id);
+    return;
 #endif
     if (id == u"zh")
         return;

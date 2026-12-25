@@ -1,6 +1,9 @@
 #include "PluginReadme.h"
 
 #include "ContentScanner.h"
+#ifdef __linux__
+#include "../platform-linux/brand/Brand.h"
+#endif
 
 #include <QCoreApplication>
 #include <QDir>
@@ -78,6 +81,9 @@ Document render(const QByteArray& bytes, const QString& extension)
     } else {
         source = ContentScanner::decodeText(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
     }
+#ifdef __linux__
+    source = brand::rewrite(source);
+#endif
     TextDocument doc;
     if (extension.compare(u"md", Qt::CaseInsensitive) == 0)
         doc.setMarkdown(source, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);

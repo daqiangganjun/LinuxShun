@@ -518,7 +518,7 @@ bool RegisterHotKey(HWND window,int id,UINT mods,UINT key)
         if ((saved.isEmpty() && KGlobalAccel::isGlobalShortcutAvailable(seq)) || saved==QList<QKeySequence>{seq}) {
             auto* action=new QAction(jobs);
             action->setProperty("componentName",component);
-            action->setProperty("componentDisplayName",u"Win顺 鼠标手势"_s);
+            action->setProperty("componentDisplayName",u"LinuxShun 鼠标手势"_s);
             action->setObjectName(name);
             action->setText(id==rescue?u"紧急停用鼠标手势"_s:u"鼠标手势 %1"_s.arg(id));
             action->setData(seq);
@@ -661,7 +661,7 @@ void pointerAction(Builtin action,POINT origin,HWND target)
         qInfo()<<GetTickCount64()<<"Pointer step"<<int(action)<<here.x<<here.y<<dest.x<<dest.y;
 #endif
         if (here.x!=dest.x || here.y!=dest.y) {
-            if (++step->tries>7) return finish(u"无法定位指针，已停止。请检查缩放和门户权限。"_s);
+            if (++step->tries>7) return finish(u"无法定位指针，已停止。请检查屏幕缩放和鼠标动作授权。"_s);
             if (step->last && here.x==step->last->x && here.y==step->last->y) return;
             step->last=here;
             if (!pointerStep(dest.x-here.x,dest.y-here.y)) return finish(u"定位指针需要单独授权，请在常规页开启鼠标动作。"_s);
@@ -676,7 +676,7 @@ void pointerAction(Builtin action,POINT origin,HWND target)
             return;
         }
         if (!pointerPress(button,true,notches)) {
-            error(u"发送鼠标动作失败。请检查远程桌面门户的指针授权。"_s);
+            error(u"发送鼠标动作失败。请重新打开“允许鼠标动作”并授权。"_s);
             return;
         }
         if (button) {

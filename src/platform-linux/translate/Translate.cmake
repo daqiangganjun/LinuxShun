@@ -19,6 +19,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${trans}/package
 file(READ "${trans}/package/plugin.json" manifest)
 file(READ "${trans}/package/README.md" guide)
 string(REPLACE "WinShunTranslate.exe" "WinShunTranslate" manifest "${manifest}")
+string(REPLACE "\"LingCore\"" "\"${BRAND_AUTHOR}\"" manifest "${manifest}")
 foreach(text manifest guide)
     string(REPLACE "Windows 凭据管理器" "系统密码保管服务" ${text} "${${text}}")
     string(REPLACE "Windows Credential Manager" "the system password service" ${text} "${${text}}")

@@ -37,7 +37,7 @@ def messages(path):
 
 def sources(build):
     """源码。配置时按 Linux 改写过的文件用改写后的副本。"""
-    copies = [path for folder in ('app/linux', 'integration', 'capture/qt610', '.')
+    copies = [path for folder in ('app/linux', 'integration', 'capture/qt610', 'gestures/qml', '.')
               for path in (build / folder).glob('*') if path.suffix in ('.cpp', '.qml')]
     yield from copies
     replaced = {path.name for path in copies}
@@ -56,6 +56,9 @@ def main():
             if text:
                 known.setdefault(source, set()).add(context)
     texts = table()
+    # brand/Overrides.inc 整句改写的文字自带英文。
+    fixed = {ast.literal_eval(source) for source in re.findall(r'^\{("(?:[^"\\]|\\.)*"),',
+                                                            (PORT / 'brand/Overrides.inc').read_text(encoding='utf-8'), re.M)}
     problems = []
     with tempfile.TemporaryDirectory(dir=build) as folder:
         files = Path(folder) / 'files'
@@ -66,7 +69,7 @@ def main():
         used = set()
         for context, source, _, places in messages(found):
             used.add(source)
-            if not CHINESE.search(source) or source in texts:
+            if not CHINESE.search(source) or source in texts or source in fixed:
                 continue
             # lupdate 猜不准上游部分类的命名空间。上游文案以目录为准，本移植的文件必须对得上上下文。
             ours = any(str(PORT) in place or str(build) in place for place in places)

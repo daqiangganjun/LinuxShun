@@ -8,6 +8,9 @@
 #include "Updates.h"
 #endif
 #include "PluginGallery.h"
+#ifdef __linux__
+#include "../platform-linux/brand/Brand.h"
+#endif
 
 #include "Version.h"
 #include "Catalog.h"
@@ -640,6 +643,11 @@ void PluginGallery::rebuild()
             case gallery::Review::Unspecified: r.reviewLabel = r.unreviewed ? tr("原生插件 · 审核状态未标注") : tr("审核状态未标注"); break;
             }
             r.author = item.author;
+#ifdef __linux__
+            if (r.author == u"LingCore") r.author = QString::fromLatin1(brand::kAuthor);
+            r.name = brand::rewrite(r.name);
+            r.description = brand::rewrite(r.description);
+#endif
             r.homepage = offeredHomepage(item.homepage); // from the list fetched
             if (r.homepage.isEmpty()) // none given: its repository
                 r.homepage = gallery::repositoryAddress(item.repo);

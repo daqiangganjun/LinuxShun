@@ -176,7 +176,7 @@ public:
             beat.start();
             return;
         }
-        if (pulse<0) {feedback(u"未收到宿主心跳。请从 Win顺 插件页重新启用手势。"_s);return;}
+        if (pulse<0) {feedback(u"未收到宿主心跳。请从 LinuxShun 插件页重新启用手势。"_s);return;}
         const QString assistant=u"/usr/lib/linuxshun/WinShunMouse"_s;
         const QFileInfo exe(assistant);
         if (!exe.isFile() || !exe.isExecutable() || exe.ownerId()!=0 || exe.canonicalFilePath()!=assistant ||

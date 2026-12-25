@@ -1,0 +1,27 @@
+// 术语规则改不通顺的整句：{上游原文, 中文, 英文}。俄语界面用英文。
+{"Windows PowerShell", "PowerShell", "PowerShell"},
+{"Windows 终端（默认配置）", "系统默认终端", "Default terminal"},
+{"Windows、Program Files、AppData 等；文件很多，搜索会变慢", "系统、程序和用户数据目录等；文件很多，搜索会变慢", "System, program and user data folders. They contain many files and slow down searches."},
+{"系统文件夹;Program Files;AppData;Windows;node_modules", "系统文件夹;node_modules", "system folders;node_modules"},
+{"圆角;直角;方角;尖角;Win10;Windows 10;win10风格;经典;corner;rounded;square", "圆角;直角;方角;尖角;经典;corner;rounded;square", "corners;rounded;square;sharp;classic"},
+{"直角时窗口、菜单、按钮和输入框都不带圆角，和 Windows 10 一样", "直角时窗口、菜单、按钮和输入框都不带圆角", "Square corners on windows, menus, buttons and input fields"},
+{"简洁;简单;干净;精简;极简;隐藏;按钮;图标;来源;时间;底部;提示栏;文件名;Windows 11;Win11;minimal;clean", "简洁;简单;干净;精简;极简;隐藏;按钮;图标;来源;时间;底部;提示栏;文件名;minimal;clean", "simple;plain;clean;minimal;hide;buttons;icons;source;time;footer;hint bar;file name"},
+{"终端;命令行;命令提示符;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;terminal", "终端;命令行;命令提示符;PowerShell;pwsh;Konsole;bash;zsh;shell;terminal", "terminal;command line;PowerShell;pwsh;Konsole;bash;zsh;shell"},
+{"请选择 .exe 程序", "请选择可执行程序", "Choose an executable program"},
+{"请选择 .exe、.lnk、.bat、.cmd 或 .com 程序文件", "请选择可执行程序文件", "Choose an executable program file"},
+{"里面的程序（.exe 和快捷方式）像开始菜单里的软件一样搜得到；每个软件一个文件夹时也看下一层，有和文件夹同名的程序就只取它",
+ "里面的可执行程序像应用启动器里的软件一样搜得到；每个软件一个文件夹时也看下一层，有和文件夹同名的程序就只取它",
+ "Executable programs inside are found like apps in the application launcher. With a folder per program, the folders inside are searched too, taking only the program named after its folder where there is one"},
+{"让 Windows 用起来更顺手", "让 Linux 用起来更顺手", "Makes Linux smoother to use"},
+{"微信赞赏或爱发电，支持 Win顺", "LinuxShun 不接收捐赠", "LinuxShun does not accept donations"},
+{"如果 Win顺 帮到了你，欢迎请我喝瓶快乐水～", "LinuxShun 不接收捐赠", "LinuxShun does not accept donations"},
+// 说的是另一个产品 Mac顺，照原意保留。
+{"把 Windows 的顺手带到 Mac", "把 Windows 的顺手带到 Mac", "Windows habits on your Mac"},
+// 关于页的致谢要写原项目和原作者。
+{"LinuxShun fork 自 WinShun（作者 LingCore，MIT 许可证），感谢原作者。这是非官方移植。",
+ "LinuxShun fork 自 WinShun（作者 LingCore，MIT 许可证），感谢原作者。这是非官方移植。",
+ "LinuxShun is a fork of WinShun by LingCore (MIT License). Thanks to the original author. This is an unofficial port."},
+{"原项目 WinShun", "原项目 WinShun", "Original project: WinShun"},
+// 原作者的官网不再是反馈入口。
+{"有任何建议，或想对开发者说的话，欢迎到官网反馈", "有任何建议，或想对开发者说的话，欢迎到项目主页反馈", "Suggestions or a word for the developer are welcome on the project page"},
+{"进官网反馈", "去 GitHub 反馈", "Give feedback on GitHub"},

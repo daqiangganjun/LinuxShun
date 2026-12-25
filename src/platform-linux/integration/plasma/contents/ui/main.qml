@@ -22,7 +22,7 @@ PlasmoidItem {
     Layout.minimumHeight: 32
     Layout.preferredWidth: vertical ? 40 : length
     Layout.preferredHeight: vertical ? 44 : 40
-    toolTipMainText: "Win顺"
+    toolTipMainText: "LinuxShun"
     toolTipSubText: problem || "搜索文件和应用"
     Plasmoid.icon: "org.linuxshun.WinShun"
 
@@ -30,7 +30,7 @@ PlasmoidItem {
         DBus.SessionBus.asyncCall({service:"org.linuxshun.Search", path:"/Search",
             iface:"org.linuxshun.Search", member:method, arguments:args},
             reply => { root.problem = ""; if (success) success(reply.value) },
-            () => root.problem = "无法连接 Win顺，请检查安装和会话服务。")
+            () => root.problem = "无法连接 LinuxShun，请检查安装和会话服务。")
     }
     function refresh() {
         if (!owner.registered) { programs = []; return }
@@ -51,7 +51,7 @@ PlasmoidItem {
     Kicker.ContainmentInterface { id: containment }
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
-            text: "把 Win顺 固定到任务栏"
+            text: "把 LinuxShun 固定到任务栏"
             icon.name: "window-pin"
             enabled: root.launcher.length > 0
             onTriggered: containment.addLauncher(root, Kicker.ContainmentInterface.TaskManager, root.launcher)

@@ -20,7 +20,7 @@ QDBusMessage method(const QString& name,const QVariantList& arguments)
 }
 
 FocusShortcut::FocusShortcut(const QString& action,const QString& title,const QKeySequence& key,QObject* parent)
-    : QObject(parent), m_id{instanceId(),action,u"Win顺"_s,title}, m_keys{key}
+    : QObject(parent), m_id{instanceId(),action,u"LinuxShun"_s,title}, m_keys{key}
 {
     KGlobalAccel::self(); // 登记按键在 D-Bus 上的类型
     auto bus=QDBusConnection::sessionBus();

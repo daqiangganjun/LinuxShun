@@ -65,6 +65,7 @@ add_library(zstd_full STATIC ${zstd})
 target_compile_definitions(zstd_full PRIVATE ZSTD_DISABLE_ASM)
 target_include_directories(zstd_full PRIVATE ${repo}/third_party/zstd)
 
+include(brand/Brand.cmake)
 add_subdirectory(compat)
 add_subdirectory(core)
 add_subdirectory(desktop)
@@ -109,3 +110,11 @@ install(CODE [=[
     endforeach()
 ]=])
 endif()
+# 插件程序、命令行和 AI 说明里直接写在代码里的名称。
+brand_sources(app/AppAi.cpp app/AppPlugins.cpp app/DropPie.cpp app/PluginSettings.cpp app/main.cpp archive-plugin/main.cpp capture-plugin/PluginMain.cpp
+    cloudbackup-plugin/Cloud.cpp cloudbackup-plugin/main.cpp devtools-plugin/DevMain.cpp expander-plugin/main.cpp explorer-tabs-plugin/main.cpp
+    gestures-plugin/Gesture.cpp gestures-plugin/main.cpp gestures-plugin/editor/EditorMain.cpp kill-plugin/main.cpp
+    localsend-plugin/main.cpp mcp/McpTools.cpp mic-feedback-plugin/main.cpp modelview-plugin/ModelsMain.cpp
+    ocr-search-plugin/OcrMain.cpp plugin/AiBridge.cpp plugin/Host.cpp plugin/Manifest.cpp plugin/Programs.cpp plugin/Updates.cpp
+    semantic-plugin/main.cpp switches-plugin/platform/SwitchKeepAwake.cpp topmost-plugin/main.cpp
+    "${repo}/tests/tst_cli.cpp" "${CMAKE_BINARY_DIR}/cli/tst_mcp.cpp" "${CMAKE_BINARY_DIR}/app/upstream/tst_plugin.cpp")
