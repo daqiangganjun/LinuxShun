@@ -56,19 +56,24 @@ index_block(Initialize_Hidden [=[    m_hidden.store(hiddenOf(m_options.hidden));
     m_scope.store(std::make_shared<const Scope>(m_options.folders, m_options.extraFolders));]=])
 index_block(Initialize_Scope [=[    m_scope.store(std::make_shared<const Scope>(m_options.folders, m_options.extraFolders));]=] [=[    m_index.store(std::make_shared<FileIndex>());]=])
 index_block(Initialize_Content [=[    m_content = std::make_shared<ContentIndex>(indexfolder::contentPath(m_folder));]=] [=[    ShareIndexer::Source shareSource;]=])
-index_block(Options_Start [=[    m_accessDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_options.accessWaitMs);]=] [=[    m_shares->start();]=])
-index_block(Options_Timers [=[    m_saveTimer.start();]=] [=[    m_displayNamesWorker = std::jthread([this](std::stop_token stop) { displayNamesLoop(stop); });]=])
+index_block(Initialize_Shares [=[    // Shares go in once the local index is there: loaded, or read the first time.]=] [=[#else
+#include "IndexInit.inc"]=])
+index_block(Options_Start [=[    m_accessDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_options.accessWaitMs);]=] [=[    m_displayNamesWorker = std::jthread([this](std::stop_token stop) { displayNamesLoop(stop); });]=])
 index_block(Options_Rebuild [=[    prewarmSoon(kPrewarmAfterStart);
-}]=] [=[    m_shares->verifyAll();]=])
+}]=] [=[}
+
+void IndexService::setOptions(Options options)]=])
 index_block(Options_SetOptions [=[}
 
 void IndexService::setOptions(Options options)]=] [=[    if (!(options.content == m_options.content)) {]=])
-index_block(Options_Content [=[    if (!(options.content == m_options.content)) {]=] [=[        m_shareContent->wake(); // turned on, other types or limits: shares' files to read]=])
-index_block(Options_Pause [=[        if (scopeChanged)]=] [=[        if (!options.contentPaused)]=])
+index_block(Options_Content [=[    if (!(options.content == m_options.content)) {]=] [=[        if (scopeChanged)]=])
+index_block(Options_Pause [=[        if (scopeChanged)]=] [=[    }
+    if (options.contentWhenIdle != m_options.contentWhenIdle) {]=])
 index_block(Options_Idle [=[    }
-    if (options.contentWhenIdle != m_options.contentWhenIdle) {]=] [=[        if (!options.contentWhenIdle)]=])
+    if (options.contentWhenIdle != m_options.contentWhenIdle) {]=] [=[    }
+    if (!(options.shares == m_options.shares)) {]=])
 index_block(Options_Shares [=[    }
-    if (!(options.shares == m_options.shares)) {]=] [=[        m_shares->setOptions(std::move(options.shares)); // the local disks carry on]=])
+    if (!(options.shares == m_options.shares)) {]=] [=[        if (contentChanged) // a share's contents turned on or off: read, or let go at once (not 2 minutes later)]=])
 index_block(Options_RuleChanges [=[        if (contentChanged) // a share's contents turned on or off: read, or let go at once (not 2 minutes later)]=] [=[    if (rulesChanged) {]=])
 index_block(Options_UpdateRules [=[    if (rulesChanged) {]=] [=[    m_crawler.store(std::make_shared<const Crawler>(m_options.rules));
     bool scopeNeedsReplace = false;]=])
@@ -93,8 +98,9 @@ index_block(FolderStatus_Backoff [=[        launch(Pass::Volumes);
 void IndexService::resyncFoldersSoon(bool lost)]=] [=[            if (path.size() == 2)]=])
 index_block(FolderStatus_SetFolderStates [=[            statuses.push_back(std::move(s));]=] [=[#else
 #include "index/FolderStatus.inc"]=])
-index_block(Lifecycle_Close [=[    stopWorker();
-    m_watcher.store(nullptr);]=] [=[    m_shareContent->stop();]=])
+index_block(Lifecycle_Close [=[    m_shares->requestStop();]=] [=[}
+
+void IndexService::stopWorker()]=])
 index_block(Lifecycle_StopWorker [=[}
 
 void IndexService::stopWorker()]=] [=[    m_running = true;]=])

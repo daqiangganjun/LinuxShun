@@ -9,6 +9,9 @@
 #include "../WatchLimits.h"
 #include "PosixPath.h"
 #include "BoundedIo.h"
+#include "../network/Mounted.h"
+#include "RemoteCopy.h"
+#include "ShareLogin.h"
 #include <QFile>
 #include <QDateTime>
 #include <unistd.h>
@@ -121,6 +124,7 @@ QList<LinuxVolume> readVolumes(const QString& path)
         data.replace("\\040"," ").replace("\\011","\t").replace("\\012","\n").replace("\\134","\\");
         const auto root = posix::text(data.toStdString());
         const auto type = words.at(sep+1);
+        const bool network = mounted::networkType(type);
         const bool local = root==u"/" || ((words.at(sep+2).startsWith("/dev/") || type=="fuseblk")
             && (!type.startsWith("fuse") || type=="fuseblk") && type!="cifs" && !type.startsWith("nfs"));
         if (!local && !(root.startsWith(u"/media/") || root.startsWith(u"/run/media/") || root.startsWith(u"/mnt/")
@@ -132,7 +136,7 @@ QList<LinuxVolume> readVolumes(const QString& path)
         const bool external = root!=u"/" && (root.startsWith(u"/media/") || root.startsWith(u"/run/media/")
             || sys.contains(u"/usb") || (!sys.isEmpty() && removable.open(QIODevice::ReadOnly) && removable.read(1)=="1"));
         volumes.removeIf([&](const auto& previous){ return previous.root == root; });
-        volumes.push_back({root,external,local,device+u':' + QString::fromLatin1(words.front())});
+        volumes.push_back({root,external,local,device+u':' + QString::fromLatin1(words.front()),network});
     }
     return volumes;
 }
@@ -192,6 +196,15 @@ RootPlan selectRoots(IndexService::Options& options, const Settings& settings, c
     options.folders.emplace();
     for (const auto& volume : volumes) {
         QString reason;
+        // 网络挂载不随整盘收录，用户单独添加的文件夹才收录。
+        if (volume.network) {
+            plan.reasons.insert(volume.root,QString());
+            if (std::ranges::any_of(settings.indexFolderPaths(),[&](const auto& f){return f==volume.root.toStdWString();})) continue;
+            plan.blocked.append(volume.root);
+            options.rules.excludedPaths.push_back(volume.root.toStdWString());
+            options.hidden.excludedPaths.push_back(volume.root.toStdWString());
+            continue;
+        }
         if (!volume.local) reason = QCoreApplication::translate("ws::App","此挂载点不支持本地扫描。");
         else if (volume.external && !settings.includeRemovableDrives)
             reason = QCoreApplication::translate("ws::App","移动磁盘已停用，请在搜索范围中开启。");
@@ -205,8 +218,11 @@ RootPlan selectRoots(IndexService::Options& options, const Settings& settings, c
             options.hidden.excludedPaths.push_back(volume.root.toStdWString());
         }
     }
-    if (settings.indexScope == u"drives") plan.roots=plan.enabled;
-    else for (const auto& folder : settings.indexFolderPaths()) {
+    if (settings.indexScope == u"drives") {
+        plan.roots=plan.enabled;
+        for (const auto& folder : settings.indexFolderPaths())
+            if (mounted::network(folder)) plan.roots.append(QString::fromStdWString(folder));
+    } else for (const auto& folder : settings.indexFolderPaths()) {
         const auto name=QString::fromStdWString(folder);
         if (plan.problem(name).isEmpty()) plan.roots.append(name);
     }
@@ -233,6 +249,8 @@ QString rootProblem(const QString& path) { return currentPlan.problem(path); }
 
 std::unique_ptr<IndexService> IndexDesktop::create(const Settings& settings, IndexService::Options options)
 {
+    credentials::installNetwork(); // 索引线程启动前
+    net::setCopyFolder(Settings::dataDir() + u"/remote"_s);
     directory = settings.indexDir();
     context = new QObject;
     context->moveToThread(&worker);
@@ -284,6 +302,7 @@ void IndexDesktop::update(QObject* app, IndexService* service, const Settings& s
                 else {
                     service->setOptions(std::move(options));
                     if (refresh) {
+                        service->shares().networkChanged(); // 休眠期间服务器可能离开或回来
                         service->recheckUnreadyVolumes();
                         service->refreshVolumes();
                     }

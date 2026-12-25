@@ -13,10 +13,21 @@
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <objbase.h>
 
 #include <netlistmgr.h>
 
+#else
+#include "PosixPath.h"
+#include "ContentIo.h"
+#include "RemoteFs.h"
+constexpr unsigned long ERROR_FILE_TOO_LARGE = ws::net::kFileTooLarge;
+
+#include <sys/mman.h>
+#include <sys/resource.h>
+
+#endif
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -209,12 +220,17 @@ struct Fetch {
     ContentIndexer::FileText text; // as opened (stamp, size, time), or why not
     bool whole = false; // read to the end: the rest is the reader's
     std::string bytes; // a text file's
+#ifdef _WIN32
     win32::UniqueHandle file; // a document's, read through once, for the extractor
+#else
+    std::shared_ptr<posix::Fd> file; // 文档下载到没有名字的内存文件，交给提取进程
+#endif
 };
 
 void fetchInto(Fetch& f, const std::wstring& path, std::int64_t maxBytes, bool document)
 {
     ContentIndexer::FileText& t = f.text;
+#ifdef _WIN32
     win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
         nullptr));
@@ -287,6 +303,48 @@ void fetchInto(Fetch& f, const std::wstring& path, std::int64_t maxBytes, bool d
     bytes.resize(total);
     f.bytes = std::move(bytes);
     f.whole = true;
+#else
+    const unsigned long error = net::read(path,
+        [&](const net::Item& item) {
+            if (f.letGo)
+                return false;
+            t.bytes = static_cast<std::int64_t>(item.size);
+            t.written = item.written;
+            t.stamp = ContentIndex::stampOf(t.bytes, t.written);
+            if (t.bytes <= 0 || (maxBytes > 0 && t.bytes > maxBytes)
+                || (!document && item.size > kMaxTextBytes)) { // grown so since it was listed
+                t.outcome = ContentIndexer::Outcome::Empty;
+                t.large = t.bytes > 0;
+                return false;
+            }
+            if (document)
+                f.file = std::make_shared<posix::Fd>(::memfd_create("winshun-document", MFD_CLOEXEC));
+            f.whole = !document || f.file->fd >= 0;
+            return f.whole;
+        },
+        [&](std::string_view part) {
+            if (f.letGo || (!document && f.bytes.size() + part.size() > static_cast<std::size_t>(t.bytes)))
+                f.whole = false; // 放弃，或下载期间文件变大：稍后再读
+            else if (!document)
+                f.bytes.append(part);
+            for (; f.whole && document && !part.empty();) {
+                const ssize_t done = ::write(f.file->fd, part.data(), part.size());
+                if (done <= 0)
+                    f.whole = false;
+                else
+                    part.remove_prefix(static_cast<std::size_t>(done));
+            }
+            return f.whole;
+        });
+    if (error != 0) {
+        f.whole = false;
+        t.error = error;
+        const ReadError why = readErrorOf(error);
+        if (why == ReadError::Denied || why == ReadError::TooLarge)
+            t.outcome = ContentIndexer::Outcome::Empty; // will not change by itself
+        t.large = why == ReadError::TooLarge;
+    }
+#endif
 }
 
 } // namespace
@@ -334,7 +392,11 @@ Read readFile(std::wstring_view path, std::int64_t maxBytes, bool document, DocE
         x.written = written;
     };
     if (document) {
+#ifdef _WIN32
         t = ContentIndexer::extractDocument(f->file.get(), static_cast<std::uint64_t>(bytes), documents, cancelled);
+#else
+        t = ContentIndexer::extractDocument(posix::handle(f->file->fd), static_cast<std::uint64_t>(bytes), documents, cancelled);
+#endif
         opened(t);
         return out;
     }
@@ -371,6 +433,7 @@ bool meteredNetwork()
         return metered;
     askedAt = Clock::now();
     metered = false;
+#ifdef _WIN32
     // COM for the call alone: the share threads are ours.
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     INetworkCostManager* costs = nullptr;
@@ -386,6 +449,9 @@ bool meteredNetwork()
     }
     if (SUCCEEDED(com))
         ::CoUninitialize();
+#else
+    metered = net::metered();
+#endif
     return metered;
 }
 
@@ -470,7 +536,11 @@ bool ShareContent::planOf(EntryId root, const Source& s, const ContentIndexer::O
         return false;
     std::u16string name; // wpath() would end in '\'
     wtf8::decodeAppend(name, index.name(root));
+#ifdef _WIN32
     std::wstring path(name.begin(), name.end());
+#else
+    std::wstring path = wtf8::wview(name);
+#endif
     // Found before the lock was taken: renumbered since (a compaction), it is looked for again.
     if (!unc::equal(path, m_path))
         return false;
@@ -559,7 +629,11 @@ std::optional<ShareContent::Clock::duration> ShareContent::slice(std::stop_token
     if (m_progress.held)
         return finish(kHeld);
     ContentIndexer::Intake intake(&indexer);
+#ifdef _WIN32
     if (!intake.wants(rootPath + L"\\a"))
+#else
+    if (!intake.wants(posix::join(rootPath, L"a")))
+#endif
         return finish(30s); // not followed now: offline, read again, just turned on
     // WebClient stopped: Windows would have none of the files there (GitHub #114).
     if (m_webdav && !webdav::startClient(std::chrono::minutes(1), stop))
@@ -852,7 +926,11 @@ Indexer::Wake Indexer::wait(std::stop_token stop, Share& share, Clock::time_poin
 
 void Indexer::run(std::stop_token stop, Share& share)
 {
+#ifdef _WIN32
     ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#else
+    ::setpriority(PRIO_PROCESS, 0, 5); // Linux 上只影响当前线程
+#endif
     ShareContent content(share.path, m_times.readAgain);
     ShareContent::Source s;
     s.indexer = m_source.indexer;

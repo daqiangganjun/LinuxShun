@@ -377,7 +377,7 @@ bool ofType(const QString& path, bool isDir, const std::vector<std::string>& typ
 #ifdef _WIN32
     const qsizetype slash = std::max(path.lastIndexOf(u'\\'), path.lastIndexOf(u'/'));
 #else
-    const qsizetype slash = path.lastIndexOf(u'/');
+    const qsizetype slash = path.lastIndexOf(posix::separator(path));
 #endif
     if (!isDir && !hidden.names.empty() && nameMatchesAny(wtf8::fromUtf16(wtf8::view(path.sliced(slash + 1))), hidden.names))
         return false;
@@ -704,7 +704,7 @@ SearchResult fromDisk(const QString& path, const RecentOnDisk::Item& item)
 #ifdef _WIN32
     r.name = r.path.mid(r.path.lastIndexOf(u'\\') + 1);
 #else
-    r.name = r.path.mid(r.path.lastIndexOf(u'/') + 1);
+    r.name = r.path.mid(r.path.lastIndexOf(posix::separator(r.path)) + 1);
 #endif
     if (r.name.isEmpty())
         r.name = r.path;
@@ -1064,7 +1064,7 @@ SearchResults::iterator exactFirst(SearchResults::iterator begin, SearchResults:
 #ifdef _WIN32
             const qsizetype slash = r.path.lastIndexOf(u'\\');
 #else
-            const qsizetype slash = r.path.lastIndexOf(u'/');
+            const qsizetype slash = r.path.lastIndexOf(posix::separator(r.path));
 #endif
             if (slash >= 0 && slash + 1 < r.path.size())
                 return matcher.isExactName(QStringView(r.path).mid(slash + 1), true);
@@ -2188,14 +2188,15 @@ void SearchEngine::runNameSearch(const Job& job)
 #ifdef _WIN32
             if (!typedIn || request.regex || !(request.text.contains(u'\\') || request.text.contains(u'/')))
 #else
-            if (!typedIn || request.regex || !request.text.contains(u'/'))
+            if (!typedIn || request.regex || !request.text.contains(posix::separator(typedPath.folder)))
 #endif
                 return typedPath;
             const QString& folder = typedPath.folder;
 #ifdef _WIN32
             pathtext::TypedPath from = pathtext::splitTyped((folder.endsWith(u'\\') ? folder : folder + u'\\') + request.text);
 #else
-            pathtext::TypedPath from = pathtext::splitTyped((folder.endsWith(u'/') ? folder : folder + u'/') + request.text);
+            const QChar slash = posix::separator(folder);
+            pathtext::TypedPath from = pathtext::splitTyped((folder.endsWith(slash) ? folder : folder + slash) + request.text);
 #endif
             return from.folder.isEmpty() ? typedPath : from;
         }();
@@ -3090,7 +3091,7 @@ void SearchEngine::runDriveWalk(const Job& job)
 #else
             if (!volumeReadyNow(start)) continue;
             const PathProbe probed {};
-            const auto slash = start.rfind(L'/');
+            const auto slash = start.rfind(posix::separator(start));
 #endif
             if (slash != std::wstring::npos && slash + 1 < start.size()) {
                 std::string utf8Buf;
@@ -3854,7 +3855,7 @@ void SearchEngine::runContentSearch(const Job& job)
 #ifdef _WIN32
                     r.name = r.path.mid(r.path.lastIndexOf(u'\\') + 1);
 #else
-                    r.name = r.path.mid(r.path.lastIndexOf(u'/') + 1);
+                    r.name = r.path.mid(r.path.lastIndexOf(posix::separator(r.path)) + 1);
 #endif
                     r.modified = modified;
                     r.created = knownTime(created);

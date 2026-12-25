@@ -34,7 +34,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
-    IndexDesktop.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
+    IndexDesktop.cpp ShareLogin.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
     PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
 target_sources(WinShun PRIVATE ${app}/platform/TextRecognizer.cpp)
 add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
@@ -48,7 +48,7 @@ target_include_directories(linux_actions PRIVATE "${port}/plugins")
 qt_add_resources(WinShun switch_words PREFIX /winshun BASE "${core}" FILES "${core}/places.txt")
 target_include_directories(WinShun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
     "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
-target_link_libraries(linux_actions PUBLIC Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+target_link_libraries(linux_actions PUBLIC linux_network Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
 set_source_files_properties(DesktopShell.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
 add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:WinShun>" "${port}")
@@ -62,6 +62,7 @@ foreach(target IN ITEMS WinShun reuse_check linux_actions failure_test)
     target_link_libraries(${target} PRIVATE wscore Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network Qt6::Svg Qt6::CorePrivate Qt6::GuiPrivate)
 endforeach()
 file(GLOB qml_files CONFIGURE_DEPENDS "${app}/qml/*.qml")
+list(APPEND qml_files "${CMAKE_CURRENT_SOURCE_DIR}/ShareLogin.qml")
 include(LinuxSources.cmake)
 include(Pages.cmake)
 target_sources(WinShun PRIVATE SwitchPlaces.cpp)

@@ -5320,7 +5320,6 @@ QString SettingsEditor::resolveEnvPath(const QString& text) const
     return resolvedEnvPath(text);
 }
 
-#ifdef Q_OS_WIN
 void SettingsEditor::listServerShares(const QString& server)
 {
     const QString host = serverOf(u"\\\\"_s + server);
@@ -5371,7 +5370,6 @@ void SettingsEditor::signInToServer(const QString& server)
     if (!host.isEmpty())
         emit signInRequested(u"\\\\"_s + host);
 }
-#endif
 
 void SettingsEditor::setSignedIn(const QString& path, const QString& problem)
 {

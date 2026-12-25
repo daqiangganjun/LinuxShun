@@ -27,10 +27,15 @@ function(portable_cases target source)
         string(APPEND body "${method_code}")
     endforeach()
     string(APPEND body "};\nQTEST_GUILESS_MAIN(${target})\n#include \"${target}.moc\"\n")
+    string(REGEX REPLACE "@([A-Za-z0-9_]+)@" "@\\1\\\\u0040" body "${body}") # 免得被当成 CMake 变量
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.cpp" CONTENT "${body}" @ONLY)
     add_executable(${target} "${CMAKE_CURRENT_BINARY_DIR}/${target}.cpp")
     target_include_directories(${target} PRIVATE "${repo}/third_party/miniz")
     target_link_libraries(${target} PRIVATE test_results Qt6::Test miniz)
+    if(target MATCHES "network")
+        target_compile_definitions(${target} PRIVATE TEST_NETWORK)
+        target_link_libraries(${target} PRIVATE linux_network)
+    endif()
     if(target MATCHES "extract|detail")
         target_compile_definitions(${target} PRIVATE TEST_EXTRACT)
         target_link_libraries(${target} PRIVATE wsextract)
@@ -93,3 +98,14 @@ portable_cases(tst_index_service tst_core scheduledFolderCheck chosenFolderGone 
     changeWatcherSetTellSwitchesToWrites writeCountMovesWithWriters moveOnlyChange ownDataFolderIsSearchedByName
     ownWritesAreNoReasonToSave)
 target_compile_definitions(tst_index_service PRIVATE TEST_WALKED)
+
+# 网络共享：判断、重试、并发和内容读取都是上游的代码，跑上游的测试。
+upstream_block(netFixtures "${repo}/tests/tst_remotecontent.cpp" "// A server on 127.0.0.1 that answers each connection with" "class RemoteContentTest")
+upstream_block(smbFixture "${suite}" "// A server on 127.0.0.1 for share::probeAt" "class CoreTest : public QObject")
+portable_cases(tst_network_content tst_remotecontent webDavHosts webAddresses webClientStartsBackedOff davRefusalAtWebDavRoot
+    canonicalForms webDavUrls webDavServerAnswers webDavAddressesRaced readErrors stampsFromTheListing stampsAfterARead
+    planFromTheIndex remoteLimits readTextFiles shareContentSlices readAgainNotTooOften shareContentThreads shareThreadsNudged
+    localOffRemoteOn searchFromTheIndex)
+portable_cases(tst_network_shares tst_core uncPaths sharePassWidth sharePassDue uncExcludedPath shareProblems shareScanPause
+    shareServerRoot sharePassFailedSaysWhy shareRetry shareProbeRace shareReach shareActionSteps shareCheckFiles
+    shareOneAtATime shareServerAnswered shareWindowsMemory shareHearsay)

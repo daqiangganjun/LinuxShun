@@ -1,4 +1,6 @@
 #include "Desktop.h"
+#include "WebDav.h"
+#include "FileIndex.h"
 #include "ClipboardActions.h"
 #include "Backup.h"
 #include "FilePreview.h"
@@ -75,10 +77,14 @@ class TestNotifications final : public QObject {
 public:
     using QObject::QObject;
     int count = 0;
+    QStringList titles;
+signals:
+    void ActionInvoked(uint, const QString&);
 public slots:
     QStringList GetCapabilities() { return {u"body"_s}; }
-    uint Notify(const QString&, uint, const QString&, const QString&, const QString&, const QStringList&, const QVariantMap&, int)
+    uint Notify(const QString&, uint, const QString&, const QString& title, const QString&, const QStringList&, const QVariantMap&, int)
     {
+        titles << title;
         return ++count;
     }
     void CloseNotification(uint) {}
@@ -115,7 +121,7 @@ void startTestTray()
     watcher = new TestTray;
     watcher->setParent(qApp);
     auto bus = QDBusConnection::sessionBus();
-    if (!bus.registerObject(u"/org/freedesktop/Notifications"_s, new TestNotifications(watcher), QDBusConnection::ExportAllSlots)
+    if (!bus.registerObject(u"/org/freedesktop/Notifications"_s, new TestNotifications(watcher), QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals)
         || !bus.registerService(u"org.freedesktop.Notifications"_s))
         qFatal("Cannot register test notifications");
     if (!bus.registerObject(u"/StatusNotifierWatcher"_s, watcher, QDBusConnection::ExportAllContents)
@@ -225,6 +231,7 @@ public:
 #include "HostFlow.inc"
 #include "PreviewFlow.inc"
 #include "PageFlow.inc"
+#include "../network/ShareFlow.inc"
 #include "FocusFlow.inc"
 #include "InstalledMedia.inc"
 #include "../gestures/HostTest.inc"

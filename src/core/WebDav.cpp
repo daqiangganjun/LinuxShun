@@ -3,12 +3,12 @@
 #include "Unc.h"
 #include "Win32Util.h"
 
-#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 #include <windows.h>
 
+#ifdef _WIN32
 #include <evntprov.h>
 #endif
 
@@ -218,7 +218,6 @@ std::wstring urlOf(std::wstring_view path)
     return out;
 }
 
-#ifdef _WIN32
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -546,6 +545,7 @@ bool answers(std::wstring_view host, std::chrono::milliseconds timeout, bool fre
     return yes;
 }
 
+#ifdef _WIN32
 std::uint64_t fileSizeLimit()
 {
     static const std::uint64_t limit = [] {
@@ -571,6 +571,11 @@ int basicAuthLevel()
     return 1; // Windows' default
 }
 
+#else
+std::uint64_t fileSizeLimit() { return 0; } // 直接访问服务器，没有 WebClient 的整文件上限
+int basicAuthLevel() { return 2; } // http 地址由用户自己输入，登录窗口会说明密码不加密
+
+#endif
 bool httpSignInBlocked(std::wstring_view path)
 {
     if (!isWebDavPath(path))
@@ -715,6 +720,7 @@ bool wantsClearPassword(std::wstring_view path, std::chrono::milliseconds timeou
     return !schemes.empty() && std::ranges::all_of(schemes, [](const std::string& s) { return s == "basic"; });
 }
 
+#ifdef _WIN32
 bool clientDisabled()
 {
     // Asked by the settings page each time it shows the shares: remembered for 30 seconds.
@@ -805,6 +811,12 @@ void fire(const GUID& provider)
     ::EventUnregister(handle);
 }
 
+#else
+bool clientDisabled() { return false; }
+
+namespace {
+
+#endif
 // When a start last failed (mayStart). Never destroyed: a check's thread
 // that nothing waits for may start WebClient as Win顺 ends.
 struct Starts {
@@ -830,6 +842,7 @@ void startAgain()
     starts().failedAt.reset();
 }
 
+#ifdef _WIN32
 bool clientRunning()
 {
     return clientNow(false).state == SERVICE_RUNNING;
@@ -880,6 +893,15 @@ bool startClient(std::chrono::milliseconds wait, std::stop_token stop, Starter s
         c.state = clientNow(false).state;
     }
 }
-#endif
 
+#else
+bool clientRunning() { return true; }
+bool startClient(std::chrono::milliseconds, std::stop_token, Starter)
+{
+    std::lock_guard lock(starts().mutex);
+    starts().failedAt.reset();
+    return true;
+}
+
+#endif
 } // namespace ws::webdav

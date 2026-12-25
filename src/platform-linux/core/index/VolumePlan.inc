@@ -1,3 +1,7 @@
+        {
+            std::lock_guard lock(m_local->network.mutex);
+            for (const auto& [root, gone] : m_local->network.away) away.push_back({root, FolderStatus::State::Offline});
+        }
 #include "index/shared/VolumePlan_Offline.inc"
                 if (!contains(m_verifyOwed, f))
 #include "index/shared/VolumePlan_SelectRoots.inc"

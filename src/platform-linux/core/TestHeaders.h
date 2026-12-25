@@ -93,6 +93,28 @@ inline bool fileBacked(const void* address, std::size_t size)
 
 #include "QueuedResults.h"
 
+#ifdef TEST_NETWORK
+#include "RemoteContent.h"
+#include "RemoteFs.h"
+#include "ShareIndexer.h"
+#include "ShareLister.h"
+#include "ShareReach.h"
+#include "Unc.h"
+#include "WebDav.h"
+#include <QElapsedTimer>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <winsock2.h>
+#define closesocket(s) winsock::close(s)
+using namespace std::chrono_literals;
+constexpr unsigned long ERROR_FILE_TOO_LARGE = net::kFileTooLarge, ERROR_INVALID_DATA = 13;
+namespace {
+#include "netFixtures.inc"
+namespace {
+#include "smbFixture.inc"
+#endif
+
 #ifdef TEST_WALKED
 #include "localTree.inc"
 #include "localOptions.inc"

@@ -1,13 +1,13 @@
-set(core_files MissingFiles ArchiveTree IndexService IndexFolder Crawler ContentIndexer DocExtractor SearchEngine ContentIndex ContentScanner FileText PasteFile Download FileIndex LinkPage WebSuggest Unc WebDav ClipStore ContentDetails ContentPattern ContentReport DiagnosticLog Favorites
+set(core_files ShareIndexer ShareLister ShareReach RemoteContent MissingFiles ArchiveTree IndexService IndexFolder Crawler ContentIndexer DocExtractor SearchEngine ContentIndex ContentScanner FileText PasteFile Download FileIndex LinkPage WebSuggest Unc WebDav ClipStore ContentDetails ContentPattern ContentReport DiagnosticLog Favorites
     FuzzyMatch HiddenFolders History KeyChord NameSearch PathText Pinyin PinyinTable ProxyAddress
     Query QueryHistory Release RunLine SeasonalTheme SecretText SettingsMatch ShareWidth SwitchCommand
     SyntaxSpans TextUtil WebShortcut WinShunUri WorkerPool Wtf8)
 list(TRANSFORM core_files PREPEND "${core}/")
 list(TRANSFORM core_files APPEND ".cpp")
 upstream_block(cleanName "${core}/AppCatalog.cpp" "QString cleanAppName(QStringView" "bool portableHelper(")
-add_library(wscore STATIC ${core_files} Core.cpp Services.cpp DiskProbe.cpp UnsupportedCore.cpp WebCodec.cpp IndexStorage.cpp
+add_library(wscore STATIC ${core_files} Core.cpp DiskProbe.cpp UnsupportedCore.cpp WebCodec.cpp IndexStorage.cpp
     ${core}/IndexService.h ${core}/SearchEngine.h ${core}/AppCatalog.h ${core}/SystemCatalog.h)
-target_include_directories(wscore PUBLIC ${core} ${src}/extract PRIVATE . ${repo}/third_party/miniz)
+target_include_directories(wscore PUBLIC ${core} ${src}/extract ../network PRIVATE . ${repo}/third_party/miniz)
 target_link_libraries(wscore PUBLIC Qt6::Core Qt6::Sql linux_compat PRIVATE miniz)
 set_target_properties(wscore PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${generated}")
 
@@ -54,7 +54,7 @@ add_library(wsextract STATIC ${parsers} WebCodec.cpp)
 target_include_directories(wsextract PUBLIC ${src}/extract PRIVATE . ${pdfium}/include ${repo}/third_party/miniz)
 target_link_libraries(wsextract PUBLIC Qt6::Core linux_compat PRIVATE miniz "${pdfium}/lib/libpdfium.so")
 
-target_sources(wscore PRIVATE Scan.cpp ReadHandle.cpp BoundedIo.cpp Storage.cpp StableFile.cpp PosixPath.cpp ${core}/Snapshot.cpp)
+target_sources(wscore PRIVATE ../network/RemoteFs.cpp ../network/Mounted.cpp Scan.cpp ReadHandle.cpp BoundedIo.cpp Storage.cpp StableFile.cpp PosixPath.cpp ${core}/Snapshot.cpp)
 target_include_directories(wscore PUBLIC . PRIVATE ${repo}/third_party/zstd)
 target_link_libraries(wscore PRIVATE zstd_full)
 target_sources(wscore PRIVATE ExtractProcess.cpp ContentRead.cpp)
@@ -64,9 +64,6 @@ target_link_libraries(WinShunExtract PRIVATE wsextract -l:libarchive.so.13)
 set_target_properties(WinShunExtract index_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${generated}/bin")
 add_dependencies(wscore WinShunExtract)
 
-upstream_block(remoteStamp "${core}/RemoteContent.cpp" "namespace {
-
-// stampOf()" "ReadError readErrorOf(")
 set(catalog "${core}/AppCatalog.cpp")
 upstream_block(appConstants "${catalog}" "constexpr QStringView kLaunchPrefix" "// System.AppUserModel.")
 upstream_block(appHelpers "${catalog}" "const QStringList& programSuffixes()" "struct ComApartment {")
@@ -87,7 +84,6 @@ target_compile_definitions(tst_encoding PRIVATE WS_SOURCE_DIR="${repo}")
 add_executable(index_bench IndexBench.cpp)
 target_link_libraries(index_bench PRIVATE wscore Qt6::Test)
 target_compile_definitions(index_bench PRIVATE INDEX_BENCH_DIR="${generated}")
-upstream_block(shareRoot "${core}/ShareIndexer.cpp" "std::size_t ShareIndexer::dropUnknownRoots(" "void ShareIndexer::setStatus(")
 upstream_block(placePredicates "${core}/SystemCatalog.cpp" "bool windowsPlacesRead(" "void SystemCatalog::refresh(")
 upstream_block(recency "${catalog}" "double recency(" "std::vector<AppUse> windowsAppUses(")
 upstream_block(frequent "${catalog}" "std::vector<std::size_t> frequentApps(" "bool appTargetGone(")

@@ -58,8 +58,8 @@ int main(int argc, char** argv)
         || webcodec::decode("\x82\xa0", 932) != u"あ" || webcodec::decode("\xc7\xd1", 949) != u"한")
         return 10;
     unsigned long networkError = 0;
-    share::listShares(L"example.invalid", &networkError);
-    if (networkError != ERROR_NOT_SUPPORTED || share::classify(networkError, true) != share::Problem::Other)
+    share::listShares(L"127.0.0.1", &networkError); // 核心自己不带网络实现：报连不上，不能像空服务器
+    if (!networkError || !share::affectsShare(share::classify(networkError, true)))
         return 11;
     unc::DiskProbe probe;
     unsigned long code = 2;

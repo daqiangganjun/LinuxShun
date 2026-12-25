@@ -22,6 +22,7 @@
 #include "Settings.h"
 #include "CopySound.h"
 #include "platform/ClipboardWatcher.h"
+#include "platform/NetworkNotifier.h"
 #include "platform/TaskbarSearch.h"
 namespace ws { struct Desktop; }
 #endif

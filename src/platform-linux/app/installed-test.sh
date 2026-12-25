@@ -23,7 +23,7 @@ for file in Path(prefix).rglob('*'):
         sys.exit(f"Build path found in {file.name}")
 PY
 export LINUXSHUN_NO_LAN=1
-for tool in WinShun WinShunExtract WinShunCapture WinShunClipboard ws WinShunMcp; do
+for tool in WinShun WinShunExtract WinShunSmb WinShunCapture WinShunClipboard ws WinShunMcp; do
     exe=$prefix/bin/$tool
     if [[ $tool == WinShunCapture ]]; then exe=$prefix/lib/linuxshun/plugins/winshun.capture/$tool; fi
     ldd -r "$exe" >"$tool.ldd"

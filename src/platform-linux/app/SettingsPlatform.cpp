@@ -11,6 +11,9 @@
 #include "platform/SiteIcons.h"
 #include "platform/TaskbarSearchBox.h"
 #include "Unsupported.h"
+#include "Unc.h"
+#include <QPointer>
+#include <QThreadPool>
 #include "UiLanguage.h"
 #include <QStandardPaths>
 #include <unistd.h>
@@ -26,7 +29,6 @@ struct SettingsEditor::TaskbarWatch {};
     setProperty("globalHotkeysAvailable", false);
     setProperty("systemCatalogAvailable", false);
     setProperty("clipboardImportAvailable", true);
-    setProperty("shareDiscoveryAvailable", false);
     unsupported("SettingsEditor::TaskbarWatch");
 }
 SettingsEditor::~SettingsEditor() = default;
@@ -54,20 +56,16 @@ void SettingsEditor::setDoubleCtrlKey(const QString&) { unsupported("SettingsEdi
 #include "clipboardTap.inc"
 
 void SettingsEditor::startWslShare(int) { unsupported("SettingsEditor::startWslShare"); }
-void SettingsEditor::listServerShares(const QString& server)
+void SettingsEditor::refreshOnReturnAsync(bool, bool knownPlaces)
 {
-    unsupported("SettingsEditor::listServerShares");
-    emit serverSharesListed(server, {}, tr("Linux 版暂不支持枚举网络共享和 WSL 发行版"), false);
-}
-void SettingsEditor::signInToServer(const QString& server)
-{
-    unsupported("SettingsEditor::signInToServer");
-    setSignedIn(server, tr("Linux 版暂不支持登录网络共享"));
-}
-void SettingsEditor::refreshOnReturnAsync(bool, bool)
-{
-    // 不可用的源不发布空快照，保留已知目录、客户端及共享信息。
-    unsupported("SettingsEditor::refreshOnReturnAsync");
+    // 只有访问过的共享会在别处变化。任务栏、文件管理器等探测是 Windows 专用的。
+    if (!knownPlaces) return;
+    QThreadPool::globalInstance()->start([guard = QPointer<SettingsEditor>(this)] {
+        auto shares = unc::knownShares();
+        QMetaObject::invokeMethod(qApp, [guard, shares = std::move(shares)]() mutable {
+            if (guard) guard->applyKnownPlaces(std::move(shares), {}, Settings::knownFolders());
+        }, Qt::QueuedConnection);
+    });
 }
 
 std::vector<Settings::KnownFolder> Settings::knownFolders()

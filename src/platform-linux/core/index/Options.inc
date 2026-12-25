@@ -2,7 +2,6 @@
     setProperty("available", true);
     if (m_options.initialIndex) { setState(State::Ready); return; }
 #include "index/shared/Options_Start.inc"
-#include "index/shared/Options_Timers.inc"
 #include "index/shared/Options_Rebuild.inc"
 #include "index/shared/Options_SetOptions.inc"
     {
@@ -13,7 +12,6 @@
 #include "index/shared/Options_Pause.inc"
 #include "index/shared/Options_Idle.inc"
 #include "index/shared/Options_Shares.inc"
-        unsupported("ShareIndexer::setOptions");
 #include "index/shared/Options_RuleChanges.inc"
     std::unique_lock files(m_filesMutex);
     m_local->stable = false;

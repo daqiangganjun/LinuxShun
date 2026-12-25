@@ -55,6 +55,10 @@
     void initHotkeys();
     void tellLauncherFolders();
     void refreshIndexStatus();
+    void refreshShareStatuses();
+    void signInToServer(const QString& path, unsigned long error = 0, const QString& user = {});
+    std::vector<std::wstring> m_sharesBuilding;
+    std::unique_ptr<NetworkNotifier> m_network;
     bool m_foldersInEffect = false;
     void startWriter();
     void setupTray();

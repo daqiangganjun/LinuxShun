@@ -609,7 +609,7 @@ bool Crawler::isExcludedDir(std::wstring_view fullPath, std::wstring_view name) 
 #ifdef _WIN32
     const std::size_t slash = fullPath.find_last_of(L'\\');
 #else
-    const std::size_t slash = std::max<std::size_t>(1, fullPath.rfind(L'/'));
+    const std::size_t slash = std::max<std::size_t>(1, fullPath.rfind(posix::separator(fullPath)));
 #endif
     return slash != std::wstring_view::npos && holdsOnlyTheWay(fullPath.substr(0, slash)) && !listed(m_kept, fullPath);
 }
@@ -1125,7 +1125,7 @@ std::pair<std::wstring_view, std::wstring_view> splitPath(std::wstring_view path
         return {path, {}};
     return {path.substr(0, slash), path.substr(slash + 1)};
 #else
-    const auto slash = path.rfind(L'/');
+    const auto slash = path.rfind(posix::separator(path));
     if (slash == path.npos) return {path, {}};
     return {path.substr(0, std::max<std::size_t>(1, slash)), path.substr(slash + 1)};
 #endif

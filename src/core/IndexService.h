@@ -254,6 +254,7 @@ public:
         std::vector<std::wstring> unreadablePaths;
         std::vector<std::wstring> skippedMounts;
         std::uint64_t overflows = 0;
+        bool network = false; // 已挂载的网络目录：定时核对
 #endif
         bool operator==(const FolderStatus&) const = default;
     };
@@ -680,6 +681,10 @@ private:
     struct Local;
     std::unique_ptr<Local> m_local;
     void openLinuxStorage(const QString& folder);
+    std::vector<std::wstring> checkNetworkFolders(const Scope& scope, const FileIndex* index, std::stop_token stop);
+    void markNetworkFolders(FileIndex& index, std::vector<std::wstring>& folders);
+    void scheduleNetworkRetry();
+    unsigned m_networkRetry = 0;
     std::atomic<bool> m_storageFailed{false};
     std::atomic<qint64> m_lastSavedMs{0};
 #endif

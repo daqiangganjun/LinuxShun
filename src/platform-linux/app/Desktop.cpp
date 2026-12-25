@@ -15,6 +15,10 @@
 #include "clipboard/Restore.h"
 #include "../packaging/Session.h"
 #include "../integration/Bridge.h"
+#include "platform/NetworkNotifier.h"
+#include "Login.h"
+#include "Mounted.h"
+#include "ShareOpen.h"
 #include "AiSettings.h"
 #include "McpTools.h"
 #include "FavoritesSettings.h"
@@ -277,7 +281,7 @@ void App::initHotkeys()
 class ActionNotification final : public QObject {
     Q_OBJECT
 public:
-    explicit ActionNotification(QObject* parent, const QString& title, const QString& body, std::function<void()> action)
+    explicit ActionNotification(QObject* parent, const QString& title, const QString& body, const QString& icon, std::function<void()> action)
         : QObject(parent), callback(std::move(action))
     {
         auto bus = QDBusConnection::sessionBus();
@@ -286,7 +290,7 @@ public:
         bus.connect(service, path, service, u"ActionInvoked"_s, this, SLOT(invoked(uint,QString)));
         bus.connect(service, path, service, u"NotificationClosed"_s, this, SLOT(closed(uint,uint)));
         auto request = QDBusMessage::createMethodCall(service, path, service, u"Notify"_s);
-        request << QGuiApplication::applicationDisplayName() << 0u << u"system-software-update"_s << title << body
+        request << QGuiApplication::applicationDisplayName() << 0u << icon << title << body
             << QStringList{u"default"_s, tr("查看")} << QVariantMap{} << -1;
         auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
         connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* call) {
@@ -306,10 +310,10 @@ private:
     std::function<void()> callback;
 };
 
-void Desktop::showNotification(const QString& title, const QString& message, std::function<void()> clicked)
+void Desktop::showNotification(const QString& title, const QString& message, std::function<void()> clicked, const QString& icon)
 {
     if (!tray) { qWarning("No tray available for notification"); return; }
-    if (clicked) new ActionNotification(tray.get(), title, message, std::move(clicked));
+    if (clicked) new ActionNotification(tray.get(), title, message, icon, std::move(clicked));
     else tray->showMessage(title, message, QString());
 }
 QJsonObject Desktop::bindFavorites(const QStringList& keys, std::function<void(int)> fire)
@@ -427,11 +431,25 @@ void App::attachDesktop()
     auto& d = *m_desktop;
     auto* linkError = new QAction(qApp);
     qApp->setProperty("linkError", QVariant::fromValue(linkError));
+    qApp->setProperty("offerAction", QVariant::fromValue(std::make_shared<OfferAction>(
+        [this](const QString& title, const QString& text, std::function<void()> clicked) { m_messages->showNotification(title, text, std::move(clicked), u"folder-remote"_s); })));
     connect(linkError, &QAction::triggered, this, [] { showDesktopError(tr("无法打开链接，请检查地址和默认浏览器。")); });
     connect(m_index.get(), &IndexService::stateChanged, this, &App::showTrayMenu);
     connect(m_index.get(), &IndexService::stateChanged, this, &App::refreshIndexStatus);
     connect(m_index.get(), &IndexService::activityChanged, this, &App::refreshIndexStatus);
     connect(m_index.get(), &IndexService::foldersChanged, this, &App::refreshIndexStatus);
+    connect(m_index.get(), &IndexService::sharesChanged, this, &App::refreshShareStatuses);
+    m_network = std::make_unique<NetworkNotifier>([index = QPointer(m_index.get())] {
+        if (!index) return;
+        net::retryLogins();
+        index->shares().networkChanged();
+        // 已挂载但刚才没有应答的网络目录，换了网络后马上再试。
+        if (!mounted::awayRoots().empty()) QMetaObject::invokeMethod(index.data(), &IndexService::refreshVolumes, Qt::QueuedConnection);
+    });
+    auto* shareCounts = new QTimer(this);
+    shareCounts->setInterval(1000); // 首次读取时设置页上的条数
+    connect(shareCounts, &QTimer::timeout, this, [this] { if (settingsShown() && !m_desktop->stopping) refreshShareStatuses(); });
+    shareCounts->start();
     setupTray();
     connect(qApp->styleHints(),&QStyleHints::colorSchemeChanged,this,&App::refreshTrayBadge,Qt::QueuedConnection);
     d.note("startup",0);

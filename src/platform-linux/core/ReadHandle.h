@@ -16,5 +16,6 @@ public:
     int fd = -1;
 private:
     std::shared_ptr<Fd> m_owner;
+    std::wstring m_lane;
 };
 }

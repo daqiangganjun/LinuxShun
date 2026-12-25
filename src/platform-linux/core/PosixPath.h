@@ -18,6 +18,9 @@ bool under(std::wstring_view path, std::wstring_view root);
 bool forbidden(std::wstring_view path);
 std::wstring join(std::wstring_view parent, std::wstring_view name);
 std::wstring_view leaf(std::wstring_view path);
+// 本机路径用 "/"，服务器路径（"\\\\主机\\共享\\..."）用 "\\"。
+constexpr char16_t separator(QStringView path) { return path.startsWith(u"\\\\") ? u'\\' : u'/'; }
+constexpr wchar_t separator(std::wstring_view path) { return path.starts_with(L"\\\\") ? L'\\' : L'/'; }
 
 struct Fd {
     explicit Fd(int value = -1) : fd(value) {}

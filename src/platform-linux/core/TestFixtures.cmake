@@ -65,6 +65,10 @@ if(method STREQUAL "contentPlanLooksAtChangesOnly")
     fixture([[index->addRoot("C:")]] [[index->addRoot(tmp.path().toStdString())]])
 endif()
 
+if(method STREQUAL "searchFromTheIndex")
+    fixture([[sharePath + u"\\a.txt"_s]] [[sharePath + u"/a.txt"_s]])
+endif()
+
 if(target STREQUAL "tst_index_service")
     string(REPLACE [[\\]] "/" method_code "${method_code}")
     if(method STREQUAL "chosenFolderGone")

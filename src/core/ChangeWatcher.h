@@ -107,6 +107,7 @@ public:
     void managedByCrawler();
     void skip(const std::wstring& path);
     void shutdown();
+    void followShares(const std::vector<std::wstring>& roots);
     void ancestors(const std::wstring& root, const std::wstring& physical);
 #endif
 private:

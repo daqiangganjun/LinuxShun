@@ -79,7 +79,7 @@ struct Desktop {
     quint64 lastAction = 0;
     QList<qint64> latency;
     bool trayVisible() const { return bool(tray); }
-    void showNotification(const QString&, const QString&, std::function<void()> = {});
+    void showNotification(const QString&, const QString&, std::function<void()> = {}, const QString& icon = QStringLiteral("system-software-update"));
     QJsonObject bindFavorites(const QStringList&, std::function<void(int)>);
     bool stopping = false;
     QMetaObject::Connection focus;

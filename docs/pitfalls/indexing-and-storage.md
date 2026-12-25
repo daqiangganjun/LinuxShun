@@ -61,6 +61,16 @@
 - **远端内容索引：根比对、合并冲突、半读断网与 `changed` 风暴**：大小写、`\\wsl.localhost\`/`\\wsl$\` 与 `FileIndex::wpath` 尾 `\` 会导致字符串找不到根；整体合并（含空闲 `tidy`）期间远端提交会因文件数变化令合并白做；预读断网不交回错误会把残片永久记成无文字；`ShareIndexer::Callbacks::changed` 频繁触发重扫会反复长持读锁 → 根比对一律 `unc::equal`、路径取 `index.name(root)`；`ContentIndexer::mayReadRemote()` 在 `m_merging`（含 `tidy`）期返 false；`HardDisk::remote` 预读出错返 `FileText::error` 留待重试；`changed` 改调 `remotecontent::Indexer::statusesChanged()` 仅唤醒线程，由内容线程自查状态/根/索引/开关（避锁嵌套）并保固定周期截止时间不被推迟。
 - **Win10 LTSC 1809 缺少 `NotifyNetworkConnectivityHintChange`**：`NetworkNotifier` 静态导入 `iphlpapi.dll` 的该函数（Win10 2004 起才有，`_WIN32_WINNT=0x0A00` 拦不住）导致 1809 启动直接报错 → 高于 1809 的系统 API 一律 `GetProcAddress` 动态获取、缺则降级跳过（网卡与地址变化照常报），发布前用 `dumpbin /imports` 审计导入表。
 
+### Linux 移植
+
+- **libsmbclient 不能在一个进程里并发使用**：Ubuntu 26.04 的 4.23 没有导出 `smbc_thread_posix`，`talloc` 栈因此是整个进程共用的，多个上下文同时工作会互相踩；请求发出后也无法取消 → 每个连接用一个 `WinShunSmb` 进程（`network/SmbHelper.cpp`），取消和退出就是结束那个进程。
+- **服务器本机上的改动，Samba 只通知共享最上层的**：子目录里的改动收不到推送，要等定时核对 → 测试实时跟踪时改最上层的文件，或经 SMB 改。
+- **断开的挂载点看起来是空目录，失联的挂载会把线程卡在内核里** → 每个网络挂载用自己的线程池（`posix::ioLane`），不占本机磁盘的；每遍核对前先限时确认（`IndexService::checkNetworkFolders`），确认不了就停用并保留条目。条目带 `EntryFlag::Remote`，重启时据此认出没有挂上的网络目录。不要对这些路径用 inotify 或在界面线程 `stat`。
+- **Winsock 语义差异**：`select` 的第三个集合报告连接失败，Linux 报为可写并留下 `SO_ERROR`；关闭监听套接字不会唤醒 `accept` → 都在 `network/winsock2.h` 里补齐，上游探测代码原样编译。
+- **Qt 按 Latin-1 编码 HTTP Basic 密码**：中文密码必然登录失败 → `network/Dav.cpp` 遇到非 ASCII 密码时自己写 UTF-8 的请求头。
+- **KWallet 每次登录后都报锁定**：钱包已由 PAM 打开时，`Locked` 仍为真，要先调用一次 `Unlock` → 后台读不到密码时提示用户点“登录”，不当成没有保存过。
+- **`ksecretd` 约每 170 次读写有一次被拒**：共享密钥以零开头时它不把零算进去，公钥以 `0xff` 开头时它当成负数，两种情况得出的密钥都不同 → `common/SecretService.cpp` 避开这两种密钥，遇到就换一对重来。
+
 ## 搜索调度、查询语义、Everything 兼容与系统入口
 
 - **名字搜索排在内容扫描之后与 `UsnApplier` 隐藏锁链**：单线程 `SearchEngine` 会把名字搜索堵在慢内容扫描（卡在 Defender/HDD/`WinShunExtract`/读盘 `lookup`，仅文件间检查取消）与可移动盘查询后；分线后若 `UsnApplier::apply` 持 `FileIndex` 写锁调 `ContentIndex::markChanged`，仍会被旧扫描 `lookup` 的 `ContentIndex` 共享锁拖住而堵死名字读锁 → `SearchEngine::Lane` 拆成名字、内容/走盘、可移动盘（`drivesLoop` 跟踪 `m_latestNames` 不被“全部”后续内容请求冲掉）三线程并共用 `m_latest`；`UsnApplier::apply` 先释放 `FileIndex` 写锁再调 `markChanged`（`readJournal` 仍持日志锁保证不压缩、ID 不变）。
