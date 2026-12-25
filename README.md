@@ -1,12 +1,12 @@
 # LinuxShun · Linux 顺
 
-[daqiangganjun/LinuxShun](https://github.com/daqiangganjun/LinuxShun) 是 [LingCore/WinShun](https://github.com/LingCore/WinShun) 的非官方 Linux 分支（Fork），独立维护。目标是在 Linux 上保留原版的界面、设置和操作，只替换 Windows 底层接口，并持续合并主线更新。**目前正在移植，还没有可用的 Linux 版本。**
+[daqiangganjun/LinuxShun](https://github.com/daqiangganjun/LinuxShun) 是 [LingCore/WinShun](https://github.com/LingCore/WinShun) 的非官方 Linux 分支（Fork），独立维护。目标是在 Linux 上保留原版的界面、设置和操作，只替换 Windows 底层接口，并持续合并主线更新。**适用于 Ubuntu 26.04（KDE Plasma Wayland）的第一个版本正在真机试用，还没有发布。**
 
 [复刻进度](复刻进度.md) · [待讨论](待讨论.md) · 开发与测试环境：Ubuntu 26.04、KDE Plasma 6.6 Wayland、Qt 6.10
 
 感谢 LingCore 和 WinShun 的贡献者。版权归原作者所有，沿用 [MIT 许可](LICENSE)。以下是上游 WinShun 的原始文档，介绍的是 Windows 版。
 
-**English** · An unofficial, independently maintained Linux fork of WinShun. The port is in progress and there is no usable Linux build yet. The upstream Windows documentation follows.
+**English** · An unofficial, independently maintained Linux fork of WinShun. The first installable build for Ubuntu 26.04 (KDE Plasma Wayland) is being tested on real hardware and has not been released yet. The upstream Windows documentation follows.
 
 ---
 

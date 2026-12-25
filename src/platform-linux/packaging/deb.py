@@ -92,6 +92,7 @@ def documentation(prefix, version):
     man = prefix/'share/man/man1'
     man.mkdir(parents=True)
     summaries = ('search files and launch applications', 'extract document text',
+                 'connect to SMB shares',
                  'keep copied data available', 'search and control WinShun from the command line',
                  'relay Model Context Protocol messages over standard input and output',
                  'close a session and restore shortcuts before uninstalling')
