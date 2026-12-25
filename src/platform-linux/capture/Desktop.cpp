@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "WindowDecor.h"
 #include "Grabber.h"
 #include <mutex>
 #include "Unsupported.h"
@@ -75,8 +76,10 @@ void arrange(std::vector<Output>& outputs)
                 const auto b = outputs[index].logical;
                 for (const auto& before : outputs) {
                     const auto a = before.logical;
-                    if (last(a) >= side(b) && last(b) >= side(a) && end(a) == start(b))
-                        pos = std::max(pos, end(before.pixels) + start(b) - end(a));
+                    // 分数缩放的逻辑尺寸取整后，相邻两屏之间会差 1（2194 宽的屏右邻从 2195 起）。
+                    const int gap = start(b) - end(a);
+                    if (last(a) >= side(b) && last(b) >= side(a) && (gap == 0 || gap == 1))
+                        pos = std::max(pos, end(before.pixels));
                 }
             }
             for (int index : row) {
@@ -98,7 +101,7 @@ std::vector<Output> currentOutputs()
     std::vector<Output> outputs;
     for (auto* screen : QGuiApplication::screens()) {
         const auto rect = screen->geometry();
-        const auto scale = screen->devicePixelRatio();
+        const auto scale = decor::screenScale(screen);
         outputs.push_back({screen, screen->name(), rect, QRect({}, rect.size() * scale), scale, {}});
     }
     arrange(outputs);

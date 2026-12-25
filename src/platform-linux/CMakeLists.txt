@@ -65,6 +65,10 @@ add_library(zstd_full STATIC ${zstd})
 target_compile_definitions(zstd_full PRIVATE ZSTD_DISABLE_ASM)
 target_include_directories(zstd_full PRIVATE ${repo}/third_party/zstd)
 
+include(ScaledQml.cmake)
+add_custom_target(screen_scale_check ALL
+    COMMAND python3 "${port}/check-screen-scale.py" --build-dir "${generated}" VERBATIM)
+add_test(NAME screen_scale COMMAND python3 "${port}/check-screen-scale.py" --build-dir "${generated}")
 add_subdirectory(compat)
 add_subdirectory(core)
 add_subdirectory(desktop)

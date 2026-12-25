@@ -1140,6 +1140,9 @@ Settings Settings::defaults()
     d.renderer = defaultRenderer();
     d.transparency = lowMemory() ? u"off"_s : u"on"_s;
     d.corners = QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11 ? u"round"_s : u"square"_s;
+#ifdef __linux__
+    d.corners = u"round"_s;
+#endif
     if (removedByDeleting())
         d.explorerMenu = d.explorerPinPicture = d.explorerHangPicture = d.uriProtocol = false;
     return d;
@@ -1542,6 +1545,9 @@ void Settings::load()
     corners = readOrDefault(s, u"Appearance/Corners"_s, d.corners).trimmed().toLower();
     if (corners != u"round" && corners != u"square")
         corners = d.corners;
+#ifdef __linux__
+    windowDrawing = readOrDefault(s, u"Appearance/WindowDrawing"_s, d.windowDrawing).trimmed().toLower() == u"native" ? u"native"_s : u"self"_s;
+#endif
     uiStyle = readOrDefault(s, u"Appearance/UiStyle"_s, d.uiStyle).trimmed().toLower();
     if (uiStyle != u"brand" && uiStyle != u"tactile" && uiStyle != u"liquid")
         uiStyle = d.uiStyle;
@@ -2130,6 +2136,9 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Appearance/MaxRows"_s, maxRows);
     s.setValue(u"Appearance/UiFont"_s, uiFont);
     s.setValue(u"Appearance/Corners"_s, corners);
+#ifdef __linux__
+    s.setValue(u"Appearance/WindowDrawing"_s, windowDrawing);
+#endif
     s.setValue(u"Appearance/UiStyle"_s, uiStyle);
     s.setValue(u"Appearance/SeasonalTheme"_s, seasonalTheme);
     s.setValue(u"Appearance/SeasonalFullTheme"_s, seasonalFullTheme);

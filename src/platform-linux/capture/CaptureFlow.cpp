@@ -138,6 +138,7 @@ private slots:
     void mediaPerformance();
     void mediaWindow();
     void mediaCrash();
+    void realPixels();
     void selectedTranslation();
     void qrLink();
     void scriptCleanup();
@@ -1535,6 +1536,7 @@ int main(int argc, char** argv)
         } else window.showFullScreen();
         return app.exec();
     }
+    if (app.arguments().value(1) == u"--coordinates") return ws::captureplugin::showCoordinates(app);
     if (app.arguments().value(1) == u"--test-portal") {
         ws::captureplugin::TestPortal portal;
         return portal.start() ? app.exec() : 4;

@@ -437,15 +437,10 @@ Front bringToFront(QWindow* window, ShellFlyout)
     window->requestActivate();
     return Front::Direct;
 }
-bool nativeWindowCorners() { return false; }
-bool setRoundedCorners(bool on) { if (on) unsupported("win::setRoundedCorners"); return false; }
-bool roundedCorners() { return false; }
-bool nativeBorder(WindowShadow) { return false; }
 bool backdropSupported() { return false; }
 bool materialsEnabled() { return false; }
 bool energySaverOn() { unsupported("win::energySaverOn"); return false; }
 void setBackdropMaterial(BackdropMaterial) { unsupported("win::setBackdropMaterial"); }
-void styleFramelessWindow(QWindow* window, bool) { window->setFlag(Qt::FramelessWindowHint); }
 }
 
 void Placement::setRoomNeeded(int value)

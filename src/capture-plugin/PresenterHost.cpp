@@ -6,6 +6,7 @@
 #else
 #include "RecordingInput.h"
 #include "Panels.h"
+#include "../platform-linux/decor/WindowDecor.h"
 #endif
 #include "platform/IniStore.h"
 
@@ -76,7 +77,11 @@ QSize pixelsOf(QScreen* screen)
     if (const std::optional<QRect> r = monitorRect(screen))
         return r->size();
 #endif
+#ifdef __linux__
+    return (QSizeF(screen->geometry().size()) * ws::decor::screenScale(const_cast<QScreen*>(screen))).toSize();
+#else
     return (QSizeF(screen->geometry().size()) * screen->devicePixelRatio()).toSize();
+#endif
 }
 
 #ifdef Q_OS_WIN
@@ -131,7 +136,11 @@ PresenterHost::PresenterHost(QQmlEngine& engine, QString stateFile, QObject* par
     hooks.monitors = [] {
         QList<capture::Presenter::Monitor> list;
         for (QScreen* screen : QGuiApplication::screens())
+#ifdef __linux__
+            list.append({pixelsOf(screen), ws::decor::screenScale(screen)});
+#else
             list.append({pixelsOf(screen), screen->devicePixelRatio()});
+#endif
         return list;
     };
     hooks.screenAtPointer = [] {

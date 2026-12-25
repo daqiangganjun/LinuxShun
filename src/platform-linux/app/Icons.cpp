@@ -27,13 +27,16 @@
 using namespace Qt::StringLiterals;
 namespace ws {
 
+namespace {
+QString s_bundledFamily; // 空的字体设置就是它
+}
 QJsonObject uifont::initialize(bool freeType)
 {
     const auto path = bundledFont();
-    const auto family = QFontDatabase::applicationFontFamilies(addInterfaceFont(path, freeType)).value(0);
-    if (!family.isEmpty())
-        apply(family);
-    return {{u"family"_s, family}};
+    s_bundledFamily = QFontDatabase::applicationFontFamilies(addInterfaceFont(path, freeType)).value(0);
+    if (!s_bundledFamily.isEmpty())
+        apply({});
+    return {{u"family"_s, s_bundledFamily}};
 }
 
 QStringList uifont::families() { return QFontDatabase::families(); }
@@ -44,15 +47,12 @@ QString uifont::listedFamily(const QString& family)
             return name;
     return {};
 }
-bool uifont::available(const QString& family) { return !listedFamily(family).isEmpty(); }
+bool uifont::available(const QString& family) { return family.isEmpty() || !listedFamily(family).isEmpty(); }
 QString uifont::resolvedFamily(const QString& family)
 {
-    if (available(family))
-        return family;
-    for (auto candidate : {u"Noto Sans CJK SC"_s, u"Microsoft YaHei UI"_s})
-        if (available(candidate))
-            return candidate;
-    return QGuiApplication::font().family();
+    if (const auto listed = listedFamily(family); !listed.isEmpty())
+        return listed;
+    return s_bundledFamily.isEmpty() ? QGuiApplication::font().family() : s_bundledFamily;
 }
 void uifont::apply(const QString& family)
 {

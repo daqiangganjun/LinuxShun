@@ -200,6 +200,24 @@ adapt("点一下就粘贴，和 Windows 自带的剪贴板一样" "点一下就�
 adapt("像 Windows 自带的剪贴板，每条只显示复制的内容：" "每条只显示复制的内容：")
 adapt("Windows 设置里关掉了“动画效果”时，始终没有动画" "切换时使用窗口弹出动画")
 adapt("Windows 只给带阴影的窗口画圆角。搜索面板和其他窗口照常有阴影" "搜索面板和其他窗口照常有阴影")
+adapt([=[                SettingRow { // GitHub #412
+                    id: searchShadowRow]=] [=[                SettingRow {
+                    objectName: "windowDrawingRow"
+                    title: qsTr("应用绘制")
+                    description: qsTr("原生窗口：设置、编辑器和插件窗口改用系统的标题栏、边框和阴影，重新打开后生效。搜索框、剪贴板、菜单、提示和截图遮罩始终自绘")
+                    keywords: qsTr("应用绘制;原生窗口;自绘;标题栏;边框;装饰;decoration;native;frame;title bar").split(";")
+
+                    ScopeTabs {
+                        objectName: "windowDrawingTabs"
+                        readonly property var choices: ["self", "native"]
+                        labels: [qsTr("自绘制"), qsTr("原生窗口")]
+                        current: Math.max(0, choices.indexOf(window.editor.windowDrawing))
+                        onActivated: (index) => window.editor.windowDrawing = choices[index]
+                    }
+                }
+
+                SettingRow { // GitHub #412
+                    id: searchShadowRow]=])
 adapt("没找到 WinShunSearch.exe，重新安装 Win顺 就有了" "链接处理程序由桌面安装包注册")
 adapt("Windows 11 在“显示更多选项”里" "由文件管理器的服务菜单提供")
 adapt("例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面" "例如搜 report 时 report.pdf 排在文件夹 report 和 report.txt 前面")

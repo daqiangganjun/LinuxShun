@@ -1,4 +1,5 @@
 #pragma once
+#include "WindowDecor.h"
 #include "SavedFile.h"
 #include "DiagnosticLog.h"
 #include "CaptureApp.h"

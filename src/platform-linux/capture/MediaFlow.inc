@@ -398,3 +398,181 @@ void CaptureFlow::selectedTranslation()
     record(u"58-selection-translation"_s);
     app.closeCaptureOcr();
 }
+
+// 3840x2160 缩放 1.75 与 1920x1200 缩放 1.25 两块屏：输出必须是真实像素，内容位置误差不超过 1。
+namespace {
+// 蓝色通道放两个高位：屏 1 最大 14*9+8=134，屏 2 从 150 起。
+QRgb coordinate(int x,int y,int screen)
+{
+    return qRgb(x&255, y&255, screen*150 + (x>>8)*9 + (y>>8));
+}
+QImage coordinates(QSize size,int screen)
+{
+    QImage image(size,QImage::Format_RGB32);
+    for (int y=0;y<image.height();++y) {
+        auto* row=reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x=0;x<image.width();++x) row[x]=coordinate(x,y,screen);
+    }
+    return image;
+}
+int showCoordinates(QApplication& app)
+{
+    std::vector<std::unique_ptr<LayerImage>> surfaces;
+    int screen=0;
+    for (const auto& out : currentOutputs()) {
+        auto& surface=surfaces.emplace_back(std::make_unique<LayerImage>());
+        surface->image=coordinates(out.pixels.size(),screen++);
+        surface->place(out.pixels.topLeft(),true);
+        surface->show();
+    }
+    return app.exec();
+}
+QPoint decoded(QRgb p)
+{
+    const int high=qBlue(p)%150;
+    return {qRed(p) | (high/9)<<8, qGreen(p) | (high%9)<<8};
+}
+void near(const QImage& image,QRect expected,int screen,const char* what)
+{
+    qInfo()<<what<<"got"<<image.size()<<"expected"<<expected;
+    QVERIFY2(std::abs(image.width()-expected.width())<=1 && std::abs(image.height()-expected.height())<=1,what);
+    for (const QPoint at : {QPoint(2,2), QPoint(image.width()-3,image.height()-3)}) {
+        const auto pixel=image.pixel(at);
+        const QPoint source=decoded(pixel)-at;
+        QVERIFY2(int(qBlue(pixel)/150)==screen,what);
+        QVERIFY2(std::abs(source.x()-expected.x())<=1 && std::abs(source.y()-expected.y())<=1,
+                 qPrintable(u"%1: content starts at %2,%3"_s.arg(QString::fromLatin1(what)).arg(source.x()).arg(source.y())));
+    }
+}
+}
+
+void CaptureFlow::realPixels()
+{
+    if (!qEnvironmentVariableIsSet("MEDIA_FLOW")) QSKIP("Private PipeWire session required");
+    Protocol channel({});
+    CaptureApp app(channel,qApp->applicationDirPath(),work(u"pixels"_s));
+    app.standalone=true;
+    app.start({},false);
+    auto& ctrl=*app.m_capture;
+    capture=&app;
+    const auto outputs=currentOutputs();
+    QCOMPARE(outputs.size(),2u);
+    QCOMPARE(outputs[0].pixels.size(),QSize(3840,2160));
+    QCOMPARE(outputs[1].pixels.size(),QSize(1920,1200));
+    QCOMPARE(outputs[1].pixels.left(),3840); // 两屏的物理矩形不能重叠
+    // 图案放在另一个进程：长截图和录屏取帧时排除本进程的窗口。
+    QProcess pattern;
+    pattern.setProcessChannelMode(QProcess::ForwardedChannels);
+    pattern.start(qApp->applicationFilePath(),{u"--coordinates"_s});
+    QVERIFY(pattern.waitForStarted());
+    const auto stop=qScopeGuard([&] { pattern.terminate(); pattern.waitForFinished(2000); });
+    QTest::qWait(700);
+    const auto copied=[&] { return clipboardImage().convertToFormat(QImage::Format_RGB32); };
+    qint64 owner=0; // 每次复制由新进程持有剪贴板
+    const auto clear=[&] { owner=lastClipboardOwner(); };
+    const QRect logical(200,160,401,301); // 本屏内的逻辑坐标
+    for (int i=0;i<2;++i) {
+        const QPoint origin=outputs[i].logical.topLeft();
+        const double scale=outputs[i].scale;
+        route.move(origin.x()+logical.x(),origin.y()+logical.y());
+        // 整屏
+        ctrl.triggerWhole(Capture::Whole::Screen,u"copy"_s);
+        QTRY_VERIFY(!ctrl.busy());
+        QTRY_VERIFY(lastClipboardOwner()!=owner);
+        QTRY_COMPARE(copied().size(),outputs[i].pixels.size());
+        near(copied(),QRect({},outputs[i].pixels.size()),i,i ? "screen 2 full" : "screen 1 full");
+        if (QTest::currentTestFailed()) return;
+        clear();
+        // 框选
+        ctrl.trigger();
+        QTRY_VERIFY(ctrl.m_reported);
+        auto* window=ctrl.m_overlays[i].window.data();
+        QTRY_VERIFY(window->isExposed() && window->isActive());
+        route.move(origin.x()+logical.left(),origin.y()+logical.top());
+        route.button(true);
+        route.move(origin.x()+logical.center().x(),origin.y()+logical.center().y());
+        route.move(origin.x()+logical.right(),origin.y()+logical.bottom());
+        route.button(false);
+        QTRY_VERIFY(!ctrl.m_session.selectionRect().isEmpty());
+        overlay=window;
+        route.key(KEY_ENTER);
+        QTRY_VERIFY(!ctrl.busy());
+        const QRect expected(qRound(logical.x()*scale),qRound(logical.y()*scale),
+                             qRound(logical.width()*scale),qRound(logical.height()*scale));
+        QTRY_VERIFY(lastClipboardOwner()!=owner);
+        QTRY_VERIFY(!copied().isNull());
+        near(copied(),expected,i,i ? "screen 2 region" : "screen 1 region");
+        if (QTest::currentTestFailed()) return;
+        clear();
+        // 长截图首帧
+        ctrl.triggerLong();
+        QTRY_VERIFY(ctrl.m_reported);
+        route.move(origin.x()+logical.left(),origin.y()+logical.top());
+        route.button(true);
+        route.move(origin.x()+logical.center().x(),origin.y()+logical.center().y());
+        route.move(origin.x()+logical.right(),origin.y()+logical.bottom());
+        route.button(false);
+        QTRY_VERIFY(ctrl.m_long && ctrl.m_long->hasPreview());
+        ctrl.m_long->exportTo(LongCapture::Output::Copy);
+        QTRY_VERIFY(!ctrl.m_long || !ctrl.m_long->running());
+        QTRY_VERIFY(!pendingJobs);
+        QTRY_VERIFY(lastClipboardOwner()!=owner);
+        QTRY_VERIFY(!copied().isNull());
+        near(copied(),expected,i,i ? "screen 2 long" : "screen 1 long");
+        if (QTest::currentTestFailed()) return;
+        clear();
+        // 录屏一帧
+        ctrl.triggerRecord();
+        QTRY_VERIFY(ctrl.m_reported);
+        route.move(origin.x()+logical.left(),origin.y()+logical.top());
+        route.button(true);
+        route.move(origin.x()+logical.center().x(),origin.y()+logical.center().y());
+        route.move(origin.x()+logical.right(),origin.y()+logical.bottom());
+        route.button(false);
+        QTRY_VERIFY(ctrl.m_recorder && ctrl.m_recorder->visible());
+        auto& r=*ctrl.m_recorder;
+        const QSize region=r.region().size();
+        QVERIFY2(std::abs(region.width()-expected.width())<=1 && std::abs(region.height()-expected.height())<=1,
+                 qPrintable(u"record region %1x%2"_s.arg(region.width()).arg(region.height())));
+        r.setCountdown(false);
+        r.setSystemAudio(false);
+        r.setMicrophone(false);
+        r.setCursorTrail(false);
+        r.setMouseButtons(false);
+        r.setClickHighlights(false);
+        r.setKeys(Recorder::KeysOff);
+        route.move(origin.x()+20,origin.y()+20);
+        r.start();
+        QTRY_VERIFY_WITH_TIMEOUT(r.stage()==Recorder::Recording || r.stage()==Recorder::Failed,10000);
+        QVERIFY2(r.stage()==Recorder::Recording,qPrintable(r.error()));
+        QTest::qWait(600);
+        r.finish();
+        QTRY_VERIFY_WITH_TIMEOUT(!r.running(),7000);
+        const auto video=recording::probe(r.filePath()).value(u"streams"_s).toArray().first().toObject();
+        const QSize size(video.value(u"width"_s).toInt(),video.value(u"height"_s).toInt());
+        const auto frame=recording::decodeWith(u"ffmpeg"_s,{u"-v"_s,u"error"_s,u"-i"_s,r.filePath(),u"-frames:v"_s,u"1"_s,
+            u"-f"_s,u"rawvideo"_s,u"-pix_fmt"_s,u"bgra"_s,u"pipe:1"_s});
+        QCOMPARE(frame.size(),qsizetype(size.width())*size.height()*4);
+        const QImage first(reinterpret_cast<const uchar*>(frame.constData()),size.width(),size.height(),QImage::Format_RGB32);
+        QVERIFY(first.save(screens.filePath(u"60-record-%1.png"_s.arg(i))));
+        qInfo()<<"record"<<i<<"video"<<size<<"expected"<<expected.size();
+        QVERIFY(std::abs(size.width()-expected.width())<=1 && std::abs(size.height()-expected.height())<=1);
+        // 有损编码读不回坐标，比较与图案对应区域的平均差。
+        const QImage source=coordinates(outputs[i].pixels.size(),i).copy(QRect(expected.topLeft(),size));
+        // 绿色随行、红色随列变化：错开几个像素平均差就超限。跳过 256 处的回绕。
+        double rows=0,columns=0;
+        int count=0;
+        for (int y=8;y<size.height()-8;++y)
+            for (int x=8;x<size.width()-8;++x) {
+                const auto a=first.pixel(x,y), b=source.pixel(x,y);
+                if (qRed(b)<12 || qRed(b)>243 || qGreen(b)<12 || qGreen(b)>243) continue;
+                rows+=std::abs(qGreen(a)-qGreen(b));
+                columns+=std::abs(qRed(a)-qRed(b));
+                ++count;
+            }
+        qInfo()<<"record"<<i<<"mean difference"<<rows/count<<columns/count;
+        QVERIFY(count>0 && rows/count<2.5 && columns/count<4);
+        r.close();
+        clear();
+    }
+}

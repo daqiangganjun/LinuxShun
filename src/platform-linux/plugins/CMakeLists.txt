@@ -16,7 +16,7 @@ target_link_libraries(plugin_services PUBLIC plugin_sdk desktop_common Qt6::Gui 
 add_dependencies(official_plugins plugin_services)
 add_library(plugin_desktop STATIC Desktop.cpp)
 target_include_directories(plugin_desktop PUBLIC "${kde}/include" "${kde}/include/KWayland")
-target_link_libraries(plugin_desktop PUBLIC plugin_sdk Qt6::Gui Qt6::DBus -l:libKWaylandClient.so.6
+target_link_libraries(plugin_desktop PUBLIC window_frame plugin_sdk Qt6::Gui Qt6::DBus -l:libKWaylandClient.so.6
     -l:libLayerShellQtInterface.so.6 -l:libwayland-client.so.0)
 
 function(official id)
@@ -98,6 +98,7 @@ official(devtools ${dev}/DevMain.cpp ${types})
 target_link_libraries(WinShunDevTools PRIVATE json_tools wscapture)
 file(GLOB dev_qml CONFIGURE_DEPENDS "${dev}/qml/*.qml")
 winshun_window_qml(files images OWN ${dev_qml})
+scale_qml(files)
 qt_add_qml_module(WinShunDevTools URI WinShun VERSION 1.0 NO_GENERATE_QMLTYPES NO_PLUGIN NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" NO_CACHEGEN QML_FILES ${files} RESOURCES ${images})
 winshun_phosphor(WinShunDevTools)

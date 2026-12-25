@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "EdgeMark.h"
+#include "WindowDecor.h"
 using namespace Qt::StringLiterals;
 
 class Layer;
@@ -167,9 +168,10 @@ void HWND__::present(const QImage& image,POINT at,int alpha)
     QPicture frame;
     QPainter p(&frame);
     p.setOpacity(alpha/255.);
-    p.drawImage(0,0,image);
+    const QSize extent=image.deviceIndependentSize().toSize();
+    p.drawImage(QRect({},extent),framed ? ws::decor::framed(image,rounded?8:0) : image);
     p.end();
-    present(frame,image.size(),at);
+    present(frame,extent,at);
 }
 void HWND__::present(const QPicture& frame,QSize extent,POINT at)
 {
@@ -189,6 +191,7 @@ void HWND__::present(const QPicture& frame,QSize extent,POINT at)
         layer->picture=frame;
         layer->offset=box.topLeft()-area.topLeft();
         if (!layer->isVisible() || interactive || layer->size()!=area.size()) {
+            if (framed) layer->shadowRadius=rounded?8:0;
             layer->place(area);
         } else layer->update();
     }

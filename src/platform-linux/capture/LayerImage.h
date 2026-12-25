@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QPainter>
 #include <QRasterWindow>
+#include <cmath>
 
 namespace ws::capture {
 using Layer = LayerShellQt::Window;
@@ -31,7 +32,8 @@ public:
     {
         const auto out = nearest(currentOutputs(), origin + QPoint(image.width() / 2, image.height() / 2));
         scale = out.scale;
-        const QSize size = (image.size() / scale).expandedTo(QSize(1, 1));
+        // 向上取整，窗口容得下整幅图，绘制时才能一个像素对一个像素。
+        const QSize size = QSize(qCeil(image.width() / scale - 1e-6), qCeil(image.height() / scale - 1e-6)).expandedTo(QSize(1, 1));
         if (layer) {
             if (layer->screen() != out.screen) {
                 if (isVisible())
@@ -62,7 +64,9 @@ protected:
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         painter.fillRect(QRect({}, size()), Qt::transparent);
         painter.setOpacity(alpha);
-        painter.drawImage(QRect({}, size()), image);
+        const QSizeF exact = QSizeF(image.size()) / devicePixelRatio();
+        const bool fits = std::abs(exact.width() - width()) <= 1 && std::abs(exact.height() - height()) <= 1;
+        painter.drawImage(fits ? QRectF({}, exact) : QRectF(QPointF(), QSizeF(size())), image, QRectF({}, QSizeF(image.size())));
     }
 };
 }
