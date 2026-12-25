@@ -14,6 +14,8 @@ function(client_protocol target name xml)
 endfunction()
 
 target_sources(WinShun PRIVATE ModifierInput.cpp)
+target_sources(WinShun PRIVATE LayerDrag.cpp)
+client_protocol(WinShun relative-pointer "${kde}/share/wayland-protocols/unstable/relative-pointer/relative-pointer-unstable-v1.xml")
 client_protocol(WinShun keystate "${protocols}/keystate.xml")
 client_protocol(WinShun activity "${kde}/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml")
 target_link_libraries(WinShun PRIVATE -l:libwayland-client.so.0)

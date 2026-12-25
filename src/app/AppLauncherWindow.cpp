@@ -153,6 +153,9 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
     switch (shortcutAction(launcherShown(), m_window->isActive(), m_launcher->panel(),
         byShortcut && m_settings.shortcutAgain == u"panel", seenBy(m_launcherRevealedAt, at))) {
     case ShortcutAction::Hide:
+#ifdef __linux__
+        qInfo("Hiding launcher: shortcut pressed again");
+#endif
         hideLauncher();
 #ifdef _WIN32
         decided("hide");
@@ -1446,6 +1449,7 @@ void App::barSeen()
 
 #else
     if (!m_window || !m_window->isVisible()) return;
+    qInfo("Launcher hidden");
     m_launcher->setClosing(true);
     finishHidingLauncher();
 }

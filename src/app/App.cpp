@@ -1065,6 +1065,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_launcher->setPreview(m_preview.get());
     // Done with it (a result opened, a command run): hidden, unless pinned.
     connect(m_launcher.get(), &Launcher::dismissRequested, this, [this] {
+#ifdef __linux__
+        if (!m_launcher->pinned())
+            qInfo("Hiding launcher: result opened");
+#endif
         if (!m_launcher->pinned())
             hideLauncher();
 #ifdef _WIN32
@@ -1084,6 +1088,9 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         const HWND back = std::exchange(m_typingOrigin, {}).root;
         if (back && ::IsWindow(back) && m_window && m_window->isActive())
             ::SetForegroundWindow(back);
+#endif
+#ifdef __linux__
+        qInfo("Hiding launcher: escape");
 #endif
         hideLauncher();
     });

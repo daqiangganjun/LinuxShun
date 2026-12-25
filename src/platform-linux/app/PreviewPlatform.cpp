@@ -73,11 +73,13 @@ QRect linuxLauncherArea(QWindow* window)
 void placeLinuxPreview(QWindow* window,QWindow* owner,QRect area,bool standalone)
 {
     if (!area.isValid()) return;
+    if (window->property("dragPoint").isValid()) return;
     window->setProperty("userResize",false);
     if (standalone || QGuiApplication::platformName()!=u"wayland") {window->setGeometry(area);return;}
     using Layer=LayerShellQt::Window;
     auto* screen=owner ? owner->screen() : window->screen();
     auto* layer=Layer::get(window);
+    window->setProperty("previewLayer",true);
     layer->setScope(u"linuxshun-preview"_s);
     layer->setLayer(Layer::LayerOverlay);
     layer->setActivateOnShow(false);

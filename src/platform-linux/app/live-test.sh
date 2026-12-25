@@ -85,6 +85,11 @@ done
 SH
     chmod +x "$work/tools/sample.AppImage"
 fi
+if [[ ${4:-desktop} == search ]]; then
+    sed -i '/^\[Launcher\]/a ClearOnOpen=true' "$work/profile/WinShun/WinShun.ini"
+    mkdir -p "$work/owned/sub"
+    echo x >"$work/owned/sub/hello-nested.txt"
+fi
 status=0
 outputs="--width 1800 --height 1200"
 if [[ ${4:-desktop} == mixed ]]; then
@@ -117,7 +122,7 @@ NESTED_KWIN_ARGS="$outputs" "$port/nested-session.sh" "$work" bash -euc '
         kscreen-doctor output.1.position.0,0 output.2.scale.1.5 output.2.position.1600,0
     fi
     if [[ $3 == quota ]]; then export LINUXSHUN_WATCH_LIMIT=1; fi
-    if [[ $3 =~ ^(focus|stress|latency|mixed|indexing|instant|measure|quota)$ ]]; then args+=(--background); fi
+    if [[ $3 =~ ^(focus|stress|latency|mixed|indexing|instant|measure|quota|search)$ ]]; then args+=(--background); fi
     if [[ $3 == service || $3 == crash || $3 == conflict ]]; then
         exec bash "$4/lifecycle-test.sh" "$1" "$3"
     fi
