@@ -492,6 +492,9 @@ QJsonObject App::pluginLook() const
         {u"transparency"_s, m_settings.transparency}, {u"renderer"_s, m_settings.renderer},
         {u"glassTransparency"_s, m_settings.glassTransparency}, {u"glassClarity"_s, m_settings.glassClarity},
         {u"hoverTips"_s, m_settings.hoverTips && m_settings.hoverTipsInterface}, {u"rememberWindowSize"_s, m_settings.rememberWindowSize}};
+#ifdef __linux__
+    look.insert(u"windowDrawing"_s, m_settings.windowDrawing);
+#endif
     // The style's colours and radii, for plugins that draw without QML (see
     // docs/plugins.md, "外观"); none until the launcher's Theme is made.
     if (const QJsonObject native = SystemTheme::nativeLookJson(); !native.isEmpty())

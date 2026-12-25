@@ -1,4 +1,5 @@
 #pragma once
+#include "WindowDecor.h"
 #include "SystemTheme.h"
 #include "../BundledFont.h"
 #include "StyleHook.h"

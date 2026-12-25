@@ -144,6 +144,8 @@ public:
         if (fmt->elide) s=QFontMetricsF(*f).elidedText(s,Qt::ElideRight,r.Width);
         int flags=(fmt->center?Qt::AlignHCenter:Qt::AlignLeft)|(fmt->middle?Qt::AlignVCenter:Qt::AlignTop);
         if (!(fmt->flags&StringFormatFlagsNoWrap) && !fmt->center) flags|=Qt::TextWordWrap;
+        // 中文走后备字体时比主字体的行高高，按行高裁剪会切掉下沿。
+        if (fmt->flags&StringFormatFlagsNoWrap) flags|=Qt::TextDontClip;
         p.drawText(QRectF(r),flags,s);
     }
 };
@@ -174,6 +176,7 @@ struct HWND__: QObject {
     ~HWND__();
     Callback handler;
     bool interactive;
+    bool framed=false, rounded=true; // 卡片：圆角、细边、阴影
     POINT origin{};
     QSize size;
     QMap<UINT_PTR,QTimer*> timers;

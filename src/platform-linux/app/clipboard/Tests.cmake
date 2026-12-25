@@ -25,6 +25,8 @@ clipboard_test(tst_clipimage ${app}/ClipImage.cpp ${app}/ClipThumbnailProvider.c
 target_compile_definitions(tst_clipimage PRIVATE WINSHUN_TEST_DATA="${repo}/tests/data" WINSHUN_QML_DIR="${app}/qml")
 target_link_libraries(tst_clipimage PRIVATE wscapture)
 set_tests_properties(tst_clipimage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+scale_qml(qml_files)
+scale_qml(themes BASE "${app}/qml")
 qt_add_resources(tst_clipimage clip_qml PREFIX /qt/qml/WinShun FILES ${qml_files})
 qt_add_resources(tst_clipimage clip_themes PREFIX /qt/qml/WinShun BASE "${app}/qml" FILES ${themes})
 add_executable(clipboard_storage clipboard/StorageTest.cpp clipboard/Exports.cpp ${core}/ClipStore.cpp ${app}/ClipFiles.cpp clipboard/Restore.cpp ProfileSafety.cpp BackupIO.cpp

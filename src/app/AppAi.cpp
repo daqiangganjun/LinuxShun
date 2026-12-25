@@ -15,6 +15,7 @@
 #include "AiScreen.h"
 #include "Confirmation.h"
 #include "ScreenFiles.h"
+#include "../platform-linux/decor/WindowDecor.h"
 #include <QStandardPaths>
 #include <QSaveFile>
 #include <QKeySequence>
@@ -293,7 +294,7 @@ void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function
     const int number = static_cast<int>(screens.indexOf(screen)) + 1;
     // Its pixels as Windows has them: logical size × scale rounds (1707 × 1.5 = 2561).
 #ifdef __linux__
-    const QSize pixels = screen->size()*screen->devicePixelRatio();
+    const QSize pixels = screen->size()*ws::decor::screenScale(screen);
 #else
     MONITORINFO info {.cbSize = sizeof(MONITORINFO)};
     ::GetMonitorInfoW(static_cast<HMONITOR>(native->handle()), &info);
@@ -669,7 +670,11 @@ QJsonObject App::aiFacts() const
         facts.insert(u"memory_gb"_s, static_cast<int>(std::llround(static_cast<double>(memory.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0))));
 #endif
     if (const QScreen* screen = QGuiApplication::primaryScreen())
+#ifdef __linux__
+        facts.insert(u"primary_monitor_scale_percent"_s, static_cast<int>(std::lround(ws::decor::screenScale(const_cast<QScreen*>(screen)) * 100)));
+#else
         facts.insert(u"primary_monitor_scale_percent"_s, static_cast<int>(std::lround(screen->devicePixelRatio() * 100)));
+#endif
 #ifdef __linux__
     QJsonArray managers;
     if (!QStandardPaths::findExecutable(u"dolphin"_s).isEmpty()) managers.append(u"dolphin"_s);

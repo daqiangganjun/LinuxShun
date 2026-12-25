@@ -142,6 +142,14 @@ class Reminder final : public QObject {
         auto layout = layoutPill(rectOf(s->availableGeometry()),96,QFontMetrics(fontOf(14)).horizontalAdvance(label),
                                  20,widths(buttons,13),m_look.rounded);
         pill->draw = [this,layout,label,buttons](QPainter& p) {
+            // 画面四周留有余量，阴影照上游 break-plugin/Ui.cpp 自己画。
+            const auto body = rectOf(layout.body);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0,0,0,m_light ? 10 : 18));
+            for (int i = 4; i > 0; --i) {
+                const double grow = std::min<double>(layout.margin, i * 1.5);
+                p.drawRoundedRect(body.adjusted(-grow,-grow+2,grow,grow+2),layout.bodyRadius+grow,layout.bodyRadius+grow);
+            }
             auto ink = QColor::fromRgba(m_look.ink ? m_look.ink : m_light ? 0xff222222 : 0xffffffff);
             p.setPen(QColor::fromRgba(m_look.edge ? m_look.edge : 0x30000000));
             p.setBrush(QColor::fromRgba(m_look.background ? m_look.background : m_light ? 0xffffffff : 0xff242424));

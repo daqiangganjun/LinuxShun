@@ -9,6 +9,7 @@
 #include <shellscalingapi.h>
 #else
 #include "Drawing.h"
+#include "WindowDecor.h"
 #include "Unsupported.h"
 #endif
 
@@ -137,6 +138,9 @@ struct DpiScope {};
 struct Screen {
     RECT work {0, 0, 1920, 1080};
     double scale = 1;
+#ifdef __linux__
+    double ratio = 1; // 坐标是逻辑像素，画面按这块屏的真实像素画
+#endif
 };
 
 // The work area and the scale (its DPI over 96) of the monitor `at` is on.
@@ -154,6 +158,10 @@ Screen screenAt(POINT at)
     UINT dpiY = 96;
     if (SUCCEEDED(::GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) && dpiX > 0)
         screen.scale = dpiX / 96.0;
+#else
+    for (auto* output : QGuiApplication::screens())
+        if (output->geometry().contains(at.x, at.y))
+            screen.ratio = ws::decor::screenScale(output);
 #endif
     return screen;
 }
@@ -260,11 +268,13 @@ void raise(HWND window)
 }
 #else
 struct Surface : QImage {
+    double ratio=1;
     const void* bits() const {return constBits();}
     void* bits(){return QImage::bits();}
     bool ensure(int w,int h) {
         if (w<=0 || h<=0 || w>16384 || h>16384) return false;
-        static_cast<QImage&>(*this)=QImage(w,h,QImage::Format_ARGB32_Premultiplied);
+        static_cast<QImage&>(*this)=QImage((QSizeF(w,h)*ratio).toSize(),QImage::Format_ARGB32_Premultiplied);
+        setDevicePixelRatio(ratio);
         return !isNull();
     }
     void reset(){static_cast<QImage&>(*this)=QImage();}
@@ -313,6 +323,9 @@ public:
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+#ifdef __linux__
+        g.p.scale(surface.devicePixelRatio(), surface.devicePixelRatio());
+#endif
     }
 
 private:
@@ -551,6 +564,9 @@ void blurAlpha(Surface& surface, int radius)
     const int w = surface.width();
     const int h = surface.height();
     BYTE* bits = static_cast<BYTE*>(surface.bits());
+#ifdef __linux__
+    radius = std::max(1, static_cast<int>(std::lround(radius * surface.devicePixelRatio())));
+#endif
     const std::size_t count = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
     std::vector<std::uint8_t> plane(count);
     std::vector<std::uint8_t> other(count);
@@ -832,7 +848,7 @@ bool styleFrame(HWND window, const Look& look)
     return nativeBorder;
 }
 #else
-bool styleFrame(HWND,const Look&){return false;}
+bool styleFrame(HWND window,const Look& look){window->framed=true;window->rounded=look.rounded;return true;}
 #endif
 
 void drawWindowEdge(Gdiplus::Graphics& g, int width, int height, double scale, std::uint32_t argb)
@@ -1317,6 +1333,9 @@ void Cards::Impl::flash(POINT at, NoteIcon noteIcon, const std::wstring& leadTex
     const int mainShown = trim ? std::max(0, widest - leadW) : mainW;
     const int width = padX + iconSize + gap + leadW + mainShown + padX;
     const RECT spot = place(at, width, height, offset, screen.work);
+#ifdef __linux__
+    note.surface.ratio = screen.ratio;
+#endif
     if (!note.surface.ensure(width + 2 * margin, height + 2 * margin)) {
         hideNote(); // not the last one, left up with no timer
         return;
@@ -1495,6 +1514,9 @@ void Cards::Impl::layoutCard()
 
 void Cards::Impl::drawCard()
 {
+#ifdef __linux__
+    card.surface.ratio = card.screen.ratio;
+#endif
     if (!card.surface.ensure(card.size.cx, card.size.cy))
         return;
     const double s = card.screen.scale;
@@ -1901,6 +1923,9 @@ void Cards::Impl::layoutBubble()
 
 void Cards::Impl::drawBubble()
 {
+#ifdef __linux__
+    bubble.surface.ratio = bubble.screen.ratio;
+#endif
     if (!bubble.surface.ensure(bubble.size.cx, bubble.size.cy))
         return;
     const double s = bubble.screen.scale;
@@ -2160,6 +2185,9 @@ void Cards::Impl::openBar(POINT from, POINT to, std::vector<BarButton> buttons, 
 
 void Cards::Impl::drawBar()
 {
+#ifdef __linux__
+    bar.surface.ratio = bar.screen.ratio;
+#endif
     if (!bar.surface.ensure(bar.size.cx, bar.size.cy))
         return;
     const double s = bar.screen.scale;

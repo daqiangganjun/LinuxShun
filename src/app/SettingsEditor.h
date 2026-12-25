@@ -483,6 +483,9 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString uiFontPreview READ uiFontPreview NOTIFY changed FINAL)
     Q_PROPERTY(bool fontRestartRequired READ fontRestartRequired NOTIFY changed FINAL)
     Q_PROPERTY(QString corners READ corners WRITE setCorners NOTIFY changed FINAL) // round | square
+#ifdef __linux__
+    Q_PROPERTY(QString windowDrawing READ windowDrawing WRITE setWindowDrawing NOTIFY changed FINAL) // self | native
+#endif
     Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY changed FINAL) // fluent | brand | tactile | liquid
     Q_PROPERTY(QString seasonalTheme READ seasonalTheme WRITE setSeasonalTheme NOTIFY changed FINAL) // auto | off | christmas | spring
     Q_PROPERTY(bool seasonalFullTheme READ seasonalFullTheme WRITE setSeasonalFullTheme NOTIFY changed FINAL)
@@ -933,6 +936,16 @@ public:
     Q_INVOKABLE QVariantMap stepUiSize(int delta);
     QString corners() const { return m_settings.corners; }
     void setCorners(const QString& corners);
+#ifdef __linux__
+    QString windowDrawing() const { return m_settings.windowDrawing; }
+    void setWindowDrawing(const QString& drawing)
+    {
+        if (m_settings.windowDrawing == drawing || (drawing != u"self" && drawing != u"native"))
+            return;
+        m_settings.windowDrawing = drawing;
+        commit();
+    }
+#endif
     QString uiStyle() const { return m_settings.uiStyle; }
     void setUiStyle(const QString& style);
     QString seasonalTheme() const { return m_settings.seasonalTheme; }

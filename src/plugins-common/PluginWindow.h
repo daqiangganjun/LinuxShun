@@ -4,6 +4,9 @@
 
 #include "FontFile.h"
 #include "SystemTheme.h"
+#ifdef __linux__
+#include "WindowDecor.h"
+#endif
 
 #include <QDir>
 #include <QFont>
@@ -125,10 +128,19 @@ inline QString uiFontFile(const QString& appDir) { return appDir + QStringLitera
 inline void applyLook(const QJsonObject& look)
 {
     const QString theme = look.value(u"themeSetting").toString();
+#ifdef __linux__
+    ws::decor::setColorScheme(theme == u"dark" ? Qt::ColorScheme::Dark
+            : theme == u"light"                 ? Qt::ColorScheme::Light
+                                                : Qt::ColorScheme::Unknown);
+#else
     QGuiApplication::styleHints()->setColorScheme(theme == u"dark" ? Qt::ColorScheme::Dark
             : theme == u"light"                                    ? Qt::ColorScheme::Light
                                                                    : Qt::ColorScheme::Unknown);
+#endif
     ws::SystemTheme::setRoundedCorners(look.value(u"corners").toString(QStringLiteral("round")) == u"round");
+#ifdef __linux__
+    ws::decor::setNativeWindows(look.value(u"windowDrawing").toString() == u"native");
+#endif
     ws::SystemTheme::setUiSize(look.value(u"uiSize").toString(QStringLiteral("standard")));
     ws::SystemTheme::setUiStyle(look.value(u"uiStyle").toString());
     ws::SystemTheme::setGlassAppearance(look.value(u"glassTransparency").toInt(50), look.value(u"glassClarity").toInt(50));

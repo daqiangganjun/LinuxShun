@@ -25,6 +25,7 @@
 #include <shlobj.h>
 #else
 #include "PiePlatform.h"
+#include "../platform-linux/decor/WindowDecor.h"
 #include <QFileInfo>
 #include <QCursor>
 #include <QStorageInfo>
@@ -494,7 +495,11 @@ bool DropPie::lay(POINT pt)
     m_count = 0;
     m_plain = false;
     m_itemsDrive.clear();
+#ifdef __linux__
+    m_dpr = ws::decor::screenScale(screen);
+#else
     m_dpr = screen->devicePixelRatio();
+#endif
     m_warped.invalidate();
     m_lastAt = pt;
     refreshBlocks();
@@ -563,7 +568,11 @@ void DropPie::preview(POINT pt, int hovered)
     m_count = 1;
     m_plain = false;
     m_itemsDrive.clear();
+#ifdef __linux__
+    m_dpr = ws::decor::screenScale(screen);
+#else
     m_dpr = screen->devicePixelRatio();
+#endif
     m_lastAt = pt;
     m_trace.clear();
     refreshBlocks();
@@ -791,7 +800,11 @@ QRect DropPie::place(QScreen* screen, POINT pt)
     const QRectF work = area.translated(-placement.centre);
     const QRect rect = pie::windowRect(placement.centre,
         m_layout.reach.united(statusBox).united(starBox).united(pointer).united(work), wholeOf(screen),
+#ifdef __linux__
+        ws::decor::screenScale(screen));
+#else
         screen->devicePixelRatio());
+#endif
     m_centre = placement.centre - rect.topLeft();
     m_statusRect = statusBox.translated(m_centre);
     m_starRect = starBox.translated(m_centre);
@@ -970,7 +983,11 @@ void DropPie::follow(POINT pt)
     QScreen* screen = screenAt(pt);
     if (!screen || !m_window)
         return;
+#ifdef __linux__
+    m_dpr = ws::decor::screenScale(screen);
+#else
     m_dpr = screen->devicePixelRatio();
+#endif
     const QRect rect = place(screen, pt);
     if (rect != m_window->geometry())
         m_window->setGeometry(rect);

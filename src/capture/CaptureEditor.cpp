@@ -5,6 +5,9 @@
 #include "CaptureSession.h"
 #include "Geometry.h"
 #include "PictureWrite.h"
+#ifdef __linux__
+#include "../platform-linux/decor/WindowDecor.h"
+#endif
 
 #include <QCursor>
 #include <QDebug>
@@ -528,7 +531,11 @@ QScreen* CaptureEditor::targetScreen() const
 {
     if (m_origin == editview::Origin::Pin && !m_pin.picture.isEmpty()) {
         for (QScreen* screen : QGuiApplication::screens()) {
+#ifdef __linux__
+            if (physical(screen->geometry(), ws::decor::screenScale(screen)).contains(m_pin.picture.center()))
+#else
             if (physical(screen->geometry(), screen->devicePixelRatio()).contains(m_pin.picture.center()))
+#endif
                 return screen;
         }
     }
@@ -541,7 +548,11 @@ bool CaptureEditor::begin(annot::Project project, Origin origin)
     m_origin = origin;
     setPinMode(origin == Origin::Pin);
     const QScreen* screen = m_window ? targetScreen() : nullptr;
+#ifdef __linux__
+    const qreal deviceDpr = screen ? ws::decor::screenScale(const_cast<QScreen*>(screen)) : m_dpr;
+#else
     const qreal deviceDpr = screen ? screen->devicePixelRatio() : m_dpr;
+#endif
     const annot::StyleMemory styles = annot::StyleMemory::fromJson(m_hooks.styles ? m_hooks.styles() : QString());
     m_model.begin(project, deviceDpr, styles);
     m_open = true;
@@ -592,7 +603,11 @@ void CaptureEditor::present()
         return;
     }
     QScreen* screen = targetScreen();
+#ifdef __linux__
+    const qreal dpr = ws::decor::screenScale(screen);
+#else
     const qreal dpr = screen->devicePixelRatio();
+#endif
     const QRect avail = screen->availableGeometry(); // logical size, native origin
     const int minWidth = std::max(kMinWindowWidth, m_window->minimumWidth());
     const int minHeight = std::max(kMinWindowHeight, m_window->minimumHeight());
@@ -651,8 +666,14 @@ void CaptureEditor::alignToPin()
     if (native.isEmpty() || !screen)
         return;
     // The window's insets may lie past the work area, as the pin's border does.
+#ifdef __linux__
+    const qreal scale = ws::decor::screenScale(const_cast<QScreen*>(screen));
+    const int inset = editview::pinInset(scale);
+    const QRect work = physical(screen->availableGeometry(), scale).adjusted(-inset, -inset, inset, inset);
+#else
     const int inset = editview::pinInset(screen->devicePixelRatio());
     const QRect work = physical(screen->availableGeometry(), screen->devicePixelRatio()).adjusted(-inset, -inset, inset, inset);
+#endif
     const editview::WindowPlace place = editview::placeForPin(pinCanvas(), imageInWindow(), native.size(), work);
     if (place.topLeft != native.topLeft())
         m_hooks.window.moveTo(m_window, place.topLeft);
@@ -688,7 +709,11 @@ bool CaptureEditor::layoutPin()
     if (!m_pinMode || !m_open || !m_window)
         return false;
     QScreen* screen = targetScreen();
+#ifdef __linux__
+    const qreal dpr = ws::decor::screenScale(screen);
+#else
     const qreal dpr = screen->devicePixelRatio();
+#endif
     const editview::PinLayout layout = editview::pinLayout(pinCanvas(), dpr, kPinToolbarRow + kPinStripHeight,
         m_chromeWidth, physical(screen->availableGeometry(), dpr));
     m_pinCanvasX = layout.canvasX;

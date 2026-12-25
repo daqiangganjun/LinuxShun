@@ -1,4 +1,5 @@
 #pragma once
+#include "WindowDecor.h"
 #include "WindowFrame.h"
 #include "SystemTheme.h"
 #include "PhosphorGlyph.h"

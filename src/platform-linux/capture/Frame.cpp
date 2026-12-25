@@ -105,11 +105,6 @@ void WindowFrame::afterNextFrame()
 void WindowFrame::setBrowserNavigation(bool on) { m_browserNavigation = on; }
 void WindowFrame::setFixedSize(bool on) { m_fixedSize = on; }
 namespace win {
-bool nativeWindowCorners() { return false; }
-static bool round = true;
-bool roundedCorners() { return round; }
-bool setRoundedCorners(bool on) { return std::exchange(round, on) != on; }
-bool nativeBorder(WindowShadow) { return false; }
 bool backdropSupported() { return false; }
 bool materialsEnabled() { return false; }
 bool energySaverOn() { return false; }

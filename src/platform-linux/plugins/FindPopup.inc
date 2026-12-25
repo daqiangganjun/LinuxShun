@@ -27,8 +27,9 @@ void paint(QPainter& p,const PopupSnapshot& state,const PopupLayout& l,const QSt
         p.drawText(rect,alignment,p.fontMetrics().elidedText(text,Qt::ElideRight,rect.width()));
     };
     p.setRenderHint(QPainter::Antialiasing);
-    fill({0,0,l.width,l.height},color(c.edge),12);
-    fill({1,1,l.width-2,l.height-2},color(c.bg),11);
+    // 与主程序窗口相同的 8 像素圆角和 1 像素细边。
+    fill({0,0,l.width,l.height},color(c.edge),8);
+    fill({1,1,l.width-2,l.height-2},color(c.bg),7);
     fill(box(l.modePillRect),color(c.accentFill),6);
     label(box(l.modePillRect),QString::fromWCharArray(modePillLabel(state.mode,lang)),color(c.accentText),12);
     const auto query=QString::fromStdWString(state.query);
@@ -199,6 +200,7 @@ struct PopupController::Impl : QObject {
         auto* s=target?qGuiApp->screenAt(target->geometry().center()):nullptr;
         panel=std::make_unique<Layer>(s?s:qGuiApp->primaryScreen(),true,true);
         panel->installEventFilter(this);
+        panel->shadowRadius=view.look.rounded?8:0;
         panel->draw=[this](QPainter& p) { paint(p,view,metrics,issue); };
         view.scanning=true;
         refresh(true);

@@ -1,4 +1,5 @@
 #include "WaylandOverlay.h"
+#include "WindowDecor.h"
 #include <QWidget>
 #include <QScopedValueRollback>
 #include <QQuickItem>
@@ -190,13 +191,13 @@ void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* mo
         connect(box, SIGNAL(measuredChanged()), this, SLOT(refreshSize()));
     if (!warm) return;
     if (qApp->property("standaloneCapture").toBool()) {
-        model->setGeometry(QRect({},screen->size()*screen->devicePixelRatio()),screen->devicePixelRatio(),screen->size());
+        model->setGeometry(QRect({},screen->size()*decor::screenScale(screen)),decor::screenScale(screen),screen->size());
         w->contentItem()->polish();
         if (w->grabWindow().isNull()) qInfo("Hidden overlay initialized without a rendered frame");
         return;
     }
     // 常驻插件预先走一次真实的交换链。只用合成纹理，背景层移出输出，不请求输入。
-    model->setGeometry(QRect({}, screen->size()*screen->devicePixelRatio()),screen->devicePixelRatio(),screen->size());
+    model->setGeometry(QRect({}, screen->size()*decor::screenScale(screen)),decor::screenScale(screen),screen->size());
     QImage stub(32,32,QImage::Format_ARGB32_Premultiplied);
     stub.fill(Qt::transparent);
     model->setImage(stub);

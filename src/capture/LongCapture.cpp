@@ -8,6 +8,7 @@
 #include "LayerImage.h"
 #include "Panels.h"
 #include "ScrollPortal.h"
+#include "../platform-linux/decor/WindowDecor.h"
 #include <QThread>
 #include <QShortcut>
 #endif
@@ -583,7 +584,11 @@ void LongCapture::placePanel(const QRect& region, HMONITOR monitor)
 #endif
         return;
     m_panel->setScreen(screen);
+#ifdef __linux__
+    const qreal ratio = ws::decor::screenScale(screen);
+#else
     const qreal ratio = screen->devicePixelRatio();
+#endif
 #ifdef Q_OS_WIN
     const QRect work = toRect(info.rcWork);
 #else

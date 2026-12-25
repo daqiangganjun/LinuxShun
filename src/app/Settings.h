@@ -607,6 +607,9 @@ struct Settings {
     int maxRows = 8; // MaxRows=: the most rows the search box shows before its list scrolls, 4..20 (fewer where the screen has no room)
     QString uiFont; // empty: bundled default; otherwise an installed font family
     QString corners; // round | square: defaults() picks by Windows version
+#ifdef __linux__
+    QString windowDrawing = QStringLiteral("self"); // 应用绘制：self | native
+#endif
     QString uiStyle = QStringLiteral("fluent"); // fluent | brand | tactile | liquid: 界面风格 (Theme.style, themes/)
     QString seasonalTheme = QStringLiteral("auto"); // auto | off | christmas | spring: 节日装饰 (SeasonalTheme.h)
     bool seasonalFullTheme = false; // during active holiday, switch full UI palette to warm christmas/spring theme

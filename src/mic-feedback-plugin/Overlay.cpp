@@ -15,6 +15,7 @@
 #include <QIcon>
 #include <QPaintEvent>
 #include <QRasterWindow>
+#include "../platform-linux/decor/WindowDecor.h"
 #include <LayerShellQt/Window>
 using ULONGLONG=uint64_t;
 #endif
@@ -1146,7 +1147,7 @@ private:
         if (!screen) screen=QGuiApplication::primaryScreen();
         if (!screen) return;
         if (pill->screen()!=screen) {pill->hide();pill->destroy();pill->setScreen(screen);}
-        float scale=screen->devicePixelRatio();
+        float scale=static_cast<float>(ws::decor::screenScale(screen));
         auto p=prepareLayout(true,look,cfg,snap,consumers,scale);
         QImage image(p.width,p.height,QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);

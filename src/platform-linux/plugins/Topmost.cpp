@@ -217,6 +217,8 @@ void Note::show(HWND h, Tone tone, std::wstring text)
     auto* w = lookup(h);
     auto* s = screenOf(w);
     d.pill = std::make_unique<Layer>(s, false);
+    d.pill->shadowRadius = d.look.rounded ? int(kHeight) / 2 : 0;
+    d.pill->lightShadow = true;
     QFont font;
     font.setPixelSize(kFont);
     QString label = QString::fromStdWString(text);

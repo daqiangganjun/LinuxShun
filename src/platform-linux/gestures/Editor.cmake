@@ -96,6 +96,7 @@ endforeach()
 winshun_window_qml(qml images OWN ${own}
     SHARED ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead SettingRow
            SettingRowMarks SettingRowTip PageTabs ScopeTabs ScopeTabSub ScopeTabPluginSub Chip SettingTextArea)
+scale_qml(qml)
 qt_add_executable(WinShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/EditorLink.cpp ${editor}/EditorLink.h ${edit_sources}
     "${repo}/src/app/HotkeyRule.h")
 qt_add_qml_module(WinShunGesturesEditor URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS

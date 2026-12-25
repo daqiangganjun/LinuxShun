@@ -157,6 +157,7 @@
 #else
 #include "Desktop.h"
 #include "ClipImportJob.h"
+#include "../platform-linux/decor/WindowDecor.h"
 #include "Tools.h"
 #include "McpServer.h"
 #include "PluginCommands.h"
@@ -2627,6 +2628,9 @@ void App::applyAppearance()
 {
     SystemTheme::setRoundedCorners(m_settings.corners == u"round");
     SystemTheme::setSearchShadow(m_settings.searchShadow); // 搜索框阴影 (GitHub #412)
+#ifdef __linux__
+    decor::setNativeWindows(m_settings.windowDrawing == u"native");
+#endif
 #ifdef _WIN32
     applySearchShadow(); // not made yet the first time: applyTheme sets it then
 #endif
@@ -2662,12 +2666,22 @@ void App::applyAppearance()
     // Unknown follows Windows. Everything else reads the scheme from the style
     // hints and listens to colorSchemeChanged (see applyTheme, SystemTheme).
 #endif
+#ifdef __linux__
+    decor::setColorScheme(m_settings.theme == u"dark" ? Qt::ColorScheme::Dark
+            : m_settings.theme == u"light"           ? Qt::ColorScheme::Light
+                                                     : Qt::ColorScheme::Unknown);
+#else
     QGuiApplication::styleHints()->setColorScheme(m_settings.theme == u"dark" ? Qt::ColorScheme::Dark
             : m_settings.theme == u"light"                                     ? Qt::ColorScheme::Light
                                                                                : Qt::ColorScheme::Unknown);
+#endif
 
     const QString language = Settings::resolveLanguage(m_settings.language);
     if (language == m_language) {
+#ifdef __linux__
+        if (m_pluginHost) // 插件进程跟随圆角、应用绘制等
+            m_pluginHost->setAppearance(m_language, qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark ? u"dark"_s : u"light"_s, pluginLook());
+#endif
 #ifdef _WIN32
         if (m_pluginHost) // the plugins' windows look the same (corners, size, transparency, theme)
             m_pluginHost->setAppearance(m_language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());

@@ -1,5 +1,6 @@
 #include "Desktop.h"
 #include "Unsupported.h"
+#include "WindowDecor.h"
 #include <KWayland/Client/registry.h>
 #include <LayerShellQt/Window>
 #include <wayland-client.h>
@@ -85,6 +86,12 @@ void Layer::place(const QRect& rect)
     resize(rect.size());
     if (!isVisible()) show();
     update();
+}
+void Layer::exposeEvent(QExposeEvent* event)
+{
+    QRasterWindow::exposeEvent(event);
+    if (shadowRadius >= 0 && isExposed())
+        decor::setShadow(this, lightShadow ? decor::Shadow::Light : decor::Shadow::Standard, shadowRadius);
 }
 void Layer::paintEvent(QPaintEvent*)
 {

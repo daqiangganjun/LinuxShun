@@ -113,13 +113,29 @@ upstream_block(cardText "${plugin}/PinImage.cpp" "constexpr qsizetype kCardChars
 upstream_block(pinImageText "${plugin}/PinImage.cpp" "Placement cascaded(" "QImage readFile(")
 target_sources(wscapture PRIVATE Images.cpp)
 
-upstream_block(captureFonts "${port}/app/Icons.cpp" "QJsonObject uifont::initialize(" "namespace {\nbool onNetworkDrive")
+upstream_block(captureFonts "${port}/app/Icons.cpp" "namespace {\nQString s_bundledFamily;" "namespace {\nbool onNetworkDrive")
 upstream_block(captureMessages "${plugin}/Protocol.cpp" "void Protocol::received(" "void Protocol::write(")
 upstream_block(captureReplies "${plugin}/Protocol.cpp" "void Protocol::respond(" "} // namespace ws::captureplugin")
 
 target_sources(wscapture PRIVATE ${app}/Phosphor.cpp ${app}/SystemTheme.cpp ${app}/PhosphorGlyph.cpp ${app}/StyleHook.cpp
     ${app}/WindowFrame.h Frame.cpp ${plugin}/Protocol.h Protocol.cpp Clipboard.cpp)
 target_link_libraries(wscapture PRIVATE Qt6::GuiPrivate)
+# 窗口圆角、阴影和“应用绘制”：凡是链接本库的进程都生效。
+set(windowsystem "${repo}/build/deps/kde/usr/include")
+set(decor "${port}/decor")
+target_sources(wscapture PRIVATE ${decor}/WindowDecor.cpp ${decor}/ScreenScale.cpp ${decor}/ScreenAttached.cpp ${decor}/ColorScheme.cpp)
+target_include_directories(wscapture PUBLIC ${decor})
+# 边框几何与阴影单独成库：不用 QML 的提示窗也链接它。
+add_library(window_frame STATIC ${decor}/RasterFrame.cpp ${decor}/KWinShadows.cpp)
+target_include_directories(window_frame PUBLIC ${decor})
+target_include_directories(window_frame SYSTEM PRIVATE "${windowsystem}/KF6/KWindowSystem" "${windowsystem}/KF6" "${windowsystem}/x86_64-linux-gnu")
+target_link_libraries(window_frame PUBLIC Qt6::Gui PRIVATE -l:libKF6WindowSystem.so.6)
+target_link_libraries(wscapture PRIVATE window_frame)
+# 贴靠状态只有 Qt 的 Wayland 私有接口给得出。
+set(qtwayland "${repo}/build/deps/tools/usr/include/x86_64-linux-gnu/qt6/QtWaylandClient")
+target_include_directories(wscapture SYSTEM PRIVATE "${qtwayland}/${Qt6_VERSION}" "${qtwayland}/${Qt6_VERSION}/QtWaylandClient" "${qtwayland}"
+    "${qtwayland}/../QtWaylandGlobal/${Qt6_VERSION}")
+target_link_libraries(wscapture PRIVATE -l:libQt6WaylandClient.so.6)
 upstream_block(appearance "${src}/plugins-common/PluginWindow.h" "inline void applyLook(" "} // namespace ws::pluginwindow")
 include(${repo}/cmake/Programs.cmake)
 function(capture_ui)
@@ -203,6 +219,7 @@ function(capture_ui)
         SettingRow SettingSlider SettingRowMarks SettingRowTip PageTabs ScopeTabs ScopeTabSub ScopeTabPluginSub)
     qt_add_library(capture_ui STATIC ${cap}/Capture.cpp ${plugin}/CaptureApp.cpp ${app}/SavedWindowSize.h ${app}/HotkeyRule.h
         WaylandOverlay.cpp Platform.cpp Output.cpp Entry.cpp Deferred.cpp Countdown.cpp)
+    scale_qml(files)
     qt_add_qml_module(capture_ui URI WinShun VERSION 1.0 NO_PLUGIN NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" NO_CACHEGEN QML_FILES ${files} RESOURCES ${images})
     target_link_libraries(capture_ui PUBLIC wscapture)
@@ -387,6 +404,8 @@ target_link_libraries(tst_recording PRIVATE wscapture Qt6::Test)
 target_include_directories(tst_recording PRIVATE "${generated}")
 capture_unit(recording)
 set_tests_properties(tst_recording PROPERTIES RUN_SERIAL TRUE)
+add_test(NAME capture_real_pixels COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/media-session.sh" "${generated}" realPixels)
+set_tests_properties(capture_real_pixels PROPERTIES TIMEOUT 30)
 foreach(method Recording Presenter Gif Window Performance Crash)
     add_test(NAME capture_media_${method} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/media-session.sh" "${generated}" "media${method}")
     set_tests_properties(capture_media_${method} PROPERTIES TIMEOUT 30)
