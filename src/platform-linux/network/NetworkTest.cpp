@@ -83,7 +83,7 @@ class NetworkTest : public QObject {
     QString work = env("NET_WORK"), smb = u"\\\\127.0.0.1:"_s + env("NET_SMB");
     std::wstring dav = webdav::uncFromUrl(wide(u"http://127.0.0.1:"_s + env("NET_DAV") + u"/"_s));
     std::wstring davAuth = webdav::uncFromUrl(wide(u"http://127.0.0.1:"_s + env("NET_DAV_AUTH") + u"/"_s));
-    net::Login right {QString::fromLocal8Bit(getpwuid(getuid())->pw_name), env("NET_PASSWORD")};
+    net::Login right {QString::fromUtf8(getpwuid(getuid())->pw_name), env("NET_PASSWORD")};
 
     std::wstring server(const std::wstring& path) const { return std::wstring(unc::host(path)); }
     static QStringList names(const std::vector<net::Item>& items)
