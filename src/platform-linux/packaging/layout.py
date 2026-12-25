@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import struct
 import subprocess
 import sys
 
@@ -13,6 +14,14 @@ MOUSE = Path('lib/linuxshun/WinShunMouse')
 PROGRAMS = ('WinShun', 'WinShunExtract', 'WinShunSmb', 'WinShunClipboard', 'ws', 'WinShunMcp')
 SCREEN = 'org.kde.KWin.ScreenShot2'
 WINDOWS = 'org_kde_plasma_window_management'
+# 还在用的 KDE 库。去掉一个就从这里删掉一个，只减不增；做法见各自的替代接口。
+KDE_LIBRARIES = {
+    'libKF6GlobalAccel.so.6',
+    'libKF6StatusNotifierItem.so.6',
+    'libKWaylandClient.so.6',
+    'libLayerShellQtInterface.so.6',
+}
+KDE_FAMILY = re.compile(r'lib(KF[56]|KWayland|LayerShellQt|Plasma|KPipeWire|kwin|kscreen|kworkspace|taskmanager|Kirigami)', re.I)
 
 
 def check(condition, message):
@@ -27,6 +36,34 @@ def is_elf(file):
 
 def binaries(prefix):
     return sorted(p for p in prefix.rglob('*') if p.is_file() and not p.is_symlink() and is_elf(p))
+
+
+def needed(file):
+    """直接读动态段，隔离环境里没有 readelf。"""
+    data = file.read_bytes()
+    check(data[4:6] == b'\2\1', f'Unexpected ELF class: {file}')
+    start, = struct.unpack_from('<Q', data, 32)
+    size, count = struct.unpack_from('<HH', data, 54)
+    segments = [struct.unpack_from('<IIQQQQ', data, start + i*size) for i in range(count)]
+    dynamic = [(offset, length) for kind, _, offset, _, _, length in segments if kind == 2]
+    if not dynamic:
+        return []
+    entries = list(struct.iter_unpack('<QQ', data[dynamic[0][0]:sum(dynamic[0])]))
+    end = next(i for i, (tag, _) in enumerate(entries) if tag == 0)
+    table = dict(entries[:end])[5]
+    names = next(offset + table - address for kind, _, offset, address, _, length in segments
+                 if kind == 1 and address <= table < address + length)
+    return [data[names+value:data.index(b'\0', names+value)].decode() for tag, value in entries[:end] if tag == 1]
+
+
+def libraries(files):
+    used = set()
+    for file in files:
+        kde = {name for name in needed(file) if KDE_FAMILY.match(name)}
+        check('libKF6Wallet.so.6' not in kde, f'Use the Secret Service instead of KWallet: {file}')
+        check(kde <= KDE_LIBRARIES, f'New KDE dependency in {file}: {sorted(kde - KDE_LIBRARIES)}')
+        used |= kde
+    return used
 
 
 def plugins(prefix):
@@ -93,6 +130,10 @@ def validate(prefix, installed=False):
         if installed:
             check(info.st_uid==info.st_gid==0, f'Not owned by root: {program}')
     desktop_entries(prefix,programs)
+    # 安装后的 /usr 里还有系统自己的程序，只看本软件包的。
+    used = libraries([prefix/p for p in sorted(programs)] + binaries(prefix/'lib/linuxshun') if installed else binaries(prefix))
+    check(installed or used==KDE_LIBRARIES, f'No longer used, remove from KDE_LIBRARIES: {sorted(KDE_LIBRARIES - used)}')
+    print(f'KDE libraries: {", ".join(sorted(used))}')
     print(f'Checked {len(catalog)} manifests, {sum(bool(p) for p in catalog.values())} plugin programs and {len(programs)} native executables')
     return programs
 

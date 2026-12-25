@@ -31,10 +31,12 @@ for name in pactl kscreen-doctor plasma-apply-colorscheme; do
     ln -s "$repo/tests/linux-plugins/fake-command.py" "$HOME/bin/$name"
 done
 export PATH="$HOME/bin:$WORK/tools:/usr/bin:/bin"
-if [[ $mode == installed-pack-network ]]; then
-    /usr/bin/python3 -B "$repo/tests/linux-host/Wallet.py" >"$WORK/wallet.log" 2>&1 &
+if [[ $mode == installed-pack-network || $mode == installed-pack-secrets ]]; then
+    # secrets 一组先锁着，由测试在设置页点解锁。
+    if [[ $mode == installed-pack-secrets ]]; then export SECRETS_LOCKED=1; fi
+    /usr/bin/python3 -B "$repo/tests/linux-host/Secrets.py" >"$WORK/secrets.log" 2>&1 &
     pids+=("$!")
-    wait_file "$WORK/wallet-ready"
+    wait_file "$WORK/secrets-ready"
 fi
 if [[ $mode == installed-pack-switches ]]; then
     /usr/bin/python3 -B "$repo/tests/linux-plugins/mock.py" >"$WORK/services.log" 2>&1 &

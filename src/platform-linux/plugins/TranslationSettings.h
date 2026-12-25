@@ -36,7 +36,7 @@ inline winshun::Json pluginSettings(const winshun::Json& input,const std::string
         const auto key=QString::fromStdString(tr::keyField(selected.provider));
         const auto ini=ws::network::settingsPath();
         if (passwords.contains(key) && !ws::captureplugin::readKey(ini,key,result))
-            qWarning("Translation credential unavailable. Unlock KWallet and save the provider key in settings.");
+            qWarning("No translation key. Save one in settings, or unlock the system password service if one was saved.");
     }
 #endif
     return result;

@@ -482,6 +482,9 @@ void ResultModel::setSwitches(Switches* switches)
     if (!m_items.isEmpty()) // read before this was set
         emit dataChanged(index(0), index(count() - 1), {SwitchOnRole, SwitchLevelRole, SwitchBusyRole, SwitchNoteRole,
             SwitchErrorRole, SwitchReadyRole, NameRole, NameHtmlRole, FolderRole});
+#ifdef Q_OS_LINUX
+    if (!m_items.isEmpty()) emit dataChanged(index(0), index(count() - 1), {UnavailableRole});
+#endif
 }
 
 void ResultModel::switchChanged(const QString& id)
@@ -490,6 +493,9 @@ void ResultModel::switchChanged(const QString& id)
         if (m_items[row].switchId == id)
             emit dataChanged(index(row), index(row),
                 {SwitchOnRole, SwitchLevelRole, SwitchBusyRole, SwitchNoteRole, SwitchErrorRole, SwitchReadyRole,
+#ifdef Q_OS_LINUX
+                    UnavailableRole,
+#endif
                     NameRole, NameHtmlRole, FolderRole});
     }
 }
@@ -776,6 +782,13 @@ QVariant ResultModel::data(const QModelIndex& index, int role) const
         return r->favoriteGroup;
     case MissingRole:
         return r->missing;
+#ifdef Q_OS_LINUX
+    case UnavailableRole: {
+        if (r->switchId.isEmpty()) return ws::isPowerCommand(r->target) && !r->origin.isEmpty();
+        const SwitchState state = stateOf(m_switches, *r);
+        return state.availability == SwitchState::Availability::Unsupported && !state.note.isEmpty();
+    }
+#endif
     case OpenedRole:
         return !m_opened.isEmpty() && m_opened.contains(r->path.toLower());
     case EmptyRole: // an app's, a place's, a plugin's row has no size: never
@@ -885,6 +898,9 @@ QHash<int, QByteArray> ResultModel::roleNames() const
         {FavoriteKeywordRole, "favoriteKeyword"},
         {FavoriteGroupRole, "favoriteGroup"},
         {MissingRole, "missing"},
+#ifdef Q_OS_LINUX
+        {UnavailableRole, "unavailable"},
+#endif
         {EmptyRole, "empty"},
         {OpenedRole, "opened"},
         {FolderMatchesRole, "folderMatches"},

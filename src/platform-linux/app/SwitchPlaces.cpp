@@ -1,6 +1,8 @@
 #include "Desktop.h"
 #include "SwitchPlaces.h"
+#include <QCoreApplication>
 #include <QFile>
+#include <QStandardPaths>
 using namespace Qt::StringLiterals;
 namespace ws {
 void appendSwitchPlaces(PlaceList& own,const QString& language,bool power)
@@ -16,6 +18,9 @@ void appendSwitchPlaces(PlaceList& own,const QString& language,bool power)
     for (auto& entry : entries) {
         if (entry.switchId.isEmpty()) {
             if (!power || !isPowerCommand(entry.command)) continue;
+            // 有说明的电源命令显示为不可用，见 ResultModel::UnavailableRole。
+            if (powerCommandAction(entry.command)==u"screen-off" && QStandardPaths::findExecutable(u"kscreen-doctor"_s).isEmpty())
+                entry.origin=QCoreApplication::translate("ws::Launcher","需要 kscreen-doctor，请安装 libkscreen-bin");
         } else {
             if (entry.switchId==u"file-extensions") continue;
             entry.command=pages.contains(entry.switchId) ? u"systemsettings "_s+pages.value(entry.switchId) : u"file:///"_s;

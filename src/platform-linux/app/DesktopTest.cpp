@@ -49,6 +49,8 @@
 #include <QClipboard>
 #include <QMimeData>
 #include <QSemaphore>
+#include "Credentials.h"
+#include "ResultModel.h"
 #include <QScopeGuard>
 #include <QLockFile>
 #include <QStandardPaths>

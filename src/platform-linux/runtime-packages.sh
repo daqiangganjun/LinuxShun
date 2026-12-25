@@ -16,8 +16,8 @@ if grep -E 'not found|undefined symbol' <<<"$libraries" >&2; then exit 1; fi
         xargs -r realpath | sort -u | xargs -r dpkg-query -S | cut -d: -f1
     realpath "${plugins[@]}" | xargs dpkg-query -S | cut -d: -f1
     printf '%s\n' qml6-module-{qtqml,qtqml-models,qtqml-workerscript,qtquick,qtquick-controls,qtquick-effects,qtquick-layouts,qtquick-templates,qtquick-window} \
-        kwin-wayland kwin-common plasma-workspace kglobalacceld systemsettings kwallet6 xdg-desktop-portal-kde dbus-user-session \
-        shared-mime-info kf6-breeze-icon-theme ca-certificates xdg-utils qt6-wayland
+        kwin-wayland kwin-common plasma-workspace kglobalacceld systemsettings xdg-desktop-portal-kde dbus-user-session \
+        shared-mime-info kf6-breeze-icon-theme ca-certificates qt6-wayland
 } | sort -u | xargs dpkg-query -W -f='${Package}\t${Version}\n' | awk -F '\t' '
     !$2 { print "Package not installed: " $1 > "/dev/stderr"; missing=1; next }
     { print }

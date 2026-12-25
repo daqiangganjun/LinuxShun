@@ -1,5 +1,6 @@
 #include "Entry.h"
 #include "Input.h"
+#include "OpenUri.h"
 #include <QRegularExpression>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -115,7 +116,7 @@ void open(const std::wstring& target)
         if (s==u"shell:Desktop") s=Paths::writableLocation(Paths::DesktopLocation);
         if (s==u"shell:MyComputerFolder") s=u"/"_s;
         QUrl url;
-        if (s==u"shell:RecycleBinFolder") url=QUrl(u"trash:/"_s);
+        if (s==u"shell:RecycleBinFolder") url=QUrl(u"trash:///"_s);
         else if (gestures::isWebAddress(target)) {
             url=QUrl(s,QUrl::StrictMode);
             if (!url.isValid() || (url.scheme()!=u"https" && url.scheme()!=u"http"))
@@ -129,9 +130,7 @@ void open(const std::wstring& target)
             if (!file.isAbsolute() || !file.exists())
                 return actionFailed(u"path"_s,u"找不到文件或程序，请检查路径和环境变量。"_s);
             if (file.isFile() && file.suffix()==u"desktop") {
-                QProcess gio;
-                gio.start(u"/usr/bin/gio"_s,{u"launch"_s,file.absoluteFilePath()});
-                if (!gio.waitForFinished(3000) || gio.exitCode()!=0)
+                if (!ws::opening::launchEntry(QFile::encodeName(file.absoluteFilePath())))
                     actionFailed(u"desktop"_s,u"无法启动桌面应用，请检查 .desktop 的 Exec 和程序路径。"_s);
                 return;
             }
@@ -142,8 +141,8 @@ void open(const std::wstring& target)
             }
             url=QUrl::fromLocalFile(s);
         }
-        if (!launch(u"/usr/bin/xdg-open"_s,{url.toString(QUrl::FullyEncoded)}))
-            actionFailed(u"opener"_s,u"无法调用桌面打开方式，请检查 xdg-utils 和默认程序。"_s);
+        if (!ws::opening::openUri(url.toEncoded()))
+            actionFailed(u"opener"_s,u"没有能打开它的程序，请在系统设置里指定默认应用。"_s);
     });
 }
 void switchWindow(QString name)

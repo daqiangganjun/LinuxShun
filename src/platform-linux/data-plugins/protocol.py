@@ -79,7 +79,7 @@ def run(name,action):
         if name=="models": assert item["id"]=="path",rows
         if name=="ocr-search": item={"id":"manage"}
         if name=="translate": assert item["id"]=="offline",rows
-        if name=="sync": assert "KWallet" in str(rows) or "钱包" in str(rows)
+        if name=="sync": assert "系统密码保管服务" in str(rows)
         if name=="mic-feedback":
             print("Mic status",rows[0]["id"],rows[0]["title"],rows[0].get("subtitle"),flush=True)
             graph=json.loads((work/"graph.json").read_bytes())

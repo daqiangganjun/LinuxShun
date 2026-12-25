@@ -1,7 +1,7 @@
 // 上游 platform/Credentials.h 的 Linux 实现。
 #include "ShareLogin.h"
 #include "platform/Credentials.h"
-#include "common/SecretService.h"
+#include "Vault.h"
 #include "Login.h"
 #include "Logins.h"
 #include "RemoteFs.h"
@@ -43,6 +43,18 @@ void inBackground(const std::function<void()>& work)
     thread->wait();
 }
 
+// 共享的密码与插件密钥走同一套规则：登录时已打开的密钥环静默接通，锁着时不弹窗。
+class Secrets final : public desktop::SecretStore {
+    vault::Vault m_vault;
+public:
+    const char* name() const override { return "vault"; }
+    desktop::Support support() const override { return {desktop::State::Ready, "ok", {}}; }
+    std::optional<QByteArray> read(const QString& key, desktop::Support& result) override { return m_vault.read(key, result); }
+    bool write(const QString& key, const QByteArray& value, desktop::Support& result) override { return m_vault.write(key, value, result); }
+    QStringList keys(const QString& prefix, desktop::Support& result) override { return m_vault.keys(prefix, result); }
+    bool unlock(desktop::Support& result) override { return m_vault.unlock(result); }
+};
+
 bool loopback(std::wstring_view host)
 {
     return host.starts_with(L"127.") || host.starts_with(L"localhost");
@@ -66,7 +78,7 @@ void installNetwork()
 {
     net::install();
     // 到进程结束都不销毁：检查服务器的线程可能还在读取登录信息。
-    static auto* const secrets = new std::shared_ptr<desktop::SecretStore>(desktop::makeSecretService());
+    static auto* const secrets = new std::shared_ptr<desktop::SecretStore>(std::make_shared<Secrets>());
     net::setLoginStore(net::makeLoginStore(*secrets));
 }
 

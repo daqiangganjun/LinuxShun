@@ -57,6 +57,33 @@
         VERIFY(shot(u"ocr"_s) && stop(id));
         return true;
     }
+    if (group==u"secrets") {
+        // 密码服务一直锁着：后台没有弹过窗，由用户在插件页点解锁，同步随后自己启动。
+        auto* secrets=credentials::Monitor::instance();
+        VERIFY(begin(u"sync"_s) && until([&]{return secrets->locked();}) && search(u"sync "_s,{},u"problem"_s) && shot(u"sync-locked"_s));
+        VERIFY(!read(work+u"/secrets.log"_s).contains("Prompt.Prompt"));
+        app.hideLauncher();
+        VERIFY(gallery());
+        app.m_backup->probeWallet();
+        VERIFY(until([&]{return !app.m_backup->walletProblem().isEmpty();}));
+        auto place=[&](const QString& page,const QString& title,const QString& button) {
+            return QMetaObject::invokeMethod(app.m_settingsWindow,"showSetting",Q_ARG(QVariant,page),Q_ARG(QVariant,0),Q_ARG(QVariant,title))
+                && until([&]{auto* item=control(button); return item && item->isVisible() && item->isEnabled();});
+        };
+        VERIFY(place(u"general"_s,english ? u"Back up ordinary settings only for this session"_s : u"本次会话只备份普通设置"_s,u"backupUnlock"_s));
+        waitMs(700);
+        VERIFY(shot(u"backup-locked"_s));
+        VERIFY(place(u"plugins"_s,english ? u"Saved passwords and keys"_s : u"保存的密码和密钥"_s,u"secretsUnlock"_s));
+        waitMs(700);
+        VERIFY(shot(u"plugins-locked"_s));
+        VERIFY(QMetaObject::invokeMethod(control(u"secretsUnlock"_s),"clicked"));
+        VERIFY(until([&]{return !secrets->busy() && secrets->problem().isEmpty() && app.m_backup->walletProblem().isEmpty();}));
+        VERIFY(read(work+u"/secrets.log"_s).count("Prompt.Prompt")==1);
+        app.m_settingsWindow->hide();
+        VERIFY(search(u"sync "_s,{},u"invite"_s));
+        VERIFY(shot(u"sync"_s) && stop(id));
+        return true;
+    }
     if (group==u"network") {
         VERIFY(begin(u"localmodel"_s) && search(u"llm "_s,{},u"status"_s));
         const int port=host.pluginSettings(id).value(u"port"_s).toInt();

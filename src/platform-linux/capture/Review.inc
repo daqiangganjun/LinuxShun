@@ -192,7 +192,7 @@ void CaptureFlow::walletMissing()
     app.translateTool({{u"text"_s,u"private test"_s}}, [&](QJsonValue obj, QString) { result=obj.toObject(); });
     QTRY_VERIFY(!result.isEmpty());
     QCOMPARE(result.value(u"state"_s).toString(), u"service"_s);
-    QVERIFY(result.value(u"message"_s).toString().contains(u"钱包"));
+    QVERIFY(result.value(u"message"_s).toString().contains(u"系统密码保管服务"));
 }
 
 void CaptureFlow::cancelPin()

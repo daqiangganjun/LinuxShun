@@ -188,9 +188,13 @@ void Launcher::pasteInto(const SearchResult& folder)
         const bool pasted = shellcontext::invoke({path}, L"paste", reinterpret_cast<HWND>(m_window->winId()));
         flash(pasted ? tr("已粘贴到“%1”").arg(name) : tr("没能粘贴到“%1”").arg(name));
 #else
-        pasteLocalFiles(path,[self=QPointer(this),name](bool copied){
-            if (self) self->flash(copied ? tr("已粘贴到“%1”").arg(name)
-                : tr("粘贴未完成，请检查目标权限、同名文件和 KDE 文件操作服务。"));
+        pasteLocalFiles(path,[self=QPointer(this),name](const QString& why){
+            if (!self) return;
+            const auto title=why.isEmpty() ? tr("已粘贴到“%1”").arg(name) : tr("没能粘贴到“%1”").arg(name);
+            if (!why.isEmpty() && (!self->m_window || !self->m_window->isVisible())) emit self->unseenNotice(title,why);
+            else self->flash(why.isEmpty() ? title : why,why.isEmpty() ? 2s : 6s); // 一行放不下两句
+        },[self=QPointer(this),name](int percent){
+            if (self) self->flash(tr("正在粘贴到“%1”：%2%").arg(name,QString::number(percent)),2s);
         });
 #endif
     };
@@ -908,6 +912,12 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
                 flash(tr("暂不支持“%1”").arg(place.name));
                 return;
             }
+#ifdef __linux__
+            if (!place.origin.isEmpty()) {
+                flash(place.origin,4s);
+                return;
+            }
+#endif
             if (ws::powerCommandNeedsConfirm(place.target) && !isPowerArmed(place.target)) {
                 m_armedPowerCommand = place.target;
                 m_armedPowerFlash = tr("再按一次 Enter 或再点一次确认%1 · Esc 取消").arg(place.name);

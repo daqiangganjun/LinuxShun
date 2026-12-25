@@ -183,6 +183,17 @@ if (mode.startsWith("installed-pack-")) {
         VERIFY(begin(u"bookmarks"_s) && search(u"bm orbit"_s,u"Orbit bookmark"_s) && shot(u"bookmarks"_s));
         VERIFY(enter(row(u"Orbit bookmark"_s)) && until(hidden));
         VERIFY(until([&]{return watcher->intercepted.host()==u"example.invalid";}) && stop(id));
+        // 从结果列表粘贴到文件夹：成功一次，再粘贴时同名不覆盖并说明原因。
+        const auto folder=work+u"/owned/extra"_s;
+        const auto note=work+u"/owned/notes.txt"_s;
+        auto pasteHere=[&](const QString& words) {
+            if (!show(u"extra"_s) || !until([&]{return results->indexOf(folder)>=0;})) return false;
+            shell::copyFiles({note});
+            launcher->trigger(results->indexOf(folder),Launcher::PasteInto);
+            return until([&]{return launcher->property("statusText").toString().contains(words);});
+        };
+        VERIFY(pasteHere(english ? u"Pasted"_s : u"已粘贴"_s) && read(folder+u"/notes.txt"_s)==read(note) && !read(note).isEmpty());
+        VERIFY(pasteHere(u"notes.txt"_s) && shot(u"paste-refused"_s));
         VERIFY(begin(u"go"_s) && search(u"np demo.txt"_s) && shot(u"go"_s));
         VERIFY(enter(row()) && until([&]{return read(work+u"/kate.received"_s).contains("demo.txt");}));
         VERIFY(stop(id));
@@ -234,6 +245,23 @@ if (mode.startsWith("installed-pack-")) {
         VERIFY(show(english ? u"Shut down"_s : u"关机"_s));
         waitMs(200);
         VERIFY(find(u"winshun:power/shutdown"_s)<0 && stop(id));
+        // 缺少系统组件：行变灰，写明装什么，电源命令不执行。
+        const auto path=qgetenv("PATH");
+        const auto restore=qScopeGuard([&]{qputenv("PATH",path);});
+        qputenv("PATH",(work+u"/tools"_s).toUtf8());
+        setting(u"powerCommands"_s,true);
+        VERIFY(begin(u"switches"_s) && until([&]{return app.m_switches && host.state(id).pid;}));
+        auto refused=[&](const QString& query,const QString& target,const QString& package) {
+            return show(query) && until([&]{
+                const int i=find(target);
+                return i>=0 && results->data(results->index(i),ResultModel::UnavailableRole).toBool()
+                    && results->data(results->index(i),ResultModel::FolderRole).toString().contains(package);
+            });
+        };
+        VERIFY(refused(english ? u"Volume"_s : u"音量"_s,u"volume"_s,u"pulseaudio-utils"_s) && shot(u"volume-missing"_s));
+        const auto off=u"winshun:power/screen-off"_s;
+        VERIFY(refused(english ? u"Turn screen off"_s : u"关闭屏幕"_s,off,u"libkscreen-bin"_s) && enter(find(off)));
+        VERIFY(shot(u"screen-off-missing"_s) && visible() && !QFileInfo::exists(QDir::homePath()+u"/off"_s) && stop(id));
         return true;
     }
 #include "DataFlow.inc"

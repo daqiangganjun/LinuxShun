@@ -1,7 +1,5 @@
 #include "Crypto.h"
-#include <QCoreApplication>
-#include <QDBusConnectionInterface>
-#include <KWallet>
+#include "Vault.h"
 #include <mutex>
 namespace shunsync {
 using namespace Qt::StringLiterals;
@@ -11,26 +9,27 @@ static std::optional<Bytes> wrappingKey()
     static const auto testKey=randomBytes(32);
     return testKey;
 #else
-    using Wallet=KWallet::Wallet;
     static std::mutex mutex;
     static Bytes key;
     const std::lock_guard lock(mutex);
     if (!key.empty()) return key;
-    auto* bus=QDBusConnection::sessionBus().interface();
-    if (!bus || !bus->isServiceRegistered(u"org.kde.kwalletd6"_s).value() ||
-        !Wallet::isEnabled() || !Wallet::isOpen(Wallet::NetworkWallet())) return {};
-    std::unique_ptr<Wallet> wallet(Wallet::openWallet(Wallet::NetworkWallet(),0,Wallet::Synchronous));
-    const auto folder=u"LinuxShun"_s;
-    if (!wallet || (!wallet->hasFolder(folder) && !wallet->createFolder(folder)) || !wallet->setFolder(folder)) return {};
-    const auto id=u"shunsync-wrapping-key-v1"_s;
-    QByteArray data;
-    if (wallet->hasEntry(id)) {
-        if (wallet->readEntry(id,data)!=0 || data.size()!=32) return {};
-    } else {
-        data=QByteArray::fromStdString(randomBytes(32));
-        if (wallet->writeEntry(id,data)!=0) return {};
+    // 锁着、没有服务或读写失败都不能当成还没有密钥，否则会换掉已有的身份。
+    ws::vault::Vault vault;
+    ws::desktop::Support state;
+    const auto id=u"sync/key"_s;
+    auto data=vault.read(id,state);
+    if (state.state!=ws::desktop::State::Ready || (data && data->size()!=32)) {
+        qWarning("Cannot read the sync key (%s)",state.code);
+        return {};
     }
-    key=data.toStdString();
+    if (!data) {
+        data=QByteArray::fromStdString(randomBytes(32));
+        if (!vault.write(id,*data,state)) {
+            qWarning("Cannot save the sync key (%s)",state.code);
+            return {};
+        }
+    }
+    key=data->toStdString();
     return key;
 #endif
 }

@@ -7,9 +7,6 @@
 #include <QSettings>
 #include <QJsonDocument>
 #include <QJsonArray>
-#include <QDBusConnectionInterface>
-#include <KWallet>
-#include <QCryptographicHash>
 #include <QHostAddress>
 
 namespace ws::captureplugin {
@@ -51,7 +48,7 @@ QJsonObject translateWords(const QString& ini, const QString& input, const Cance
         else if (!wsplugin::probeLocalModels(service.localModels,1500).chat.empty())
             service = ::tr::standIn(service);
         else
-            return {{u"state"_s, u"service"_s}, {u"message"_s, QObject::tr("请在系统设置中启用并解锁 KDE 钱包，在翻译设置中重新保存密钥，或下载本地模型")}};
+            return {{u"state"_s, u"service"_s}, {u"message"_s, QObject::tr("没有可用的翻译密钥。请在翻译设置中填写，或下载本地模型。以前保存过的话，请在“设置 → 插件”解锁系统密码保管服务")}};
     }
     const auto text = input.toStdString();
     const auto call = ::tr::buildRequest(service, text, ::tr::targetOf(text, service.target));

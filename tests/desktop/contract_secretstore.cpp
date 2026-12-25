@@ -80,11 +80,13 @@ QByteArray agree(const QByteArray& theirs, QByteArray& ours, bool weak)
     BN_hex2bn(&p, kPrime);
     BN_set_word(g, 2);
     BIGNUM* const other = BN_bin2bn(bytes(theirs), int(theirs.size()), nullptr);
-    do {
-        BN_rand(x, 1000, BN_RAND_TOP_ANY, BN_RAND_BOTTOM_ANY);
-        BN_mod_exp(s, other, x, p, context);
-    } while (weak && BN_num_bytes(s) == 128);
+    BN_rand(x, 1000, BN_RAND_TOP_ANY, BN_RAND_BOTTOM_ANY);
+    BN_mod_exp(s, other, x, p, context);
     BN_mod_exp(y, g, x, p, context);
+    while (weak && BN_num_bytes(s) == 128) { // 指数加一只要一次乘法，重新求幂要几百毫秒，会超过应答时限
+        BN_mod_mul(s, s, other, p, context);
+        BN_mod_mul(y, y, g, p, context);
+    }
     ours.resize(BN_num_bytes(y));
     BN_bn2bin(y, reinterpret_cast<unsigned char*>(ours.data()));
     QByteArray shared(BN_num_bytes(s), '\0'), key(16, '\0');

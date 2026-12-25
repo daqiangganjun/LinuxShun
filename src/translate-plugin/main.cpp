@@ -580,7 +580,7 @@ private:
 #ifdef __linux__
         if (tr::awaitingKey(settings)) {
             auto rows=tr::setupRows(settings,zh,m_keyButton);
-            if (!rows.empty()) rows.front().subtitle+=zh?"。请先在系统设置中启用并解锁 KDE 钱包。":" Enable and unlock KWallet in System Settings first.";
+            if (!rows.empty()) rows.front().subtitle+=zh?"。以前保存过密钥的话，请在“设置 → 插件”解锁系统密码保管服务。":" If you saved a key before, unlock the system password service in Settings > Plugins.";
             return rows;
         }
 #endif
@@ -913,7 +913,7 @@ private:
 #ifdef __linux__
             if (!localReady && tr::awaitingKey(s)) {
                 auto note=tr::setupStatus(s,zh,keyButton);
-                note+=zh?"。请在系统设置中启用并解锁 KDE 钱包，再保存密钥。":" Enable and unlock KWallet in System Settings, then save the key.";
+                note+=zh?"。以前保存过密钥的话，请解锁系统密码保管服务。":" If you saved a key before, unlock the system password service.";
                 status(note,-1,"idle",buttons);
                 return;
             }
