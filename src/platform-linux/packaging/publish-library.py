@@ -102,7 +102,9 @@ class Hub:
         """仓库里的文件；内容没变就不提交。"""
         url = f'repos/{self.repository}/contents/{path}'
         have = self.gh('api', url, missing=True)
-        body = {'message': f'Update {path}', 'content': base64.b64encode(data).decode()}
+        # 不写明的话 GitHub 会用账号的主邮箱署名，公开出去。
+        person = {'name': library.AUTHOR, 'email': f'{library.AUTHOR}@users.noreply.github.com'}
+        body = {'message': f'Update {path}', 'content': base64.b64encode(data).decode(), 'author': person, 'committer': person}
         if have is not None:
             have = json.loads(have)
             if base64.b64decode(have['content']) == data:
