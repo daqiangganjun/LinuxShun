@@ -80,6 +80,10 @@ public:
         QStringList categories; // the kinds it is listed under (gallery::kCategories)
         plugin::gallery::Rank rank; // what 排序 orders it by
         QString words; // what the filter looks in: the id, the names, descriptions, keywords and kinds, lower-cased
+#ifdef __linux__
+        bool runnable = true; // 随包、声明式、Python、Node；Windows 程序为 false
+        QString supportNote; // 能不能在 Linux 上用，装之前就写在条目上
+#endif
         friend bool operator==(const Row&, const Row&) = default;
     };
     enum Role {
@@ -115,6 +119,10 @@ public:
         InstallsRole,
         InstallCountRole,
         OfficialRole, // Win顺's own (plugin::officialPluginId): the green 官方 tag
+#ifdef __linux__
+        RunnableRole,
+        SupportNoteRole,
+#endif
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -154,6 +162,9 @@ class PluginGallery : public QObject {
     // 不感兴趣 (GitHub #442): how many the user put away, and the view of those alone, to bring one back.
     Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY listChanged FINAL)
     Q_PROPERTY(bool hiddenOnly READ hiddenOnly WRITE setHiddenOnly NOTIFY hiddenOnlyChanged FINAL)
+#ifdef __linux__
+    Q_PROPERTY(bool runnableOnly READ runnableOnly WRITE setRunnableOnly NOTIFY runnableOnlyChanged FINAL)
+#endif
     // The tab is on show: the list is read from the copy kept, and fetched
     // when this run has not fetched it lately.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged FINAL)
@@ -190,6 +201,10 @@ public:
     int hiddenCount() const;
     bool hiddenOnly() const { return m_hiddenOnly; }
     void setHiddenOnly(bool on);
+#ifdef __linux__
+    bool runnableOnly() const { return m_runnableOnly; }
+    void setRunnableOnly(bool on);
+#endif
     void setUpdates(PluginUpdates* updates); // the background updates hear each list fetched here
     bool active() const { return m_active; }
     void setActive(bool on);
@@ -242,6 +257,9 @@ signals:
     void orderChanged();
     void updatesOnlyChanged();
     void hiddenOnlyChanged();
+#ifdef __linux__
+    void runnableOnlyChanged();
+#endif
     void activeChanged();
     void stateChanged();
     void updateCountChanged();
@@ -282,6 +300,17 @@ private:
     QVariantList m_categories;
     bool m_updatesOnly = false;
     bool m_hiddenOnly = false;
+#ifdef __linux__
+    bool m_runnableOnly = false;
+    // 只有这次运行里取到、签名也对的列表才能拿来安装：包的校验值就写在列表里。
+    struct Proof {
+        bool trusted = false;
+        QString why;
+    };
+    Proof m_proof; // m_index 的
+    Proof m_fetchedProof; // 刚取到、还没换上的
+    QString unsignedProblem() const;
+#endif
     int m_announcedCount = -1; // updateCount() as last announced
     bool m_updatingAll = false;
     QStringList m_updateQueue;

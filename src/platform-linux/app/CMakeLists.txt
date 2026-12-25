@@ -2,7 +2,7 @@ file(GLOB headers CONFIGURE_DEPENDS "${app}/*.h" "${app}/platform/*.h")
 foreach(header IN LISTS headers)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
     file(STRINGS "${header}" registration REGEX "^ +QML_(ELEMENT|NAMED_ELEMENT)")
-    if(registration AND NOT header MATCHES "(DialogBar|FolderMenu|Onboarding|QuickLook|PluginUiManager)\\.h")
+    if(registration AND NOT header MATCHES "(DialogBar|FolderMenu|Onboarding|QuickLook)\\.h")
         list(APPEND types "${header}")
     endif()
 endforeach()
@@ -12,7 +12,7 @@ set(app_files
     WindowPlacer Updater SettingsEditorAi Settings Clipboard ClipModel
     Launcher LauncherActions LauncherHints LauncherHome LauncherPanel LauncherPlugins LauncherPreview
     LauncherRows LauncherScope LauncherSearch ResultModel FavoritesSettings UserAppsSettings
-    SystemTheme PluginSettings PluginGallery ContentPane Phosphor Backup CliSetup
+    SystemTheme PluginSettings PluginGallery PluginUpdates PluginUiManager ContentPane Phosphor Backup CliSetup
     ActivityText ArchiveRows AuthorMark BackupFiles ClipBackupFiles ClipImportJob ClipImport CopyQFiles ColorSwatch
     ColorText ContentTable ContextMenuGuard DisplayProfile DisplayRows DragPicture DropPieText Elide
     FolderSizes FrameReveal GleaningScene IconBadge LineHighlighter MarkdownPreview PanelColumns
@@ -23,11 +23,11 @@ set(app_files
     platform/SiteIcons platform/TrayBadge)
 list(TRANSFORM app_files PREPEND "${app}/")
 list(TRANSFORM app_files APPEND ".cpp")
-set(plugin_files Details ZeroCode AiBridge TranslateText Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates)
+set(plugin_files Details ZeroCode AiBridge TranslateText Host Session Catalog Gallery Items Manifest Merge PluginUiSpec ToastPolicy Updates
+    Install IndexSignature Programs)
 list(TRANSFORM plugin_files PREPEND "${src}/plugin/")
 list(TRANSFORM plugin_files APPEND ".cpp")
 set_source_files_properties(${src}/plugin/Merge.cpp PROPERTIES COMPILE_OPTIONS "-include;QDir")
-upstream_block(unconfirmed "${src}/plugin/Install.cpp" "QStringList unconfirmed(" "} // namespace ws::plugin::install")
 upstream_block(panelState "${app}/Placement.cpp" "    const ini::Store& state = ini::Store::of(m_stateFile);" "    m_glide.setDuration(")
 upstream_block(panelRect "${app}/Placement.cpp" "QRect Placement::panelRect(" "    // On whole physical pixels inside the work area, as settleOn")
 file(READ "${generated}/panelRect.inc" panel)
@@ -43,6 +43,9 @@ file(CONFIGURE OUTPUT "${generated}/panelRect.inc" CONTENT "${relativePanel}" @O
 upstream_block(panelFill "${app}/Placement.cpp" "void Placement::setPanelFilled(" "void Placement::savePanel(")
 upstream_block(panelSave "${app}/Placement.cpp" "    m_panelSize = frame.size();" "void Placement::setRoomNeeded(")
 upstream_block(panelDrag "${app}/Placement.cpp" "void Placement::saveDraggedPosition(" "void Placement::restoreDraggedPosition(")
+upstream_block(iconCodes "${app}/FileIconProvider.cpp" "QString encode(const QString& s)" "struct ComApartment {")
+upstream_block(pluginGlyphs "${app}/FileIconProvider.cpp" "QMutex g_pluginMutex;" "bool localIconPath(")
+upstream_block(pluginIcons "${app}/FileIconProvider.cpp" "QString FileIconProvider::pluginIconUrl(" "void FileIconProvider::setLoadHook(")
 upstream_block(monoLogo "${app}/platform/MonoLogo.cpp" "namespace ws::monologo {" "HICON icon(")
 upstream_block(fileFacts "${app}/FileFacts.cpp" "FileFacts::FileFacts(" "} // namespace ws")
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
@@ -50,16 +53,19 @@ set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(WinShun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
     IndexDesktop.cpp ShareLogin.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
-    PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp)
+    PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp PluginAccess.cpp)
 target_sources(WinShun PRIVATE ${app}/platform/TextRecognizer.cpp)
-add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp UnsupportedPlugins.cpp
+add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
+include("${port}/sandbox/Sandbox.cmake")
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
 target_link_libraries(WinShun PRIVATE linux_actions capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
     -l:libKF6GlobalAccel.so.6 -l:libKF6StatusNotifierItem.so.6 -l:libLayerShellQtInterface.so.6 -l:libKF6Wallet.so.6 -l:libcrypto.so.3)
 target_include_directories(linux_actions PRIVATE "${port}/plugins")
+qt_add_resources(WinShun plugins_sdk PREFIX /sdk BASE "${src}/plugins-sdk"
+    FILES "${src}/plugins-sdk/winshun.py" "${src}/plugins-sdk/DEVELOPMENT.md")
 qt_add_resources(WinShun switch_words PREFIX /winshun BASE "${core}" FILES "${core}/places.txt")
 target_include_directories(WinShun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
     "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/KF6/KWallet" "${kde}/include/x86_64-linux-gnu")
@@ -209,3 +215,4 @@ foreach(part base desktop switches storage media network capture translate error
         "${generated}" "${port}" installed-pack-${part})
     set_tests_properties(host_${part} PROPERTIES TIMEOUT 30)
 endforeach()
+include("${port}/sandbox/Tests.cmake")

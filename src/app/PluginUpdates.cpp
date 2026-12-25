@@ -20,6 +20,10 @@
 #include <algorithm>
 
 #include <windows.h>
+#ifdef __linux__
+#include "PluginNetwork.h"
+#include "Win32Util.h"
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -42,10 +46,14 @@ constexpr int kQuietLookMs = 3 * 60 * 1000;
 
 qint64 windowsIdleMs()
 {
+#ifdef __linux__
+    return win32::userAway(std::chrono::milliseconds(PluginUpdates::kAwayMs)) ? PluginUpdates::kAwayMs : 0;
+#else
     LASTINPUTINFO info {sizeof(info), 0};
     if (!::GetLastInputInfo(&info))
         return 0;
     return static_cast<DWORD>(::GetTickCount() - info.dwTime); // both wrap after 49.7 days, together
+#endif
 }
 
 QString actionName(updates::Action action)
@@ -65,10 +73,14 @@ QString actionName(updates::Action action)
 
 gallery::Fetcher webFetcher(int timeoutMs)
 {
+#ifdef __linux__
+    return pluginFetcher(timeoutMs);
+#else
     return [timeoutMs](const QString& url, qint64 maxBytes, const gallery::Progress& progress) {
         http::Response r = http::get(url, {}, timeoutMs, maxBytes, http::Session::Own, progress);
         return gallery::Fetched {r.status, std::move(r.body), r.error};
     };
+#endif
 }
 
 QString key(const char* what, const QString& id = {})
@@ -183,6 +195,10 @@ bool PluginUpdates::isRunning(const QString& id) const
 
 bool PluginUpdates::showsWindow(quint32 pid)
 {
+#ifdef __linux__
+    Q_UNUSED(pid)
+    return false; // Host::quiet 已经问过有没有窗口
+#else
     struct Look {
         DWORD pid;
         bool found = false;
@@ -203,6 +219,7 @@ bool PluginUpdates::showsWindow(quint32 pid)
         },
         reinterpret_cast<LPARAM>(&look));
     return look.found;
+#endif
 }
 
 bool PluginUpdates::isQuiet(const QString& id) const

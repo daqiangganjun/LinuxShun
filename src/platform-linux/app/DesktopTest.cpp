@@ -9,6 +9,8 @@
 #include "PiePlatform.h"
 #include "platform/PageRead.h"
 #include "PluginGallery.h"
+#include "Install.h"
+#include "../sandbox/Sandbox.h"
 #include "Switches.h"
 #include <QJsonArray>
 #include <QDirIterator>

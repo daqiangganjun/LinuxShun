@@ -11,7 +11,7 @@
 #include "Secrets.h"
 #ifdef Q_OS_LINUX
 #include "Credentials.h"
-#include "Unsupported.h"
+#include "../sandbox/Access.h"
 #endif
 #include "Settings.h"
 #include "SettingsEditor.h"
@@ -41,8 +41,6 @@
 #include <windows.h>
 #ifdef Q_OS_WIN
 #include <psapi.h>
-#else
-#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -74,10 +72,8 @@ QString memoryText(quint32 pid)
     ::CloseHandle(process);
     return text;
 #else
-    QFile stat(u"/proc/%1/statm"_s.arg(pid));
-    if (!stat.open(QIODevice::ReadOnly))
-        return {};
-    return u"%1 MB"_s.arg(stat.readLine().split(' ').value(1).toLongLong() * sysconf(_SC_PAGESIZE) >> 20);
+    const qint64 bytes = plugin::sandbox::treeMemory(pid); // 沙箱里的插件是 bwrap 的子进程
+    return bytes ? u"%1 MB"_s.arg(bytes >> 20) : QString();
 #endif
 }
 
@@ -450,20 +446,11 @@ void PluginSettings::setLogFilter(const QString& id)
 
 bool PluginSettings::developerMode() const
 {
-#ifdef _WIN32
     return m_editor->m_settings.pluginDeveloperMode;
-#else
-    return false;
-#endif
 }
 
 void PluginSettings::setDeveloperMode(bool on)
 {
-#ifdef __linux__
-    unsupported("PluginSettings::setDeveloperMode");
-    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
-    return;
-#endif
     if (m_editor->m_settings.pluginDeveloperMode == on)
         return;
     m_editor->m_settings.pluginDeveloperMode = on;
@@ -536,6 +523,10 @@ void PluginSettings::setRecordingHotkey(bool on)
 QString PluginSettings::templateAuthor() const
 {
     QString author = sanitizedName(qEnvironmentVariable("USERNAME"));
+#ifdef __linux__
+    if (author.isEmpty())
+        author = sanitizedName(qEnvironmentVariable("USER"));
+#endif
     if (author.isEmpty())
         author = u"me"_s;
     return author;
@@ -571,6 +562,9 @@ void PluginSettings::retryRecovery()
 
 QString PluginSettings::permissionsNote() const
 {
+#ifdef __linux__
+    return tr("打勾的由沙箱强制执行，标“不限制”的同意后就没有约束。你同意的内容仍可能被插件滥用，只安装信得过来源的插件。");
+#endif
     return tr("这些由 Windows 强制：不是管理员、内存上限。其余是插件自己的说明，Win顺 不拦：启动程序、剪贴板、窗口、联网、开端口、读写哪些文件（严格沙箱的插件除外）。只安装你信得过来源的插件。");
 }
 
@@ -589,6 +583,10 @@ QVariantList PluginSettings::permissionRows(const plugin::Manifest& m) const
         rows.push_back(QVariantMap {{u"name"_s, name}, {u"text"_s, text}, {u"enforced"_s, enforced}, {u"note"_s, note}});
     };
     const bool strict = m.runtime && m.runtime->sandbox == plugin::SandboxLevel::Strict;
+#ifdef __linux__
+    if (!plugin::officialPluginId(m.id))
+        return isolatedRows(m);
+#endif
     // What every plugin gets, as it is: a zero-code one runs no program of
     // its own (Win顺 does what its manifest says, as the user); a strict
     // one runs at low integrity (runner: restrictedToken(LOW)), which
@@ -776,6 +774,12 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
             QStringList asked;
             for (const QString& name : awaiting) {
                 const std::optional<plugin::Permission> p = plugin::permissionFromName(name);
+#ifdef __linux__
+                if (name.startsWith(plugin::sandbox::kFolderName)) {
+                    asked.push_back(u"“"_s + tr("读取%1").arg(folderTitle(name.sliced(plugin::sandbox::kFolderName.size()))) + u"”"_s);
+                    continue;
+                }
+#endif
                 asked.push_back(u"“"_s + (p ? permissionText(*p) : name) + u"”"_s);
             }
             const bool never = !config || config->confirmed.isEmpty(); // a hand turned it on: no new version to speak of
@@ -962,6 +966,16 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         }
         c.settings.push_back(row);
     }
+#ifdef __linux__
+    if (const QVariantMap row = folderRow(m); !row.isEmpty())
+        c.settings.push_back(row);
+    for (const QVariant& choice : folderChoices(m)) {
+        const QVariantMap folder = choice.toMap();
+        c.settings.push_back(QVariantMap {{u"key"_s, plugin::sandbox::kFolderName + folder[u"key"_s].toString()}, {u"type"_s, u"bool"_s},
+            {u"title"_s, tr("允许读取%1").arg(folder[u"title"_s].toString())}, {u"hint"_s, folder[u"path"_s]},
+            {u"disabled"_s, !folder[u"problem"_s].toString().isEmpty()}, {u"value"_s, folder[u"chosen"_s]}});
+    }
+#endif
     return c;
 }
 
@@ -1099,6 +1113,10 @@ void PluginSettings::setEnabled(const QString& id, bool on)
         m_editor->commit(); // App::applyPlugins turns it off in the host
         return;
     }
+#ifdef __linux__
+    if (packagesMissing(*e)) // 要下载的包也列出来，同意后才装
+        return askToEnable(*e);
+#endif
     // On: the first time, and whenever a newer version asks for more, the
     // user sees what it asks for first. Not for Win顺's own (the card lists
     // what they do all the same).
@@ -1110,6 +1128,9 @@ void PluginSettings::setEnabled(const QString& id, bool on)
             {u"author"_s, e->manifest->author}, {u"homepage"_s, e->manifest->homepage},
             {u"source"_s, e->source == plugin::Entry::Source::Bundled ? tr("随 Win顺 安装") : tr("你的插件文件夹")},
             {u"permissions"_s, permissionRows(id)}, {u"more"_s, !confirmed.isEmpty()}, {u"newNames"_s, more}};
+#ifdef __linux__
+        info.insert(u"folders"_s, folderChoices(*e->manifest, more));
+#endif
         emit confirmationNeeded(info);
         return;
     }
@@ -1137,6 +1158,10 @@ void PluginSettings::confirmEnable(const QString& id)
     const plugin::Entry* e = m_host->catalog().find(id);
     if (!e || !e->manifest)
         return;
+#ifdef __linux__
+    if (installPackages(*e))
+        return;
+#endif
     PluginConfig& config = m_editor->m_settings.pluginConfig(id);
     config.enabled = true;
     config.confirmed = plugin::updates::confirmedFor(*e->manifest);
@@ -1269,9 +1294,14 @@ void PluginSettings::setSettingValue(const QString& id, const QString& key, cons
     if (!e || !e->manifest)
         return;
 #ifdef __linux__
+    if (key == plugin::sandbox::kExtraFolder)
+        return shareFolder(*e->manifest, value.toString().trimmed());
+    if (key.startsWith(plugin::sandbox::kFolderName))
+        return shareNamed(id, key.sliced(plugin::sandbox::kFolderName.size()), value.toBool());
     const auto& fields=e->manifest->settings;
     auto field=std::ranges::find(fields,key,&plugin::Setting::key);
     if (field==fields.end() || field->disabled) return;
+    rememberAccess(*e->manifest, key, value.toString().trimmed());
 #endif
     QString text;
     if (value.typeId() == QMetaType::Bool)
@@ -1302,6 +1332,10 @@ void PluginSettings::pickFolderSetting(const QString& id, const QString& key)
 {
     const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
     const QString folder = shell::pickFolder(owner, tr("选择文件夹"));
+#ifdef __linux__
+    if (!folder.isEmpty())
+        return setSettingValue(id, key, QFileInfo(folder).canonicalFilePath());
+#endif
     if (!folder.isEmpty())
         setSettingValue(id, key, QDir::toNativeSeparators(folder));
 }
@@ -1325,6 +1359,10 @@ void PluginSettings::pickFileSetting(const QString& id, const QString& key)
         }
     }
     const QString file = shell::pickFile(owner, tr("选择文件"), filters);
+#ifdef __linux__
+    if (!file.isEmpty())
+        return setSettingValue(id, key, QFileInfo(file).canonicalFilePath());
+#endif
     if (!file.isEmpty())
         setSettingValue(id, key, QDir::toNativeSeparators(file));
 }
@@ -1333,11 +1371,6 @@ void PluginSettings::pickFileSetting(const QString& id, const QString& key)
 
 void PluginSettings::installFromFolder()
 {
-#ifdef __linux__
-    unsupported("PluginSettings::installFromFolder");
-    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
-    return;
-#endif
     afterTheHandler([this] {
         const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
         const QString folder = shell::pickFolder(owner, tr("选择插件文件夹（里面有 plugin.json）"));
@@ -1348,11 +1381,6 @@ void PluginSettings::installFromFolder()
 
 void PluginSettings::installFromArchive()
 {
-#ifdef __linux__
-    unsupported("PluginSettings::installFromArchive");
-    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
-    return;
-#endif
     afterTheHandler([this] {
         const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
         const QString file = shell::pickFile(owner, tr("选择插件压缩包"), {{tr("插件压缩包"), u"*.zip;*.wsplugin"_s}, {tr("所有文件"), u"*.*"_s}});
@@ -1363,11 +1391,6 @@ void PluginSettings::installFromArchive()
 
 void PluginSettings::install(const QString& given)
 {
-#ifdef __linux__
-    unsupported("PluginSettings::install");
-    setMessage(tr("仅支持随包插件，第三方插件尚未提供完整隔离。"));
-    return;
-#endif
     afterTheHandler([this, given] { installFrom(given, {}, {}); });
 }
 
@@ -1421,6 +1444,9 @@ PluginInstalled PluginSettings::installFrom(const QString& given, const QString&
             info.insert(u"more"_s, true);
             info.insert(u"newNames"_s, more);
             info.insert(u"permissions"_s, permissionRows(*candidate->manifest));
+#ifdef __linux__
+            info.insert(u"folders"_s, folderChoices(*candidate->manifest, more));
+#endif
         }
         m_pendingAllow = !more.isEmpty();
         m_pendingFromLibrary = !expectedId.isEmpty();
@@ -1617,6 +1643,9 @@ void PluginSettings::uninstallNow(const QString& id, bool withData)
     const QString error = plugin::install::remove(m_userDir, m_dataRoot, id, withData);
     if (m_updates && error.isEmpty())
         m_updates->forget(id);
+#ifdef __linux__
+    forgetIsolation(id);
+#endif
     // Its section and its passwords go with it, whatever became of the folder.
     plugin::secrets::removeAll(id);
     Settings& settings = m_editor->m_settings;

@@ -590,8 +590,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
 #endif
         editor->plugins()->setLocale(m_language);
         editor->plugins()->setHost(m_pluginHost.get());
-#ifdef _WIN32
         editor->plugins()->setUpdates(m_pluginUpdates.get());
+#ifdef _WIN32
         editor->plugins()->setRecoveryState(m_pluginRecoveryMessage, m_pluginRecoveryBusy);
         connect(editor->plugins(), &PluginSettings::recoveryRequested, this, &App::installMovedPlugins);
         // From a plugin's card (GitHub #288): the settings come back where they were.

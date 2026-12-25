@@ -224,9 +224,9 @@ void App::showTrayMenu()
                  true},
                 shell::MenuItem::separator()});
     }
+#endif
     if (m_pluginUpdates && m_pluginUpdates->count() > 0) // under the line for Win顺's own update, if there is one
         items.insert(items.begin(), {{PluginUpdatesCommand, tr("%n 个插件有新版本…", "", m_pluginUpdates->count())}, shell::MenuItem::separator()});
-#endif
     if (m_updater->badge()) // at the top, where it is seen
         items.insert(items.begin(),
             {{UpdateCommand, tr("Win顺 %1 可以更新了…").arg(m_updater->availableVersion())}, shell::MenuItem::separator()});
@@ -345,11 +345,9 @@ void App::trayCommand(int chosen)
     case UpdateCommand:
         showUpdate();
         break;
-#ifdef _WIN32
     case PluginUpdatesCommand:
         showPluginUpdates();
         break;
-#endif
     case CheckUpdateCommand:
         // A version already known is shown at once; otherwise the dialog says "checking".
         if (!m_updater->available())

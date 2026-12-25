@@ -55,6 +55,9 @@ struct Item {
     QStringList keywords;
     QStringList permissions; // as manifests name them: "network", "files:read" …
     std::optional<Program> program; // what it runs on; nothing: zero-code
+#ifdef __linux__
+    QString programFile; // 清单里的程序名，用来分辨 Windows 程序
+#endif
     QString minWinShun; // empty: any
     QString url; // the package: an https address (a file when the list is one)
     QString sha256; // lower-case hex

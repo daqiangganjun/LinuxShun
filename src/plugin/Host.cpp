@@ -1,5 +1,7 @@
 #ifdef __linux__
 #include "BundledPlugins.h"
+#include "../sandbox/Access.h"
+#include "../sandbox/Backends.h"
 #include <unistd.h>
 #endif
 #include "Host.h"
@@ -907,7 +909,22 @@ void Host::setPluginSettings(const QString& id, const QJsonObject& settings)
     if (const auto have = m_settings.constFind(id); have != m_settings.constEnd() && *have == settings)
         return; // nothing new to tell
     m_cache.clear(); // cached translations and other answers used the old settings
+#ifdef __linux__
+    const Entry* isolated = entry(id);
+    const bool confined = isolated && isolated->source == Entry::Source::User;
+    const auto before = confined ? sandbox::accessFor(*isolated->manifest, m_settings.value(id), m_options.dataRoot) : sandbox::Access();
+#endif
     m_settings[id] = settings;
+#ifdef __linux__
+    // 沙箱的挂载在启动时定下。改了授权的文件夹，运行中的插件要换一个沙箱。
+    if (const auto running = m_plugins.find(id); confined && running != m_plugins.end()
+        && (running->second->phase == Plugin::Phase::Ready || running->second->phase == Plugin::Phase::Starting)
+        && before != sandbox::accessFor(*isolated->manifest, settings, m_options.dataRoot)) {
+        log(u"%1: 可访问的文件夹变了，重新启动"_s.arg(id));
+        running->second->restartWhenGone = true;
+        stopResident(*running->second, false);
+    }
+#endif
     m_catalog.setPluginSettings(id, settings); // the result menu's `if` entries follow the switches
     const auto it = m_plugins.find(id);
     if (it != m_plugins.end() && it->second->phase == Plugin::Phase::Ready && it->second->session)
@@ -1489,14 +1506,30 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.env = launch->env;
     spec.env += runtime.env;
 #else
-    spec.exe = bundled::executable(e);
-    if (spec.exe.isEmpty()) {
-        if (error) *error = u"Invalid bundled plugin executable"_s;
-        return {};
+    if (e.source == Entry::Source::User) {
+        // 第三方插件只有这一条路：建不成沙箱就不启动。
+        const auto data = dataDirFor(e);
+        sandbox::Command command;
+        spec.policy = std::make_shared<sandbox::Policy>();
+        if (data.isEmpty()) {
+            if (error) *error = u"插件的数据目录不安全，请检查所有者和符号链接"_s;
+            return {};
+        }
+        if (!sandbox::configure(e, m_settings.value(e.id), m_options.dataRoot, data, *spec.policy, command, error)) return {};
+        spec.exe = command.program;
+        spec.args = command.args;
+        spec.cwd = command.cwd;
+        spec.env = command.env + runtime.env;
+    } else {
+        spec.exe = bundled::executable(e);
+        if (spec.exe.isEmpty()) {
+            if (error) *error = u"Invalid bundled plugin executable"_s;
+            return {};
+        }
+        spec.cwd = dir;
+        spec.args = runtime.args;
+        spec.env = runtime.env;
     }
-    spec.cwd = dir;
-    spec.args = runtime.args;
-    spec.env = runtime.env;
 #endif
     spec.env.push_back({u"WS_PLUGIN_DIR"_s, dir});
     const QString dataDir = dataDirFor(e);
@@ -1993,7 +2026,11 @@ void Host::onFailed(std::uint64_t instance, const QString& stage, quint32 error,
         return;
     Plugin& p = plugin(owner->second);
     m_owners.erase(owner);
+#ifdef __linux__
+    const QString refused = stage == u"sandbox" ? cause : refusedStartText(cause, program);
+#else
     const QString refused = refusedStartText(cause, program);
+#endif
     const QString why = refused.isEmpty() ? u"启动失败：%1（错误 %2%3）"_s.arg(stage).arg(error).arg(systemErrorText(error)) : refused;
     log(u"%1: %2"_s.arg(p.id, why));
     if (const auto run = p.runs.find(instance); run != p.runs.end()) {
@@ -2109,6 +2146,17 @@ void Host::onInstanceExited(std::uint64_t instance, quint32 code, const QStringL
     QString why = was == Plugin::Phase::ShuttingDown ? u"挂死后重启"_s : u"崩溃（退出码 %1）"_s.arg(exitCodeText(code));
     if (overlong)
         why = u"一行超过 16 MB"_s;
+#ifdef __linux__
+    bool final = false;
+    if (const auto known = was == Plugin::Phase::Starting ? sandbox::explain(stderrTail, &final) : QString(); !known.isEmpty()) {
+        why = known;
+        if (final) { // 再启动几次结果也一样
+            p.startFailed = true;
+            p.crashTimes.fill(QDateTime::currentMSecsSinceEpoch(), kCrashesToDisable - 1);
+            log(u"%1: %2，不再重试"_s.arg(p.id, known));
+        }
+    }
+#endif
     if (!stderrTail.isEmpty())
         log(u"%1: stderr 末尾：%2"_s.arg(p.id, stderrTail.join(u" | "_s)));
     crashed(p, why);
@@ -2165,6 +2213,12 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
             u"The plugin's manifest does not ask for the '%1' permission, which '%2' needs"_s.arg(permissionName(*needed), tool));
         return;
     }
+#ifdef __linux__
+    if (const QString why = tool == u"open_item" ? openProblem(id, arguments.value(u"path"_s).toString(), {}, {}) : QString(); !why.isEmpty()) {
+        p.session->respondError(requestId, kPermissionDenied, why);
+        return;
+    }
+#endif
     const std::uint64_t callId = m_nextToolCall++;
     p.toolCalls[callId] = 0;
     const std::uint64_t instance = p.instance;
@@ -2273,6 +2327,13 @@ void Host::finishOnce(Plugin& p, std::uint64_t instance, quint32 code, const QSt
     }
     if (code != 0) {
         const QString why = u"退出码 %1%2"_s.arg(exitCodeText(code), stderrTail.isEmpty() ? QString() : u"：%1"_s.arg(stderrTail.last()));
+#ifdef __linux__
+        if (const auto known = sandbox::explain(stderrTail); !known.isEmpty()) {
+            log(u"%1: %2"_s.arg(p.id, why));
+            fail(known);
+            return;
+        }
+#endif
         log(u"%1: %2"_s.arg(p.id, why));
         fail(why);
         return;
@@ -2787,6 +2848,14 @@ bool Host::ownWindowUp(quint32 pid) const
 #endif
 }
 
+#ifdef __linux__
+QString Host::openProblem(const QString& id, const QString& target, const QString& args, const QString& cwd) const
+{
+    const Entry* e = m_catalog.find(id);
+    return e ? sandbox::openProblem(*e, dataDir(id), target, args, cwd) : QString();
+}
+
+#endif
 bool Host::hasHostWindow(const QString& id) const
 {
     return m_hasHostWindow && m_hasHostWindow(id);
@@ -2796,6 +2865,11 @@ bool Host::hasWindow(const QString& id) const
 {
     if (hasHostWindow(id))
         return true;
+#ifdef __linux__
+    // 沙箱里连不上合成器，第三方插件只有宿主代画的窗口。
+    if (const Entry* e = entry(id); !m_ownWindowQuery && e && e->source == Entry::Source::User)
+        return false;
+#endif
     const auto it = m_plugins.find(id);
     return it != m_plugins.end() && ownWindowUp(it->second->pid);
 }

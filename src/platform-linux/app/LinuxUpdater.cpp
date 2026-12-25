@@ -25,6 +25,7 @@
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 namespace ws {
+QNetworkProxy updateProxy();
 namespace {
 class QNetworkProxyFactoryForSystem final : public QNetworkProxyFactory {
 public:
@@ -33,7 +34,6 @@ public:
         return systemProxyForQuery(query);
     }
 };
-QNetworkProxy networkProxy;
 ini::Store& state() { return ini::Store::of(Settings::dataDir() + u"/update.ini"_s); }
 QUrl feed()
 {
@@ -55,15 +55,7 @@ QUrl releasePage(const QString& version)
 }
 }
 
-QNetworkProxy updateProxy() { return networkProxy; }
 bool Updater::scoopRuns() const { return false; }
-void http::setProxy(http::Proxy mode, const QString& server)
-{
-    if (mode == Proxy::Named) {
-        const QUrl url(u"http://"_s + server);
-        networkProxy = QNetworkProxy(QNetworkProxy::HttpProxy, url.host(), url.port());
-    } else networkProxy = QNetworkProxy(mode == Proxy::None ? QNetworkProxy::NoProxy : QNetworkProxy::DefaultProxy);
-}
 
 namespace {
 QNetworkAccessManager* networkFor(QObject* parent, const QUrl& url)

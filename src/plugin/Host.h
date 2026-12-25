@@ -121,6 +121,10 @@ public:
     // what is being edited. Keeps it from idle exit and eviction.
     void setOwnWindowQuery(std::function<bool(quint32 pid)> query) { m_ownWindowQuery = std::move(query); }
     bool hasWindow(const QString& id) const;
+#ifdef __linux__
+    // 插件要宿主打开的目标不能在沙箱外打开的原因，空表示可以。
+    QString openProblem(const QString& id, const QString& target, const QString& args, const QString& cwd) const;
+#endif
     // Records an explicit user interaction with `id` (action, settings button,
     // tray menu, hotkey, status button, host UI interaction), used to gate
     // foreground activation of host-rendered plugin windows.

@@ -107,6 +107,8 @@
     void setPluginCommandKeys(const QString&, const QHash<QString, QString>&);
     std::unique_ptr<PluginHotkeys> m_pluginKeyRelay;
     std::unique_ptr<plugin::Host> m_pluginHost;
+    std::unique_ptr<PluginUpdates> m_pluginUpdates;
+    void pluginsChanged();
     std::atomic<bool> m_prewarming {false};
     void prewarmLauncher();
     void finishPrewarm();
@@ -216,6 +218,7 @@ private:
     std::unique_ptr<WindowFrame> m_frame, m_clipFrame;
     std::unique_ptr<QQmlApplicationEngine> m_qml, m_clipQml;
     std::unique_ptr<QQmlEngine> m_settingsQml;
+    std::unique_ptr<PluginUiManager> m_pluginUi; // 窗口属于 m_qml，先于它销毁
     QPointer<QQuickWindow> m_window, m_settingsWindow, m_clipWindow;
     QPointer<SettingsEditor> m_settingsEditor;
     std::unique_ptr<Desktop> m_desktop;

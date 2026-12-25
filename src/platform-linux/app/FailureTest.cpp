@@ -29,9 +29,6 @@ int main(int argc, char** argv)
         if (more != QStringList{u"clipboard:read"_s} || plugin::updates::permissionsToAllow(manifest, true, approved) != more)
             return 2;
     }
-    manifest.permissions.flags = 0x80000000u;
-    if (plugin::install::unconfirmed(manifest, approved).isEmpty())
-        return 3;
     QTemporaryDir dir(QDir(QCoreApplication::applicationDirPath()).filePath(u"permissions-XXXXXX"_s));
     if (!dir.isValid()) return 8;
     dir.setAutoRemove(false);
@@ -47,6 +44,8 @@ int main(int argc, char** argv)
         catalog.scan();
         return catalog.find(id) && catalog.find(id)->usable();
     };
+    // 不认识的权限没法向用户说明，整个插件不能用。
+    if (publish(R"(["network","made:up"])")) return 3;
     if (!publish(R"(["network"])")) return 10;
     catalog.setEnabled(id, true);
     catalog.setConfirmed({{id, approved}});

@@ -13,6 +13,11 @@ inline bool file(const QString& path)
     return info.isFile() && info.canonicalFilePath() == path;
 }
 
+inline QString root()
+{
+    return QDir::cleanPath(QCoreApplication::applicationDirPath() + u"/../share/linuxshun/plugins"_s);
+}
+
 inline QString program(const QString& directory, const QString& id, const QString& name)
 {
     const auto bin = QCoreApplication::applicationDirPath();

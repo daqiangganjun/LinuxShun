@@ -456,25 +456,6 @@ void App::applyMcp()
     }
     if (!m_mcpServer) {
 #ifdef __linux__
-        if (m_pluginHost) {
-            PluginCommands::Environment env;
-            env.host = m_pluginHost.get();
-            env.locale = [this] { return m_language; };
-            env.configs = [this] { return m_settings.plugins; };
-            env.setSwitch = [this](const QString& id,bool on) { setPluginSwitch(id,on); };
-            env.askEnable = [this](const QString& id) {
-                auto* editor = pluginPage(id);
-                if (editor) editor->setEnabled(id,true);
-                return editor != nullptr;
-            };
-            env.askRemove = [this](const QString& id) {
-                auto* editor = pluginPage(id);
-                if (editor) editor->uninstall(id);
-                return editor != nullptr;
-            };
-            env.keptList = Settings::dataDir()+u"/plugin-index.json";
-            m_pluginCommands = std::make_unique<PluginCommands>(std::move(env));
-        }
         m_cliTallyTimer.setSingleShot(true);
         m_cliTallyTimer.setInterval(300);
         connect(&m_cliTallyTimer,&QTimer::timeout,this,&App::refreshCliTally,Qt::UniqueConnection);

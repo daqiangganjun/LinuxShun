@@ -190,6 +190,15 @@ void Store::remove(const QString& key)
     m_values.removeIf([&](auto item) { return item.key() == path || item.key().startsWith(path + u'/'); });
     write(m_file, [key](QSettings& settings) { settings.remove(key); });
 }
+QStringList Store::childKeys(const QString& group) const
+{
+    QMutexLocker lock(&m_mutex);
+    const auto prefix = group.toCaseFolded() + u'/';
+    QStringList keys;
+    for (auto entry = m_values.lowerBound(prefix); entry != m_values.cend() && entry.key().startsWith(prefix); ++entry)
+        if (!entry.key().sliced(prefix.size()).contains(u'/')) keys.append(entry->key.section(u'/', -1));
+    return keys;
+}
 QVariant Store::value(const QString& key, const QVariant& fallback) const
 {
     QMutexLocker lock(&m_mutex);

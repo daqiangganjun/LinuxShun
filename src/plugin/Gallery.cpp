@@ -215,6 +215,9 @@ std::optional<Index> parse(const QByteArray& json, const QString& source, QStrin
                 item.permissions.push_back(name);
         }
         item.program = programOf(o.value(u"runtime"_s));
+#ifdef __linux__
+        item.programFile = o.value(u"runtime"_s).toObject().value(u"program"_s).toString();
+#endif
         const QJsonValue review = o.value(u"review"_s);
         if (review == u"official"_s)
             item.review = Review::Official;
@@ -329,6 +332,9 @@ constexpr auto kCopies = u"https://cnb.cool/lcstp/WinShun/-/releases/download/pl
 
 QStringList listSources(const QString& source)
 {
+#ifdef __linux__
+    return {source}; // 只用 GitHub，不经中继和镜像
+#endif
     QStringList sources = download::sources(source);
     if (source == kIndexUrl || source == QString(kIndexUrl) + u".sig"_s)
         sources.append(QString(kCopies) + QUrl(source).fileName());
@@ -338,6 +344,10 @@ QStringList listSources(const QString& source)
 Fetched fetch(const QString& source, qint64 maxBytes, const Fetcher& web, const Progress& progress, const Validator& accept)
 {
     const QStringList sources = listSources(source);
+#ifdef __linux__
+    if (isWeb(source))
+        return download::fetchFrom(sources, maxBytes, web, progress, accept);
+#endif
     if (sources.size() == download::sources(source).size())
         return download::fetch(source, maxBytes, web, progress, accept); // a file too
     return download::fetchFrom(sources, maxBytes, web, progress, accept);
@@ -345,6 +355,10 @@ Fetched fetch(const QString& source, qint64 maxBytes, const Fetcher& web, const 
 
 QStringList packageSources(const Item& item, bool nearby)
 {
+#ifdef __linux__
+    Q_UNUSED(nearby)
+    return {item.url};
+#endif
     QStringList sources = download::sources(item.url);
     const QString file = QUrl(item.url).fileName();
     // More than itself: a public file of GitHub's, which is what has a copy.

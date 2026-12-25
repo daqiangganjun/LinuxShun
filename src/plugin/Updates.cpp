@@ -15,6 +15,9 @@
 #include <QSet>
 #include <QUrl>
 
+#ifdef __linux__
+#include "../sandbox/Access.h"
+#endif
 #include <windows.h>
 
 using namespace Qt::StringLiterals;
@@ -191,6 +194,9 @@ QStringList permissionsToAllow(const Manifest& candidate, bool enabled, const QS
 QStringList confirmedFor(const Manifest& manifest)
 {
     QStringList names = manifest.permissions.names();
+#ifdef __linux__
+    names += sandbox::folderNames(manifest);
+#endif
     if (names.isEmpty())
         names = {QStringLiteral("none")};
     return names;
