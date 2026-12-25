@@ -171,6 +171,11 @@ def stage_package(work, out, dest, name, version):
     for script in ('postinst', 'prerm', 'postrm'):
         shutil.copyfile(HERE/script, control/script)
         (control/script).chmod(0o755)
+    # 依赖要连同插件库里的插件一起算：装到用户目录后仍靠这些系统库。
+    depends = dependencies(work, files)
+    removed = layout.prune(prefix)
+    print(f'Left for the plugin library: {len(removed)} plugins')
+    executable = {f for f in executable if f.exists()}
     documentation(prefix, version)
     validate(prefix)
     prefix.chmod(0o755)
@@ -185,7 +190,6 @@ def stage_package(work, out, dest, name, version):
         sums.append(hashlib.md5(item.read_bytes(), usedforsecurity=False).hexdigest() + '  ' + str(item.relative_to(stage)))
     (control/'md5sums').write_text('\n'.join(sums) + '\n')
     layout.validate(prefix)
-    depends = dependencies(work, files)
     base.verify(depends)
     base.known(RECOMMENDS + ', ' + SUGGESTS)
     size = output('du', '-sk', prefix).split()[0]

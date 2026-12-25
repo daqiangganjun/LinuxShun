@@ -232,7 +232,7 @@ int forward(Endpoint d)
     Kind status=Kind::Device;
     auto change=[&](Kind next) {
         if (status==next) return true;
-        if (!report({next})) return false;
+        if (!report({next,0,next==Kind::Ready?protocolVersion:0})) return false;
         status=next;
         return true;
     };

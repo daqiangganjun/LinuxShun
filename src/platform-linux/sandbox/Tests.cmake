@@ -11,6 +11,13 @@ file(CHMOD "${generated}/isolation/run" PERMISSIONS OWNER_READ OWNER_WRITE OWNER
 add_test(NAME plugin_isolation COMMAND plugin_isolation)
 set_tests_properties(plugin_isolation PROPERTIES TIMEOUT 30 ENVIRONMENT
     "HOME=${generated}/isolation/files;TMPDIR=${generated}/isolation;XDG_RUNTIME_DIR=${generated}/isolation/run;WAYLAND_DISPLAY=")
+add_executable(official_test "${isolation}/OfficialTest.cpp")
+target_include_directories(official_test PRIVATE . "${src}/plugin")
+target_link_libraries(official_test PRIVATE linux_actions wscore Qt6::Test Qt6::Network)
+target_compile_definitions(official_test PRIVATE OFFICIAL_FIXTURE="${isolation}/official.py")
+add_test(NAME plugin_official COMMAND official_test)
+add_test(NAME plugin_publish COMMAND python3 -B "${isolation}/publish.py")
+set_tests_properties(plugin_official plugin_publish PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WAYLAND_DISPLAY=")
 add_test(NAME plugin_library COMMAND bash "${port}/app/installed-test.sh" "${generated}" "${port}" installed-library)
 add_test(NAME plugin_consent COMMAND bash "${port}/app/installed-test.sh" "${generated}" "${port}" installed-consent)
 set_tests_properties(plugin_library plugin_consent PROPERTIES TIMEOUT 60)

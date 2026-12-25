@@ -30,7 +30,7 @@ bash "$here/../app/dependencies.sh"
     out=$root/build/cc
     export LINUXSHUN_PACKAGE=1
     cmake -S "$here/.." -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
-        -DLINUXSHUN_REVISION="${LINUXSHUN_REVISION:-1}" -DLINUXSHUN_PUBLIC_KEY="$key"
+        -DLINUXSHUN_REVISION="${LINUXSHUN_REVISION:-2}" -DLINUXSHUN_PUBLIC_KEY="$key"
     cmake --build "$out" -j "$jobs" --target linuxshun_runtime
 )
 source "$here/tools.sh"

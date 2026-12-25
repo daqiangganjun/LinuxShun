@@ -317,6 +317,12 @@ public:
                 continue;
             }
             if (p.kind==Kind::Ready) {
+                if (p.a!=mouse::protocolVersion) {
+                    qWarning("Mouse helper protocol %d, expected %d",p.a,mouse::protocolVersion);
+                    end();
+                    feedback(u"系统里的鼠标助手和手势插件版本不一致。请重新安装 LinuxShun 系统包后点击重新连接。"_s);
+                    return;
+                }
                 ready=true;reported=false;feedback({});
 #ifdef GESTURE_FIXTURE
                 qInfo("Mouse acquired");

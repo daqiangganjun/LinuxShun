@@ -17,6 +17,7 @@
 
 #ifdef __linux__
 #include "../sandbox/Access.h"
+#include "../sandbox/Official.h"
 #endif
 #include <windows.h>
 
@@ -263,6 +264,12 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
         const gallery::Fetched sig = gallery::fetch(sigSource, signing::kMaxSignatureBytes + 1, web, {}, isSignature);
         if (sig.status != 200) {
             if (sig.error == ERROR_FILE_NOT_FOUND) {
+#ifdef __linux__
+                if (!official::kDevelopment) { // 安装包不认没有签名的列表
+                    out.why = u"unsigned local index refused"_s;
+                    return out;
+                }
+#endif
                 out.trusted = true;
                 out.key = u"local"_s;
                 out.why = u"unsigned local index trusted (WINSHUN_PLUGIN_INDEX)"_s;
@@ -271,6 +278,9 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
             return out;
         }
         const signing::Verdict verdict = signing::verify(out.list.body, sig.body, keys);
+#ifdef __linux__
+        official::remember(out.list.body, sig.body);
+#endif
         out.trusted = verdict.ok;
         out.key = verdict.key;
         out.why = verdict.why;
@@ -333,6 +343,9 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
         }
         const signing::Verdict verdict = signing::verify(list.body, sig.body, keys);
         if (verdict.ok) {
+#ifdef __linux__
+            official::remember(list.body, sig.body);
+#endif
             record(i, list.body.size(), timer.elapsed());
             out.list = list;
             out.trusted = true;

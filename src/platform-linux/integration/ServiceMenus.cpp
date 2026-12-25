@@ -69,7 +69,7 @@ bool updatePluginMenus(plugin::Host* host)
     if (host) {
         auto& catalog=host->catalog();
         for (const auto& e:catalog.entries()) {
-            if (e.source!=plugin::Entry::Source::Bundled || !e.usable() || !catalog.enabled(e.id)) continue;
+            if (!e.trusted() || !e.usable() || !catalog.enabled(e.id)) continue;
             for (const auto& cmd:e.manifest->commands) {
                 for (const auto& trigger:cmd.triggers) {
                     if (trigger.kind!=plugin::Trigger::Kind::Files) continue;

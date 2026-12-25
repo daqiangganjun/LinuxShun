@@ -51,6 +51,8 @@
 
 ## 官方插件专项踩坑
 
+- **Linux：插件从随包挪到用户插件目录后找不到库和资源**：安装版把程序放在 `lib/linuxshun/plugins/<id>`、清单放在 `share/...`，插件库的包是两处合一的一个目录，程序的父目录不再是安装前缀 → 随包库靠绝对 RPATH（`/usr/lib/linuxshun`），资源靠 `WS_APP_DIR`（`BundledFont.h`），`.desktop`、MIME 由包里的 `desktop/`、`mime/` 装到用户目录；安装包的依赖按裁剪前的全部插件计算（`deb.py`）。
+
 ### 系统开关（`winshun.switches`）
 
 - **深浅色必须广播 `"ImmersiveColorSet"`，且广播不可阻塞界面线程或退出 `join`**：只写 `Personalize` 的 `AppsUseLightTheme`/`SystemUsesLightTheme` 不会通知 Qt 窗口和任务栏；`SendMessageTimeout(HWND_BROADCAST, WM_SETTINGCHANGE, ..., SMTO_ABORTIFHUNG, 1000)` 逐窗同步发送耗时 2.5–3.8 s 且自家窗排最后，在界面/STA 线程等或退出 `join` 会因自家窗不泵消息而死等超时 → 先在本线程同步发给自家顶层窗（3–4 ms 立刻换肤），全系统广播交独立 **detached** `std::thread`（按值捕获不碰析构对象、单并发+脏标记补发，测试退出前轮询 `settingbroadcast::busy()`）。

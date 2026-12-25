@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #else
+#include "../sandbox/Official.h"
 #include <memory>
 #include <openssl/core_names.h>
 #include <openssl/ec.h>
@@ -30,7 +31,12 @@ constexpr struct {
     std::u16string_view id;
     std::string_view xy;
 } kIndexKeys[] = {
+#ifdef __linux__
+    // LinuxShun-plugins 的签名公钥；私钥不在仓库里，见 src/platform-linux/packaging/library.py。
+    {u"linuxshun-index-2026a", "9f61dfe24242ad20606d6d1963817c3c6e8bc47f6d8b50a1b33b71fcc9757d3c9f33b723493d1c208cd2124b9bfb0d4a1ba86903d6b9b59a60f82811e33d6b7c"},
+#else
     {u"ws-index-2026a", "09148082336ebf8e95fdb36a163f0bf8a11b58284e2bd5ff8e93b9905d56ebd04034298bb42868797407dcc5f14368ad304ea82025f04750d81fc5717bf3f857"},
+#endif
 };
 
 constexpr qsizetype kCoordinateBytes = 32;
@@ -91,6 +97,11 @@ const QList<PublicKey>& indexKeys()
         for (const auto& k : kIndexKeys)
             list.push_back({QString::fromUtf16(k.id.data(), static_cast<qsizetype>(k.id.size())),
                 QByteArray::fromHex(QByteArray(k.xy.data(), static_cast<qsizetype>(k.xy.size())))});
+#ifdef __linux__
+        // 测试用的临时公钥，"编号:128 位十六进制"。
+        if (const auto extra = official::kDevelopment ? qgetenv("WINSHUN_PLUGIN_TEST_KEY").split(':') : QList<QByteArray>(); extra.size() == 2)
+            list.push_back({QString::fromLatin1(extra[0]), QByteArray::fromHex(extra[1])});
+#endif
         return list;
     }();
     return keys;

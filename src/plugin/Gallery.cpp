@@ -1,6 +1,9 @@
 #include "Gallery.h"
 
 #include "Catalog.h"
+#ifdef __linux__
+#include "../sandbox/Official.h"
+#endif
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -64,6 +67,11 @@ QString packageAddress(const QString& given, const QString& source)
         return {};
     if (isWeb(source)) {
         const QString address = QUrl(source).resolved(QUrl(given)).toString();
+#ifdef __linux__
+        // 测试用本机 HTTP 服务代替 GitHub。
+        if (official::kDevelopment && qEnvironmentVariableIsSet("WINSHUN_PLUGIN_INDEX") && address.startsWith(u"http://127.0.0.1:"_s))
+            return address;
+#endif
         return address.startsWith(u"https://"_s, Qt::CaseInsensitive) ? address : QString();
     }
     if (isWeb(given))
@@ -141,6 +149,10 @@ QString githubRepository(QStringView path, bool whole)
 QString repositoryAddress(const QString& repo)
 {
     const QString listed = githubRepository(repo, true);
+#ifdef __linux__
+    if (listed.compare(u"daqiangganjun/LinuxShun-plugins"_s, Qt::CaseInsensitive) == 0)
+        return {};
+#endif
     return listed.isEmpty() || listed.compare(u"LingCore/WinShun-plugins"_s, Qt::CaseInsensitive) == 0 ? QString() : u"https://github.com/"_s + listed;
 }
 

@@ -107,6 +107,11 @@ Outcome installOne(const gallery::Index& index, const QString& id, const QString
 QStringList missing(const plugin::Catalog& catalog, const QList<PluginConfig>& plugins)
 {
     QStringList ids;
+#ifdef __linux__
+    Q_UNUSED(catalog)
+    Q_UNUSED(plugins)
+    return ids; // Linux 版没有随旧版本附带、后来挪进插件库的插件
+#endif
     for (const QStringView id : kMoved) {
         const auto config = std::ranges::find_if(plugins, [&](const PluginConfig& c) { return c.id == id; });
         if (config != plugins.end() && config->enabled && !catalog.find(id))

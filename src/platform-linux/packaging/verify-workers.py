@@ -72,14 +72,18 @@ try:
             job.stdin.close()
     for child in singles:
         assert child.wait(timeout=5)==0,child.args
-    for _ in range(150):
+    # 本地模型只在还带全部插件的旧包里，新包从插件库装。
+    model='WinShunLocalModel' in labels
+    for _ in range(150 if model else 0):
         if (stage/'child').exists() and (stage/'child').stat().st_size and check_path(labels['WinShunLocalModel'],base/'plugins/winshun.localmodel/WinShunLocalModel'):
             break
         time.sleep(.02)
-    child=int((stage/'child').read_text())
-    assert check_path(child,server)
-    labels['llama-server']=child
-    assert int(Path(f'/proc/{child}/stat').read_text().rsplit(')',1)[1].split()[1])==labels['WinShunLocalModel']
+    child=None
+    if model:
+        child=int((stage/'child').read_text())
+        assert check_path(child,server)
+        labels['llama-server']=child
+        assert int(Path(f'/proc/{child}/stat').read_text().rsplit(')',1)[1].split()[1])==labels['WinShunLocalModel']
     time.sleep(.35)
     early=[(name,pid) for name,pid in labels.items() if not Path(f'/proc/{pid}/exe').exists() and pid not in [p.pid for p in singles]]
     assert not early,early
@@ -89,7 +93,7 @@ try:
         if time.monotonic()>deadline:
             raise TimeoutError('Package did not stop the plugin set')
         time.sleep(.04)
-    assert not Path(f'/proc/{child}/exe').exists()
+    assert child is None or not Path(f'/proc/{child}/exe').exists()
     print('Package transaction stopped all test workers',flush=True)
 finally:
     for p in jobs:

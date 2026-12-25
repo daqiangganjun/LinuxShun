@@ -68,7 +68,7 @@ void App::runDesktopCommand(const QString& encoded)
         const auto id=verb.section(u'/',1,1);
         const auto command=verb.section(u'/',2);
         const auto* entry=m_pluginHost ? m_pluginHost->catalog().find(id) : nullptr;
-        if (!entry || !entry->usable() || entry->source!=plugin::Entry::Source::Bundled || !m_pluginHost->catalog().enabled(id))
+        if (!entry || !entry->usable() || !entry->trusted() || !m_pluginHost->catalog().enabled(id))
             return showDesktopError(tr("插件未启用，请检查插件设置。"));
         auto& catalog=m_pluginHost->catalog();
         if (id==u"winshun.archive" && command==u"find" && paths.size()==1 && integration::archiveFile(path)) {

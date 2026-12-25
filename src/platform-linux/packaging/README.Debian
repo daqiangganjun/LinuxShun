@@ -41,7 +41,15 @@ sha256sum --strict --check SHA256SUMS
 
 ## 随包程序
 
-制包目标 linuxshun_runtime 构建主程序、ws、WinShunMcp 和输出到 lib/linuxshun/plugins 下的全部插件程序。每个插件在 share/linuxshun/plugins/插件标识/plugin.json 中声明入口。纯清单插件不需要程序。已有宿主校验截图工具的 bin 规范路径，因此同时在截图插件目录放置同一文件的硬链接。
+制包目标 linuxshun_runtime 构建主程序、ws、WinShunMcp 和输出到 lib/linuxshun/plugins 下的全部插件程序。安装包只留 layout.py 里 BUNDLED 列出的 6 个插件（依赖仍按全部插件计算），其余由插件库发布：
+
+```
+export LINUXSHUN_PLUGIN_SIGNING_KEY=/path/to/plugin-key.pem   # 与 IndexSignature.cpp 里的公钥配对，不进仓库
+python3 src/platform-linux/packaging/library.py               # 生成 dist/plugin-library/
+python3 src/platform-linux/packaging/publish-library.py       # 演练；加 --execute 才用 gh 上传，仓库需先建好
+```
+
+先用 build-deb.sh 编过一次（build/cc）。同一版本的包内容变了会被拒绝发布，应升插件版本。安装版不认未签名的本地列表和测试公钥。每个插件在 share/linuxshun/plugins/插件标识/plugin.json 中声明入口。纯清单插件不需要程序。已有宿主校验截图工具的 bin 规范路径，因此同时在截图插件目录放置同一文件的硬链接。
 
 命令行可用 `ws --version` 和 `ws help` 检查。使用 AI 助手前请在设置里开启对应权限。MCP 的 stdio 程序为 `/usr/bin/WinShunMcp`。AI 截屏仍需逐次确认。桌面菜单与 MIME 数据库由 desktop-file-utils 和 shared-mime-info 的 dpkg 触发器更新。
 

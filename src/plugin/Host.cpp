@@ -911,7 +911,7 @@ void Host::setPluginSettings(const QString& id, const QJsonObject& settings)
     m_cache.clear(); // cached translations and other answers used the old settings
 #ifdef __linux__
     const Entry* isolated = entry(id);
-    const bool confined = isolated && isolated->source == Entry::Source::User;
+    const bool confined = isolated && !isolated->trusted();
     const auto before = confined ? sandbox::accessFor(*isolated->manifest, m_settings.value(id), m_options.dataRoot) : sandbox::Access();
 #endif
     m_settings[id] = settings;
@@ -1506,7 +1506,7 @@ Runner::Spec Host::specFor(Plugin& p, const Entry& e, RunKind kind, const Pendin
     spec.env = launch->env;
     spec.env += runtime.env;
 #else
-    if (e.source == Entry::Source::User) {
+    if (!e.trusted()) {
         // 第三方插件只有这一条路：建不成沙箱就不启动。
         const auto data = dataDirFor(e);
         sandbox::Command command;
@@ -1751,7 +1751,7 @@ void Host::onStarted(std::uint64_t instance, quint32 pid)
     const QJsonObject params {{u"protocolVersion"_s, QString::fromLatin1(kProtocolVersion)}, {u"winshun"_s, m_options.version},
         {u"capabilities"_s, QJsonObject {{u"hostHotkeys"_s, hostHotkeys}, {u"hostUi"_s, hostUi}, {u"details"_s, true},
 #ifdef __linux__
-                                          {u"paste"_s,e->source==Entry::Source::Bundled && e->manifest->permissions.has(Permission::Ui)},
+                                          {u"paste"_s,e->trusted() && e->manifest->permissions.has(Permission::Ui)},
 #endif
                                           {u"pictureEdit"_s, pictureEdit}, {u"settingsSync"_s, settingsSync},
                                           {u"settingsLinks"_s, true}, {u"commandLinks"_s, true}, {u"statusLinks"_s, true}, {u"statusCards"_s, true},
@@ -2867,7 +2867,7 @@ bool Host::hasWindow(const QString& id) const
         return true;
 #ifdef __linux__
     // 沙箱里连不上合成器，第三方插件只有宿主代画的窗口。
-    if (const Entry* e = entry(id); !m_ownWindowQuery && e && e->source == Entry::Source::User)
+    if (const Entry* e = entry(id); !m_ownWindowQuery && e && !e->trusted())
         return false;
 #endif
     const auto it = m_plugins.find(id);
