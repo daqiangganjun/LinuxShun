@@ -462,8 +462,12 @@ if [[ $mode == dolphin ]]; then
 fi
 if [[ $mode == search_menu ]]; then
     key 623,460 273
-    sleep .25
-    photo dolphin-blank
+    # 负载高时菜单出现得慢，等到图标画出来。
+    for _ in {1..20}; do
+        sleep .15
+        photo dolphin-blank
+        if coords=$(python3 "$here/logos.py" 1 2>/dev/null); then break; fi
+    done
     coords=$(python3 "$here/logos.py" 1)
     key "$coords" 272
     wait_for view folder "$HOME/目标"

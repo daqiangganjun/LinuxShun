@@ -16,7 +16,7 @@ def exercise(work, shot, until, locale, device, mode):
     ini.parent.mkdir(parents=True)
     scope=work/'owned'
     scope.mkdir()
-    env=dict(os.environ,WS_SETTINGS=str(ini),WS_LANG=locale,WINSHUN_UPDATE_FEED='http://127.0.0.1:1/latest',
+    env=dict(os.environ,WS_SETTINGS=str(ini),WS_LANG=locale,WINSHUN_UPDATE_FEED='http://127.0.0.1:1/latest',WINSHUN_PLUGIN_INDEX='http://127.0.0.1:1/index.json',
              PATH=str(prefix/'bin')+':/usr/bin:/bin')
     for key in ['LD_LIBRARY_PATH','LD_PRELOAD']:
         env.pop(key,None)

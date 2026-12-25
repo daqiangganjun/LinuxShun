@@ -5,7 +5,9 @@
             auto trId=u"winshun.translate"_s;
             auto gestures=u"winshun.gestures"_s;
             auto other=u"winshun.other"_s;
-            CHECK_CLIP(!catalog.find(u"winshun.user") && !catalog.find(u"escaped"));
+            CHECK_CLIP(!catalog.find(u"escaped"));
+            // 冒用官方编号的文件夹列出来但停用，也不算官方插件。
+            CHECK_CLIP(catalog.find(u"winshun.user") && !catalog.find(u"winshun.user")->usable() && !catalog.find(u"winshun.user")->trusted());
             CHECK_CLIP(catalog.find(u"broken") && !catalog.find(u"broken")->manifest);
             CHECK_CLIP(catalog.enabled(trId) && catalog.enabled(u"winshun.web") && catalog.enabled(gestures) && !catalog.enabled(other));
             CHECK_CLIP(until([&]{return host.state(trId).pid && host.state(gestures).pid
