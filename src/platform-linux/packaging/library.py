@@ -21,6 +21,9 @@ import zipfile
 
 import layout
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'brand'))
+from check import rewrite  # 界面文字的同一份改写规则
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REPOSITORY = 'daqiangganjun/LinuxShun-plugins'
@@ -121,12 +124,18 @@ def package(files):
     return out.getvalue()
 
 
+def branded(text):
+    if isinstance(text, dict):
+        return {language: rewrite(value, language) for language, value in text.items()}
+    return rewrite(text, 'zh')
+
+
 def entry(manifest, files, data, name, base, released):
     plugin, version = manifest['id'], manifest['version']
     suffix = plugin.split('.', 1)[1]
     url = f'{base}/{plugin}-v{version}/{name}' if base else f'https://github.com/{REPOSITORY}/releases/download/{plugin}-v{version}/{name}'
     item = {
-        'id': plugin, 'version': version, 'name': manifest['name'], 'description': manifest.get('description', ''),
+        'id': plugin, 'version': version, 'name': branded(manifest['name']), 'description': branded(manifest.get('description', '')),
         'author': AUTHOR, 'repo': REPOSITORY, 'review': 'official', 'bundled': False,
         'categories': CATEGORIES.get(suffix, []),
         'keywords': sorted({k for c in manifest.get('commands', []) for k in c.get('keywords', [])}),
