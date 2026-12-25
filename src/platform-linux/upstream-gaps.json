@@ -14373,6 +14373,18 @@
       "8XfQwJkofTL5hTSiyGmdaoGCeCaFBVFB1gq7nvqTnoi2nS7NMDTYP+AX1T1blSh+sKFRd7cZ+3/gF9U9KNBuCA=="
     ]
   },
+  "src/plugin/Gallery.h": {
+    "ranges": [
+      [
+        35,
+        36
+      ]
+    ],
+    "sha256": "8e9cc0e64c05747dec07ffc45c5724efd36b17dcd56b88c371eeffc2a27f7fd9",
+    "lines": [
+      "uyI0rp4aZ+o="
+    ]
+  },
   "src/plugin/Host.cpp": {
     "ranges": [
       [
@@ -14467,22 +14479,26 @@
         10
       ],
       [
-        39,
-        58
+        38,
+        38
       ],
       [
-        104,
-        110
+        45,
+        64
       ],
       [
-        174,
-        185
+        115,
+        121
+      ],
+      [
+        185,
+        196
       ]
     ],
-    "sha256": "b9d0ff575f8850fa11f5182dcb2c76930ec4ceb2a74ed7bb9c8d41042a081aed",
+    "sha256": "f15afd89f25e1ea896d7ada920eae8c8025ef642c196ac423447340fade2eee6",
     "lines": [
-      "9T4CPGySAwgl8lO/AbpHGR0J059ADSnIpvsI/WeSS8qGibGtFUuX6YaJsa1a58GyTvxBM4Ye1lmxZXmlEL7NtHB+CamzGS/PWJAAZjFHigc4liT7QSyjRYhY0JeMjia4",
-      "HLXbCYaJsa0x+n5zub24qN+sTkOIWNCXjI4muBy12wmGibGtFsO3T5JgPz0byx8EgE8XdOb2/Wcx+n5zub24qLXiu28="
+      "9T4CPGySAwhMlAlKJfJTvwG6RxkdCdOfQA0pyKb7CP1nkkvKhomxrRVLl+mGibGtWufBsk78QTOGHtZZsWV5pRC+zbRwfgmpsxkvz1iQAGYxR4oHOJYk+0Eso0WIWNCX",
+      "jI4muBy12wmGibGtMfp+c7m9uKjfrE5DiFjQl4yOJrgctdsJhomxrRbDt0+SYD89G8sfBIBPF3Tm9v1nMfp+c7m9uKi14rtv"
     ]
   },
   "src/plugin/Install.cpp": {

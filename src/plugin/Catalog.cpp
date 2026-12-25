@@ -1,6 +1,7 @@
 #ifdef __linux__
 #include "BundledPlugins.h"
 #include "../sandbox/Backends.h"
+#include "../sandbox/Official.h"
 #endif
 #include "Catalog.h"
 
@@ -52,8 +53,9 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
 #ifdef __linux__
         if (packaged && !bundled::file(manifestPath))
             continue;
-        if (source == Entry::Source::User && officialPluginId(info.fileName()))
-            continue; // 官方标识只属于随包插件，同名的文件夹盖不住它
+        if (source == Entry::Source::User && officialPluginId(info.fileName())
+            && !m_bundledDir.isEmpty() && QFileInfo::exists(m_bundledDir + u'/' + info.fileName() + u"/plugin.json"_s))
+            continue; // 内置的插件跟着程序更新，同名的文件夹盖不住它
 #endif
         if (!QFileInfo::exists(manifestPath))
             continue;
@@ -69,7 +71,15 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
             entry.manifest.reset();
         }
 #ifdef __linux__
-        if (const QString why = source == Entry::Source::User && entry.manifest ? sandbox::refusal(*entry.manifest) : QString(); !why.isEmpty()) {
+        if (source == Entry::Source::User && entry.manifest && officialPluginId(entry.id)) {
+            QString why;
+            entry.official = official::verified(info.absoluteFilePath(), entry.id, &why);
+            if (!entry.official) {
+                entry.error = u"没有通过官方插件校验，请从插件库重新安装：%1"_s.arg(why);
+                entry.manifest.reset();
+            }
+        }
+        if (const QString why = source == Entry::Source::User && entry.manifest && !entry.official ? sandbox::refusal(*entry.manifest) : QString(); !why.isEmpty()) {
             entry.error = why;
             entry.manifest.reset();
         }
@@ -89,9 +99,21 @@ void Catalog::scan()
     std::vector<Entry> fresh;
     scanFolder(m_userDir, Entry::Source::User, fresh);
     scanFolder(m_bundledDir, Entry::Source::Bundled, fresh);
+#ifdef __linux__
+    if (!m_userDir.isEmpty()) {
+        QStringList own;
+        for (const Entry& e : fresh)
+            if (e.official && e.usable())
+                own.append(e.dir);
+        official::syncDesktop(m_userDir, own);
+    }
+#endif
     const bool same = fresh.size() == m_entries.size()
         && std::equal(fresh.begin(), fresh.end(), m_entries.begin(), [](const Entry& a, const Entry& b) {
                return a.id == b.id && a.dir == b.dir && a.source == b.source && a.error == b.error && a.manifest.has_value() == b.manifest.has_value()
+#ifdef __linux__
+                   && a.official == b.official
+#endif
                    && (!a.manifest || *a.manifest == *b.manifest);
            });
     if (same)

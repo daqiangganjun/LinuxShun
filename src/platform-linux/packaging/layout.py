@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import shutil
 import stat
 import struct
 import subprocess
@@ -11,6 +12,10 @@ import sys
 SHARE = Path('share/linuxshun/plugins')
 PRIVATE = Path('lib/linuxshun/plugins')
 MOUSE = Path('lib/linuxshun/WinShunMouse')
+APPLICATIONS = Path('share/applications')
+MIME = Path('share/mime/packages')
+# 随安装包提供的插件，按编号去掉前缀写；其余的打成 .wsplugin 从插件库安装（library.py）。
+BUNDLED = frozenset({'go', 'kill', 'tools', 'capture', 'translate', 'gestures'})
 PROGRAMS = ('WinShun', 'WinShunExtract', 'WinShunSmb', 'WinShunClipboard', 'ws', 'WinShunMcp')
 SCREEN = 'org.kde.KWin.ScreenShot2'
 WINDOWS = 'org_kde_plasma_window_management'
@@ -38,8 +43,8 @@ def binaries(prefix):
     return sorted(p for p in prefix.rglob('*') if p.is_file() and not p.is_symlink() and is_elf(p))
 
 
-def needed(file):
-    """直接读动态段，隔离环境里没有 readelf。"""
+def needed(file, wanted=1):
+    """直接读动态段，隔离环境里没有 readelf。wanted：1 是依赖库，29 是 RUNPATH。"""
     data = file.read_bytes()
     check(data[4:6] == b'\2\1', f'Unexpected ELF class: {file}')
     start, = struct.unpack_from('<Q', data, 32)
@@ -53,7 +58,7 @@ def needed(file):
     table = dict(entries[:end])[5]
     names = next(offset + table - address for kind, _, offset, address, _, length in segments
                  if kind == 1 and address <= table < address + length)
-    return [data[names+value:data.index(b'\0', names+value)].decode() for tag, value in entries[:end] if tag == 1]
+    return [data[names+value:data.index(b'\0', names+value)].decode() for tag, value in entries[:end] if tag == wanted]
 
 
 def libraries(files):
@@ -66,7 +71,50 @@ def libraries(files):
     return used
 
 
-def plugins(prefix):
+def bundled(plugin):
+    return plugin.split('.', 1)[1] in BUNDLED
+
+
+def desktop_exec(entry):
+    line = next((l for l in entry.read_text(encoding='utf-8').splitlines() if l.startswith('Exec=')), 'Exec=')
+    return shlex.split(line[5:])[:1]
+
+
+def integrations(prefix, plugin):
+    """插件自己的桌面条目，以及只被这些条目认领的 MIME 定义。"""
+    home = f'/usr/{PRIVATE.as_posix()}/{plugin}/'
+    entries = [e for e in sorted((prefix/APPLICATIONS).glob('*.desktop'))
+               if any(a.startswith(home) for a in desktop_exec(e))]
+    claimed = set()
+    for entry in entries:
+        for line in entry.read_text(encoding='utf-8').splitlines():
+            if line.startswith('MimeType='):
+                claimed.update(filter(None, line[9:].split(';')))
+    mime = [m for m in sorted((prefix/MIME).glob('*.xml'))
+            if claimed & set(re.findall(r'<mime-type type="([^"]+)"', m.read_text(encoding='utf-8')))]
+    return entries, mime
+
+
+def prune(prefix):
+    """删掉暂存目录里不随安装包发的插件。"""
+    removed = []
+    for folder in sorted((prefix/SHARE).iterdir()):
+        if bundled(folder.name):
+            continue
+        entries, mime = integrations(prefix, folder.name)
+        for file in entries + mime:
+            file.unlink()
+        for root in (folder, prefix/PRIVATE/folder.name):
+            if root.exists():
+                shutil.rmtree(root)
+        removed.append(folder.name)
+    for directory in (prefix/MIME, prefix/'share/mime'):
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+    return removed
+
+
+def plugins(prefix, installed=False):
     catalog = {}
     for item in sorted((prefix/SHARE).glob('*/plugin.json')):
         name = item.parent.name
@@ -80,7 +128,9 @@ def plugins(prefix):
         check(isinstance(exe, str) and re.fullmatch(r'[\w][\w.+-]*',exe) and not exe.lower().endswith('.exe'),
               f'Invalid runtime.program: {item}')
         catalog[name] = PRIVATE/name/exe
-    check(len(catalog)>=24 and sum(bool(path) for path in catalog.values())>=22, 'Incomplete bundled plugin set')
+    # 装好的系统里可能是还带着全部插件的旧版本（verify-deb.sh 先装旧包）。
+    names = {name.split('.', 1)[1] for name in catalog}
+    check(BUNDLED <= names if installed else names == BUNDLED, f'Unexpected bundled plugin set: {sorted(names)}')
     check(not (prefix/'bin/WinShunCapture').exists(), 'Duplicate capture entry')
     check(not (prefix/'share/applications/org.linuxshun.capture.plugin.desktop').exists(), 'Stale capture grant')
     return catalog
@@ -111,7 +161,7 @@ def desktop_entries(prefix, programs):
 
 
 def validate(prefix, installed=False):
-    catalog=plugins(prefix)
+    catalog=plugins(prefix, installed)
     programs={Path('bin')/name for name in PROGRAMS} | {Path('lib/linuxshun/access-worker')}
     programs.update(p for p in catalog.values() if p)
     if (prefix/MOUSE).exists():
@@ -141,7 +191,7 @@ def validate(prefix, installed=False):
 if __name__=='__main__':
     prefix=Path('/usr')
     paths=validate(prefix,installed=True)
-    for name, path in plugins(prefix).items():
+    for name, path in plugins(prefix, installed=True).items():
         print(name, path or 'declarative')
     for path in sorted(paths):
         result=subprocess.run(['ldd','-r',str(prefix/path)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)

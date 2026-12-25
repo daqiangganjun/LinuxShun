@@ -533,6 +533,14 @@ void PluginGallery::finishFetch(const QString& from, const gallery::Fetched& fet
         // setup's own, if this one came with it (a PC without GitHub).
         const bool offline = (!m_hasIndex || m_offlineList) && useOfflineList();
         (offline ? qInfo() : qWarning()).noquote() << "Plugin library: no list from" << from << fetched.status << fetched.error << error;
+#ifdef __linux__
+        // 只剩内置的几个可列时，说清为什么拿不到插件库。
+        if (offline) {
+            m_problem = networkProblem(fetched);
+            m_problemIsConnection = connectionFailed(fetched);
+            emit stateChanged();
+        }
+#endif
         if (offline)
             return;
         emit stateChanged();
@@ -666,7 +674,8 @@ void PluginGallery::rebuild()
             r.runnable = here || support != plugin::sandbox::Support::Unsupported;
             if (!r.runnable && (r.stage == u"install"_s || r.stage == u"update"_s || r.stage == u"app"_s))
                 r.stage = u"unsupported"_s;
-            r.supportNote = here ? QString()
+            // 签名列表里标官方的，是为本版本编译的。
+            r.supportNote = here || (item.review == gallery::Review::Official && m_proof.trusted) ? QString()
                 : !r.runnable ? tr("Windows 程序，暂不支持")
                 : support == plugin::sandbox::Support::Declarative ? tr("不运行程序，可在 Linux 上尝试") : tr("可在 Linux 上尝试，作者未必测试过");
 #endif

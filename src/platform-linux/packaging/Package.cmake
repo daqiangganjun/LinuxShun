@@ -1,4 +1,4 @@
-set(LINUXSHUN_REVISION 1 CACHE STRING "Fourth LinuxShun version component")
+set(LINUXSHUN_REVISION 2 CACHE STRING "Fourth LinuxShun version component")
 set(LINUXSHUN_PUBLIC_KEY "" CACHE FILEPATH "Offline release signer public key (Ed25519 PEM)")
 if(NOT LINUXSHUN_REVISION MATCHES "^[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?[0-9]?[0-9]?$")
     message(FATAL_ERROR "Invalid LinuxShun revision")

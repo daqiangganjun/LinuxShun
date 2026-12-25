@@ -37,6 +37,10 @@ struct Entry {
     std::optional<Manifest> manifest; // nothing when `error` says why
     QString error;
     bool usable() const noexcept { return manifest.has_value(); }
+#ifdef __linux__
+    bool official = false; // 用户目录里、与签名列表一致的官方插件
+    bool trusted() const noexcept { return source == Source::Bundled || official; } // 不进沙箱
+#endif
 };
 
 // A plugin's keyword that cannot be used: what has it.

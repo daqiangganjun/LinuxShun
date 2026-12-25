@@ -2,6 +2,8 @@
 
 [daqiangganjun/LinuxShun](https://github.com/daqiangganjun/LinuxShun) 是 [LingCore/WinShun](https://github.com/LingCore/WinShun) 的非官方 Linux 分支（Fork），独立维护。目标是在 Linux 上保留原版的界面、设置和操作，只替换 Windows 底层接口，并持续合并主线更新。**适用于 Ubuntu 26.04（KDE Plasma Wayland）的第一个版本正在真机试用，还没有发布。**
 
+Linux 版安装包内置 6 个插件（快速跳转、结束进程、小工具、截图与录屏、翻译、鼠标手势），其余在“设置 › 插件 › 插件库”里按需安装，来自 [LinuxShun-plugins](https://github.com/daqiangganjun/LinuxShun-plugins)（列表带签名）。The Linux package ships 6 plugins; the others are installed on demand from the signed library in that repository.
+
 [复刻进度](复刻进度.md) · [待讨论](待讨论.md) · 开发与测试环境：Ubuntu 26.04、KDE Plasma 6.6 Wayland、Qt 6.10
 
 感谢 LingCore 和 WinShun 的贡献者。版权归原作者所有，沿用 [MIT 许可](LICENSE)。以下是上游 WinShun 的原始文档，介绍的是 Windows 版。

@@ -14,6 +14,8 @@
 #ifdef __linux__
 #include "../sandbox/Access.h"
 #include "../sandbox/Backends.h"
+#include "../sandbox/Official.h"
+#include "BundledPlugins.h"
 #include <QStringDecoder>
 #endif
 #include <windows.h>
@@ -241,7 +243,22 @@ void readManifest(Candidate& c)
         discard(c);
     }
 #ifdef __linux__
-    if (const QString why = c.manifest ? sandbox::refusal(*c.manifest) : QString(); !why.isEmpty()) {
+    if (c.manifest && officialPluginId(c.manifest->id)) {
+        const QString id = c.manifest->id;
+        QString why;
+        if (QFileInfo::exists(bundled::root() + u'/' + id + u"/plugin.json"_s))
+            why = u"这个插件随 LinuxShun 内置，跟着程序更新，不能用插件包替换"_s;
+        else if (!official::verified(c.dir, id) && !(c.archive && official::attach(c.dir, id, c.source)))
+            why = u"它用了官方插件的编号，但和签名过的插件库列表对不上。从插件库安装；本机的包要和 index.json、index.json.sig 放在一起"_s;
+        if (!why.isEmpty()) {
+            c.error = why;
+            c.manifest.reset();
+            discard(c);
+            return;
+        }
+    }
+    // refusal() 一律拒绝官方编号，是给沙箱里的第三方插件的；上面核过签名的不走它。
+    if (const QString why = c.manifest && !officialPluginId(c.manifest->id) ? sandbox::refusal(*c.manifest) : QString(); !why.isEmpty()) {
         c.error = why;
         c.manifest.reset();
         discard(c);

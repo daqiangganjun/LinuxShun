@@ -28,8 +28,13 @@ class Catalog;
 
 namespace ws::plugin::gallery {
 
+#ifdef __linux__
+inline constexpr auto kIndexUrl = u"https://github.com/daqiangganjun/LinuxShun-plugins/releases/download/index/index.json";
+inline constexpr auto kRepositoryUrl = u"https://github.com/daqiangganjun/LinuxShun-plugins";
+#else
 inline constexpr auto kIndexUrl = u"https://github.com/LingCore/WinShun-plugins/releases/download/index/index.json";
 inline constexpr auto kRepositoryUrl = u"https://github.com/LingCore/WinShun-plugins";
+#endif
 inline constexpr auto kOfflineFolder = u"library-plugins/offline"; // under the program's folder (offlineIndexPath)
 inline constexpr qint64 kMaxIndexBytes = 4LL << 20;
 inline constexpr qint64 kMaxPackageBytes = 64LL << 20;

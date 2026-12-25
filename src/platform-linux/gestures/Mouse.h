@@ -11,6 +11,8 @@
 
 namespace mouse {
 enum class Kind : uint32_t { Heartbeat, Forward, Suppress, Replay, Stop, Ready, Button, Motion, Wheel, Reset, Device, Waiting, Offline, Fault, State, Hold, Probe, Timeout, Scroll };
+// 系统安装的助手和插件要说同一套协议，Ready 包带上它。改了 Packet 或 Kind 就加一。
+constexpr int protocolVersion=1;
 struct Packet {
     Kind kind;
     uint32_t serial=0;
