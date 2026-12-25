@@ -3,7 +3,8 @@
 #include "Tools.h"
 #include <QPainter>
 #include <QPainterPath>
-#include "monoLogo.inc"
+namespace ws::monologo {
+#include "../brand/MonoLogo.inc"
 } // namespace ws::monologo
 #include "DesktopSearch.h"
 #include "FilePreview.h"
@@ -43,7 +44,7 @@ void showDesktopError(const QString& message)
 {
     qWarning("Desktop operation failed");
     if (auto* item = qApp->property("notifier").value<KStatusNotifierItem*>())
-        item->showMessage(QObject::tr("Win顺"), message, QString());
+        item->showMessage(QObject::tr("LinuxShun"), message, QString());
 }
 namespace {
 QString autostartPath()
@@ -94,7 +95,7 @@ bool writeAutostart(bool on)
     auto cmd = quoteExec(QCoreApplication::applicationFilePath()) + u" --background"_s;
     if (!Settings::profile().isEmpty()) cmd += u" --profile "_s + quoteExec(Settings::profile());
     if (cmd.contains(u'\n') || cmd.contains(u'\r')) return false;
-    const auto bytes = (u"[Desktop Entry]\nType=Application\nName=Win顺\nExec="_s + cmd + u"\nTerminal=false\n"_s).toUtf8();
+    const auto bytes = (u"[Desktop Entry]\nType=Application\nName=LinuxShun\nExec="_s + cmd + u"\nTerminal=false\n"_s).toUtf8();
     return file.write(bytes) == bytes.size() && file.commit();
 }
 bool autostart::isEnabled() { return QFileInfo(autostartPath()).isFile(); }
@@ -168,9 +169,9 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
     if (!previous) {
         action->setObjectName(name);
         action->setProperty("componentName", instanceId());
-        action->setProperty("componentDisplayName", u"Win顺"_s);
+        action->setProperty("componentDisplayName", u"LinuxShun"_s);
         action->setText(id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"插件快捷键 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
-            : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 Win顺"_s);
+            : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 LinuxShun"_s);
         QObject::connect(action, &QAction::triggered, action, std::move(callback));
     }
     const auto old = previous ? previous->data().value<QKeySequence>() : QKeySequence();
@@ -395,7 +396,7 @@ void App::refreshTrayBadge()
         painter.drawEllipse(QRect(42, 2, 20, 20));
     }
     m_desktop->tray->setIconByPixmap(QIcon(pixmap));
-    m_desktop->tray->setToolTipTitle(tr("Win顺") + (m_updater->badge() ? u" "_s + m_updater->availableVersion() : QString()));
+    m_desktop->tray->setToolTipTitle(tr("LinuxShun") + (m_updater->badge() ? u" "_s + m_updater->availableVersion() : QString()));
     showTrayMenu();
 }
 
@@ -569,7 +570,7 @@ void App::setupTray()
     auto& d = *m_desktop;
     d.tray = std::make_unique<KStatusNotifierItem>(instanceId());
     qApp->setProperty("notifier", QVariant::fromValue(d.tray.get()));
-    d.tray->setTitle(tr("Win顺"));
+    d.tray->setTitle(tr("LinuxShun"));
     d.tray->setStandardActionsEnabled(false);
     d.tray->setStatus(KStatusNotifierItem::Active);
     d.menu = new QMenu;

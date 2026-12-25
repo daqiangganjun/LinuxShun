@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=LinuxShun Screenshot
-Name[zh_CN]=Win顺截图
+Name[zh_CN]=LinuxShun 截图
 Name[ru]=Снимок экрана LinuxShun
 Exec="@executable@" --capture
 Icon=camera-photo

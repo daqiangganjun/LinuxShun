@@ -1,6 +1,9 @@
 #include "Manifest.h"
 
 #include "WebShortcut.h"
+#ifdef __linux__
+#include "../platform-linux/brand/Brand.h"
+#endif
 
 #include <QFile>
 #include <QJsonDocument>
@@ -140,8 +143,22 @@ std::optional<Text> readText(const QJsonValue& value, const QString& where, Chec
     return std::nullopt;
 }
 
+#ifdef __linux__
+// 清单里的名称和说明不经过翻译器。
+Text branded(Text text)
+{
+    using namespace Qt::StringLiterals;
+    text.zh = brand::rewrite(text.zh, "zh"_L1);
+    text.en = brand::rewrite(text.en, "en"_L1);
+    text.ru = brand::rewrite(text.ru, "ru"_L1);
+    return text;
+}
+#endif
 Text textOr(const QJsonValue& value, const QString& where, Check& check)
 {
+#ifdef __linux__
+    if (const auto text = readText(value, where, check)) return branded(*text);
+#endif
     return readText(value, where, check).value_or(Text {});
 }
 
@@ -746,6 +763,9 @@ std::optional<Manifest> Manifest::parse(const QByteArray& json, QString* error)
     if (!name && !check.failed())
         check.fail(u"缺少 name"_s);
     m.name = name.value_or(Text {});
+#ifdef __linux__
+    m.name = branded(m.name);
+#endif
     m.version = stringField(o, u"version"_s, u"顶层"_s, check);
     static const QRegularExpression kVersion(u"^\\d+(\\.\\d+)*([-+][0-9A-Za-z.-]+)?$"_s);
     if (m.version.isEmpty())

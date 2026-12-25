@@ -11,8 +11,8 @@ port_patch("        const winfind::LastWindow target = m_watch ?" [=[        if 
         const winfind::LastWindow target = m_watch ?]=])
 port_patch([=[        if (id == "search" && m_popup) {]=] [=[        if (id == "accessibility") {
             if (!ws::integration::WindowPermission::showSettings())
-                return {winshun::effect::notify(chinese() ? "请启动 Win顺，在系统整合中开启辅助功能" :
-                    "Start WinShun and enable accessibility in System Integration")};
+                return {winshun::effect::notify(chinese() ? "请启动 LinuxShun，在系统整合中开启辅助功能" :
+                    "Start LinuxShun and enable accessibility in System Integration")};
             return {winshun::effect::hide()};
         }
         if (id == "search" && m_popup) {]=])
@@ -44,7 +44,7 @@ port_patch("        if (attempts++==0) scan.prepare(selected);" [=[        if (!
         if (attempts++==0) scan.prepare(selected);]=])
 port_patch("        if (view.matches.empty() || !target) return;" [=[        if (blocked) {
             if (Permission::showSettings()) return dismiss();
-            issue=zh()?QStringLiteral("请启动 Win顺，在系统整合中开启辅助功能"):QStringLiteral("Start WinShun and open System Integration");
+            issue=zh()?QStringLiteral("请启动 LinuxShun，在系统整合中开启辅助功能"):QStringLiteral("Start LinuxShun and open System Integration");
             panel->update();
             return;
         }

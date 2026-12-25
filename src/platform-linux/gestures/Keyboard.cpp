@@ -12,8 +12,8 @@ void enable(RemoteInput*& which,bool pointer,bool on,Notify notify,std::function
     if (!which) {
         const auto path=qEnvironmentVariable("WS_DATA_DIR")+(pointer?u"/pointer.restore"_s:u"/gestures.restore"_s);
         auto message=[pointer](bool again) {
-            if (pointer) return again?u"鼠标动作连接中断，正在重连。"_s:u"鼠标动作未获授权，请检查 KDE 远程桌面门户并重新打开鼠标动作。"_s;
-            return again?u"键盘连接中断，正在重新连接。"_s:u"未获键盘权限，请检查 KDE 桌面门户后重新开启手势按键。"_s;
+            if (pointer) return again?u"鼠标动作连接中断，正在重连。"_s:u"鼠标动作没有授权。请重新打开“允许鼠标动作”，在系统的“远程控制”窗口里点允许。"_s;
+            return again?u"键盘连接中断，正在重新连接。"_s:u"手势按键没有授权。请重新打开“允许手势按键”，在系统的“远程控制”窗口里点允许。"_s;
         };
         which=new RemoteInput(qGuiApp,path,pointer?RemoteInput::Capability::Pointer:RemoteInput::Capability::Keyboard,message);
         QObject::connect(which,&RemoteInput::failure,which,[notify,denied](const QString&,const QString& problem,bool again){

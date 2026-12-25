@@ -207,7 +207,7 @@ function(capture_ui)
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" NO_CACHEGEN QML_FILES ${files} RESOURCES ${images})
     target_link_libraries(capture_ui PUBLIC wscapture)
     winshun_phosphor(capture_ui)
-    qt_add_resources(capture_ui captureBrand PREFIX /branding BASE "${repo}/resources" FILES "${repo}/resources/logo.svg")
+    brand_logo(capture_ui captureBrand)
 endfunction()
 capture_ui()
 

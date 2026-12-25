@@ -54,7 +54,7 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         }
         SettingRow {
             title: qsTr("允许手势按键")
-            description: qsTr("用远程桌面门户授权键盘。未授权时，按键类动作会提示原因。")
+            description: qsTr("Wayland 不让程序直接按键，要系统授权。KDE 的授权窗口叫“远程控制”，这里只在本机按键，别人连不进来。不授权时，按键类动作不执行。")
             ToggleSwitch {
                 dpr: page.dpr
                 checked: page.editor.keyboard
@@ -63,7 +63,7 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         }
         SettingRow {
             title: qsTr("允许鼠标动作")
-            description: qsTr("单独授权远程桌面门户，允许在起笔位置模拟单击与滚轮，然后还原指针。")
+            description: qsTr("用于在起笔处单击和滚动，也要系统授权，窗口同样叫“远程控制”，只在本机模拟。不授权时，这些动作不执行。")
             ToggleSwitch {
                 dpr: page.dpr
                 checked: page.editor.pointer
@@ -103,7 +103,7 @@ qt_add_qml_module(WinShunGesturesEditor URI WinShun VERSION 1.0 NO_IMPORT_SCAN N
 target_link_libraries(WinShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop -l:libudev.so.1)
 winshun_phosphor(WinShunGesturesEditor)
 winshun_recorder_keys(WinShunGesturesEditor)
-qt_add_resources(WinShunGesturesEditor gestureBrand PREFIX /branding BASE "${repo}/resources" FILES "${repo}/resources/logo.svg")
+brand_logo(WinShunGesturesEditor gestureBrand)
 foreach(lang IN ITEMS en ru)
     set(ts "${editor}/i18n/gestures_${lang}.ts")
     set(qm "${generated}/gestures_${lang}.qm")

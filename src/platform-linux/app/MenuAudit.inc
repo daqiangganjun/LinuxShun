@@ -8,7 +8,7 @@
                 waitMs(60);
                 return true;
             };
-            VERIFY(click(u"打开 Win顺") && until(visible));
+            VERIFY(click(u"打开 LinuxShun") && until(visible));
             app.hideLauncher();
             VERIFY(click(u"剪贴板历史") && until(shown));
             app.hideClipboard();

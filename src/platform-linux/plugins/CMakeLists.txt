@@ -98,10 +98,11 @@ official(devtools ${dev}/DevMain.cpp ${types})
 target_link_libraries(WinShunDevTools PRIVATE json_tools wscapture)
 file(GLOB dev_qml CONFIGURE_DEPENDS "${dev}/qml/*.qml")
 winshun_window_qml(files images OWN ${dev_qml})
+brand_titles(files)
 qt_add_qml_module(WinShunDevTools URI WinShun VERSION 1.0 NO_GENERATE_QMLTYPES NO_PLUGIN NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" NO_CACHEGEN QML_FILES ${files} RESOURCES ${images})
 winshun_phosphor(WinShunDevTools)
-qt_add_resources(WinShunDevTools brand PREFIX /branding BASE "${repo}/resources" FILES "${repo}/resources/logo.svg")
+brand_logo(WinShunDevTools brand)
 qt_add_resources(WinShunDevTools ui_font PREFIX /fonts BASE "${repo}/resources/fonts"
     FILES "${repo}/resources/fonts/AlibabaPuHuiTi-3-55-Regular.ttf")
 foreach(lang en ru)

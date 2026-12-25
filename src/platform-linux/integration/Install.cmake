@@ -21,15 +21,15 @@ Exec=\"${executable}\" --${command} ${field}
 ")
     file(CHMOD "${share}/kio/servicemenus/${action}.desktop" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endfunction()
-menu(search-in "用 Win顺 搜索此处" "Search here with WinShun" inode/directory %f)
-menu(pin "贴到屏幕（Win顺）" "Pin to screen (WinShun)" image/* %F)
-menu(hang "挂到晾衣绳（Win顺）" "Hang on the clothesline (WinShun)" image/* %F)
-menu(read-text "识别文字（Win顺）" "Read text (WinShun)" image/* %f)
-menu(show-preview "预览（Win顺）" "Preview (WinShun)" application/octet-stream %f)
+menu(search-in "用 LinuxShun 搜索此处" "Search here with LinuxShun" inode/directory %f)
+menu(pin "贴到屏幕（LinuxShun）" "Pin to screen (LinuxShun)" image/* %F)
+menu(hang "挂到晾衣绳（LinuxShun）" "Hang on the clothesline (LinuxShun)" image/* %F)
+menu(read-text "识别文字（LinuxShun）" "Read text (LinuxShun)" image/* %f)
+menu(show-preview "预览（LinuxShun）" "Preview (LinuxShun)" application/octet-stream %f)
 file(WRITE "${share}/applications/org.linuxshun.URL.desktop" "[Desktop Entry]
 Type=Application
 Name=LinuxShun URL Handler
-Name[zh_CN]=Win顺链接
+Name[zh_CN]=LinuxShun 链接
 NoDisplay=true
 Exec=\"${executable}\" %u
 Icon=org.linuxshun.WinShun

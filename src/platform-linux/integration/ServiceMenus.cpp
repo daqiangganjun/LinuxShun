@@ -62,8 +62,8 @@ bool updatePluginMenus(plugin::Host* host)
         const auto body=u"MimeType=%1;\nActions=%2;\nX-KDE-Protocols=file\nX-KDE-Priority=TopLevel\n"
                         "X-KDE-MaxNumberOfUrls=%3\nTryExec=%4\n[Desktop Action %2]\nName=%5\nName[en]=%6\n"
                         "Icon=org.linuxshun.WinShun\nExec=\"%7\" --plugin-files %8/%9 %10\n"_s
-            .arg(mime.join(u';'),action,QString::number(limit),escape(program),escape(name)+u"（Win顺）",
-                 escape(english)+u" (WinShun)",quoted,id,cmd,limit==1?u"%f"_s:u"%F"_s);
+            .arg(mime.join(u';'),action,QString::number(limit),escape(program),escape(name)+u"（LinuxShun）",
+                 escape(english)+u" (LinuxShun)",quoted,id,cmd,limit==1?u"%f"_s:u"%F"_s);
         wanted.insert(action+u".desktop",marker+body.toUtf8());
     };
     if (host) {

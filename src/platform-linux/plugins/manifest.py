@@ -1,10 +1,14 @@
 """仅转换 Linux 的运行入口、路径和平台提示。"""
 import json
 from pathlib import Path
+import re
 import sys
 
 source, output = map(Path, sys.argv[1:])
 manifest = json.loads(source.read_text(encoding='utf-8'))
+if manifest.get('author') == 'LingCore':
+    brand = (Path(__file__).parents[1] / 'brand/Brand.h').read_text(encoding='utf-8')
+    manifest['author'] = re.search(r'kAuthor = "([^"]+)"', brand)[1]
 plugin = manifest['id']
 runtime = manifest.get('runtime')
 if runtime:

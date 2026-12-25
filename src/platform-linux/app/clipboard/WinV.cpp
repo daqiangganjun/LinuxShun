@@ -18,7 +18,7 @@ constexpr int slot = 6;
 const QKeySequence key(Qt::META | Qt::Key_V);
 using Keys = QList<QKeySequence>;
 QString journal() { return Settings::dataDir() + u"/meta-v.json"_s; }
-QStringList own() { return {instanceId(), u"open6"_s, u"Win顺"_s, u"剪贴板历史"_s}; }
+QStringList own() { return {instanceId(), u"open6"_s, u"LinuxShun"_s, u"剪贴板历史"_s}; }
 bool plasma(const QStringList& id)
 {
     return id.size() == 4 && (id[0] == u"plasmashell" || id[0] == u"klipper") && id[1] == u"show-on-mouse-pos";

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=LinuxShun Gestures
-Name[zh_CN]=Win顺 鼠标手势
+Name[zh_CN]=LinuxShun 鼠标手势
 Exec="@executable@"
 Icon=org.linuxshun.WinShun
 NoDisplay=true

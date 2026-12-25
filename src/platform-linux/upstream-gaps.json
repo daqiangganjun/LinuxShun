@@ -2,44 +2,44 @@
   "src/app/AiSettings.cpp": {
     "ranges": [
       [
-        913,
-        913
+        916,
+        916
       ],
       [
-        923,
-        928
+        926,
+        931
       ],
       [
-        1304,
-        1306
+        1307,
+        1309
       ],
       [
-        1318,
-        1318
+        1321,
+        1321
       ],
       [
-        1325,
-        1325
+        1328,
+        1328
       ],
       [
-        1422,
-        1427
+        1425,
+        1430
       ],
       [
-        1518,
-        1523
+        1521,
+        1526
       ],
       [
-        1532,
-        1533
+        1535,
+        1536
       ],
       [
-        1978,
-        1978
+        1981,
+        1981
       ],
       [
-        1984,
-        1984
+        1987,
+        1987
       ]
     ],
     "sha256": "ab416436924590686887eb80dd4aa266e54d85fad334a99c11cbac2aac12b49f",
@@ -3981,20 +3981,20 @@
   "src/app/PluginGallery.cpp": {
     "ranges": [
       [
-        59,
-        62
+        62,
+        65
       ],
       [
-        290,
-        290
+        293,
+        293
       ],
       [
-        574,
-        583
+        577,
+        586
       ],
       [
-        714,
-        714
+        722,
+        722
       ]
     ],
     "sha256": "1bcd881bfa43de08c615ee5bc84d52d241652f4dfb668e46e7d156811f077b4a",
@@ -5017,23 +5017,6 @@
     "sha256": "5471c3525d389e366a86777773708383a2e0cacc3b7b72658bc65830e7130750",
     "lines": [
       "GsdmnvknsL7LHnAjOaMwJD9Ewt2b9OFP13eimw5QkkRxzfvaAMXnSg=="
-    ]
-  },
-  "src/app/platform/MonoLogo.cpp": {
-    "ranges": [
-      [
-        1,
-        6
-      ],
-      [
-        70,
-        99
-      ]
-    ],
-    "sha256": "1da3b9d908b4f976bb79309893226da1370b00d66220fc044875f52b8a5f6715",
-    "lines": [
-      "bYBBzwG6RxkuOr9x6uolyrVHEHoBukcZkG5/M6b7CP0BBEUIQSyjRQG6RxkFIOyMpvsI/QHtG7xuM7VfaZ2RwAO9vBOEadw8aiPxXyE3uav47l2LQSyjRQG6RxnR5omM",
-      "pvsI/RPTBxjqweDdoC43RZpvjvQZ2gZHSJP0DjSzaiNj9MnKQSyjRQG6RxnGNxDc"
     ]
   },
   "src/app/platform/OcrFiles.cpp": {
@@ -8952,8 +8935,8 @@
         4
       ],
       [
-        50,
-        52
+        57,
+        59
       ]
     ],
     "sha256": "00bfc11d5d719f2c30d70d960007c5370b5eea2431e5070fbad2c11bfe575c47",
@@ -13438,17 +13421,25 @@
   "src/mcp/McpServer.cpp": {
     "ranges": [
       [
-        47,
-        47
+        50,
+        50
       ],
       [
-        95,
-        96
+        98,
+        99
+      ],
+      [
+        207,
+        207
+      ],
+      [
+        344,
+        344
       ]
     ],
-    "sha256": "e50a7044623cbd0445d64c3bcc69d6c3d030827c9ba22f47a3cbb630b1e61657",
+    "sha256": "f4a9293c03bda1a00bdebf16be3164ed37adfd4e98768c2a43844c419a50a9b6",
     "lines": [
-      "TwSA3FIwNxX7bbGE"
+      "TwSA3FIwNxX7bbGEW/YfcqLBqRc="
     ]
   },
   "src/mcp/McpTools.cpp": {
@@ -13805,50 +13796,54 @@
   "src/mcp/relay/main.cpp": {
     "ranges": [
       [
-        39,
-        42
+        42,
+        45
       ],
       [
-        86,
-        97
+        89,
+        100
       ],
       [
-        150,
-        151
+        163,
+        164
       ],
       [
-        470,
-        470
+        342,
+        342
       ],
       [
-        533,
-        535
+        487,
+        487
       ],
       [
-        544,
-        545
+        550,
+        552
       ],
       [
-        556,
-        556
+        561,
+        562
       ],
       [
-        563,
-        563
+        573,
+        573
       ],
       [
-        568,
-        568
+        580,
+        580
       ],
       [
-        574,
-        574
+        585,
+        585
+      ],
+      [
+        591,
+        591
       ]
     ],
-    "sha256": "6568364e9b4cf8e266010bee7f8838546d271850e92b144d543535f8dd0e7ef9",
+    "sha256": "a90680797c452663f547bf8f2433e7a48e2bc599f4710325ec8e032d03303acd",
     "lines": [
-      "9T4CPGQrj6lxrOWQIRLudOqgekUn4snlBmVOeZSQKHdvrA3Ng9JfoaxY7fFIk/QOwj4kggeGptLgF9U9X1a7mBL2OI4YyxjXD3/YMHx8sN6m+wj93Wc6puaPhVsT2ysN",
-      "gfiDDV60P2uB+IMNpi3nDQ=="
+      "9T4CPGQrj6lxrOWQIRLudOqgekUn4snlBmVOeZSQKHdvrA3Ng9JfoaxY7fFIk/QOwj4kggeGptLgF9U9X1a7mBL2OI4YyxjXTeGQvQ9/2DB8fLDepvsI/d1nOqbmj4Vb",
+      "E9srDYH4gw1etD9rgfiDDaYt5w0="
     ]
   },
   "src/mic-feedback-plugin/Overlay.cpp": {

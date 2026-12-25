@@ -27,7 +27,7 @@ public:
     {
         timer.setSingleShot(true);
         connect(&timer, &QTimer::timeout, this, [this] { p.hintTick(); });
-        setTitle(QStringLiteral("Win顺 贴图"));
+        setTitle(QStringLiteral("LinuxShun 贴图"));
         setCursor(Qt::SizeAllCursor);
         connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this] { stopDrag(false); });
     }

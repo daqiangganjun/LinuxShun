@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=WinShun Model Preview
-Name[zh_CN]=Win顺 模型预览
+Name=LinuxShun Model Preview
+Name[zh_CN]=LinuxShun 模型预览
 NoDisplay=true
 Exec=WinShunModels %F
 MimeType=model/fbx;model/obj;

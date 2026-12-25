@@ -1,6 +1,9 @@
 #include "McpServer.h"
 
 #include "JsonRpc.h"
+#ifdef __linux__
+#include "../platform-linux/brand/Brand.h"
+#endif
 #include "Pipe.h"
 #include "PipeServer.h"
 #include "Win32Util.h"
@@ -198,7 +201,11 @@ void McpServer::handle(Session& session, const QByteArray& line)
 
 void McpServer::handleRequest(Session& session, const QJsonValue& id, const QString& method, const QJsonObject& params)
 {
+#ifdef __linux__
+    const auto reply = [&](const QJsonObject& result) { session.sink(jsonrpc::response(id, brand::metadata(result))); };
+#else
     const auto reply = [&](const QJsonObject& result) { session.sink(jsonrpc::response(id, result)); };
+#endif
     const auto fail = [&](int code, const QString& text) { session.sink(jsonrpc::errorResponse(id, code, text)); };
 
     if (method == u"initialize") {
@@ -287,6 +294,12 @@ void McpServer::getPrompt(Session& session, const QJsonValue& id, const QJsonObj
         return;
     }
     const QString text = ToolHost::setupPrompt(params.value(u"arguments"_s).toObject().value(u"focus"_s).toString());
+#ifdef __linux__
+    session.sink(jsonrpc::response(id, brand::metadata(QJsonObject {{u"description"_s, u"Set up Win顺 for how you use your computer"_s},
+        {u"messages"_s, QJsonArray {QJsonObject {{u"role"_s, u"user"_s},
+            {u"content"_s, QJsonObject {{u"type"_s, u"text"_s}, {u"text"_s, text}}}}}}})));
+    return;
+#endif
     session.sink(jsonrpc::response(id,
         QJsonObject {{u"description"_s, u"Set up Win顺 for how you use your computer"_s},
             {u"messages"_s,
@@ -325,7 +338,11 @@ void McpServer::callTool(Session& session, const QJsonValue& id, const QJsonObje
         session.sink(jsonrpc::response(id,
             callToolResult({{}, true,
                                reason.isEmpty()
+#ifdef __linux__
+                                   ? brand::rewrite(u"The tool '%1' is turned off in Win顺's settings (设置 → AI 助手). Ask the user to turn it on there, then call it again."_s).arg(name)
+#else
                                    ? u"The tool '%1' is turned off in Win顺's settings (设置 → AI 助手). Ask the user to turn it on there, then call it again."_s.arg(name)
+#endif
                                    : reason,
                                QString::fromLatin1(kErrorOff), m_host->offSetting(name)},
                 session.cli)));

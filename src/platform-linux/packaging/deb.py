@@ -73,7 +73,8 @@ def documentation(prefix, version):
             except UnicodeDecodeError:
                 notice = name.read_text(encoding='latin-1')
             notices.append(f'\n----- {name.relative_to(licenses)} -----\n\n' + notice)
-    (doc/'copyright').write_text(f'LinuxShun\nSource: {HOMEPAGE}\n\n' + (licenses/'LICENSE').read_text() +
+    (doc/'copyright').write_text(f'LinuxShun\nSource: {HOMEPAGE}\nAuthor: daqiangganjun\n'
+        'LinuxShun is a fork of WinShun by LingCore (https://github.com/LingCore/WinShun).\n\n' + (licenses/'LICENSE').read_text() +
         '\nComplete third-party copyright notices and terms for PDFium, the Alibaba font,\n'
         'Phosphor, OpenCC, microtex, miniz, ZXing and zstd are included in\n'
         '/usr/share/doc/linuxshun/third-party-notices.gz. Standard license texts are\n'
@@ -93,7 +94,7 @@ def documentation(prefix, version):
     man.mkdir(parents=True)
     summaries = ('search files and launch applications', 'extract document text',
                  'connect to SMB shares',
-                 'keep copied data available', 'search and control WinShun from the command line',
+                 'keep copied data available', 'search and control LinuxShun from the command line',
                  'relay Model Context Protocol messages over standard input and output',
                  'close a session and restore shortcuts before uninstalling')
     for name, summary in zip((*PROGRAMS, "linuxshun-before-uninstall"),summaries,strict=True):
@@ -103,7 +104,8 @@ def documentation(prefix, version):
                    '.TP\n.B \\-\\-background\nStart without opening the panel.\n.TP\n.B \\-\\-quit\nQuit the running instance.\n'
                    if name == 'WinShun' else 'Run ws help to list commands and ws help COMMAND for options.\n' if name == 'ws'
                    else 'Use this program as a local stdio server from a configured MCP client.\n' if name == 'WinShunMcp'
-                   else 'Pass the optional profile to WinShun and request a clean shutdown.\n' if name == 'linuxshun-before-uninstall' else 'Helper used by WinShun. Start it from the application.\n'))
+                   else 'Pass the optional profile to LinuxShun and request a clean shutdown.\n' if name == 'linuxshun-before-uninstall' else 'Helper used by LinuxShun. Start it from the application.\n')
+                + '.SH AUTHOR\ndaqiangganjun. LinuxShun is a fork of WinShun by LingCore (MIT License).\n')
         (man/f'{name}.1.gz').write_bytes(gzip.compress(page.encode(), mtime=0))
 
 

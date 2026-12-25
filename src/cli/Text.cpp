@@ -4,9 +4,16 @@
 #include "ExplorerLanguage.h" // windowsIsChinese
 #endif
 
+#ifdef __linux__
+#include "../platform-linux/brand/Brand.h"
+#endif
 #include <windows.h>
 
 #include <atomic>
+#ifdef __linux__
+#include <map>
+#include <mutex>
+#endif
 #include <cwctype>
 
 namespace ws::cli {
@@ -55,6 +62,19 @@ Lang languageNamed(std::wstring_view name) noexcept
 
 std::wstring_view tr(const Text& text) noexcept
 {
+#ifdef __linux__
+    // 返回的视图要长期有效，改写结果留在表里。
+    static std::mutex lock;
+    static std::map<std::wstring_view, std::wstring> rewritten;
+    const bool chinese = language() == Lang::Zh;
+    const std::wstring_view source = chinese ? text.zh : text.en;
+    const std::scoped_lock guard(lock);
+    auto found = rewritten.find(source);
+    if (found == rewritten.end())
+        found = rewritten.emplace(source, brand::rewrite(QString::fromStdWString(std::wstring(source)),
+            QLatin1StringView(chinese ? "zh" : "en")).toStdWString()).first;
+    return found->second;
+#endif
     return language() == Lang::Zh ? text.zh : text.en;
 }
 

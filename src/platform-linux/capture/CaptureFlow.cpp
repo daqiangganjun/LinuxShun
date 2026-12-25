@@ -1576,7 +1576,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     if (app.arguments().contains(u"--recording-worker"_s)) return ws::capture::recording::recordingWorkerMain();
     app.setQuitOnLastWindowClosed(false);
-    app.setApplicationDisplayName(u"Win顺"_s);
+    app.setApplicationDisplayName(u"LinuxShun"_s);
     app.setDesktopFileName(u"org.linuxshun.capture.flow"_s);
     if (app.arguments().value(1) == u"--clipboard-owner")
         return ws::capture::serveClipboard(app.arguments().value(2));
