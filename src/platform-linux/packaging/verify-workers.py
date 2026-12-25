@@ -9,7 +9,7 @@ import time
 
 work = Path(os.environ['WORK'])
 assert os.geteuid()==0 and Path.cwd()==work and Path.home()==work/'home'
-assert os.environ.get('WINSHUN_NESTED')=='1' and Path('/probe/verify-deb.sh').is_file()
+assert os.environ.get('LINUXSHUN_NESTED')=='1' and Path('/probe/verify-deb.sh').is_file()
 assert subprocess.check_output(['findmnt','-n','-o','FSTYPE','-M','/usr']).strip()==b'tmpfs'
 assert Path('/input/old.deb').is_file() and Path('/input/new.deb').is_file()
 stage=work/sys.argv[1]
@@ -19,7 +19,7 @@ jobs=[]
 labels={}
 deadline=time.monotonic()+90
 server=stage/'llama-server'
-helper=base/'WinShunMouse'
+helper=base/'LinuxShunMouse'
 # 仅在上述临时 /usr 内放置替身。测试从不启动真正的鼠标助手。
 helper.unlink()
 for target in (server,helper):
@@ -51,19 +51,19 @@ def check_path(pid,expected):
 
 try:
     start(helper,[helper,*sleeper],stage)
-    editor=base/'plugins/winshun.gestures/WinShunGesturesEditor'
+    editor=base/'plugins/linuxshun.gestures/LinuxShunGesturesEditor'
     start(editor,[editor],stage)
     singles=[]
     for manifest in sorted(Path('/usr/share/linuxshun/plugins').glob('*/plugin.json')):
         info=json.loads(manifest.read_text())
         runtime=info.get('runtime')
-        if not runtime or info['id']=='winshun.tools':
+        if not runtime or info['id']=='linuxshun.tools':
             continue
         folder=stage/info['id']
         folder.mkdir()
         exe=base/'plugins'/info['id']/runtime['program']
         args=[exe,*runtime.get('args',[])]
-        if info['id']=='winshun.localmodel':
+        if info['id']=='linuxshun.localmodel':
             # exec 前拉起同 UID 子进程，实际存活的父进程仍是包里的模型程序。
             args=['/usr/bin/python3','-I','-B','-c',model_launcher,server,stage/'child',*args]
         job=start(exe,args,folder)
@@ -73,9 +73,9 @@ try:
     for child in singles:
         assert child.wait(timeout=5)==0,child.args
     # 本地模型只在还带全部插件的旧包里，新包从插件库装。
-    model='WinShunLocalModel' in labels
+    model='LinuxShunLocalModel' in labels
     for _ in range(150 if model else 0):
-        if (stage/'child').exists() and (stage/'child').stat().st_size and check_path(labels['WinShunLocalModel'],base/'plugins/winshun.localmodel/WinShunLocalModel'):
+        if (stage/'child').exists() and (stage/'child').stat().st_size and check_path(labels['LinuxShunLocalModel'],base/'plugins/linuxshun.localmodel/LinuxShunLocalModel'):
             break
         time.sleep(.02)
     child=None
@@ -83,7 +83,7 @@ try:
         child=int((stage/'child').read_text())
         assert check_path(child,server)
         labels['llama-server']=child
-        assert int(Path(f'/proc/{child}/stat').read_text().rsplit(')',1)[1].split()[1])==labels['WinShunLocalModel']
+        assert int(Path(f'/proc/{child}/stat').read_text().rsplit(')',1)[1].split()[1])==labels['LinuxShunLocalModel']
     time.sleep(.35)
     early=[(name,pid) for name,pid in labels.items() if not Path(f'/proc/{pid}/exe').exists() and pid not in [p.pid for p in singles]]
     assert not early,early

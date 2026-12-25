@@ -324,7 +324,7 @@ public slots:
 int main(int argc, char** argv)
 {
     const auto work = qEnvironmentVariable("WORK");
-    if (work.isEmpty() || qgetenv("WINSHUN_NESTED") != "1" || qgetenv("WAYLAND_DISPLAY") != "wayland-nested"
+    if (work.isEmpty() || qgetenv("LINUXSHUN_NESTED") != "1" || qgetenv("WAYLAND_DISPLAY") != "wayland-nested"
         || qEnvironmentVariable("XDG_RUNTIME_DIR") != work + u"/run"_s || qEnvironmentVariable("HOME") != work+u"/home"_s
         || !qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").startsWith(u"unix:path="_s+work+u"/run/bus"_s)) return 2;
     signal(SIGPIPE,SIG_IGN);

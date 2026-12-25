@@ -1,5 +1,5 @@
 import QtQuick
-import WinShun
+import LinuxShun
 
 // 登录网络共享。Windows 上是系统的凭据窗口，Linux 没有通用的，因此画在设置窗口里。
 Item {

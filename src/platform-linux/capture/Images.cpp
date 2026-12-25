@@ -78,7 +78,7 @@ bool isWritableSourceFile(const QString& path, const QString& internal)
         return false;
     if (!internal.isEmpty()) {
         QDir root(internal);
-        if (root.dirName() == u"winshun.capture.data")
+        if (root.dirName() == u"linuxshun.capture.data")
             root.cd(u"../.."_s);
         if (root.canonicalPath().isEmpty() || canonical.startsWith(root.canonicalPath() + u'/'))
             return false;

@@ -2,20 +2,20 @@
             CHECK_CLIP(!app.m_settingsEditor && app.m_pluginHost);
             auto& host=*app.m_pluginHost;
             auto& catalog=host.catalog();
-            auto trId=u"winshun.translate"_s;
-            auto gestures=u"winshun.gestures"_s;
-            auto other=u"winshun.other"_s;
+            auto trId=u"linuxshun.translate"_s;
+            auto gestures=u"linuxshun.gestures"_s;
+            auto other=u"linuxshun.other"_s;
             CHECK_CLIP(!catalog.find(u"escaped"));
             // 冒用官方编号的文件夹列出来但停用，也不算官方插件。
-            CHECK_CLIP(catalog.find(u"winshun.user") && !catalog.find(u"winshun.user")->usable() && !catalog.find(u"winshun.user")->trusted());
+            CHECK_CLIP(catalog.find(u"linuxshun.user") && !catalog.find(u"linuxshun.user")->usable() && !catalog.find(u"linuxshun.user")->trusted());
             CHECK_CLIP(catalog.find(u"broken") && !catalog.find(u"broken")->manifest);
-            CHECK_CLIP(catalog.enabled(trId) && catalog.enabled(u"winshun.web") && catalog.enabled(gestures) && !catalog.enabled(other));
+            CHECK_CLIP(catalog.enabled(trId) && catalog.enabled(u"linuxshun.web") && catalog.enabled(gestures) && !catalog.enabled(other));
             CHECK_CLIP(until([&]{return host.state(trId).pid && host.state(gestures).pid
                 && host.pluginSettings(trId).value(u"model"_s).toString()==u"background";}));
             CHECK_CLIP(ini::flush(Settings::filePath(), std::chrono::seconds(2)));
             QSettings saved(Settings::filePath(),QSettings::IniFormat);
-            CHECK_CLIP(saved.value(u"Plugin.winshun.translate/Setting.model"_s).toString()==u"background");
-            CHECK_CLIP(!saved.contains(u"Plugin.winshun.translate/Setting.zhipuKey"_s));
+            CHECK_CLIP(saved.value(u"Plugin.linuxshun.translate/Setting.model"_s).toString()==u"background");
+            CHECK_CLIP(!saved.contains(u"Plugin.linuxshun.translate/Setting.zhipuKey"_s));
             CHECK_CLIP(app.m_commandHotkeys.size()==4);
             CHECK_CLIP(!app.activeWebShortcuts().isEmpty());
             auto& relay=*app.m_pluginKeyRelay;
@@ -66,9 +66,9 @@
             for (const auto& row : gallery->list()->rows()) CHECK_CLIP(row.stage==u"bundled");
             CHECK_CLIP(QMetaObject::invokeMethod(app.m_settingsWindow,"showPlace",Q_ARG(QVariant,u"plugins,1"_s)));
             CHECK_CLIP(step(u"gallery"_s));
-            settings->setEnabled(u"winshun.web"_s,false);
+            settings->setEnabled(u"linuxshun.web"_s,false);
             CHECK_CLIP(until([&]{return app.activeWebShortcuts().isEmpty();}));
-            settings->setEnabled(u"winshun.web"_s,true);
+            settings->setEnabled(u"linuxshun.web"_s,true);
             CHECK_CLIP(until([&]{return !app.activeWebShortcuts().isEmpty();}));
             settings->setEnabled(other,true);
             CHECK_CLIP(until([&]{return catalog.enabled(other) && host.state(other).pid;}));
@@ -162,7 +162,7 @@
             CHECK_CLIP(until([&]{return app.m_lastTrimAt!=0;}));
             CHECK_CLIP(step(u"health"_s));
             editor->exportDiagnostics();
-            const auto zip=Settings::dataDir()+u"/WinShun-diagnostics.zip"_s;
+            const auto zip=Settings::dataDir()+u"/LinuxShun-diagnostics.zip"_s;
             CHECK_CLIP(until([&]{return QFile::exists(zip);}));
             QZipReader report(zip);
             const auto timeline=report.fileData(u"events.jsonl"_s);

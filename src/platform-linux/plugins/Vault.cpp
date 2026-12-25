@@ -86,7 +86,7 @@ QString located(const QString& path)
 
 QString prefix(const QString& ini)
 {
-    const auto usual = config(QStandardPaths::GenericConfigLocation, u"WinShun/WinShun.ini"_s);
+    const auto usual = config(QStandardPaths::GenericConfigLocation, u"linuxshun/linuxshun.ini"_s);
     const auto path = located(ini);
     if (path == located(usual)) return {};
     return u"profile/"_s + QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex().first(16)) + u'/';
@@ -94,7 +94,7 @@ QString prefix(const QString& ini)
 
 Vault::Vault()
 {
-    if (!qEnvironmentVariableIsSet("WINSHUN_PREVIEW") && qEnvironmentVariable("QT_QPA_PLATFORM") != u"offscreen")
+    if (!qEnvironmentVariableIsSet("LINUXSHUN_PREVIEW") && qEnvironmentVariable("QT_QPA_PLATFORM") != u"offscreen")
         m_store = desktop::makeSecretService();
 }
 template<class F> auto Vault::attempt(F operation, Support& result)

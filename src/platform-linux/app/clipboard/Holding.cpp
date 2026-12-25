@@ -25,7 +25,7 @@ void ws::handOffSelection(const QByteArray& marker,const QMap<QByteArray,QByteAr
     }
     int ack[2];
     if (pipe2(ack,O_CLOEXEC)) { qWarning("Clipboard owner pipe failed"); return; }
-    auto exe=QFile::encodeName(QCoreApplication::applicationDirPath()+QStringLiteral("/WinShunClipboard"));
+    auto exe=QFile::encodeName(QCoreApplication::applicationDirPath()+QStringLiteral("/LinuxShunClipboard"));
     char* argv[]{exe.data(),nullptr};
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);

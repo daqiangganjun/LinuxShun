@@ -41,7 +41,7 @@ Look look(std::size_t&)
         seen.insert(pid);
         const auto base=u"/proc/%1/"_s.arg(pid);
         const auto exe=QFileInfo(QFileInfo(base+u"exe"_s).symLinkTarget()).fileName();
-        if (pid!=out.self && !exe.startsWith(u"WinShun")) continue;
+        if (pid!=out.self && !exe.startsWith(u"linuxshun", Qt::CaseInsensitive)) continue;
         const auto stat=contents(base+u"stat"_s);
         auto fields=stat.mid(stat.lastIndexOf(')')+2).split(' ');
         if (fields.size()<22) continue;
@@ -94,7 +94,7 @@ Map map(std::vector<std::pair<const void*,std::size_t>> blocks)
             result.total+=size;
             *bucket+=size;
         } else if (!line.isEmpty() && line.front()>='0' && line.front()<='9' && line.contains('-')) {
-            bucket=line.contains("/WinShun") ? &result.ownProgram : line.contains("libQt6") ? &result.qt
+            bucket=line.contains("/linuxshun") ? &result.ownProgram : line.contains("libQt6") ? &result.qt
                 : line.contains("libGL") || line.contains("mesa") ? &result.graphics : line.contains("[stack") ? &result.stacks
                 : line.contains(".so") ? &result.system : &result.other;
         }

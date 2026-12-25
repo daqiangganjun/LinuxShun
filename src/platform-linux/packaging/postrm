@@ -2,11 +2,11 @@
 set -e
 case "$1" in
     remove|purge)
-        entry=/etc/xdg/autostart/org.linuxshun.WinShun.desktop
+        entry=/etc/xdg/autostart/org.linuxshun.LinuxShun.desktop
         if [ "$(readlink "$entry" || true)" = /usr/share/linuxshun/login.desktop ]; then
             rm -f "$entry"
         fi
         rm -f /run/linuxshun.pending
-        echo 'LinuxShun: user data retained in $XDG_CONFIG_HOME/WinShun and $XDG_DATA_HOME/WinShun (defaults: ~/.config/WinShun and ~/.local/share/WinShun).' >&2
+        echo 'LinuxShun: user data retained in $XDG_CONFIG_HOME/linuxshun and $XDG_DATA_HOME/linuxshun (defaults: ~/.config/linuxshun and ~/.local/share/linuxshun).' >&2
         ;;
 esac

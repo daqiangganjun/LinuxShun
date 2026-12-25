@@ -53,8 +53,8 @@ def shown(source, text, language):
     return None if source in OVERRIDES else rewrite(text, language)
 
 
-def catalog_texts():
-    for path in (ROOT / 'src').rglob('*.ts'):
+def catalog_texts(build):
+    for path in (build / 'mirror/src').rglob('*.ts'):
         language = path.stem.rsplit('_', 1)[-1]
         if language not in ('en', 'ru'):
             continue
@@ -99,8 +99,8 @@ def literal_texts(build):
              and p.name != 'upstream-gaps.json']
     paths.append(PORT / 'integration/Install.cmake')
     replaced = {p.name: p for folder in ('app/linux', 'plugins/brand', 'capture/brand', 'gestures/qml') for p in (build / folder).glob('*.qml')}
-    for qml in (ROOT / 'src').rglob('*.qml'):
-        if 'probes' not in qml.parts and not qml.name.endswith('Preview.qml'):
+    for qml in (build / 'mirror/src').rglob('*.qml'):
+        if 'platform-linux' not in qml.parts and 'probes' not in qml.parts and not qml.name.endswith('Preview.qml'):
             paths.append(replaced.get(qml.name, qml))
     translated = re.compile(r'qsTr|qsTranslate|\btr\(|QT_TR|translate\(|qWarning|qDebug|qInfo|qCritical')
     for path in paths:
@@ -128,7 +128,7 @@ def compiled_texts(build):
         path = (Path(entry['directory']) / entry['file']).resolve()
         if path.suffix != '.cpp' or not path.is_file() or path.is_relative_to(PORT) or 'probes' in path.parts or 'tests' in path.parts:
             continue
-        if not path.is_relative_to(ROOT / 'src') and not path.is_relative_to(build / 'upstream'):
+        if not path.is_relative_to(build / 'mirror/src') and not path.is_relative_to(build / 'upstream'):
             continue
         if str(path).endswith(handled):
             continue
@@ -154,7 +154,7 @@ def main():
     parser.add_argument('--build-dir', type=Path, required=True)
     build = parser.parse_args().build_dir.resolve()
     problems, checked = set(donation_problems(build)), 0
-    for source in (catalog_texts(), manifest_texts(build), literal_texts(build), compiled_texts(build)):
+    for source in (catalog_texts(build), manifest_texts(build), literal_texts(build), compiled_texts(build)):
         for where, text in source:
             checked += 1
             if text and LEFT.search(text) and not any(part in text for part, _ in ALLOWED):

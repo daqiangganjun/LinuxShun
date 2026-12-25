@@ -1,13 +1,13 @@
 # 混合 Windows 系统测试的目标只选完整的 QtTest 方法，锚点消失就停止配置。
-set(suite "${repo}/tests/tst_core.cpp")
+set(suite "${renamed}/tests/tst_core.cpp")
 upstream_block(scannerReader "${suite}" "ContentScanner::ReadFn reader(" "QByteArray encode(")
 upstream_block(scannerData "${suite}" "QByteArray utf16le(" "// A bulk session whose files")
 upstream_block(extractData "${suite}" "QByteArray makeZip(" "// A 1 KB MFT file record")
 upstream_block(sampleTree "${suite}" "struct SampleTree {" "// The places of Windows' Settings")
-upstream_block(favoriteData "${repo}/tests/tst_favorites.cpp" "Favorite folder(" "} // namespace")
+upstream_block(favoriteData "${renamed}/tests/tst_favorites.cpp" "Favorite folder(" "} // namespace")
 
 function(portable_cases target source)
-    set(file "${repo}/tests/${source}.cpp")
+    set(file "${renamed}/tests/${source}.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}" "${CMAKE_CURRENT_SOURCE_DIR}/TestHeaders.h")
     file(READ "${file}" code)
     set(body "#include \"TestHeaders.h\"\nclass ${target} : public QObject {\n    Q_OBJECT\nprivate slots:\n")
@@ -100,7 +100,7 @@ portable_cases(tst_index_service tst_core scheduledFolderCheck chosenFolderGone 
 target_compile_definitions(tst_index_service PRIVATE TEST_WALKED)
 
 # 网络共享：判断、重试、并发和内容读取都是上游的代码，跑上游的测试。
-upstream_block(netFixtures "${repo}/tests/tst_remotecontent.cpp" "// A server on 127.0.0.1 that answers each connection with" "class RemoteContentTest")
+upstream_block(netFixtures "${renamed}/tests/tst_remotecontent.cpp" "// A server on 127.0.0.1 that answers each connection with" "class RemoteContentTest")
 upstream_block(smbFixture "${suite}" "// A server on 127.0.0.1 for share::probeAt" "class CoreTest : public QObject")
 portable_cases(tst_network_content tst_remotecontent webDavHosts webAddresses webClientStartsBackedOff davRefusalAtWebDavRoot
     canonicalForms webDavUrls webDavServerAnswers webDavAddressesRaced readErrors stampsFromTheListing stampsAfterARead

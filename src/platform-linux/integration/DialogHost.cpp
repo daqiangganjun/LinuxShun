@@ -142,7 +142,7 @@ bool DialogHost::createWindow()
     if (m_window) return true;
     auto* qml=m_context.engine();
     if (!qml) return false;
-    QQmlComponent component(qml,u"WinShun"_s,u"DialogBarWindow"_s);
+    QQmlComponent component(qml,u"LinuxShun"_s,u"DialogBarWindow"_s);
     auto* object=component.createWithInitialProperties({{u"bar"_s,QVariant::fromValue(m_bar.get())}});
     auto* window=qobject_cast<QQuickWindow*>(object);
     if (!window) {

@@ -333,7 +333,7 @@ void retryMouse()
 void configure(std::string id,bool keys,bool pointer)
 {
 #ifndef GESTURE_FIXTURE
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED") && !(id=="fixture" && nestedDevice())) return;
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED") && !(id=="fixture" && nestedDevice())) return;
 #endif
     if (!state || state->stopping) return;
     if (!state->configured || state->keysOn!=keys) {
@@ -603,7 +603,7 @@ void power(Builtin action)
     if (!state || !unchanged(nullptr)) return;
     if (action==Builtin::ScreenOff) {
 #ifndef GESTURE_FIXTURE
-        if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) return;
+        if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return;
 #endif
         QTimer::singleShot(500,state,[token=epoch()]{
             if (epoch()!=token || !unchanged(nullptr)) return;
@@ -711,11 +711,11 @@ void desktop::powerCall(QString method)
         bool logout=method==u"Logout";
 #ifdef GESTURE_FIXTURE
         qInfo()<<GetTickCount64()<<"power request"<<method;
-        if (qEnvironmentVariable("WINSHUN_NESTED")!=u"1") return;
+        if (qEnvironmentVariable("LINUXSHUN_NESTED")!=u"1") return;
         auto bus=QDBusConnection::sessionBus();
         auto call=QDBusMessage::createMethodCall(u"org.linuxshun.TestPower"_s,u"/Power"_s,u"org.linuxshun.TestPower"_s,method);
 #else
-        if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) return;
+        if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return;
         auto bus=login?QDBusConnection::systemBus():QDBusConnection::sessionBus();
         auto call=login?QDBusMessage::createMethodCall(u"org.freedesktop.login1"_s,u"/org/freedesktop/login1"_s,
                                                      u"org.freedesktop.login1.Manager"_s,method)

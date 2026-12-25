@@ -15,7 +15,7 @@ dismiss() {
     wait_for view hidden
 }
 stop_app() {
-    "$bin/WinShun" --quit
+    "$bin/linuxshun" --quit
     wait "$launcher"
     launcher=
 }
@@ -28,7 +28,7 @@ case $mode in
         wait_for view folder "$HOME/目标"
         capture_layout panel-cold panel Virtual-0
         dismiss
-        "$bin/WinShun" --search-in "$HOME/目标/known"
+        "$bin/linuxshun" --search-in "$HOME/目标/known"
         wait_for view folder "$HOME/目标/known"
         capture_layout panel-warm panel Virtual-0
         key 87
@@ -40,7 +40,7 @@ case $mode in
         key 87
         capture_layout panel-restore panel Virtual-0
         dismiss
-        "$bin/WinShun" --query compact
+        "$bin/linuxshun" --query compact
         wait_for view query compact
         capture_layout panel-box box Virtual-0
         key 29+18
@@ -63,7 +63,7 @@ case $mode in
         capture_layout panel-reserved-full full Virtual-0
         key 87
         dismiss
-        "$bin/WinShun" --query known
+        "$bin/linuxshun" --query known
         wait_for view rows known
         capture_layout panel-reserved-box box Virtual-0
         key 56+25
@@ -84,8 +84,8 @@ case $mode in
     geometry_state)
         printf '[Panel]\nWidth=864\nHeight=522\nCenterX=0.61\nTop=0.16\n' >"$data/state.ini"
         sed -i '/^\[Launcher\]/a OpenMode=panel\nPanelHotkey=Ctrl+Shift+F9' "$ini"
-        printf '[Plugin.winshun.archive]\nEnabled=true\nHotkey.find=Ctrl+Alt+U\n' >>"$ini"
-        start_app winshun://search/state
+        printf '[Plugin.linuxshun.archive]\nEnabled=true\nHotkey.find=Ctrl+Alt+U\n' >>"$ini"
+        start_app linuxshun://search/state
         wait_for view query state
         capture_layout panel-uri panel Virtual-0 864 522 .61 .16
         dismiss
@@ -103,7 +103,7 @@ case $mode in
         key 87
         capture_layout panel-full-restore panel Virtual-0
         dismiss
-        "$bin/WinShun" winshun://search/full
+        "$bin/linuxshun" linuxshun://search/full
         wait_for view query full
         capture_layout panel-full-uri full Virtual-0
         ;;
@@ -116,13 +116,13 @@ case $mode in
         capture_layout panel-150 panel Virtual-1 1176 740
         key 410,350 272
         wait_for active_screen Virtual-0
-        "$bin/WinShun" --search-in "$HOME/目标/known"
+        "$bin/linuxshun" --search-in "$HOME/目标/known"
         wait_for view folder "$HOME/目标/known"
         capture_layout panel-100 panel Virtual-0 1176 740
         dismiss
         key 1780,320 272
         wait_for active_screen Virtual-1
-        "$bin/WinShun" --search-in "$HOME/目标"
+        "$bin/linuxshun" --search-in "$HOME/目标"
         capture_layout panel-return panel Virtual-1 1176 740
         key 87
         capture_layout panel-150-full full Virtual-1
@@ -136,7 +136,7 @@ case $mode in
         kscreen-doctor output.Virtual-1.enable output.Virtual-1.position.1536,0
         "$bin/nested_input" right
         wait_for active_screen Virtual-1
-        "$bin/WinShun" --search-in "$HOME/目标/known"
+        "$bin/linuxshun" --search-in "$HOME/目标/known"
         wait_for view folder "$HOME/目标/known"
         capture_layout panel-replug panel Virtual-1 1176 740
         ;;

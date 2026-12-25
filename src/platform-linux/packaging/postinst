@@ -2,7 +2,13 @@
 set -e
 case "$1" in
     configure|abort-upgrade|abort-remove|abort-deconfigure)
-        entry=/etc/xdg/autostart/org.linuxshun.WinShun.desktop
+        entry=/etc/xdg/autostart/org.linuxshun.LinuxShun.desktop
+        # 指向本包登录项的其他链接是以前版本留下的，留着会在登录时启动两遍。
+        for stale in /etc/xdg/autostart/org.linuxshun.*.desktop; do
+            if [ "$stale" != "$entry" ] && [ "$(readlink "$stale" || true)" = /usr/share/linuxshun/login.desktop ]; then
+                rm -f "$stale"
+            fi
+        done
         if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
             mkdir -p /etc/xdg/autostart
             ln -s /usr/share/linuxshun/login.desktop "$entry"

@@ -14,7 +14,7 @@ case "$1" in
         echo "Integration test: $work ($2)"
         share=$work/prefix/share
         apps=$work/home/.local/share/applications
-        mkdir -p "$work/home/.config/menus" "$apps" "$work/profile/WinShun" "$work/prefix/bin" "$work/prefix/lib/linuxshun" \
+        mkdir -p "$work/home/.config/menus" "$apps" "$work/profile/linuxshun" "$work/prefix/bin" "$work/prefix/lib/linuxshun" \
             "$share/icons/hicolor/scalable/apps" "$share/plasma/plasmoids" "$root/build/integration-screens"
         cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
         LD_LIBRARY_PATH="$root/build/deps/tools/usr/lib/x86_64-linux-gnu" "$root/build/deps/tools/usr/bin/cmake" \
@@ -32,7 +32,7 @@ WORKER
         chmod +x "$work/prefix/lib/linuxshun/access-worker"
         cp "$out/app/clipboard_fixture" "$out/app/nested_input" "$work/prefix/bin/"
         if [[ $2 == images_ocr || $2 == ocr_menu ]]; then
-            components=$work/home/.local/share/WinShun/components
+            components=$work/home/.local/share/linuxshun/components
             mkdir -p "$components"
             cp -a "$out/capture/components/ppocr-v6-ort1.30.0-linux-x64" "$components/"
         fi
@@ -59,14 +59,14 @@ WORKER
         exit
         ;;
 esac
-[[ $WINSHUN_NESTED == 1 && $HOME == "$WORK/home" && $WAYLAND_DISPLAY == wayland-nested && $XDG_RUNTIME_DIR == "$WORK/run" &&
-   $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK/run/bus"* && -x $WORK/prefix/bin/WinShun ]]
+[[ $LINUXSHUN_NESTED == 1 && $HOME == "$WORK/home" && $WAYLAND_DISPLAY == wayland-nested && $XDG_RUNTIME_DIR == "$WORK/run" &&
+   $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK/run/bus"* && -x $WORK/prefix/bin/linuxshun ]]
 cd "$WORK"
 if [[ $2 == release && ! -e keys.conf ]]; then
     sed "s@/run/bus@/run/bus-keys@g" dbus.conf >keys.conf
     exec dbus-run-session --config-file=keys.conf -- bash "$0" "$@"
 fi
-export WINSHUN_UPDATE_FEED=http://127.0.0.1:1/latest LINUXSHUN_NO_LAN=1
+export LINUXSHUN_UPDATE_FEED=http://127.0.0.1:1/latest LINUXSHUN_NO_LAN=1
 export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost
 export LANG="$3" LC_ALL="$3" GTK_USE_PORTAL=0 GDK_BACKEND=wayland NO_AT_BRIDGE=0
 export QT_QPA_PLATFORMTHEME=kde QT_QUICK_BACKEND=software LINUXSHUN_ROUTE_TEST=1
@@ -80,8 +80,8 @@ case $mode in
     archive_menu|ocr_menu|model_menu|json_menu|send_menu|plugin_menus|md5_menu|sha1_menu) plugin_menu=true ;;
 esac
 bin=$WORK/prefix/bin
-ini=$XDG_CONFIG_HOME/WinShun/WinShun.ini
-data=$XDG_DATA_HOME/WinShun
+ini=$XDG_CONFIG_HOME/linuxshun/linuxshun.ini
+data=$XDG_DATA_HOME/linuxshun
 screens=$root/build/final2-screens/$LANG
 mkdir -p "$data" "$screens"
 key() { "$bin/nested_input" "integration:$*"; }
@@ -109,7 +109,7 @@ wait_for() {
 test_action() { busctl --user call org.linuxshun.Test /test org.linuxshun.Test action s "$1"; }
 cleanup() {
     set +e
-    if [[ -f "$data/instance.lock" ]]; then "$bin/WinShun" --quit >>app.log 2>&1; fi
+    if [[ -f "$data/instance.lock" ]]; then "$bin/linuxshun" --quit >>app.log 2>&1; fi
     if [[ -n ${launcher:-} && -e /proc/$launcher ]]; then wait "$launcher"; fi
     for pid in $(jobs -pr); do kill "$pid" 2>/dev/null; done
     wait
@@ -118,7 +118,7 @@ trap cleanup EXIT
 mkdir -p "$HOME/资料/child" "$HOME/目标/known" "$WORK/files"
 touch keys.log
 mkdir -p "$HOME/常用" "$HOME/最近"
-printf '{"format":"winshun-favorites","version":1,"favorites":[{"kind":"folder","name":"常用","path":"%s/常用"}]}\n' "$HOME" >"$data"/favorites.json
+printf '{"format":"linuxshun-favorites","version":1,"favorites":[{"kind":"folder","name":"常用","path":"%s/常用"}]}\n' "$HOME" >"$data"/favorites.json
 printf 'shell:AppsFolder\\fixture.desktop\t9\t%s\t8\n' "$(date +%s%3N)" >"$data"/history.txt
 printf '%s/最近\t2\t%s\t1\n' "$HOME" "$(date +%s%3N)" >>"$data"/history.txt
 printf '[Desktop Entry]\nType=Application\nName=Fixture\nIcon=system-search\nExec=/usr/bin/touch "%s/app-started"\n' "$WORK" >"$XDG_DATA_HOME/applications/fixture.desktop"
@@ -128,12 +128,12 @@ status=(org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled)
 granted() { [[ $(busctl --user call org.linuxshun.Search /Search org.linuxshun.Search AccessibilityEnabled) == "b $1" ]]; }
 access_is() { [[ $(busctl --user get-property "${status[@]}" 2>/dev/null) == "b $1" ]]; }
 wait_for access_is false
-mkdir -p "$XDG_CONFIG_HOME/WinShun"
+mkdir -p "$XDG_CONFIG_HOME/linuxshun"
 if ! $plugin_menu; then
     case $mode in
         reader) busctl --user set-property "${status[@]}" b true; wait_for access_is true ;;
         settings|consent|restart|images*|plasma|window_find|panel-*|search_menu|geometry_*|bar_off) ;;
-        *) printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/WinShun/integration.ini" ;;
+        *) printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/linuxshun/integration.ini" ;;
     esac
 fi
 if [[ $mode != geometry_* ]]; then
@@ -153,10 +153,10 @@ if [[ $mode == images* ]]; then capture=true; fi
 case $mode in images_pin|images_hang|images_ocr) preview=false ;; esac
 explorer=true
 if $plugin_menu; then preview=false; explorer=false; fi
-printf 'ocr=%s\npreviewMenu=%s\n' "$ocr" "$preview" >>"$XDG_CONFIG_HOME/WinShun/integration.ini"
+printf 'ocr=%s\npreviewMenu=%s\n' "$ocr" "$preview" >>"$XDG_CONFIG_HOME/linuxshun/integration.ini"
 if [[ $capture == true ]]; then
-    mkdir -p "$data/plugins/winshun.capture.data"
-    printf '[Capture]\nLine=true\nPinKeep=false\nHistoryCount=0\n' >"$data/plugins/winshun.capture.data/capture.ini"
+    mkdir -p "$data/plugins/linuxshun.capture.data"
+    printf '[Capture]\nLine=true\nPinKeep=false\nHistoryCount=0\n' >"$data/plugins/linuxshun.capture.data/capture.ini"
 fi
 language=zh
 if [[ $LANG == C* ]] && { $plugin_menu || [[ $mode == images* || $mode == dolphin || $mode == plasma || $mode == search_menu || $mode == geometry_* ]]; }; then
@@ -188,19 +188,19 @@ Scope=folders
 Folders=$HOME/目标
 [Mcp]
 Enabled=true
-[Plugin.winshun.capture]
+[Plugin.linuxshun.capture]
 Enabled=$capture
-[Plugin.winshun.gestures]
+[Plugin.linuxshun.gestures]
 Enabled=false
-[Plugin.winshun.translate]
+[Plugin.linuxshun.translate]
 Enabled=false
 INI
 if [[ $mode == md5_menu || $mode == sha1_menu ]]; then
-    printf '[Plugin.winshun.tools]\nEnabled=false\nSetting.menuSha256=false\nSetting.menuMd5=%s\nSetting.menuSha1=%s\n' \
+    printf '[Plugin.linuxshun.tools]\nEnabled=false\nSetting.menuSha256=false\nSetting.menuMd5=%s\nSetting.menuSha1=%s\n' \
         "$([[ $mode == md5_menu ]] && echo true || echo false)" "$([[ $mode == sha1_menu ]] && echo true || echo false)" >>"$ini"
 fi
 start_app() {
-    WINSHUN_APP_TEST=integration QT_QPA_PLATFORMTHEME=generic "$bin/WinShun" --background "$@" >>app.log 2>&1 &
+    LINUXSHUN_APP_TEST=integration QT_QPA_PLATFORMTHEME=generic "$bin/linuxshun" --background "$@" >>app.log 2>&1 &
     launcher=$!
     wait_for bound 81 268435539
 }
@@ -222,7 +222,7 @@ wait_for test -s view.json
 authorized() { test_action restore | grep -q '"ok"'; }
 wait_for authorized
 settings_page() {
-    "$bin/WinShun" --settings --settings-at "integration,$1"
+    "$bin/linuxshun" --settings --settings-at "integration,$1"
     sleep .55
     for _ in {1..15}; do
         "$bin/nested_input" snapshot
@@ -244,9 +244,9 @@ if [[ $mode == settings || $mode == reader || $mode == consent || $mode == resta
     key 904,260 272
     wait_for access_is true
     wait_for granted true
-    wait_for grep -q '^accessibility=true' "$XDG_CONFIG_HOME/WinShun/integration.ini"
+    wait_for grep -q '^accessibility=true' "$XDG_CONFIG_HOME/linuxshun/integration.ini"
     if [[ $mode == restart ]]; then
-        "$bin/WinShun" --quit
+        "$bin/linuxshun" --quit
         wait "$launcher"
         wait_for access_is false
         start_app
@@ -261,7 +261,7 @@ if [[ $mode == settings || $mode == reader || $mode == consent || $mode == resta
         settings_page 3
         if [[ $mode == settings ]]; then photo settings-3; fi
         key 904,260 272
-        wait_for grep -q '^accessibility=false' "$XDG_CONFIG_HOME/WinShun/integration.ini"
+        wait_for grep -q '^accessibility=false' "$XDG_CONFIG_HOME/linuxshun/integration.ini"
         granted false
         if [[ $mode == reader ]]; then access_is true; else wait_for access_is false; fi
         if [[ $mode == settings ]]; then photo settings-dialog-disabled; fi
@@ -418,7 +418,7 @@ if [[ $mode == images_* ]]; then
             grep -Fq "$font" "/proc/$launcher/maps"
             capture_pid=
             for pid in $(cat "/proc/$launcher"/task/*/children 2>/dev/null); do
-                if [[ $(readlink "/proc/$pid/exe") == "$WORK/prefix/lib/linuxshun/plugins/winshun.capture/WinShunCapture" ]]; then
+                if [[ $(readlink "/proc/$pid/exe") == "$WORK/prefix/lib/linuxshun/plugins/linuxshun.capture/LinuxShunCapture" ]]; then
                     capture_pid=$pid; break
                 fi
             done
@@ -484,15 +484,15 @@ if [[ $mode == search_menu ]]; then
     "$bin/nested_input" wheel
     sleep .25
     photo uri-settings
-    key 904,355 272
+    key 904,323 272
     wait_for test -f "$XDG_DATA_HOME/applications/org.linuxshun.URL.desktop"
     grep '^UriProtocol=false' "$ini"
-    key 904,355 272
+    key 904,323 272
     wait_for test ! -e "$XDG_DATA_HOME/applications/org.linuxshun.URL.desktop"
     grep '^UriProtocol=true' "$ini"
     key 1
     update-desktop-database "$WORK/prefix/share/applications"
-    gio open 'winshun://search/test'
+    gio open 'linuxshun://search/test'
     wait_for view query test
     photo uri-search
     exit

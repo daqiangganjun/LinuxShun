@@ -15,7 +15,7 @@ import dbus.service
 from gi.repository import GLib
 
 work = Path(os.environ['WORK'])
-assert os.environ['WINSHUN_NESTED'] == '1' and os.environ['DBUS_SESSION_BUS_ADDRESS'].startswith(f'unix:path={work}/run/bus')
+assert os.environ['LINUXSHUN_NESTED'] == '1' and os.environ['DBUS_SESSION_BUS_ADDRESS'].startswith(f'unix:path={work}/run/bus')
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 root = '/org/freedesktop/secrets'

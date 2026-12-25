@@ -19,7 +19,7 @@ def between(start, end, replacement):
     edit(body[i:j], replacement)
 
 
-edit('import WinShun\n', 'import WinShun\nimport LinuxShun 1.0\n')
+edit('import LinuxShun\n', 'import LinuxShun\nimport LinuxShun.Desktop 1.0\n')
 for title in ('任务栏入口','系统搜索接管','文件管理器整合','对话框联动','任务栏搜索框里的常用应用'):
     anchor = f'title: qsTr("{title}")'
     edit('linuxUnavailable: true\n                    enabled: false\n                    '+anchor,anchor)
@@ -50,7 +50,7 @@ between('                            // Explorer takes the change','            
 edit("需先在“插件”里启用“截图”插件才会显示","使用前请在“插件”里启用“截图”插件")
 edit('文件管理器右键“','Dolphin 右键“')
 edit('右键文件夹、文件夹空白处或磁盘，只在那里面搜；由文件管理器的服务菜单提供','右键文件夹或文件夹空白处，只在那里面搜')
-edit('                SettingRow { // GitHub #358\n                    title: qsTr("winshun:// 链接")','''                SettingRow {
+edit('                SettingRow { // GitHub #358\n                    title: qsTr("linuxshun:// 链接")','''                SettingRow {
                     title: qsTr("Dolphin 右键“识别文字（Win顺）”")
                     enabled: window.editor.screenshotHistory
                     description: window.editor.screenshotHistory ? qsTr("右键单张图片，使用截图插件识别文字")
@@ -63,7 +63,7 @@ edit('                SettingRow { // GitHub #358\n                    title: qs
                 }
 
                 SettingRow {
-                    title: qsTr("winshun:// 链接")''')
+                    title: qsTr("linuxshun:// 链接")''')
 edit('在文件管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容',
      '在 Dolphin 中右键预览，或启用桌面辅助功能后按 Ctrl+Alt+Space。Wayland 不监听单独的空格键，直接读取选区，剪贴板保持不变。')
 edit('按空格预览文件','Dolphin 预览文件')

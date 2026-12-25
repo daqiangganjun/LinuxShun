@@ -26,7 +26,7 @@
 using namespace Qt::StringLiterals;
 namespace ws::capture {
 namespace {
-const QString portal = qEnvironmentVariableIsSet("WINSHUN_NESTED")
+const QString portal = qEnvironmentVariableIsSet("LINUXSHUN_NESTED")
     ? u"org.linuxshun.TestPortal"_s : u"org.freedesktop.portal.Desktop"_s;
 const QString remote = u"org.freedesktop.portal.RemoteDesktop"_s;
 const QString desktop = u"/org/freedesktop/portal/desktop"_s;

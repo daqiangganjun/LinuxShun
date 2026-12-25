@@ -1,10 +1,8 @@
 // 界面文字的术语改写：{语言, 正则, 替换}，按顺序执行。Brand.h 与 check.py 共用。
-// 后面还跟着字母或“.zip”这类的 WinShun 是程序名和文件名，这里不动。
 {"zh", "；Windows 11 在“显示更多选项”里|；Windows 11 在“显示更多选项”|，Windows 11 在“显示更多选项”里", ""},
 {"zh", "Windows 系统", "系统"},
 {"zh", "Win顺", "LinuxShun"},
-{"zh", "WinShun(?![A-Za-z]|[.-][A-Za-z])", "LinuxShun"},
-{"zh", "\\b(WinShun[A-Za-z]*|ws)\\.exe\\b", "\\1"},
+{"zh", "\\b(LinuxShun[A-Za-z]*|ws)\\.exe\\b", "\\1"},
 {"zh", "(?:Windows ?)?(?:文件)?资源管理器", "文件管理器"},
 {"zh", "Windows ?凭据管理器", "系统密码保管服务"},
 {"zh", "任务管理器", "系统监视器"},
@@ -31,8 +29,7 @@
 {"en", "\\b(the|this PC['’]s|current) Windows Credential Manager", "\\1 system password service"},
 {"en", "\\b(the|current) Windows(?! ?[0-9])\\b", "\\1 system"},
 {"en", "Win顺", "LinuxShun"},
-{"en", "WinShun(?![A-Za-z]|[.-][A-Za-z])", "LinuxShun"},
-{"en", "\\b(WinShun[A-Za-z]*|ws)\\.exe\\b", "\\1"},
+{"en", "\\b(LinuxShun[A-Za-z]*|ws)\\.exe\\b", "\\1"},
 {"en", "Windows Credential Manager", "the system password service"},
 {"en", "\\bthe (?:Windows )?(?:File )?Explorer\\b", "the file manager"},
 {"en", "\\bThe (?:Windows )?(?:File )?Explorer\\b", "The file manager"},
@@ -57,8 +54,7 @@
 
 {"ru", "[;.,] ?(?:в|В)? ?(?:в|В) Windows 11[^«]*«[^»]*»", ""},
 {"ru", "Win顺", "LinuxShun"},
-{"ru", "WinShun(?![A-Za-z]|[.-][A-Za-z])", "LinuxShun"},
-{"ru", "\\b(WinShun[A-Za-z]*|ws)\\.exe\\b", "\\1"},
+{"ru", "\\b(LinuxShun[A-Za-z]*|ws)\\.exe\\b", "\\1"},
 {"ru", "[Пп]роводник(?:а|е|у|ом)?(?![а-яё])", "файловый менеджер"},
 {"ru", "(?<![A-Za-z])Win(?![A-Za-z0-9顺])", "Meta"},
 {"ru", "(?<![A-Za-z/])Windows(?! ?[0-9])(?![A-Za-z])", "Linux"},

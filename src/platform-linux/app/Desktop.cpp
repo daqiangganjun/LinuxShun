@@ -1,5 +1,5 @@
 #include "Desktop.h"
-#include "../../plugin/Runner.h"
+#include "Runner.h"
 #include "Tools.h"
 #include <QPainter>
 #include <QPainterPath>
@@ -51,7 +51,7 @@ QString autostartPath()
 {
     if (package::installed())
         return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
-            + u"/WinShun/login-"_s + instanceId() + u".conf"_s;
+            + u"/linuxshun/login-"_s + instanceId() + u".conf"_s;
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
         + u"/autostart/"_s + instanceId() + u".desktop"_s;
 }
@@ -406,7 +406,7 @@ void App::syncCaptureKeys(bool refresh)
     if (!m_pluginKeyRelay || !m_pluginHost) return;
     if (refresh) {
         for (const auto& entry : m_pluginHost->catalog().entries())
-            if (entry.id!=u"winshun.capture" && entry.manifest && entry.manifest->resident()
+            if (entry.id!=u"linuxshun.capture" && entry.manifest && entry.manifest->resident()
                     && m_pluginHost->catalog().enabled(entry.id))
                 m_pluginHost->notify(entry.id,u"hotkeysInvalidated"_s,{},false);
     }
@@ -414,12 +414,12 @@ void App::syncCaptureKeys(bool refresh)
     const auto errors=m_pluginKeyRelay->errors();
     if (m_settingsEditor) {
         auto messages=m_commandHotkeyErrors;
-        if (!errors.isEmpty()) messages.insert(u"winshun.capture/capture"_s,hotkeyTakenMessage(errors.keys().first()));
+        if (!errors.isEmpty()) messages.insert(u"linuxshun.capture/capture"_s,hotkeyTakenMessage(errors.keys().first()));
         m_settingsEditor->plugins()->setCommandHotkeyErrors(messages);
     }
     if (refresh) {
         if (!errors.isEmpty()) showDesktopError(hotkeyTakenMessage(errors.keys().first()));
-        m_pluginHost->notify(u"winshun.capture"_s,u"hotkeysInvalidated"_s,{},false);
+        m_pluginHost->notify(u"linuxshun.capture"_s,u"hotkeysInvalidated"_s,{},false);
     }
 }
 

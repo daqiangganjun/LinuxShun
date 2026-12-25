@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-assert os.environ["WINSHUN_NESTED"]=="1" and os.environ["PIPEWIRE_RUNTIME_DIR"]==os.environ["XDG_RUNTIME_DIR"]
+assert os.environ["LINUXSHUN_NESTED"]=="1" and os.environ["PIPEWIRE_RUNTIME_DIR"]==os.environ["XDG_RUNTIME_DIR"]
 root=Path.cwd()
 out=Path(sys.argv[1])
 work=Path(os.environ["WORK"])
@@ -21,12 +21,12 @@ testfile=str(root/"src/modelview-plugin/tests/data/cube.fbx")
 def screen(name):
     time.sleep(.45)
     file=screens/(name+".png")
-    subprocess.run([out/"bin/WinShunCapture","--fullscreen",file],check=True,timeout=5,
+    subprocess.run([out/"bin/LinuxShunCapture","--fullscreen",file],check=True,timeout=5,
                    env=dict(os.environ,WS_DATA_DIR=str(work/"capture")))
     assert file.stat().st_size>5000
 
 def run(name,action):
-    ident="winshun."+name
+    ident="linuxshun."+name
     manifest=json.loads((out/"share/linuxshun/plugins"/ident/"plugin.json").read_text())
     assert manifest["id"]==ident and ".exe" not in manifest["runtime"]["program"]
     program=out/"lib/linuxshun/plugins"/ident/manifest["runtime"]["program"]

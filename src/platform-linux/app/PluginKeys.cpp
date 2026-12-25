@@ -3,7 +3,7 @@ using namespace Qt::StringLiterals;
 namespace ws {
 #include "validPluginKeys.inc"
 namespace {
-const auto capture = u"winshun.capture"_s;
+const auto capture = u"linuxshun.capture"_s;
 }
 PluginHotkeys::PluginHotkeys(Pressed pressed) : m_pressed(std::move(pressed)) {}
 PluginHotkeys::~PluginHotkeys() { if (m_desktop) for (const auto& owner : m_wanted.keys()) remove(owner); }

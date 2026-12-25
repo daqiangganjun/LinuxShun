@@ -210,7 +210,7 @@ void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* mo
         if (!w->property("warmingLayer").toBool()) return;
         finishWarm(w);
         model->setImage({});
-        if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) qInfo("Capture overlay prepared");
+        if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) qInfo("Capture overlay prepared");
     },Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     w->show();
 }
@@ -391,7 +391,7 @@ void WaylandOverlay::report()
         outputs.append(ms);
     const QJsonObject sample{{u"grab"_s, grabbed}, {u"build"_s, built - grabbed}, {u"first"_s, total - built},
         {u"total"_s, total}, {u"outputs"_s, outputs}};
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED"))
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED"))
         qInfo() << "Capture presented" << std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
     qInfo().noquote() << "Capture latency" << QJsonDocument(sample).toJson(QJsonDocument::Compact);

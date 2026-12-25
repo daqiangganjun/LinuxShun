@@ -21,7 +21,7 @@ void Desktop::note(const char* name,int value)
 
 void App::exportDiagnostics(std::function<void(const QString&)> done)
 {
-    const auto path=Settings::dataDir()+u"/WinShun-diagnostics.zip"_s;
+    const auto path=Settings::dataDir()+u"/LinuxShun-diagnostics.zip"_s;
     QJsonObject facts{{u"version"_s,qApp->applicationVersion()},{u"qt"_s,QString::fromLatin1(qVersion())},
         {u"renderer"_s,m_renderer},{u"platform"_s,QGuiApplication::platformName()},
         {u"clipboard"_s,m_clipWatcher->diagnosticStatus()},{u"shortcut_errors"_s,int(m_desktop->errors.size())},

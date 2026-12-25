@@ -21,7 +21,7 @@ QString officePreview(const QString& path,const std::function<bool()>& stale,QSt
     const auto tr=[](const char* message){return QCoreApplication::translate("ws::FilePreview",message);};
     const QString lo=u"/usr/lib/libreoffice/program/soffice.bin"_s;
     QString fixture;
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) fixture=qEnvironmentVariable("LINUXSHUN_TEST_OFFICE");
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) fixture=qEnvironmentVariable("LINUXSHUN_TEST_OFFICE");
     if (!QFileInfo(fixture+lo).isExecutable()) {
         note=tr("未安装 LibreOffice，仅显示文字");
         return {};

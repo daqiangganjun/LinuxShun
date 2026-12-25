@@ -51,7 +51,7 @@ done
 if [[ $1 == --setup ]]; then
     tools=()
     for tool in /system/bin/*; do
-        case ${tool##*/} in ws|WinShun*|linuxshun-before-uninstall) continue;; esac
+        case ${tool##*/} in ws|LinuxShun*|linuxshun-before-uninstall) continue;; esac
         tools+=("$tool")
     done
     ln -s "${tools[@]}" /usr/bin/
@@ -84,10 +84,10 @@ if [[ $1 == --setup ]]; then
     exec bash /session "$WORK" bash /probe/verify-deb.sh --inside
 fi
 [[ $EUID == 0 && $here == /probe && -f /input/new.deb && $PWD == "$WORK" &&
-   $HOME == "$WORK/home" && $XDG_RUNTIME_DIR == "$WORK/run" && $WINSHUN_NESTED == 1 &&
+   $HOME == "$WORK/home" && $XDG_RUNTIME_DIR == "$WORK/run" && $LINUXSHUN_NESTED == 1 &&
    $WAYLAND_DISPLAY == wayland-nested && $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/* ]]
-[[ ! -e /usr/bin/WinShun ]]
-export QT_QUICK_BACKEND=software LINUXSHUN_NO_LAN=1 WINSHUN_UPDATE_FEED=http://127.0.0.1:1/latest
+[[ ! -e /usr/bin/linuxshun ]]
+export QT_QUICK_BACKEND=software LINUXSHUN_NO_LAN=1 LINUXSHUN_UPDATE_FEED=http://127.0.0.1:1/latest
 version() { dpkg-query -W -f='${Version}' linuxshun; }
 install_deb() { dpkg --no-triggers -i "$1"; }
 refresh() {
@@ -101,13 +101,13 @@ refresh() {
 old=$(dpkg-deb -f /input/old.deb Version)
 new=$(dpkg-deb -f /input/new.deb Version)
 dpkg --compare-versions "$new" gt "$old"
-entry=/etc/xdg/autostart/org.linuxshun.WinShun.desktop
+entry=/etc/xdg/autostart/org.linuxshun.LinuxShun.desktop
 pid() { sed -n 's/.* @linuxshun\.package\.\([0-9]*\)@*$/\1/p' /proc/net/unix |head -1; }
 wait_new() {
     for _ in {1..180}; do
         current=$(pid)
         if [[ -n $current && $current != "${1:-}" ]]; then
-            [[ $(readlink "/proc/$current/exe") == /usr/bin/WinShun ]]
+            [[ $(readlink "/proc/$current/exe") == /usr/bin/linuxshun ]]
             return
         fi
         sleep .05
@@ -118,16 +118,16 @@ wait_new() {
 }
 check_install() {
     python3 -I /probe/layout.py
-    [[ ! -e /usr/bin/WinShunCapture && ! -e /usr/share/applications/org.linuxshun.capture.plugin.desktop ]]
+    [[ ! -e /usr/bin/LinuxShunCapture && ! -e /usr/share/applications/org.linuxshun.capture.plugin.desktop ]]
     local reported
     reported=$(/usr/bin/ws --version)
     [[ $reported == "ws ${1%.*}" || $reported == "ws $1" ]]
     echo "Installed CLI: $reported"
     for desktop in /usr/share/applications/org.linuxshun.*.desktop; do desktop-file-validate "$desktop"; done
-    grep -Fx 'Exec="/usr/bin/WinShun"' /usr/share/applications/org.linuxshun.WinShun.desktop
-    grep -Fx 'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2' /usr/share/applications/org.linuxshun.WinShun.desktop
-    grep -Fx 'Exec="/usr/lib/linuxshun/plugins/winshun.capture/WinShunCapture" --capture' /usr/share/applications/org.linuxshun.capture.desktop
-    grep -Fx 'x-scheme-handler/winshun=org.linuxshun.URL.desktop;' /usr/share/applications/mimeinfo.cache
+    grep -Fx 'Exec="/usr/bin/linuxshun"' /usr/share/applications/org.linuxshun.LinuxShun.desktop
+    grep -Fx 'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2' /usr/share/applications/org.linuxshun.LinuxShun.desktop
+    grep -Fx 'Exec="/usr/lib/linuxshun/plugins/linuxshun.capture/LinuxShunCapture" --capture' /usr/share/applications/org.linuxshun.capture.desktop
+    grep -Fx 'x-scheme-handler/linuxshun=org.linuxshun.URL.desktop;' /usr/share/applications/mimeinfo.cache
     if [[ -e /usr/share/mime/packages/linuxshun-models.xml ]]; then
         grep -F ':model/fbx:*.fbx' /usr/share/mime/globs2
         grep -F 'model/fbx=org.linuxshun.models.desktop;' /usr/share/applications/mimeinfo.cache
@@ -135,8 +135,8 @@ check_install() {
     else
         if grep -Fq org.linuxshun.models.desktop /usr/share/applications/mimeinfo.cache; then exit 1; fi
     fi
-    if [[ -e /usr/lib/linuxshun/WinShunMouse ]]; then
-        [[ $(stat -c '%u:%g:%a' /usr/lib/linuxshun/WinShunMouse) == 0:0:755 ]]
+    if [[ -e /usr/lib/linuxshun/LinuxShunMouse ]]; then
+        [[ $(stat -c '%u:%g:%a' /usr/lib/linuxshun/LinuxShunMouse) == 0:0:755 ]]
         echo 'Mouse helper: root:root 0755, no setuid'
     fi
     # 保存包拥有的文件名，卸载后逐个复核。
@@ -148,12 +148,12 @@ start_plugin() {
     local label=$1
     mkfifo "$WORK/$label.fifo"
     exec 8<>"$WORK/$label.fifo"
-    /usr/lib/linuxshun/plugins/winshun.tools/WinShunTools <&8 8>&- >"$label.reply" 2>"$label.err" &
+    /usr/lib/linuxshun/plugins/linuxshun.tools/LinuxShunTools <&8 8>&- >"$label.reply" 2>"$label.err" &
     resident=$!
     printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"locale":"en","dataDir":"%s","settings":{}}}\n' "$WORK/profile" >&8
-    for _ in {1..100}; do grep -Fq winshun.tools "$label.reply" && break; sleep .05; done
-    grep -Fq winshun.tools "$label.reply"
-    [[ $(readlink /proc/$resident/exe) == /usr/lib/linuxshun/plugins/winshun.tools/WinShunTools ]]
+    for _ in {1..100}; do grep -Fq linuxshun.tools "$label.reply" && break; sleep .05; done
+    grep -Fq linuxshun.tools "$label.reply"
+    [[ $(readlink /proc/$resident/exe) == /usr/lib/linuxshun/plugins/linuxshun.tools/LinuxShunTools ]]
     python3 -I /probe/verify-workers.py "$label" >"$label.workers" 2>&1 &
     workers=$!
     for _ in {1..150}; do
@@ -182,7 +182,7 @@ CHECK
 install_deb /input/old.deb
 refresh
 [[ $(version) == "$old" && -L $entry && -z $(pid) ]]
-[[ $(WinShun --version) == "WinShun $old" ]]
+[[ $(linuxshun --version) == "linuxshun $old" ]]
 check_install "$old"
 # 只在容器里给旧版提供临时公钥，直接检查授权端，apt-get 在进入命名空间时已替换。
 cp release.pem /usr/share/linuxshun/release.pem
@@ -196,13 +196,13 @@ if "$helper" "$new" "$digest" "$(printf '%0128d' 0)" </input/new.deb; then exit 
 [[ -e /run/verified-by-apt-test ]]
 echo 'Authorization helper rechecked the signature, payload, architecture and version'
 [[ -f /usr/share/kio/servicemenus/linuxshun-search-in.desktop && -f /usr/share/plasma/plasmoids/org.linuxshun.search/metadata.json ]]
-grep -F 'x-scheme-handler/winshun' /usr/share/applications/org.linuxshun.URL.desktop
+grep -F 'x-scheme-handler/linuxshun' /usr/share/applications/org.linuxshun.URL.desktop
 umask 077
-mkdir -p profile/WinShun search
-printf '[Launcher]\nHotkey=Alt+Space\n[Clipboard]\nEnabled=true\nWinV=true\n[Update]\nAutomatic=false\n[Index]\nScope=folders\nFolders=%s/search\n' "$WORK" >profile/WinShun/WinShun.ini
+mkdir -p profile/linuxshun search
+printf '[Launcher]\nHotkey=Alt+Space\n[Clipboard]\nEnabled=true\nWinV=true\n[Update]\nAutomatic=false\n[Index]\nScope=folders\nFolders=%s/search\n' "$WORK" >profile/linuxshun/linuxshun.ini
 printf 'must survive\n' >profile/user-data
 echo 'sample' >search/doc.txt
-component=linuxshun_$(printf '%s' "$WORK/profile/WinShun/WinShun.ini" | sha256sum | cut -c1-16)
+component=linuxshun_$(printf '%s' "$WORK/profile/linuxshun/linuxshun.ini" | sha256sum | cut -c1-16)
 shortcut() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 "$component" open6 "" ""; }
 original() { busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 plasmashell show-on-mouse-pos Plasma Clipboard; }
 /usr/libexec/dconf-service >dconf.log 2>&1 &
@@ -218,8 +218,8 @@ access_is() {
     return 1
 }
 access_is false
-mkdir -p "$XDG_CONFIG_HOME/WinShun"
-printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/WinShun/integration.ini"
+mkdir -p "$XDG_CONFIG_HOME/linuxshun"
+printf '[General]\naccessibility=true\n' >"$XDG_CONFIG_HOME/linuxshun/integration.ini"
 "$WORK/clipboard_fixture" >fixture.log 2>&1 &
 peer=$!
 trap 'kill "$peer" "$dconf" "$access" 2>/dev/null || true; wait "$peer" "$dconf" "$access" || true' EXIT
@@ -230,7 +230,7 @@ echo "Original Meta+V and Meta+F8: $owner"
 [[ $owner == *" 268435542 "* && $owner == *" 285212727 "* ]]
 before=$(shortcut)
 echo "Shortcut before start: $before"
-/usr/bin/WinShun --profile "$WORK/profile" --background >app.log 2>&1 &
+/usr/bin/linuxshun --profile "$WORK/profile" --background >app.log 2>&1 &
 first=$!
 wait_new
 [[ $first == "$current" ]]
@@ -248,7 +248,7 @@ refuse_upgrade() {
     [[ $(pid) == "$first" && $(version) == "$old" && $(shortcut) == "$bound" && $(original) == "$released" ]]
 }
 start_plugin before_upgrade
-ini=profile/WinShun/WinShun.ini
+ini=profile/linuxshun/linuxshun.ini
 mkdir "$ini.lock"
 refuse_upgrade 'settings write failed'
 rmdir "$ini.lock"
@@ -267,7 +267,7 @@ wait_new "$first"
 second=$current
 access_is true
 [[ $(version) == "$new" && ! -e /proc/$first && -s profile/index/index.bin ]]
-[[ $(WinShun --version) == "WinShun $new" ]]
+[[ $(linuxshun --version) == "linuxshun $new" ]]
 for _ in {1..100}; do [[ $(shortcut) != "$bound" ]] || break; sleep .05; done
 [[ $(shortcut) == "$bound" && $(original) == "$released" && -f profile/meta-v.json ]]
 grep -Fzxq "$WORK/profile" "/proc/$second/cmdline"
@@ -278,7 +278,7 @@ printf 'Package: linuxshun\nVersion: %s.1\nArchitecture: amd64\nMaintainer: Test
 printf '#!/bin/sh\nexit 42\n' >broken/DEBIAN/preinst
 chmod 755 broken/DEBIAN/preinst
 dpkg-deb --build broken bad.deb
-sha256sum /usr/bin/WinShun >installed.sha
+sha256sum /usr/bin/linuxshun >installed.sha
 if install_deb "$WORK/bad.deb" >failure.log 2>&1; then exit 1; fi
 grep -F 'exit status 42' failure.log
 sha256sum -c installed.sha
@@ -306,7 +306,7 @@ echo 'Removal restored the original KDE accessibility setting'
 echo "Shortcut after removal: $(shortcut)"
 [[ $(shortcut) == "$before" && $(original) == "$owner" && ! -f profile/meta-v.json ]]
 echo "Restored Meta+V and Meta+F8: $(original)"
-[[ -z $(pid) && ! -e /usr/bin/WinShun && ! -L $entry && ! -e /run/linuxshun.pending ]]
+[[ -z $(pid) && ! -e /usr/bin/linuxshun && ! -L $entry && ! -e /run/linuxshun.pending ]]
 grep -Fqx 'must survive' profile/user-data
 dpkg --no-triggers --purge linuxshun
 grep -Fqx 'must survive' profile/user-data

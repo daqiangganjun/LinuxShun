@@ -1,8 +1,8 @@
 if (mode.startsWith(u"installed-")) {
     const auto prefix=root+u"/prefix"_s;
     const auto profile=root+u"/profile"_s;
-    const auto exe=prefix+u"/bin/WinShun"_s;
-    const auto data=profile+u"/plugins/winshun.gestures.data"_s;
+    const auto exe=prefix+u"/bin/linuxshun"_s;
+    const auto data=profile+u"/plugins/linuxshun.gestures.data"_s;
     const auto flow=mode.mid(10);
     const bool toolbar=flow==u"toolbar", capture=flow==u"capture";
     const auto words=toolbar ? u"Toolbar sample in orbit"_s : u"Gesture sample in orbit"_s;
@@ -28,7 +28,7 @@ if (mode.startsWith(u"installed-")) {
         rules.append(rule(u"bar:1"_s,u"translate"_s));
         rules.append(rule(u"bar:2"_s,u"qrcode"_s));
     }
-    QSettings ini(profile+u"/WinShun/WinShun.ini"_s,QSettings::IniFormat);
+    QSettings ini(profile+u"/linuxshun/linuxshun.ini"_s,QSettings::IniFormat);
     ini.setValue(u"Launcher/ExplorerMenu"_s,false);
     ini.setValue(u"Launcher/UriProtocol"_s,false);
     ini.setValue(u"Appearance/Language"_s,QLocale().language()==QLocale::Chinese?u"zh"_s:u"en"_s);
@@ -38,20 +38,20 @@ if (mode.startsWith(u"installed-")) {
     ini.setValue(u"Clipboard/Enabled"_s,true);
     ini.setValue(u"Clipboard/Screenshots"_s,u"all"_s);
     for (auto id : {u"capture"_s,u"gestures"_s,u"translate"_s}) {
-        auto manifest=QJsonDocument::fromJson(read(prefix+u"/share/linuxshun/plugins/winshun."_s+id+u"/plugin.json"_s)).object();
+        auto manifest=QJsonDocument::fromJson(read(prefix+u"/share/linuxshun/plugins/linuxshun."_s+id+u"/plugin.json"_s)).object();
         QStringList permissions;
         for (auto v:manifest.value(u"permissions").toArray())
             permissions.append(v.isString()?v.toString():v.toObject().keys().value(0));
-        ini.setValue(u"Plugin.winshun."_s+id+u"/Enabled"_s,true);
-        ini.setValue(u"Plugin.winshun."_s+id+u"/Confirmed"_s,permissions);
+        ini.setValue(u"Plugin.linuxshun."_s+id+u"/Enabled"_s,true);
+        ini.setValue(u"Plugin.linuxshun."_s+id+u"/Confirmed"_s,permissions);
     }
-    ini.setValue(u"Plugin.winshun.translate/Setting.provider"_s,u"openai"_s);
-    ini.setValue(u"Plugin.winshun.translate/Setting.model"_s,u"fixture"_s);
-    ini.setValue(u"Plugin.winshun.translate/Setting.endpoint"_s,endpoint+u"/v1"_s);
-    ini.setValue(u"Plugin.winshun.gestures/Setting.mouse"_s,u"fixture"_s);
-    ini.setValue(u"Plugin.winshun.gestures/Setting.bar"_s,toolbar);
-    ini.setValue(u"Plugin.winshun.gestures/Setting.keyboard"_s,true);
-    ini.setValue(u"Plugin.winshun.gestures/Setting.rules"_s,QString::fromUtf8(QJsonDocument(
+    ini.setValue(u"Plugin.linuxshun.translate/Setting.provider"_s,u"openai"_s);
+    ini.setValue(u"Plugin.linuxshun.translate/Setting.model"_s,u"fixture"_s);
+    ini.setValue(u"Plugin.linuxshun.translate/Setting.endpoint"_s,endpoint+u"/v1"_s);
+    ini.setValue(u"Plugin.linuxshun.gestures/Setting.mouse"_s,u"fixture"_s);
+    ini.setValue(u"Plugin.linuxshun.gestures/Setting.bar"_s,toolbar);
+    ini.setValue(u"Plugin.linuxshun.gestures/Setting.keyboard"_s,true);
+    ini.setValue(u"Plugin.linuxshun.gestures/Setting.rules"_s,QString::fromUtf8(QJsonDocument(
         QJsonObject{{u"version"_s,2},{u"rules"_s,rules}}).toJson(QJsonDocument::Compact)));
     ini.sync();
     CHECK(ini.status()==QSettings::NoError);
@@ -72,7 +72,7 @@ if (mode.startsWith(u"installed-")) {
     });
     CHECK(host.waitForStarted() && wait([&]{return acquired && devices.checks>0 && editor.isActiveWindow();},7500));
     CHECK(wait([&]{return events().contains("Capture overlay prepared");},5000));
-    CHECK(events().contains("winshun.gestures/WinShunGestures"));
+    CHECK(events().contains("linuxshun.gestures/LinuxShunGestures"));
     CHECK(wait([&]{return portal.attempts && (deny ? read(ini.fileName()).contains("Setting.keyboard=false") :
         QFile::exists(data+u"/gestures.restore"_s));}));
     CHECK(!QFile::exists(profile+u"/paste.restore"_s) && !QFile::exists(data+u"/pointer.restore"_s));
@@ -161,7 +161,7 @@ if (mode.startsWith(u"installed-")) {
             pressAt(509,442);
         } else CHECK(draw(true));
         CHECK(wait([&]{return read(root+u"/requested"_s).contains(words.toUtf8()) && events().contains("provider=openai");},4500));
-        CHECK(events().contains("winshun.translate/WinShunTranslate"));
+        CHECK(events().contains("linuxshun.translate/LinuxShunTranslate"));
         CHECK(!picture(u"translation"_s).isNull());
         pressAt(toolbar?604:870,toolbar?485:375);
         CHECK(wait([]{return qApp->clipboard()->text()==u"Orbit translation";}));

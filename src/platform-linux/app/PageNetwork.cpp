@@ -43,8 +43,8 @@ Response transfer(const QString& address,const QList<std::pair<QString,QString>>
         const auto host=url.host().toLower().remove(QRegularExpression(u"\\.+$"_s));
         const bool local=QHostAddress(host).isLoopback();
         if (!url.isValid() || host.isEmpty() || !url.userInfo().isEmpty() || (url.scheme()!=u"http" && url.scheme()!=u"https")
-            || host==u"lcstp.com" || host.endsWith(u".lcstp.com") || qEnvironmentVariableIsSet("WINSHUN_PREVIEW")
-            || (qEnvironmentVariableIsSet("WINSHUN_NESTED") && !local) || (allowed && !allowed(url))) return {.error=EACCES};
+            || host==u"lcstp.com" || host.endsWith(u".lcstp.com") || qEnvironmentVariableIsSet("LINUXSHUN_PREVIEW")
+            || (qEnvironmentVariableIsSet("LINUXSHUN_NESTED") && !local) || (allowed && !allowed(url))) return {.error=EACCES};
         if (local) network.setProxy(QNetworkProxy::NoProxy);
         else if (const auto proxy=updateProxy();proxy.type()==QNetworkProxy::DefaultProxy) network.setProxyFactory(new SystemProxies);
         else network.setProxy(proxy);
@@ -141,7 +141,7 @@ plugin::gallery::Fetcher pluginFetcher(int timeout)
         const auto allowed=[](const QUrl& url) {
             const auto host=url.host().toLower();
             if (url.scheme()==u"https" && (host==u"github.com" || host.endsWith(u".githubusercontent.com"))) return true;
-            return qEnvironmentVariableIsSet("WINSHUN_PLUGIN_INDEX") && QHostAddress(host).isLoopback();
+            return qEnvironmentVariableIsSet("LINUXSHUN_PLUGIN_INDEX") && QHostAddress(host).isLoopback();
         };
         auto got=http::collect(address,{},timeout,maximum,allowed,progress ? progress : [](qint64){return true;});
         // 和 WinHTTP 的约定一致：HTTP 错误由状态码说明，error 只表示没有得到回答。

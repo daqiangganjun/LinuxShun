@@ -6,7 +6,7 @@ import time
 import signal
 
 work = Path(os.environ['WORK'])
-assert os.environ['WINSHUN_NESTED'] == '1' and Path.home() == work/'home'
+assert os.environ['LINUXSHUN_NESTED'] == '1' and Path.home() == work/'home'
 assert os.environ['DBUS_SESSION_BUS_ADDRESS'].startswith('unix:path='+str(work)+'/run/bus')
 assert os.environ['AT_SPI_BUS_ADDRESS'] == os.environ['DBUS_SESSION_BUS_ADDRESS']
 mode = sys.argv[1]

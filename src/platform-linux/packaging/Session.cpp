@@ -23,9 +23,9 @@ namespace ws::package {
 bool installed()
 {
     static const bool managed = [] {
-        if (QCoreApplication::applicationFilePath() != u"/usr/bin/WinShun") return false;
+        if (QCoreApplication::applicationFilePath() != u"/usr/bin/linuxshun") return false;
         QFile list(u"/var/lib/dpkg/info/linuxshun.list"_s);
-        return list.open(QIODevice::ReadOnly) && list.readAll().split('\n').contains("/usr/bin/WinShun");
+        return list.open(QIODevice::ReadOnly) && list.readAll().split('\n').contains("/usr/bin/linuxshun");
     }();
     return managed;
 }

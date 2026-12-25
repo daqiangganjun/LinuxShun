@@ -35,13 +35,13 @@ std::optional<int> DesktopRuntime::prepare(int& argc, char** argv)
     }
     if (args.value(0) == u"--clipboard-owner" && args.size() == 2) {
         QCoreApplication worker(argc, argv);
-        worker.setApplicationName(u"WinShunCapture"_s);
+        worker.setApplicationName(u"LinuxShunCapture"_s);
         return capture::serveClipboard(args[1]);
     }
     struct stat st{};
     local = !args.contains(u"--plugin"_s) && !(args.isEmpty() && !fstat(0, &st) && S_ISFIFO(st.st_mode));
     if (args.contains(u"--help"_s)) {
-        qInfo("Usage: WinShunCapture [--capture | --ocr | --table | --translate | --translate-selection | --record | --present | --long | --pin [image] | --fullscreen [output] | --window [output] | --copy-file | --settings | --delay | --restore | --restore-draft | --show-pins | --close-pins | --quit | --plugin]");
+        qInfo("Usage: LinuxShunCapture [--capture | --ocr | --table | --translate | --translate-selection | --record | --present | --long | --pin [image] | --fullscreen [output] | --window [output] | --copy-file | --settings | --delay | --restore | --restore-draft | --show-pins | --close-pins | --quit | --plugin]");
         return 0;
     }
     if (local && args.size() > 1)

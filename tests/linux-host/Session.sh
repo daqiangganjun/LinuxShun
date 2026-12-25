@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $WINSHUN_NESTED == 1 && $WAYLAND_DISPLAY == wayland-nested && $HOME == "$WORK/home" && $XDG_RUNTIME_DIR == "$WORK/run" &&
+[[ $LINUXSHUN_NESTED == 1 && $WAYLAND_DISPLAY == wayland-nested && $HOME == "$WORK/home" && $XDG_RUNTIME_DIR == "$WORK/run" &&
    $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/bus* ]] || exit 2
 repo=$1
 mode=$2
@@ -8,10 +8,10 @@ prefix=$WORK/prefix
 export LINUXSHUN_NO_LAN=1 PULSE_SERVER="unix:$WORK/run/no-pulse" PIPEWIRE_REMOTE=disabled
 export https_proxy=http://127.0.0.1:1 http_proxy=http://127.0.0.1:1 NO_PROXY=localhost,127.0.0.1
 export XDG_CACHE_HOME="$WORK/home/.cache" PIPEWIRE_RUNTIME_DIR="$WORK/run"
-export WINSHUN_APP_TEST="$mode" INPUT_TOOL="$WORK/tools/nested_input"
+export LINUXSHUN_APP_TEST="$mode" INPUT_TOOL="$WORK/tools/nested_input"
 umask 077
 if [[ $LANG == C* ]]; then
-    sed -i 's/^Language=zh$/Language=en/' "$WORK/profile/WinShun/WinShun.ini"
+    sed -i 's/^Language=zh$/Language=en/' "$WORK/profile/linuxshun/linuxshun.ini"
 fi
 pids=()
 finish() {
@@ -77,10 +77,10 @@ pids+=("$target")
 export TEST_CHILD=$target
 for manifest in "$prefix"/share/linuxshun/plugins/*/plugin.json; do
     plugin=$(basename "$(dirname "$manifest")")
-    printf '\n[Plugin.%s]\nEnabled=false\n' "$plugin" >>"$WORK/profile/WinShun/WinShun.ini"
+    printf '\n[Plugin.%s]\nEnabled=false\n' "$plugin" >>"$WORK/profile/linuxshun/linuxshun.ini"
 done
 if [[ $mode == installed-pack-translate ]]; then
-    folder=$WORK/profile/plugins/winshun.translate.data
+    folder=$WORK/profile/plugins/linuxshun.translate.data
     mkdir -p "$folder"
     for f in "$repo"/build/host3/dict/db/*.sqlite; do
         [[ ! -e "$f" ]] || cp --reflink=auto "$f" "$folder/"
@@ -94,7 +94,7 @@ chmod 700 "$WORK/tools/kate"
 "$WORK/tools/clipboard_fixture" >"$WORK/fixture.log" 2>&1 &
 pids+=("$!")
 wait_file "$WORK/ready"
-"$prefix/bin/WinShun" --profile "$WORK/profile" --background
+"$prefix/bin/linuxshun" --profile "$WORK/profile" --background
 python3 -B - "$prefix" <<'PY'
 import os,sys,time
 from pathlib import Path

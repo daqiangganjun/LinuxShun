@@ -25,7 +25,7 @@ namespace {
 QString config() { return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation); }
 QString data() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation); }
 QString root() { return QDir::cleanPath(QCoreApplication::applicationDirPath() + u"/.."_s); }
-QString optionsFile() { return config() + u"/WinShun/integration.ini"_s; }
+QString optionsFile() { return config() + u"/linuxshun/integration.ini"_s; }
 bool ocrEnabled() { return QSettings(optionsFile(), QSettings::IniFormat).value(u"ocr"_s,true).toBool(); }
 bool overrideEntry(const QString& relative, bool enabled)
 {
@@ -53,7 +53,7 @@ bool menu(const QString& command, bool enabled)
 bool previewMenuEnabled() { return QSettings(optionsFile(),QSettings::IniFormat).value(u"previewMenu"_s,true).toBool(); }
 
 QPointer<plugin::Host> menuHost;
-bool captureEnabled() { return menuHost && menuHost->catalog().enabled(u"winshun.capture"_s); }
+bool captureEnabled() { return menuHost && menuHost->catalog().enabled(u"linuxshun.capture"_s); }
 
 class Options : public QObject {
     Q_OBJECT
@@ -84,7 +84,7 @@ signals:
 };
 void registerOptions()
 {
-    qmlRegisterSingletonType<Options>("LinuxShun",1,0,"DesktopOptions",
+    qmlRegisterSingletonType<Options>("LinuxShun.Desktop",1,0,"DesktopOptions",
         [](QQmlEngine*,QJSEngine*) -> QObject* { return new Options; });
 }
 Q_COREAPP_STARTUP_FUNCTION(registerOptions)
@@ -142,7 +142,7 @@ public slots:
                 logo=u"data:image/png;base64,"_s+QString::fromLatin1(bytes.data().toBase64());
         }
         return QString::fromUtf8(QJsonDocument(QJsonObject{{u"logo"_s,logo},{u"apps"_s,list},{u"style"_s,settings->taskbarSearchBoxStyle},
-            {u"launcher"_s,root()+u"/share/applications/org.linuxshun.WinShun.desktop"_s}}).toJson(QJsonDocument::Compact));
+            {u"launcher"_s,root()+u"/share/applications/org.linuxshun.LinuxShun.desktop"_s}}).toJson(QJsonDocument::Compact));
     }
     void Launch(const QString& id)
     {
@@ -545,7 +545,7 @@ public:
             if (!window) {
                 auto* qml=engine();
                 if (!qml) return;
-                QQmlComponent component(qml,QUrl(u"qrc:/qt/qml/WinShun/LinuxFolderMenu.qml"_s));
+                QQmlComponent component(qml,QUrl(u"qrc:/qt/qml/LinuxShun/LinuxFolderMenu.qml"_s));
                 window=qobject_cast<QQuickWindow*>(component.createWithInitialProperties({{u"folderMenu"_s,QVariant::fromValue(this)}}));
                 if (!window) { qWarning() << component.errors(); return showDesktopError(tr("无法加载文件夹快捷菜单。")); }
                 window->QObject::setParent(this);

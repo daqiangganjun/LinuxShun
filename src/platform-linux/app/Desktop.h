@@ -10,7 +10,7 @@
 #include "UiSize.h"
 #include "UiLanguage.h"
 #include "HeldFile.h"
-#include "WinShunUri.h"
+#include "LinuxShunUri.h"
 #include "ProxyAddress.h"
 #include "platform/Http.h"
 #include "platform/HotkeyText.h"

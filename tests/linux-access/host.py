@@ -12,7 +12,7 @@ import time
 
 class Relay:
     def __init__(self,out,env):
-        self.p=subprocess.Popen([out/'bin/WinShunMcp'],stdout=subprocess.PIPE,stdin=subprocess.PIPE,env=env,bufsize=0)
+        self.p=subprocess.Popen([out/'bin/LinuxShunMcp'],stdout=subprocess.PIPE,stdin=subprocess.PIPE,env=env,bufsize=0)
         self.seq=0
 
     def send(self,method,**params):
@@ -44,9 +44,9 @@ class Relay:
 
 
 def exercise(out,work,shot,until,locale,device,mode):
-    assert os.getenv('WINSHUN_NESTED')=='1'
+    assert os.getenv('LINUXSHUN_NESTED')=='1'
     profile=work/'profile'
-    ini=profile/'WinShun/WinShun.ini'
+    ini=profile/'linuxshun/linuxshun.ini'
     ini.parent.mkdir(parents=True)
     public=work/'owned'
     hidden=public/'hidden'
@@ -57,9 +57,9 @@ def exercise(out,work,shot,until,locale,device,mode):
     (public/'alias.txt').symlink_to(secret)
     (public/'linked.txt').hardlink_to(secret)
     (public/'view').symlink_to(hidden,target_is_directory=True)
-    env=dict(os.environ,WS_SETTINGS=str(ini),WS_LANG=locale,QML_DISK_CACHE_PATH=str(out/'test-cache/qml-access'),WINSHUN_UPDATE_FEED='http://127.0.0.1:1/latest',
+    env=dict(os.environ,WS_SETTINGS=str(ini),WS_LANG=locale,QML_DISK_CACHE_PATH=str(out/'test-cache/qml-access'),LINUXSHUN_UPDATE_FEED='http://127.0.0.1:1/latest',
              PATH=str(out/'bin')+':/usr/bin:/bin')
-    profile_args=[out/'bin/WinShun','--profile',profile]
+    profile_args=[out/'bin/linuxshun','--profile',profile]
 
     def config(enabled):
         temp=ini.with_suffix('.new')
@@ -77,7 +77,7 @@ Automatic=false
 UsageReport=false
 [Clipboard]
 Enabled=false
-[Plugin.winshun.capture]
+[Plugin.linuxshun.capture]
 Enabled=false
 [Mcp]
 Enabled={str(enabled).lower()}
@@ -235,7 +235,7 @@ def confirmation_checks(out,work,env,profile_args,config,until):
             reply=relay.get()['result']
             assert reply['isError'] and 'did not answer' in str(reply), reply
         assert not list((work/'run').glob('linuxshun-*.png'))
-        assert 'OpenAnimation=true' in (work/'profile/WinShun/WinShun.ini').read_text()
+        assert 'OpenAnimation=true' in (work/'profile/linuxshun/linuxshun.ini').read_text()
     finally:
         if relay: relay.close()
         if host.poll() is None:

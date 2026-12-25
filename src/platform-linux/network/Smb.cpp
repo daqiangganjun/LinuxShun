@@ -236,7 +236,7 @@ private:
         }
         return true;
     }
-    QString program() const { return m_helper.isEmpty() ? QCoreApplication::applicationDirPath() + u"/WinShunSmb"_s : m_helper; }
+    QString program() const { return m_helper.isEmpty() ? QCoreApplication::applicationDirPath() + u"/LinuxShunSmb"_s : m_helper; }
 
     // restart：换新连接重试前清掉收到一半的内容。begun 为真表示内容已经交出去，不能重来。
     unsigned long run(const std::wstring& path, Ask ask, const std::function<bool(Tell, QDataStream&)>& each, const Cancelled& cancelled,

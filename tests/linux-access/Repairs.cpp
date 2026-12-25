@@ -107,12 +107,12 @@ exit 0
         const auto cleanup=qScopeGuard([&]{ QFile::remove(bin); });
         const auto file=path(u"claude-code"_s);
         QVERIFY(!file.isEmpty());
-        const QByteArray old=R"({"mcpServers":{"winshun":{"command":"old","args":[]}},"other":3})";
+        const QByteArray old=R"({"mcpServers":{"linuxshun":{"command":"old","args":[]}},"other":3})";
         writeFile(file,old);
         apply(u"claude-code"_s);
         QVERIFY(answer && answer->ok);
         const auto calls=readFile(home.filePath(u"calls"_s));
-        QVERIFY2(calls.startsWith("mcp remove -s user winshun\nmcp add --scope user winshun -- "),calls);
+        QVERIFY2(calls.startsWith("mcp remove -s user linuxshun\nmcp add --scope user linuxshun -- "),calls);
         QVERIFY(calls.contains(mcpclients::relayPath().toUtf8()));
         QCOMPARE(readFile(file),old);
         QCOMPARE(readFile(file+u".bak"),old);
@@ -120,7 +120,7 @@ exit 0
         apply(u"claude-code"_s);
         QVERIFY(answer && !answer->ok);
         QCOMPARE(readFile(file),old);
-        const QByteArray custom=R"({"mcpServers":{"winshun":{"command":"prev","env":{"custom":"value"}}}})";
+        const QByteArray custom=R"({"mcpServers":{"linuxshun":{"command":"prev","env":{"custom":"value"}}}})";
         writeFile(file,custom);
         const auto before=readFile(home.filePath(u"calls"_s));
         apply(u"claude-code"_s);
@@ -151,7 +151,7 @@ exit 0
     {
         const auto file=path(u"vscode"_s);
         QVERIFY(!file.isEmpty() && QDir().mkpath(QFileInfo(file).path()));
-        QByteArray old=R"({"servers":{"winshun":{
+        QByteArray old=R"({"servers":{"linuxshun":{
             "command" : "prev", /* keep inside */
             "args": [/*keep args*/], "env":{"A":"1"}, "custom":[{"b":2}],
         }}})";
@@ -160,7 +160,7 @@ exit 0
         QVERIFY(answer && answer->ok);
         const auto data=readFile(file);
         QVERIFY(data.contains(mcpclients::relayPath().toUtf8()));
-        QVERIFY(data.contains("--start-winshun"));
+        QVERIFY(data.contains("--start-linuxshun"));
         QVERIFY(!data.contains("\"type\""));
         QVERIFY(data.contains("/* keep inside */") && data.contains("/*keep args*/"));
         QVERIFY(data.contains(R"("env":{"A":"1"}, "custom":[{"b":2}])"));
@@ -172,7 +172,7 @@ exit 0
     {
         const auto file=path(u"cursor"_s);
         QVERIFY(!file.isEmpty() && QDir().mkpath(QFileInfo(file).path()));
-        const QByteArray custom=R"({"mcpServers":{"winshun":{"command":"old","args":["--mine","x"]}}})";
+        const QByteArray custom=R"({"mcpServers":{"linuxshun":{"command":"old","args":["--mine","x"]}}})";
         writeFile(file,custom);
         apply(u"cursor"_s);
         QVERIFY(answer && !answer->ok && answer->message.contains(u"参数"));

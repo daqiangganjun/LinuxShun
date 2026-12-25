@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 两块缩放不同的屏上匀速拖动搜索框，按合成器记录核对窗口与指针的相对位置。
-# Usage: search-drag-test.sh <WinShun> <port-dir> [driver.py]
+# Usage: search-drag-test.sh <LinuxShun> <port-dir> [driver.py]
 set -euo pipefail
 bin=$1
 port=$2
@@ -9,11 +9,11 @@ base=$(realpath "$port/../../build")
 work=$(mktemp -d "$base/sd.XXXXXX")
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
-mkdir -p "$apps" "$work/profile/WinShun" "$work/owned"
-printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\nClearOnOpen=true\n[Appearance]\nLanguage=zh\nSeasonalTheme=off\n[Clipboard]\nEnabled=true\n[Update]\nAutomatic=false\n[Index]\nScope=folders\nFolders=%s/owned\n' "$work" >"$work/profile/WinShun/WinShun.ini"
+mkdir -p "$apps" "$work/profile/linuxshun" "$work/owned"
+printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\nClearOnOpen=true\n[Appearance]\nLanguage=zh\nSeasonalTheme=off\n[Clipboard]\nEnabled=true\n[Update]\nAutomatic=false\n[Index]\nScope=folders\nFolders=%s/owned\n' "$work" >"$work/profile/linuxshun/linuxshun.ini"
 echo x >"$work/owned/hello.txt"
 input=$(realpath "$(dirname "$bin")/../app/nested_input")
-printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$bin" >"$apps/org.linuxshun.WinShun.desktop"
+printf '[Desktop Entry]\nType=Application\nNoDisplay=true\nName=LinuxShun\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$bin" >"$apps/org.linuxshun.LinuxShun.desktop"
 printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$input" >"$apps/nested_input.desktop"
 # 没有应用菜单定义时 KWin 读不到上面两个 .desktop 里的接口许可。
 mkdir -p "$work/home/.config/menus"

@@ -28,7 +28,7 @@ int main()
 {
     const auto work=env("WORK");
     if (work.empty() || env("HOME")!=work+"/home" || env("XDG_RUNTIME_DIR")!=work+"/run" ||
-        env("WAYLAND_DISPLAY")!="wayland-nested" || env("WINSHUN_NESTED")!="1" ||
+        env("WAYLAND_DISPLAY")!="wayland-nested" || env("LINUXSHUN_NESTED")!="1" ||
         !env("DBUS_SESSION_BUS_ADDRESS").starts_with("unix:path="+work+"/run/bus")) return 1;
     signal(SIGPIPE,SIG_IGN);
     int in=fifo(work+"/mouse",O_RDONLY),out=fifo(work+"/forwarded",O_WRONLY);

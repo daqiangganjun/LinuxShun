@@ -55,7 +55,7 @@ namespace ws::gestureseditor {
 QVariantList GestureEditor::devices() const
 {
     QVariantList result;
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED") || qGuiApp->platformName()!=u"wayland") return result;
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED") || qGuiApp->platformName()!=u"wayland") return result;
     for (auto& mouse:mouse::enumerate())
         result.append(QVariantMap{{u"id"_s,QString::fromStdString(mouse.id)},{u"name"_s,
             QString::fromStdString(mouse.name+" ("+mouse.node+")")}});

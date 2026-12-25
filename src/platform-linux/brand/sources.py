@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""给不走翻译器的上游源文件生成构建副本：只替换 tr() 之外字符串字面量里的产品名。"""
+"""不走翻译器的字面量里的产品名：只替换 tr() 之外的。identifiers.py 生成镜像时调用。"""
 
 from pathlib import Path
 import re
-import sys
 
-TOKEN = re.compile(r'''//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)+'|\b(?:tr|translate|QT_TR\w*|QT_TRANSLATE\w*)\s*\(|[()]''', re.S)
+TOKEN = re.compile(r'''//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)+'|\b(?:tr|qsTr|qsTranslate|translate|QT_TR\w*|QT_TRANSLATE\w*)\s*\(|[()]''', re.S)
 HAN = '[一-鿿]'
+NAME = re.search(r'kName = "([^"]+)"', (Path(__file__).with_name('Brand.h')).read_text(encoding='utf-8'))[1]
 
 
 def renamed(literal, name):
     literal = re.sub(f'({HAN})Win顺', lambda m: f'{m[1]} {name}', literal)
     literal = re.sub(f'Win顺({HAN})', lambda m: f'{name} {m[1]}', literal)
-    literal = literal.replace('Win顺', name)
+    literal = literal.replace('Win顺', name).replace('win顺', name.lower())
     # 后面紧跟字母、点、斜杠的是程序名、路径等内部标识。
     return re.sub(r'(?<![A-Za-z/\\.])WinShun(?=[ \'’,，:：)）]|"$)', name, literal)
 
@@ -38,17 +38,3 @@ def rewrite(code, name):
         last = found.end()
     return ''.join(pieces) + code[last:]
 
-
-def main():
-    name, source, output = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-    code = source.read_text(encoding='utf-8-sig')
-    result = rewrite(code, name)
-    if result == code:
-        sys.exit(f'No product name left to replace in {source}')
-    output.parent.mkdir(parents=True, exist_ok=True)
-    if not output.exists() or output.read_text(encoding='utf-8') != result:
-        output.write_text(result, encoding='utf-8')
-
-
-if __name__ == '__main__':
-    main()

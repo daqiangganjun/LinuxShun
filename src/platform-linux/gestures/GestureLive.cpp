@@ -631,10 +631,10 @@ int main(int argc,char** argv)
     if (mode==u"history") {
         QProcess host;
         auto env=QProcessEnvironment::systemEnvironment();
-        env.insert(u"WINSHUN_APP_TEST"_s,u"gestures-history"_s);
+        env.insert(u"LINUXSHUN_APP_TEST"_s,u"gestures-history"_s);
         host.setProcessEnvironment(env);
         host.setProcessChannelMode(QProcess::ForwardedChannels);
-        host.start(QCoreApplication::applicationDirPath()+u"/WinShun"_s,
+        host.start(QCoreApplication::applicationDirPath()+u"/linuxshun"_s,
                    {u"--profile"_s,root+u"/profile"_s,u"--background"_s});
         CHECK(host.waitForStarted());
         auto stopHost=qScopeGuard([&]{

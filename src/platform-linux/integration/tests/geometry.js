@@ -4,7 +4,7 @@ function rect(r) {
 }
 function observe(w) {
     const name = String(w.resourceName)
-    if (!/^WinShun/.test(name) || w.windowType !== 0)
+    if (!/^linuxshun/i.test(name) || w.windowType !== 0)
         return
     const id = String(w.internalId)
     function record() {
@@ -21,7 +21,7 @@ function observe(w) {
 // 别的程序的对话框单独记，供核对搜索条贴着谁。
 function observeDialog(w) {
     // 门户没有父窗口时的对话框算普通窗口。
-    if (/^WinShun/.test(String(w.resourceName)) || (w.windowType !== 0 && !w.dialog))
+    if (/^linuxshun/i.test(String(w.resourceName)) || (w.windowType !== 0 && !w.dialog))
         return
     function record() {
         if (w.output)

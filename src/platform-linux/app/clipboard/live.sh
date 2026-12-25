@@ -8,10 +8,10 @@ echo "Private clipboard test: $work"
 fixture=$work/clipboard_fixture
 cp "$2" "$fixture"
 apps=$work/home/.local/share/applications
-mkdir -p "$apps" "$work/home/.config/menus" "$work/profile/WinShun" "$work/screens"
+mkdir -p "$apps" "$work/home/.config/menus" "$work/profile/linuxshun" "$work/screens"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
 printf '[Desktop Entry]\nType=Application\nName=Clipboard source\nName[zh_CN]=剪贴板来源\nIcon=edit-copy\nExec=%s\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$fixture" >"$apps/org.linuxshun.source.desktop"
-cp "$(dirname "$bin")/../share/applications/org.linuxshun.WinShun.desktop" "$apps/"
+cp "$(dirname "$bin")/../share/applications/org.linuxshun.LinuxShun.desktop" "$apps/"
 if [[ ${4:-} == hotkeys ]]; then
     # 保留系统监视器的冲突组合键，限制其在冷启动测试中的作用。
     # KWin 从 kglobalaccel 目录读取这类快捷键，放在 applications 里不会生效，会打开真正的系统监视器。
@@ -22,30 +22,30 @@ if [[ ${4:-} == host2 ]]; then
     prefix=$work/prefix
     plugins=$prefix/share/linuxshun/plugins
     helpers=$prefix/lib/linuxshun/plugins
-    mkdir -p "$prefix/bin" "$prefix/app" "$plugins"/{winshun.translate,winshun.gestures,winshun.web,winshun.other,broken,escaped} \
-        "$helpers/winshun.translate" "$work/profile/plugins/winshun.user"
-    cp "$bin" "$prefix/bin/WinShun"
-    cp "$(dirname "$bin")/WinShunClipboard" "$prefix/bin/"
-    cp "$fixture" "$prefix/bin/WinShunSample"
-    cp "$fixture" "$helpers/winshun.translate/WinShunTranslate"
+    mkdir -p "$prefix/bin" "$prefix/app" "$plugins"/{linuxshun.translate,linuxshun.gestures,linuxshun.web,linuxshun.other,broken,escaped} \
+        "$helpers/linuxshun.translate" "$work/profile/plugins/linuxshun.user"
+    cp "$bin" "$prefix/bin/linuxshun"
+    cp "$(dirname "$bin")/LinuxShunClipboard" "$prefix/bin/"
+    cp "$fixture" "$prefix/bin/LinuxShunSample"
+    cp "$fixture" "$helpers/linuxshun.translate/LinuxShunTranslate"
     cp "$(dirname "$bin")/../app/nested_input" "$prefix/app/"
-    bin=$prefix/bin/WinShun
-    sed -i "s@^Exec=.*@Exec=$bin@" "$apps/org.linuxshun.WinShun.desktop"
-    sed 's/"WinShunTranslate.exe"/"WinShunTranslate", "args":["--test-plugin"], "start":"eager"/;s/"idleExitSec": 900/"idleExitSec": 0/' \
-        "$port/../translate-plugin/package/plugin.json" >"$plugins/winshun.translate/plugin.json"
-    cp "$port/../web-plugin/package/plugin.json" "$plugins/winshun.web/plugin.json"
-    for id in winshun.gestures winshun.other escaped; do
-        printf '{"manifest":1,"id":"%s","version":"1.0.0","name":"Example","description":"Local sample","runtime":{"program":"WinShunSample","mode":"resident","args":["--test-plugin"],"start":"eager","idleExitSec":0},"commands":[{"id":"test","keyword":["sample"],"title":"Sample"}]}\n' "$id" >"$plugins/$id/plugin.json"
+    bin=$prefix/bin/linuxshun
+    sed -i "s@^Exec=.*@Exec=$bin@" "$apps/org.linuxshun.LinuxShun.desktop"
+    sed 's/"LinuxShunTranslate.exe"/"LinuxShunTranslate", "args":["--test-plugin"], "start":"eager"/;s/"idleExitSec": 900/"idleExitSec": 0/' \
+        "$(dirname "$2")/../mirror/src/translate-plugin/package/plugin.json" >"$plugins/linuxshun.translate/plugin.json"
+    cp "$(dirname "$2")/../mirror/src/web-plugin/package/plugin.json" "$plugins/linuxshun.web/plugin.json"
+    for id in linuxshun.gestures linuxshun.other escaped; do
+        printf '{"manifest":1,"id":"%s","version":"1.0.0","name":"Example","description":"Local sample","runtime":{"program":"LinuxShunSample","mode":"resident","args":["--test-plugin"],"start":"eager","idleExitSec":0},"commands":[{"id":"test","keyword":["sample"],"title":"Sample"}]}\n' "$id" >"$plugins/$id/plugin.json"
     done
     printf '{' >"$plugins/broken/plugin.json"
     mv "$plugins/escaped/plugin.json" "$work/escaped.json"
     ln -s "$work/escaped.json" "$plugins/escaped/plugin.json"
-    sed 's/winshun.other/winshun.user/' "$plugins/winshun.other/plugin.json" >"$work/profile/plugins/winshun.user/plugin.json"
+    sed 's/linuxshun.other/linuxshun.user/' "$plugins/linuxshun.other/plugin.json" >"$work/profile/plugins/linuxshun.user/plugin.json"
 fi
 printf '[Desktop Entry]\nType=Application\nName=Private input test\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' "$(realpath "$(dirname "$bin")/../app/nested_input")" >"$apps/nested_input.desktop"
-printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nAutoCheck=false\nAutomatic=false\n[Plugin.winshun.capture]\nEnabled=false\n' >"$work/profile/WinShun/WinShun.ini"
+printf '[Launcher]\nExplorerMenu=false\nUriProtocol=false\n[Appearance]\nLanguage=zh\n[Clipboard]\nEnabled=true\nMaxItems=0\nMaxDays=0\n[Update]\nAutoCheck=false\nAutomatic=false\n[Plugin.linuxshun.capture]\nEnabled=false\n' >"$work/profile/linuxshun/linuxshun.ini"
 if [[ ${4:-} == host2 ]]; then
-    printf '[Plugin.winshun.translate]\nEnabled=true\nHotkey.tr=Ctrl+Alt+F5\nHotkey.dict=Ctrl+Alt+F6\nHotkey.aidict=Ctrl+Alt+F7\nHotkey.dictol=Ctrl+Alt+F8\n' >>"$work/profile/WinShun/WinShun.ini"
+    printf '[Plugin.linuxshun.translate]\nEnabled=true\nHotkey.tr=Ctrl+Alt+F5\nHotkey.dict=Ctrl+Alt+F6\nHotkey.aidict=Ctrl+Alt+F7\nHotkey.dictol=Ctrl+Alt+F8\n' >>"$work/profile/linuxshun/linuxshun.ini"
 fi
 NESTED_KWIN_ARGS="--width 1440 --height 1000" bash "$port/nested-session.sh" "$work" bash -euc '
     export QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
@@ -62,7 +62,7 @@ NESTED_KWIN_ARGS="--width 1440 --height 1000" bash "$port/nested-session.sh" "$w
     for i in $(seq 100); do [[ ! -f $WORK/ready ]] || break; sleep 0.05; done
     [[ -f $WORK/ready ]]
     run_clip() {
-        WINSHUN_APP_TEST="clipboard-$1" timeout 18 "$bin" --profile "$WORK/profile" --background
+        LINUXSHUN_APP_TEST="clipboard-$1" timeout 18 "$bin" --profile "$WORK/profile" --background
     }
     bin=$1
     case $4 in
@@ -72,7 +72,7 @@ NESTED_KWIN_ARGS="--width 1440 --height 1000" bash "$port/nested-session.sh" "$w
             [[ $status == 37 ]]
             run_clip after
             [[ ! -e $WORK/profile/meta-v.json ]]
-            sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^WinV=true$/WinV=false/" "$WORK/profile/WinShun/WinShun.ini"
+            sed -i "/^\\[Clipboard\\]$/,/^\\[/s/^WinV=true$/WinV=false/" "$WORK/profile/linuxshun/linuxshun.ini"
             run_clip recovery
             ;;
         holder)

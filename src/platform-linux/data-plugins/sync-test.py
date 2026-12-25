@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-assert os.environ["WINSHUN_NESTED"] == "1"
+assert os.environ["LINUXSHUN_NESTED"] == "1"
 data = Path(os.environ["WORK"]) / "sync.data"
 data.mkdir()
 identity = data / "identity.json"

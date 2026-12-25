@@ -25,11 +25,11 @@ if case == 'protocol':
 
 
 def manifest(name):
-    return json.loads((root/'share/linuxshun/plugins'/('winshun.'+name)/'plugin.json').read_text())
+    return json.loads((root/'share/linuxshun/plugins'/('linuxshun.'+name)/'plugin.json').read_text())
 
 
 def binary(name):
-    return root/'lib/linuxshun/plugins'/('winshun.'+name)/manifest(name)['runtime']['program']
+    return root/'lib/linuxshun/plugins'/('linuxshun.'+name)/manifest(name)['runtime']['program']
 
 
 def until(test, timeout=4):
@@ -62,7 +62,7 @@ class Plugin:
             result = self.call('initialize', settings=self.settings, locale=locale, theme='dark',
                                dataDir=str(folder), capabilities=self.caps,
                                appearance={'locale':locale, 'nativeLook':{'accent':'#ff0398f5'}})
-            assert result['name'] == 'winshun.'+self.name, result
+            assert result['name'] == 'linuxshun.'+self.name, result
         except BaseException:
             self.proc.kill()
             self.proc.wait()
@@ -255,7 +255,7 @@ def ordinary():
     with Plugin('kill') as p:
         p.update(maxRows=5)
         # 只改测试自己的 comm，验证截断名和非直接父进程下的保护。
-        protected = ['kwin_wayland_wr', 'startplasma-way', '(sd-pam)', 'Xwayland', 'WinShun', 'LinuxShun',
+        protected = ['kwin_wayland_wr', 'startplasma-way', '(sd-pam)', 'Xwayland', 'linuxshun', 'LinuxShun',
                      'plasmashell', 'kded6', 'kscreenlocker_g', 'polkit-kde-auth']
         for name in protected:
             code = '''import os,time,sys
@@ -273,7 +273,7 @@ time.sleep(10)
                 proc.terminate()
                 proc.wait(2)
         tree = '''import subprocess,sys
-child=subprocess.Popen([sys.executable,"-c","import time;open('/proc/self/comm','w').write('LinuxShun');print('ready',flush=True);time.sleep(10)"],stdout=subprocess.PIPE)
+child=subprocess.Popen([sys.executable,"-c","import time;open('/proc/self/comm','w').write('linuxshun');print('ready',flush=True);time.sleep(10)"],stdout=subprocess.PIPE)
 assert child.stdout.readline()
 print('ready',flush=True)
 sys.stdin.readline()

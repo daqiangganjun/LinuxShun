@@ -10,7 +10,7 @@ mkdir -p -m 700 "$work/run" "$work/tmp"
 sed "s@unix:tmpdir=/tmp@unix:path=$work/run/bus@;/<standard_session_servicedirs/d" /usr/share/dbus-1/session.conf > "$work/dbus.conf"
 mkdir -p "$work/home/.config" "$work/home/.local/share" "$work/home/.cache"
 geometry=
-if [[ -x $work/prefix/bin/WinShun ]]; then
+if [[ -x $work/prefix/bin/linuxshun ]]; then
     geometry=$(cd "$(dirname "$0")/integration/tests" && pwd -P)
 fi
 exec 3>&2
@@ -19,7 +19,7 @@ env -i GEOMETRY="$geometry" SYSTEMD_NSS_DYNAMIC_BYPASS=1 SYSTEMD_BYPASS_USERDB=1
     XDG_CACHE_HOME="$work/home/.cache" XDG_DATA_DIRS="${NESTED_DATA_DIRS:-/usr/share}" \
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true \
     dbus-run-session --config-file="$work/dbus.conf" -- bash -c '
-        export WINSHUN_NESTED=1
+        export LINUXSHUN_NESTED=1
         kwin_wayland --virtual --socket wayland-nested --no-lockscreen ${NESTED_KWIN_ARGS:-} >"$WORK/kwin.log" 2>&1 3>&- &
         kwin=$!
         # 退出时再取进程号，重启过的 KWin 才不会留下。

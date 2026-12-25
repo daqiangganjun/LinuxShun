@@ -23,18 +23,18 @@ for file in Path(prefix).rglob('*'):
         sys.exit(f"Build path found in {file.name}")
 PY
 export LINUXSHUN_NO_LAN=1
-for tool in WinShun WinShunExtract WinShunSmb WinShunCapture WinShunClipboard ws WinShunMcp; do
+for tool in linuxshun LinuxShunExtract LinuxShunSmb LinuxShunCapture LinuxShunClipboard ws LinuxShunMcp; do
     exe=$prefix/bin/$tool
-    if [[ $tool == WinShunCapture ]]; then exe=$prefix/lib/linuxshun/plugins/winshun.capture/$tool; fi
+    if [[ $tool == LinuxShunCapture ]]; then exe=$prefix/lib/linuxshun/plugins/linuxshun.capture/$tool; fi
     ldd -r "$exe" >"$tool.ldd"
     if grep -E 'not found|undefined symbol|/build/deps/|/native-port/bin/' "$tool.ldd"; then exit 1; fi
 done
-grep -F "$prefix/bin/../lib/linuxshun/libpdfium.so" WinShunExtract.ldd
-for entry in org.linuxshun.WinShun org.linuxshun.Screenshot; do
+grep -F "$prefix/bin/../lib/linuxshun/libpdfium.so" LinuxShunExtract.ldd
+for entry in org.linuxshun.LinuxShun org.linuxshun.Screenshot; do
     grep -q '^X-KDE-Wayland-Interfaces=org_kde_plasma_window_management$' "$prefix/share/applications/$entry.desktop"
 done
 ! grep -r 'fake_input' "$prefix/share/applications" || exit 1
-mkdir -p tools profile/WinShun profile/plugins/winshun.capture.data owned/extra added screens
+mkdir -p tools profile/linuxshun profile/plugins/linuxshun.capture.data owned/extra added screens
 cp "$out/app/nested_input" "$out/app/clipboard_fixture" tools/
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" home/.config/menus
@@ -55,7 +55,7 @@ done
 cat >>tools/open <<'SH'
 exec kdialog --title "LinuxShun test document" --textbox "$1" 540 300
 SH
-cat >profile/WinShun/WinShun.ini <<INI
+cat >profile/linuxshun/linuxshun.ini <<INI
 [Launcher]
 ExplorerMenu=false
 UriProtocol=false
@@ -76,9 +76,9 @@ Screenshots=all
 Automatic=false
 UsageReport=false
 INI
-printf '[Capture]\nHotkey=Ctrl+Alt+A\nOcrHotkey=Ctrl+Alt+J\nPinKeep=false\nHistoryCount=0\n' >profile/plugins/winshun.capture.data/capture.ini
+printf '[Capture]\nHotkey=Ctrl+Alt+A\nOcrHotkey=Ctrl+Alt+J\nPinKeep=false\nHistoryCount=0\n' >profile/plugins/linuxshun.capture.data/capture.ini
 if [[ $mode == installed-commands ]]; then
-    printf 'Line=true\n' >>profile/plugins/winshun.capture.data/capture.ini
+    printf 'Line=true\n' >>profile/plugins/linuxshun.capture.data/capture.ini
 fi
 if [[ $mode == installed-library || $mode == installed-consent ]]; then
     python3 "$port/../../tests/linux-plugins/library.py" "$port/../plugins-sdk/winshun.py" library
@@ -95,9 +95,9 @@ status=0
 NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --height 900" "$port/nested-session.sh" "$work" bash -euc '
     export LANG="$1" LC_ALL="$1" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
     export LINUXSHUN_NO_LAN=1
-    export PATH="$WORK/tools:$PATH" INPUT_TOOL="$WORK/tools/nested_input" WINSHUN_APP_TEST="$2"
-    export WINSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
-    if [[ $2 == installed-library || $2 == installed-consent || $2 == installed-community ]]; then export WINSHUN_PLUGIN_INDEX="$WORK/library/index.json"; fi
+    export PATH="$WORK/tools:$PATH" INPUT_TOOL="$WORK/tools/nested_input" LINUXSHUN_APP_TEST="$2"
+    export LINUXSHUN_UPDATE_FEED="http://127.0.0.1:1/latest"
+    if [[ $2 == installed-library || $2 == installed-consent || $2 == installed-community ]]; then export LINUXSHUN_PLUGIN_INDEX="$WORK/library/index.json"; fi
     if [[ $2 == installed-pack-* ]]; then
         exec bash "$3/tests/linux-host/Session.sh" "$3" "$2"
     fi
@@ -117,9 +117,9 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
         [[ -f "$WORK/ready" ]]
         if [[ $2 == installed-commands ]]; then
             "$WORK/tools/nested_input" snapshot
-            "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --pin "$WORK/desktop.png"
+            "$WORK/prefix/bin/linuxshun" --profile "$WORK/profile" --pin "$WORK/desktop.png"
         else
-            "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --background
+            "$WORK/prefix/bin/linuxshun" --profile "$WORK/profile" --background
         fi
         if [[ $2 == installed-clip ]]; then
             [[ ! -e "$WORK/profile/meta-v.json" ]]
@@ -127,13 +127,13 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
         fi
         exit
     fi
-    "$WORK/prefix/bin/WinShun" --profile "$WORK/profile" --background &
+    "$WORK/prefix/bin/linuxshun" --profile "$WORK/profile" --background &
     parent=$!
     for i in $(seq 900); do
         kill -0 "$parent" 2>/dev/null || break
         if [[ -s "$WORK/restart" ]]; then
             child=$(cat "$WORK/restart")
-            [[ "$child" =~ ^[0-9]+$ && $(readlink "/proc/$child/exe") == "$WORK/prefix/lib/linuxshun/plugins/winshun.capture/WinShunCapture" ]]
+            [[ "$child" =~ ^[0-9]+$ && $(readlink "/proc/$child/exe") == "$WORK/prefix/lib/linuxshun/plugins/linuxshun.capture/LinuxShunCapture" ]]
             grep -Eq "^PPid:[[:space:]]+$parent$" "/proc/$child/status"
             kill -KILL "$child"
             break

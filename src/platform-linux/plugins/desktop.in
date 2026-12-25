@@ -3,5 +3,5 @@ Type=Application
 Name=LinuxShun @id@
 NoDisplay=true
 Exec="@executable@"
-Icon=org.linuxshun.WinShun
+Icon=org.linuxshun.LinuxShun
 X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

@@ -2,6 +2,6 @@
 Type=Application
 Name=LinuxShun
 Exec=/usr/lib/linuxshun/login
-TryExec=/usr/bin/WinShun
+TryExec=/usr/bin/linuxshun
 Terminal=false
 StartupNotify=false

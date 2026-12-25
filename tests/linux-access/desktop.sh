@@ -9,19 +9,19 @@ mkdir -p "$apps" "$work/home/.config/menus" "$(dirname "$out")/plugins2-screens"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
 if [[ "$2" == bridge || "$2" == shortcuts ]]; then
     cmake --install "$out" --prefix "$work/prefix" >"$work/install.log"
-    for exe in ws WinShun WinShunMcp; do test -x "$work/prefix/bin/$exe"; done
+    for exe in ws linuxshun LinuxShunMcp; do test -x "$work/prefix/bin/$exe"; done
     export NESTED_DATA_DIRS="$work/prefix/share:/usr/share"
     entries=$work/prefix
 else
     entries=$out
 fi
-for name in window-find explorer-tabs WinShun; do
+for name in window-find explorer-tabs LinuxShun; do
     if [[ -f "$entries/share/applications/org.linuxshun.$name.desktop" ]]; then cp "$entries/share/applications/org.linuxshun.$name.desktop" "$apps/"; fi
 done
 printf '[Desktop Entry]\nType=Application\nName=Input\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$out/app/nested_input" >"$apps/nested_input.desktop"
 sed "s|$out/app/nested_input|$out/cli/access_input|;s/org_kde_kwin_fake_input/org_kde_kwin_fake_input,org_kde_plasma_window_management/" "$apps/nested_input.desktop" >"$apps/access_input.desktop"
-grep -Fq 'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2' "$apps/org.linuxshun.WinShun.desktop"
-grep -Fq "Exec=\"$entries/bin/WinShun\"" "$apps/org.linuxshun.WinShun.desktop"
+grep -Fq 'X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2' "$apps/org.linuxshun.LinuxShun.desktop"
+grep -Fq "Exec=\"$entries/bin/linuxshun\"" "$apps/org.linuxshun.LinuxShun.desktop"
 export NESTED_KWIN_ARGS="--width 1280 --height 860"
 bash "$fixtures/../../src/platform-linux/nested-session.sh" "$work" bash -euc '
     cd "$WORK"
@@ -39,14 +39,14 @@ bash "$fixtures/../../src/platform-linux/nested-session.sh" "$work" bash -euc '
     sleep .5
     case "$3" in
         shortcuts)
-            mkdir -p "$XDG_CONFIG_HOME/WinShun"
-            printf "accessibility=true\n" >"$XDG_CONFIG_HOME/WinShun/integration.ini"
+            mkdir -p "$XDG_CONFIG_HOME/linuxshun"
+            printf "accessibility=true\n" >"$XDG_CONFIG_HOME/linuxshun/integration.ini"
             ;;
         window|kate|firefox|chromium)
-            mkdir -p profile/WinShun "$XDG_CONFIG_HOME/WinShun" files
-            printf "accessibility=true\n" >"$XDG_CONFIG_HOME/WinShun/integration.ini"
-            printf "[Launcher]\nExplorerMenu=false\nUriProtocol=false\nDoubleCtrl=false\nDialogJump=false\nSpacePreview=false\n[Update]\nAutomatic=false\n[Plugin.winshun.capture]\nEnabled=false\n[Index]\nScope=folders\nFolders=%s/files\n" "$WORK" >profile/WinShun/WinShun.ini
-            frontend=$2/bin/WinShun
+            mkdir -p profile/linuxshun "$XDG_CONFIG_HOME/linuxshun" files
+            printf "accessibility=true\n" >"$XDG_CONFIG_HOME/linuxshun/integration.ini"
+            printf "[Launcher]\nExplorerMenu=false\nUriProtocol=false\nDoubleCtrl=false\nDialogJump=false\nSpacePreview=false\n[Update]\nAutomatic=false\n[Plugin.linuxshun.capture]\nEnabled=false\n[Index]\nScope=folders\nFolders=%s/files\n" "$WORK" >profile/linuxshun/linuxshun.ini
+            frontend=$2/bin/linuxshun
             "$frontend" --profile "$WORK/profile" --background >frontend.log 2>&1 &
             application=$!
             cleanup() {

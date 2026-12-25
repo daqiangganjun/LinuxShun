@@ -41,7 +41,9 @@ def sources(build):
               for path in (build / folder).glob('*') if path.suffix in ('.cpp', '.qml')]
     yield from copies
     replaced = {path.name for path in copies}
-    for path in (ROOT / 'src').rglob('*'):
+    # 上游源码看改过名的镜像，本移植的看原件。
+    upstream = [path for path in (build / 'mirror/src').rglob('*') if 'platform-linux' not in path.parts]
+    for path in [*upstream, *PORT.rglob('*')]:
         if path.suffix in ('.cpp', '.h', '.qml', '.inc') and 'tests' not in path.parts and path.is_file() and path.name not in replaced:
             yield path
 
@@ -51,7 +53,7 @@ def main():
     parser.add_argument('--build-dir', type=Path, required=True)
     build = parser.parse_args().build_dir.resolve()
     known = {}
-    for catalog in [build / 'app/linux/winshun_en.ts', *(ROOT / 'src').rglob('*_en.ts')]:
+    for catalog in [build / 'app/linux/linuxshun_en.ts', *(build / 'mirror/src').rglob('*_en.ts')]:
         for context, source, text, _ in messages(catalog):
             if text:
                 known.setdefault(source, set()).add(context)
@@ -72,7 +74,7 @@ def main():
             if not CHINESE.search(source) or source in texts or source in fixed:
                 continue
             # lupdate 猜不准上游部分类的命名空间。上游文案以目录为准，本移植的文件必须对得上上下文。
-            ours = any(str(PORT) in place or str(build) in place for place in places)
+            ours = any(str(PORT) in place or (str(build) in place and '/mirror/' not in place) for place in places)
             named = known.get(source, ())
             if not named or (ours and not any(f'::{name}'.endswith(f'::{context}') for name in named)):
                 problems.append(f'{places[0] if places else context}: no English for {source!r}')

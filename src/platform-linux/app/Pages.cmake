@@ -10,10 +10,10 @@ install(FILES "${qtPdf}/libQt6PdfQuick.so.6.10.2" DESTINATION lib/linuxshun RENA
 foreach(package libqt6pdfquick6 qml6-module-qtquick-pdf qt6-image-formats-plugin-pdf)
     install(FILES "${kde}/share/doc/${package}/copyright" DESTINATION "share/licenses/linuxshun/${package}")
 endforeach()
-target_link_libraries(WinShun PRIVATE "-Wl,--no-as-needed" "${qtPdf}/libQt6PdfQuick.so.6" "-Wl,--as-needed")
-set_target_properties(WinShun PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/linuxshun")
+target_link_libraries(linuxshun PRIVATE "-Wl,--no-as-needed" "${qtPdf}/libQt6PdfQuick.so.6" "-Wl,--as-needed")
+set_target_properties(linuxshun PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/linuxshun")
 endif()
-target_sources(WinShun PRIVATE OfficePreview.cpp)
+target_sources(linuxshun PRIVATE OfficePreview.cpp)
 copy_source(qml/PreviewBody.qml)
 adapt("import QtQuick\n" "import QtQuick\nimport QtQuick.Pdf as Pdf\n")
 adapt("readonly property bool shown: body.preview.kind === FilePreview.Picture"

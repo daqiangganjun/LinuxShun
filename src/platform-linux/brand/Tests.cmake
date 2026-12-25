@@ -7,3 +7,6 @@ add_test(NAME brand_translator COMMAND brand_test)
 set_tests_properties(brand_translator PROPERTIES TIMEOUT 20)
 add_test(NAME brand_texts COMMAND python3 "${BRAND_DIR}/check.py" --build-dir "${generated}")
 set_tests_properties(brand_texts PROPERTIES TIMEOUT 30)
+# 安装到一个临时前缀，扫描里面还有没有旧名。
+add_test(NAME identifiers COMMAND "${CMAKE_COMMAND}" -DBUILD=${CMAKE_BINARY_DIR} -DBRAND=${BRAND_DIR} -P "${BRAND_DIR}/Identifiers.cmake")
+set_tests_properties(identifiers PROPERTIES TIMEOUT 120)

@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 work = Path(os.environ["WORK"])
-assert os.environ["WINSHUN_NESTED"] == "1" and Path.home() == work/"home"
+assert os.environ["LINUXSHUN_NESTED"] == "1" and Path.home() == work/"home"
 with zipfile.ZipFile(work/"owned/example.zip", "w") as archive:
     archive.writestr("chapter/orbit-note.txt", "Archive member")
 files = {}

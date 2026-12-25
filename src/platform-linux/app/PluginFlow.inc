@@ -86,7 +86,7 @@ if (mode.startsWith("installed-pack-")) {
             }
         }
         if (!sockets.isEmpty()) sockets.intersect(liveSockets());
-        if (id==u"winshun.sync" && sockets.isEmpty()) return false;
+        if (id==u"linuxshun.sync" && sockets.isEmpty()) return false;
         if (!toggle(id,false)) return false;
         const auto gone=[&]{
             for (auto pid:std::as_const(children)) if (QFileInfo::exists(u"/proc/"_s+pid)) return false;
@@ -135,7 +135,7 @@ if (mode.startsWith("installed-pack-")) {
         app.m_settingsEditor->plugins()->setSettingValue(id,field,value);
     };
     auto begin=[&](const QString& name) {
-        id=u"winshun."_s+name;
+        id=u"linuxshun."_s+name;
         if (!gallery() || !catalog.find(id) || !catalog.find(id)->manifest) return false;
         if (name==u"expander") setting(u"phrases"_s,u"btw = by the way"_s);
         if (name==u"mic-feedback") setting(u"displayMode"_s,u"always"_s);

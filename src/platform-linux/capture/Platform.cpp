@@ -51,16 +51,16 @@ void registerCaptureTypes()
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     observeClipboard();
     WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
-    qmlRegisterUncreatableMetaObject(presenterQml::staticMetaObject, "WinShun", 1, 0, "PresenterState", u"Enums"_s);
+    qmlRegisterUncreatableMetaObject(presenterQml::staticMetaObject, "LinuxShun", 1, 0, "PresenterState", u"Enums"_s);
     qmlRegisterTypesAndRevisions<Presenter, PresenterScreen, LaserTrailItem, Recorder, SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
         CaptureImage, CaptureLoupe, CapturePointer, CaptureScreen, CaptureSession, CaptureSettings,
         HotkeyRule, CaptureOcr, CaptureFormula, CaptureCollage, FormulaView, PictureView, LongCapture, OcrPackage, OcrModel, FormulaModel,
-        AnnotationModel, AnnotationCanvas, CaptureEditor>("WinShun", 1);
+        AnnotationModel, AnnotationCanvas, CaptureEditor>("LinuxShun", 1);
 }
 
 void playShutter()
 {
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED"))
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED"))
         return;
     QFile wav(u":/sounds/shutter.wav"_s);
     if (!wav.open(QIODevice::ReadOnly)) {

@@ -7,7 +7,7 @@ using namespace Qt::StringLiterals;
 namespace ws {
 void appendSwitchPlaces(PlaceList& own,const QString& language,bool power)
 {
-    QFile file(u":/winshun/places.txt"_s);
+    QFile file(u":/linuxshun/places.txt"_s);
     if (!file.open(QIODevice::ReadOnly)) {qWarning("Cannot read switch metadata");return;}
     PlaceList entries;
     auto words=QString::fromUtf8(file.readAll());

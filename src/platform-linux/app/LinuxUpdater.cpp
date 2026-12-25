@@ -37,13 +37,13 @@ public:
 ini::Store& state() { return ini::Store::of(Settings::dataDir() + u"/update.ini"_s); }
 QUrl feed()
 {
-    if (qEnvironmentVariableIsSet("WINSHUN_PREVIEW")) return {};
-    if (qEnvironmentVariableIsSet("WINSHUN_UPDATE_FEED")) {
-        const QUrl url(qEnvironmentVariable("WINSHUN_UPDATE_FEED"), QUrl::StrictMode);
+    if (qEnvironmentVariableIsSet("LINUXSHUN_PREVIEW")) return {};
+    if (qEnvironmentVariableIsSet("LINUXSHUN_UPDATE_FEED")) {
+        const QUrl url(qEnvironmentVariable("LINUXSHUN_UPDATE_FEED"), QUrl::StrictMode);
         if (url.scheme() == u"http" && QHostAddress(url.host()).isLoopback() && url.userInfo().isEmpty()) return url;
         return {};
     }
-    if (qEnvironmentVariableIsSet("WINSHUN_NESTED")) return {};
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return {};
     return QUrl(u"https://api.github.com/repos/daqiangganjun/LinuxShun/releases/latest"_s);
 }
 const QRegularExpression versionPattern(u"^v?[0-9]{1,8}(?:\\.[0-9]{1,8}){2,3}\\z"_s);

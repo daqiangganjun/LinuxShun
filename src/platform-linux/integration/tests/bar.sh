@@ -7,13 +7,13 @@ bars, dialog = {}, None
 for line in open(sys.argv[1], errors='replace'):
     if 'LSFRAME ' in line:
         item = json.loads(line.split('LSFRAME ', 1)[1])
-        if item['name'] == 'WinShun' and item['layer'] != 9:
+        if item['name'] == 'linuxshun' and item['layer'] != 9:
             bars[item['id']] = item['frame'], item['screen']
     elif 'LSCLOSED ' in line:
         bars.pop(line.split('LSCLOSED ', 1)[1].strip(), None)
     elif 'DLGFRAME ' in line:
         item = json.loads(line.split('DLGFRAME ', 1)[1])
-        if not item['name'].startswith('WinShun'):
+        if not item['name'].lower().startswith('linuxshun'):
             dialog = item['frame'], item['screen']
 found = list(bars.values())[-1:] if sys.argv[2] == 'bar' else [dialog] if dialog else []
 if not found:
@@ -53,7 +53,7 @@ esac
 dialog=$!
 if [[ $mode == bar_off ]]; then
     # 辅助功能关着时说一次原因；开启后已经打开着的对话框和门户都不用重启。
-    wait_for grep -q '^accessHint=true' "$XDG_CONFIG_HOME/WinShun/integration.ini"
+    wait_for grep -q '^accessHint=true' "$XDG_CONFIG_HOME/linuxshun/integration.ini"
     gone
     [[ ! -s starts ]]
     settings_page 3

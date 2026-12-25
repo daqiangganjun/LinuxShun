@@ -1,12 +1,12 @@
 set(integration "${port}/integration")
 set(adapted "${generated}/integration")
-set_source_files_properties("${integration}/Integration.cpp" TARGET_DIRECTORY WinShun PROPERTIES INCLUDE_DIRECTORIES "${adapted}")
-target_sources(WinShun PRIVATE "${integration}/Integration.cpp" "${integration}/Accessibility.cpp"
+set_source_files_properties("${integration}/Integration.cpp" TARGET_DIRECTORY linuxshun PROPERTIES INCLUDE_DIRECTORIES "${adapted}")
+target_sources(linuxshun PRIVATE "${integration}/Integration.cpp" "${integration}/Accessibility.cpp"
     "${integration}/Accessibility.h" "${integration}/Probe.cpp" "${integration}/ServiceMenus.cpp"
     "${integration}/FocusShortcut.h" "${integration}/FocusShortcut.cpp"
     "${integration}/DialogHost.cpp" "${integration}/Dialogs.cpp" "${integration}/DialogBarVisibility.cpp"
     "${app}/DialogBar.cpp" "${app}/DialogBar.h" "${app}/DialogBarVisibility.h" "${app}/platform/ComWorker.cpp")
-target_include_directories(WinShun PRIVATE "${port}" "${port}/core")
+target_include_directories(linuxshun PRIVATE "${port}" "${port}/core")
 function(integration_copy file)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
     file(READ "${file}" text)
@@ -18,7 +18,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${integration}/s
 add_executable(access_worker "${integration}/AccessWorker.cpp")
 target_link_libraries(access_worker PRIVATE Qt6::Core Qt6::DBus)
 set_target_properties(access_worker PROPERTIES OUTPUT_NAME access-worker RUNTIME_OUTPUT_DIRECTORY "${generated}/lib/linuxshun")
-add_dependencies(WinShun access_worker)
+add_dependencies(linuxshun access_worker)
 install(TARGETS access_worker RUNTIME DESTINATION lib/linuxshun)
 install(DIRECTORY "${integration}/plasma/" DESTINATION share/plasma/plasmoids/org.linuxshun.search)
 install(SCRIPT "${integration}/Install.cmake")
@@ -54,7 +54,7 @@ port_patch("required property FolderMenu folderMenu" "required property var fold
 file(CONFIGURE OUTPUT "${adapted}/LinuxFolderMenu.qml" CONTENT "${body}" @ONLY)
 set(linux_folder "${adapted}/LinuxFolderMenu.qml")
 scale_qml(linux_folder)
-qt_add_resources(WinShun linux_folder PREFIX /qt/qml/WinShun BASE "${adapted}" FILES ${linux_folder})
+qt_add_resources(linuxshun linux_folder PREFIX /qt/qml/LinuxShun BASE "${adapted}" FILES ${linux_folder})
 include("${integration}/WindowFind.cmake")
 add_test(NAME integration_window_find COMMAND bash "${integration}/tests/live.sh" "${generated}" window_find)
 set_tests_properties(integration_window_find PROPERTIES TIMEOUT 30)

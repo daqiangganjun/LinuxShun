@@ -1,6 +1,6 @@
 if (mode == "installed") {
     const auto root = work + u"/owned"_s;
-    const auto plugin = u"winshun.capture"_s;
+    const auto plugin = u"linuxshun.capture"_s;
     VERIFY(app.m_pluginHost);
     auto state = [&]{ return app.m_pluginHost->state(plugin); };
     auto image = [&](QString name) {
@@ -130,7 +130,7 @@ if (mode == "installed") {
     VERIFY(app.m_settingsEditor->indexFolder() == Settings::dataDir() + u"/index"_s);
     VERIFY(!app.m_index->property("storageError").toBool() && app.m_settingsEditor->indexFolderProblem().isEmpty());
     VERIFY(app.m_settingsEditor->plugins()->count() >= 1 && app.m_settingsEditor->plugins()->hasPlugin(plugin));
-    VERIFY(app.m_pluginHost->catalog().find(u"winshun.gestures"_s));
+    VERIFY(app.m_pluginHost->catalog().find(u"linuxshun.gestures"_s));
     app.m_settingsEditor->plugins()->showSettings(plugin);
     waitMs(900);
     VERIFY(image(u"11-settings"_s));
@@ -142,7 +142,7 @@ if (mode == "installed") {
         const auto mapped = [&]{
             QFile log(work + u"/kwin.log"_s);
             const auto text = log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray();
-            return std::pair(text.count("\"name\":\"WinShunCapture\",\"layer\":9"), text.count("LSACTIVE " + QByteArray::number(state().pid)));
+            return std::pair(text.count("\"name\":\"LinuxShunCapture\",\"layer\":9"), text.count("LSACTIVE " + QByteArray::number(state().pid)));
         };
         const auto frame = qApp->property("overlayFrame").toLongLong();
         const auto [shown, activated] = mapped();

@@ -249,7 +249,7 @@ private slots:
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
-    if (QGuiApplication::platformName() != u"wayland" || qgetenv("WINSHUN_NESTED") != "1") {
+    if (QGuiApplication::platformName() != u"wayland" || qgetenv("LINUXSHUN_NESTED") != "1") {
         qWarning("tst_windowlook only runs inside the nested KWin session");
         return 2;
     }

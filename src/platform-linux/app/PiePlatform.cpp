@@ -63,7 +63,7 @@ void App::showDropPie()
                 QMetaObject::invokeMethod(qApp,[=]{showDesktopError(title+u' '+message);},Qt::QueuedConnection);
             };
             auto* pie=new DropPie(m_favorites.get(),m_places.get(),nullptr,notify,this);
-            QQmlComponent component(m_qml.get(),u"WinShun"_s,u"DropPieWindow"_s);
+            QQmlComponent component(m_qml.get(),u"LinuxShun"_s,u"DropPieWindow"_s);
             auto* window=qobject_cast<QQuickWindow*>(component.createWithInitialProperties({{u"dropPie"_s,QVariant::fromValue(pie)}}));
             if (!window) {
                 qWarning() << "Cannot create pie" << component.errorString();

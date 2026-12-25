@@ -19,7 +19,7 @@ HWND handle(PlasmaWindow* w)
 bool eligible(PlasmaWindow* w)
 {
     if (!desktop().here(w) || !w->pid() || w->pid()==getpid() || w->pid()==getppid()) return false;
-    if (w->appId()==u"org.kde.plasmashell" || w->appId()==u"org.linuxshun.WinShun"
+    if (w->appId()==u"org.kde.plasmashell" || w->appId()==u"org.linuxshun.LinuxShun"
         || w->appId()==u"org.kde.kscreenlocker") return false;
     return QFileInfo(u"/proc/%1"_s.arg(w->pid())).ownerId()==getuid();
 }

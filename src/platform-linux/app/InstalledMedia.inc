@@ -51,7 +51,7 @@ if (mode.startsWith("installed-")) {
             return data.contains("text read in") && data.contains("360x210");
         },8000));
         VERIFY(snapshot(u"read-text"_s));
-        VERIFY(second({u"winshun://settings/health"_s}) && until([&]{return app.m_settingsWindow && app.m_settingsWindow->isActive();}));
+        VERIFY(second({u"linuxshun://settings/health"_s}) && until([&]{return app.m_settingsWindow && app.m_settingsWindow->isActive();}));
         VERIFY(snapshot(u"uri-settings"_s));
         return true;
     }

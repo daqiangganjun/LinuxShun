@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
-config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'WinShun'
+config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'linuxshun'
 for option in config.glob('login-linuxshun_*.conf'):
     if option.is_symlink() or not option.is_file() or option.stat().st_uid != os.getuid():
         continue
@@ -12,4 +12,4 @@ for option in config.glob('login-linuxshun_*.conf'):
     if profile and not Path(profile).is_absolute():
         continue
     args = ['--profile', profile] if profile else []
-    subprocess.Popen(['/usr/bin/WinShun', '--background', *args], start_new_session=True)
+    subprocess.Popen(['/usr/bin/linuxshun', '--background', *args], start_new_session=True)

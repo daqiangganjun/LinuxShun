@@ -75,14 +75,14 @@ class OfficialTest : public QObject {
     QString m_user, m_bundled, m_key;
 
     QString at(const QString& name) const { return m_work.filePath(name); }
-    QString pack(const QString& version) const { return at(version + u"/winshun.demo-"_s + version + u".wsplugin"_s); }
-    QString installed() const { return m_user + u"/winshun.demo"_s; }
+    QString pack(const QString& version) const { return at(version + u"/linuxshun.demo-"_s + version + u".wsplugin"_s); }
+    QString installed() const { return m_user + u"/linuxshun.demo"_s; }
     QString entryFile() const
     {
         return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications/org.linuxshun.demo.desktop"_s;
     }
 
-    Entry scanned(const QString& id = u"winshun.demo"_s)
+    Entry scanned(const QString& id = u"linuxshun.demo"_s)
     {
         Catalog catalog(m_user, m_bundled);
         catalog.scan();
@@ -114,10 +114,10 @@ private slots:
             u"-out"_s, m_key}));
         const auto der = at(u"key.der"_s);
         QVERIFY(run(u"openssl"_s, {u"pkey"_s, u"-in"_s, m_key, u"-pubout"_s, u"-outform"_s, u"DER"_s, u"-out"_s, der}));
-        qputenv("WINSHUN_PLUGIN_TEST_KEY", "test-key:" + read(der).right(64).toHex()); // 要在第一次用到公钥之前
+        qputenv("LINUXSHUN_PLUGIN_TEST_KEY", "test-key:" + read(der).right(64).toHex()); // 要在第一次用到公钥之前
         QVERIFY(m_server.listen(QHostAddress::LocalHost));
         const auto base = u"http://127.0.0.1:%1"_s.arg(m_server.serverPort());
-        qputenv("WINSHUN_PLUGIN_INDEX", (base + u"/index.json"_s).toUtf8());
+        qputenv("LINUXSHUN_PLUGIN_INDEX", (base + u"/index.json"_s).toUtf8());
         for (const auto& version : {u"1.0.0"_s, u"1.1.0"_s})
             QVERIFY(run(u"python3"_s, {u"-B"_s, QStringLiteral(OFFICIAL_FIXTURE), m_work.path(), m_key, u"--version"_s, version, u"--base-url"_s, base}));
     }
@@ -128,7 +128,7 @@ private slots:
         QCOMPARE(install(pack(u"1.0.0"_s)), QString());
         const auto entry = scanned();
         QVERIFY2(entry.usable() && entry.official && entry.trusted() && entry.source == Entry::Source::User, qPrintable(entry.error));
-        const auto program = installed() + u"/WinShunDemo"_s;
+        const auto program = installed() + u"/LinuxShunDemo"_s;
         QVERIFY(QFileInfo(program).isExecutable());
         QCOMPARE(bundled::executable(entry), program);
         const auto desktop = read(entryFile());
@@ -138,7 +138,7 @@ private slots:
 
     void changedFilesLoseTheExemption()
     {
-        const auto program = installed() + u"/WinShunDemo"_s;
+        const auto program = installed() + u"/LinuxShunDemo"_s;
         const auto original = read(program);
         const auto entry = scanned();
         QVERIFY(write(program, original + "x"));
@@ -158,11 +158,11 @@ private slots:
 
     void theIdAloneGrantsNothing()
     {
-        QVERIFY(write(m_user + u"/winshun.fake/plugin.json"_s,
-            QJsonDocument(QJsonObject {{u"manifest"_s, 1}, {u"id"_s, u"winshun.fake"_s}, {u"name"_s, u"Fake"_s}, {u"version"_s, u"1.0.0"_s},
+        QVERIFY(write(m_user + u"/linuxshun.fake/plugin.json"_s,
+            QJsonDocument(QJsonObject {{u"manifest"_s, 1}, {u"id"_s, u"linuxshun.fake"_s}, {u"name"_s, u"Fake"_s}, {u"version"_s, u"1.0.0"_s},
                 {u"commands"_s, QJsonArray {QJsonObject {{u"id"_s, u"f"_s}, {u"title"_s, u"F"_s}, {u"keywords"_s, QJsonArray {u"f"_s}},
                     {u"run"_s, QJsonObject {{u"url"_s, u"https://example.org"_s}}}}}}}).toJson()));
-        QVERIFY(!scanned(u"winshun.fake"_s).usable());
+        QVERIFY(!scanned(u"linuxshun.fake"_s).usable());
         // 同样的包，没有列表、列表被改过、换了钥匙签名，都装不上。
         const auto alone = at(u"alone/demo.wsplugin"_s);
         QVERIFY(QDir().mkpath(at(u"alone"_s)) && QFile::copy(pack(u"1.0.0"_s), alone));
@@ -172,22 +172,22 @@ private slots:
         QVERIFY(QFile::remove(at(u"alone/index.json"_s)) && QFile::remove(at(u"alone/index.json.sig"_s)));
         QVERIFY(!install(alone).isEmpty());
         // 内置插件的编号装不进来，用户目录里的同名文件夹也盖不住它。
-        QVERIFY(write(m_bundled + u"/winshun.fake/plugin.json"_s, read(m_user + u"/winshun.fake/plugin.json"_s)));
-        const auto own = scanned(u"winshun.fake"_s);
+        QVERIFY(write(m_bundled + u"/linuxshun.fake/plugin.json"_s, read(m_user + u"/linuxshun.fake/plugin.json"_s)));
+        const auto own = scanned(u"linuxshun.fake"_s);
         QVERIFY(own.usable() && own.source == Entry::Source::Bundled);
     }
 
     void downloadUpdateAndFailures()
     {
-        const auto source = QString::fromUtf8(qgetenv("WINSHUN_PLUGIN_INDEX"));
+        const auto source = QString::fromUtf8(qgetenv("LINUXSHUN_PLUGIN_INDEX"));
         const auto web = ws::pluginFetcher(5000);
         const auto publish = [&](const QString& version) { m_server.root = at(version); };
         publish(u"1.1.0"_s);
         const auto list = updates::fetchSigned(source, web, signing::indexKeys());
         QVERIFY2(list.trusted && list.key == u"test-key", qPrintable(list.why));
         const auto index = gallery::parse(list.list.body, source, nullptr);
-        QVERIFY(index && index->find(u"winshun.demo"));
-        const auto item = *index->find(u"winshun.demo");
+        QVERIFY(index && index->find(u"linuxshun.demo"));
+        const auto item = *index->find(u"linuxshun.demo");
         QCOMPARE(gallery::stateOf(item, gallery::Local {true, u"1.0.0"_s, false}, u"9.0"_s), gallery::State::Update);
 
         m_server.cut = true;
@@ -226,7 +226,7 @@ private slots:
     void uninstall()
     {
         QVERIFY(QFileInfo::exists(entryFile()));
-        QCOMPARE(install::remove(m_user, {}, u"winshun.demo"_s, true), QString());
+        QCOMPARE(install::remove(m_user, {}, u"linuxshun.demo"_s, true), QString());
         QVERIFY(!scanned().usable() && !QFileInfo::exists(entryFile()));
         QVERIFY(!QFileInfo::exists(at(u"data/mime/packages/org.linuxshun.demo.xml"_s)));
     }

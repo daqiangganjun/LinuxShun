@@ -1,4 +1,4 @@
-set(PROJECT_SOURCE_DIR "${repo}")
+set(PROJECT_SOURCE_DIR "${renamed}")
 file(GLOB own CONFIGURE_DEPENDS "${editor}/qml/*.qml")
 list(APPEND own "${src}/capture-plugin/qml/SettingsSearch.qml" "${CMAKE_CURRENT_SOURCE_DIR}/VolumeStepRow.qml")
 # 只在生成副本中补平台选项。
@@ -97,14 +97,14 @@ winshun_window_qml(qml images OWN ${own}
     SHARED ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead SettingRow
            SettingRowMarks SettingRowTip PageTabs ScopeTabs ScopeTabSub ScopeTabPluginSub Chip SettingTextArea)
 scale_qml(qml)
-qt_add_executable(WinShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/EditorLink.cpp ${editor}/EditorLink.h ${edit_sources}
-    "${repo}/src/app/HotkeyRule.h")
-qt_add_qml_module(WinShunGesturesEditor URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
-    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" QML_FILES ${qml} RESOURCES ${images})
-target_link_libraries(WinShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop -l:libudev.so.1)
-winshun_phosphor(WinShunGesturesEditor)
-winshun_recorder_keys(WinShunGesturesEditor)
-brand_logo(WinShunGesturesEditor gestureBrand)
+qt_add_executable(LinuxShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/EditorLink.cpp ${editor}/EditorLink.h ${edit_sources}
+    "${renamed}/src/app/HotkeyRule.h")
+qt_add_qml_module(LinuxShunGesturesEditor URI LinuxShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/LinuxShun" QML_FILES ${qml} RESOURCES ${images})
+target_link_libraries(LinuxShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop -l:libudev.so.1)
+winshun_phosphor(LinuxShunGesturesEditor)
+winshun_recorder_keys(LinuxShunGesturesEditor)
+brand_logo(LinuxShunGesturesEditor gestureBrand)
 foreach(lang IN ITEMS en ru)
     set(ts "${editor}/i18n/gestures_${lang}.ts")
     set(qm "${generated}/gestures_${lang}.qm")
@@ -112,12 +112,12 @@ foreach(lang IN ITEMS en ru)
         "${ts}" -qm "${qm}" DEPENDS "${ts}" VERBATIM)
     list(APPEND translations "${qm}")
 endforeach()
-qt_add_resources(WinShunGesturesEditor gestureTranslations PREFIX /i18n BASE "${generated}" FILES ${translations})
+qt_add_resources(LinuxShunGesturesEditor gestureTranslations PREFIX /i18n BASE "${generated}" FILES ${translations})
 
 # 同一套编辑器源码和界面，换一个入口做加载与录键检查。
-qt_add_executable(gesture_editor_check EditorCheck.cpp ${edit_sources} "${repo}/src/app/HotkeyRule.h")
-qt_add_qml_module(gesture_editor_check URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
-    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/check/WinShun" QML_FILES ${qml} RESOURCES ${images})
+qt_add_executable(gesture_editor_check EditorCheck.cpp ${edit_sources} "${renamed}/src/app/HotkeyRule.h")
+qt_add_qml_module(gesture_editor_check URI LinuxShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/check/LinuxShun" QML_FILES ${qml} RESOURCES ${images})
 target_link_libraries(gesture_editor_check PRIVATE gesture_rules wscapture plugin_desktop Qt6::Test -l:libudev.so.1)
 winshun_phosphor(gesture_editor_check)
 add_test(NAME gesture_editor_load COMMAND gesture_editor_check)

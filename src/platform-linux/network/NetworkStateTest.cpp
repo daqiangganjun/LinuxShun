@@ -1,5 +1,5 @@
 // 网络状态：替身 NetworkManager 放在私有总线上，不接触系统的那个。
-#include "../../app/platform/NetworkNotifier.h"
+#include "platform/NetworkNotifier.h"
 #include "RemoteFs.h"
 
 #include <QDBusConnection>
@@ -52,7 +52,7 @@ private slots:
         m_daemon.start(u"dbus-daemon"_s, {u"--nofork"_s, u"--print-address=1"_s, u"--config-file="_s + config.fileName()});
         QVERIFY(m_daemon.waitForStarted() && m_daemon.waitForReadyRead(5000));
         qputenv("DBUS_SESSION_BUS_ADDRESS", m_daemon.readLine().trimmed());
-        qputenv("WINSHUN_NESTED", "1");
+        qputenv("LINUXSHUN_NESTED", "1");
     }
     void cleanupTestCase()
     {

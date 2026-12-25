@@ -116,7 +116,7 @@ bool prompt(HWND owner, const std::wstring& caption, const std::wstring&, unsign
             cannotSave = state.reason;
     }
 
-    QQmlComponent component(engine, u"WinShun"_s, u"ShareLogin"_s);
+    QQmlComponent component(engine, u"LinuxShun"_s, u"ShareLogin"_s);
     const auto dav = webdav::parseHost(host);
     std::unique_ptr<QObject> made(component.createWithInitialProperties({
         {u"heading"_s, server},

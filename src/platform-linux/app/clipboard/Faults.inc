@@ -106,7 +106,7 @@
             CHECK_CLIP(app.m_winVState==u"on");
             auto edit = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s,u"/kglobalaccel"_s,u"org.kde.KGlobalAccel"_s,u"setForeignShortcutKeys"_s);
             const auto extra = QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::ALT|Qt::Key_F10);
-            edit << QStringList{instanceId(),u"open6"_s,u"WinShun"_s,u"Clipboard"_s} << QVariant::fromValue(QList<QKeySequence>{original.first(),extra});
+            edit << QStringList{instanceId(),u"open6"_s,u"LinuxShun"_s,u"Clipboard"_s} << QVariant::fromValue(QList<QKeySequence>{original.first(),extra});
             CHECK_CLIP(QDBusConnection::sessionBus().call(edit).type()==QDBusMessage::ReplyMessage);
             CHECK_CLIP(KGlobalAccel::self()->globalShortcut(instanceId(),u"open6"_s).contains(extra));
             setShortcut(false);

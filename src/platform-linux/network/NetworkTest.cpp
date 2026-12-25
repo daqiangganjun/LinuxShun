@@ -409,8 +409,8 @@ private slots:
             for (int f = 0; f < 80; ++f) QVERIFY(touch(root + u"/目录 %1/文件 %2.txt"_s.arg(d).arg(f)));
         for (int f = 0; f < 2000; ++f) QVERIFY(touch(root + u"/超大目录/f%1.txt"_s.arg(f)));
         const auto path = smbServer ? wide(smb + u"\\public\\many"_s) : dav + L"\\many";
-        qputenv("WINSHUN_USER", "present");
-        const auto cleanup = qScopeGuard([&] { qunsetenv("WINSHUN_USER"); QDir(root).removeRecursively(); });
+        qputenv("LINUXSHUN_USER", "present");
+        const auto cleanup = qScopeGuard([&] { qunsetenv("LINUXSHUN_USER"); QDir(root).removeRecursively(); });
         auto t = Indexed::started();
         Indexed i(path);
         QVERIFY(i.reached(State::Online, 25000));

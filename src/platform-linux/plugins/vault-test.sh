@@ -20,7 +20,7 @@ if [[ ${1:-} != --inside ]]; then
     fi
     exit 1
 fi
-[[ $WINSHUN_NESTED == 1 && $HOME == "$WORK/home" && $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/bus* ]]
+[[ $LINUXSHUN_NESTED == 1 && $HOME == "$WORK/home" && $DBUS_SESSION_BUS_ADDRESS == unix:path="$WORK"/run/bus* ]]
 cd "$WORK"
 vault=$WORK/tools/vault
 # WAYLAND_DEBUG 逐条记下协议请求，建立普通窗口必经 get_toplevel。

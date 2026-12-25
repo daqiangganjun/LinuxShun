@@ -5,4 +5,4 @@ out=$2
 work=$(mktemp -d "$port/../../build/wl.XXXXXXXX")
 mkdir -p "$out/wayland"
 "$port/nested-session.sh" "$work" env QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic \
-    QT_FONT_DPI=96 LIBGL_ALWAYS_SOFTWARE=1 "$out/bin/WinShun" --preview-settings "$out/wayland" --profile "$(realpath "$work")/profile"
+    QT_FONT_DPI=96 LIBGL_ALWAYS_SOFTWARE=1 "$out/bin/linuxshun" --preview-settings "$out/wayland" --profile "$(realpath "$work")/profile"

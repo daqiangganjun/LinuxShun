@@ -165,7 +165,7 @@ void CaptureFlow::localOnly()
     if (!local.listen(QHostAddress::LocalHost,39281))
         QSKIP("Test loopback port is busy");
     const QString base = work(u"private"_s);
-    QVERIFY(put(base + u"/WinShun.ini"_s, "[Plugin.winshun.translate]\nSetting.provider=local\nSetting.localEndpoint=http://127.0.0.1:"
+    QVERIFY(put(base + u"/linuxshun.ini"_s, "[Plugin.linuxshun.translate]\nSetting.provider=local\nSetting.localEndpoint=http://127.0.0.1:"
         + QByteArray::number(sink.serverPort()) + "/v1\n"));
     Protocol channel({});
     CaptureApp app(channel, qApp->applicationDirPath(), base);
@@ -184,7 +184,7 @@ void CaptureFlow::localOnly()
 void CaptureFlow::walletMissing()
 {
     const QString dir = work(u"wallet"_s);
-    QVERIFY(put(dir + u"/WinShun.ini"_s, "[Plugin.winshun.translate]\nSetting.provider=deepl\n"));
+    QVERIFY(put(dir + u"/linuxshun.ini"_s, "[Plugin.linuxshun.translate]\nSetting.provider=deepl\n"));
     Protocol channel({});
     CaptureApp app(channel, qApp->applicationDirPath(), dir);
     app.standalone = true;
@@ -205,7 +205,7 @@ void CaptureFlow::cancelPin()
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     const QString base = work(u"cancel"_s);
-    QVERIFY(put(base + u"/WinShun.ini"_s, "[Plugin.winshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:"
+    QVERIFY(put(base + u"/linuxshun.ini"_s, "[Plugin.linuxshun.translate]\nSetting.provider=openai\nSetting.endpoint=http://127.0.0.1:"
         + QByteArray::number(server.serverPort()) + "/v1\nSetting.model=test\n"));
     Protocol channel({});
     CaptureApp app(channel, qApp->applicationDirPath(), base);
@@ -346,7 +346,7 @@ void CaptureFlow::lineResident()
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert(u"WS_DATA_DIR"_s, folder);
     child.setProcessEnvironment(env);
-    child.start(qApp->applicationDirPath() + u"/WinShunCapture"_s, {u"--close-pins"_s});
+    child.start(qApp->applicationDirPath() + u"/LinuxShunCapture"_s, {u"--close-pins"_s});
     QVERIFY(child.waitForStarted());
     const auto stop = qScopeGuard([&]{ if (child.state() != QProcess::NotRunning) child.terminate(); child.waitForFinished(1500); });
     route.move(400, 500);
@@ -619,7 +619,7 @@ void CaptureFlow::scriptCleanup()
     env.insert(u"WS_DATA_DIR"_s,folder);
     child.setProcessEnvironment(env);
     child.setProcessChannelMode(QProcess::MergedChannels);
-    const auto executable=qApp->applicationDirPath() + u"/WinShunCapture"_s;
+    const auto executable=qApp->applicationDirPath() + u"/LinuxShunCapture"_s;
     child.start(executable,{u"--long"_s});
     QVERIFY(child.waitForStarted());
     const auto stop=qScopeGuard([&]{ if(child.state()!=QProcess::NotRunning){child.kill(); child.waitForFinished(1500);} });

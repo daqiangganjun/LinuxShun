@@ -36,12 +36,12 @@ void setIdleProbe(IdleProbe probe)
 {
     idle.store(probe ? std::make_shared<IdleProbe>(std::move(probe)) : nullptr);
 }
-bool idleAvailable() { return idle.load() || qEnvironmentVariableIsSet("WINSHUN_USER"); }
+bool idleAvailable() { return idle.load() || qEnvironmentVariableIsSet("LINUXSHUN_USER"); }
 }
 bool win32::userAway(std::chrono::milliseconds quiet)
 {
     if (const auto probe = posix::idle.load()) return (*probe)(quiet);
-    return qgetenv("WINSHUN_USER") == "away";
+    return qgetenv("LINUXSHUN_USER") == "away";
 }
 namespace posix {
 std::optional<QByteArray> hashDocument(const std::wstring& path, std::uint32_t stamp, const std::function<bool()>& cancelled)

@@ -64,7 +64,7 @@ bool essential(const Sample& s)
         u"systemd"_s,u"(sd-pam)"_s,u"dbus-daemon"_s,u"dbus-broker"_s,u"dbus-broker-lau"_s,
         u"kwin_wayland"_s,u"kwin_wayland_wr"_s,u"kwin_x11"_s,u"startplasma-way"_s,u"startplasma-x11"_s,
         u"Xwayland"_s,u"Xorg"_s,u"ksmserver"_s,u"plasmashell"_s,u"kded6"_s,u"kscreenlocker_g"_s,
-        u"polkit-kde-auth"_s,u"org_kde_powerde"_s,u"WinShun"_s,u"LinuxShun"_s
+        u"polkit-kde-auth"_s,u"org_kde_powerde"_s,u"linuxshun"_s,u"LinuxShun"_s
     };
     if (s.pid == Pid(getppid()) || protectedNames.contains(QString::fromStdWString(s.name),Qt::CaseInsensitive))
         return true;

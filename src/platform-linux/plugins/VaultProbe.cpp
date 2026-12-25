@@ -7,7 +7,7 @@
 
 int main(int argc, char** argv)
 {
-    if (argc < 2 || qgetenv("WINSHUN_NESTED") != "1"
+    if (argc < 2 || qgetenv("LINUXSHUN_NESTED") != "1"
         || !qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").startsWith(QStringLiteral("unix:path=") + qEnvironmentVariable("WORK") + QStringLiteral("/run/bus")))
         return 2;
     QCoreApplication app(argc, argv);
