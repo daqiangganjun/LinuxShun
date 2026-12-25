@@ -99,7 +99,7 @@ winshun_window_qml(qml images OWN ${own}
 scale_qml(qml)
 qt_add_executable(WinShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/EditorLink.cpp ${editor}/EditorLink.h ${edit_sources}
     "${repo}/src/app/HotkeyRule.h")
-qt_add_qml_module(WinShunGesturesEditor URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
+qt_add_qml_module(WinShunGesturesEditor URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" QML_FILES ${qml} RESOURCES ${images})
 target_link_libraries(WinShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop -l:libudev.so.1)
 winshun_phosphor(WinShunGesturesEditor)
@@ -116,6 +116,7 @@ qt_add_resources(WinShunGesturesEditor gestureTranslations PREFIX /i18n BASE "${
 
 # 同一套编辑器源码和界面，换一个入口做加载与录键检查。
 qt_add_executable(gesture_editor_check EditorCheck.cpp ${edit_sources} "${repo}/src/app/HotkeyRule.h")
+# 同一目录里只有一个目标能生成预编译规则。
 qt_add_qml_module(gesture_editor_check URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/check/WinShun" QML_FILES ${qml} RESOURCES ${images})
 target_link_libraries(gesture_editor_check PRIVATE gesture_rules wscapture plugin_desktop Qt6::Test -l:libudev.so.1)

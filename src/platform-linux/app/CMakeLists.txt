@@ -115,7 +115,7 @@ endforeach()
 # 整合页的改写要在生成倍率副本之前。
 execute_process(COMMAND python3 "${port}/integration/settings.py" "${generated}/app/linux/SettingsWindow.qml" COMMAND_ERROR_IS_FATAL ANY)
 scale_qml(qml_files)
-qt_add_qml_module(WinShun URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
+qt_add_qml_module(WinShun URI WinShun VERSION 1.0 NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
     QML_FILES ${qml_files})
 file(GLOB_RECURSE themes CONFIGURE_DEPENDS "${app}/qml/themes/*.qml" "${app}/qml/themes/*.png")
 scale_qml(themes BASE "${app}/qml")

@@ -221,7 +221,7 @@ function(capture_ui)
         WaylandOverlay.cpp Platform.cpp Output.cpp Entry.cpp Deferred.cpp Countdown.cpp)
     scale_qml(files)
     qt_add_qml_module(capture_ui URI WinShun VERSION 1.0 NO_PLUGIN NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
-        OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" NO_CACHEGEN QML_FILES ${files} RESOURCES ${images})
+        OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/WinShun" QML_FILES ${files} RESOURCES ${images})
     target_link_libraries(capture_ui PUBLIC wscapture)
     winshun_phosphor(capture_ui)
     brand_logo(capture_ui captureBrand)

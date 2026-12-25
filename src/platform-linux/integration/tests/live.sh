@@ -482,12 +482,18 @@ if [[ $mode == search_menu ]]; then
     wait_for test ! -e "$XDG_DATA_HOME/kio/servicemenus/linuxshun-search-in.desktop"
     grep '^ExplorerMenu=true' "$ini"
     "$bin/nested_input" wheel
-    sleep .25
-    photo uri-settings
-    key 904,355 272
+    # 等滚动停稳，再按第一个打开着的开关所在的行去点。
+    for _ in {1..20}; do
+        cp desktop.png before.png
+        sleep .15
+        photo uri-settings
+        if cmp -s before.png desktop.png; then break; fi
+    done
+    uri=$(python3 "$here/switches.py")
+    key "904,$uri" 272
     wait_for test -f "$XDG_DATA_HOME/applications/org.linuxshun.URL.desktop"
     grep '^UriProtocol=false' "$ini"
-    key 904,355 272
+    key "904,$uri" 272
     wait_for test ! -e "$XDG_DATA_HOME/applications/org.linuxshun.URL.desktop"
     grep '^UriProtocol=true' "$ini"
     key 1
