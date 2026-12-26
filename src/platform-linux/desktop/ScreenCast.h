@@ -4,12 +4,16 @@
 #include <QByteArray>
 #include <QRect>
 
+#include <functional>
+
 namespace ws::desktop {
 
 struct Stream {
     int remote = -1; // PipeWire 描述符，-1 用默认连接
     quint32 node = 0;
     QRect covers; // 流实际覆盖的逻辑区域，大于所要区域时由取流方裁剪
+    double scale = 1; // 调用前填：区域投放的输出倍率
+    std::function<void()> lost; // 调用前填：投放中断时在后端的监视线程调用
 };
 
 // 连续取屏（录屏投放）。

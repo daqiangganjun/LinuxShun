@@ -1,8 +1,7 @@
 #include "HeldKeys.h"
 #include "platform/Paster.h"
-#include "app/keystate.h"
+#include "desktop/kde/KeyState.h"
 #include <QGuiApplication>
-#include <cstring>
 #include <optional>
 #include <wayland-client.h>
 
@@ -14,21 +13,19 @@ quint64 gesture=0;
 }
 void bindHeldKeys(org_kde_kwin_keystate*& keys, wl_registry* r, uint32_t id, const char* name, uint32_t v)
 {
-    if (!strcmp(name, org_kde_kwin_keystate_interface.name) && v >= 5) {
-        keys = static_cast<org_kde_kwin_keystate*>(wl_registry_bind(r,id,&org_kde_kwin_keystate_interface,5));
+    static const org_kde_kwin_keystate_listener states {
+        [](void*, org_kde_kwin_keystate*, uint32_t key, uint32_t state) {
+            if (key < 3 || key >= 8) return;
+            auto& held = *keyState;
+            if (state == ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED) {
+                if (!held) ++gesture;
+                held |= 1u << key;
+            }
+            else held &= ~(1u << key);
+        }};
+    if (auto* bound = desktop::kde::bindKeyState(r, id, name, v, states, nullptr)) {
+        keys = bound;
         keyState = 0;
-        static const org_kde_kwin_keystate_listener states {
-            [](void* ptr, org_kde_kwin_keystate*, uint32_t key, uint32_t state) {
-                if (key < 3 || key >= 8) return;
-                auto& held = *keyState;
-                if (state == ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED) {
-                    if (!held) ++gesture;
-                    held |= 1u << key;
-                }
-                else held &= ~(1u << key);
-            }};
-        org_kde_kwin_keystate_add_listener(keys, &states, nullptr);
-        org_kde_kwin_keystate_fetchStates(keys);
     }
 }
 void releaseHeldKeys(org_kde_kwin_keystate* keys)

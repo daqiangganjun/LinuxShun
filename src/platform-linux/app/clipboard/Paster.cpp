@@ -6,8 +6,8 @@
 #include "Diagnostics.h"
 #include "ProfileSafety.h"
 #include "Unsupported.h"
-#include <KWayland/Client/registry.h>
-#include <KWayland/Client/plasmawindowmanagement.h>
+#include "desktop/Select.h"
+#include "desktop/WindowList.h"
 #include <QCoreApplication>
 #include "../../RemoteInput.h"
 #include "../../integration/Accessibility.h"
@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QElapsedTimer>
+#include <algorithm>
 #include <QPointer>
 #include <QWindow>
 #include <linux/input-event-codes.h>
@@ -24,22 +25,28 @@ using namespace Qt::StringLiterals;
 namespace ws { void showDesktopError(const QString&); }
 namespace ws::win { void setOnTop(QWindow*, bool); }
 namespace ws::paste {
-using namespace KWayland::Client;
+using desktop::WindowInfo;
 namespace {
 QString tokenPath() { return Settings::dataDir() + u"/paste.restore"_s; }
 QPointer<RemoteInput> keyboard;
-QPointer<PlasmaWindowManagement> manager;
 std::function<void()> whenReady;
-QHash<quintptr,QPointer<PlasmaWindow>> targets;
-quintptr nextId = 0;
 quint64 epoch=0;
 QByteArray lastExternal;
 QElapsedTimer lastKeys;
-PlasmaWindow* lookup(HWND handle)
+desktop::WindowList& windows() { return desktop::get<desktop::WindowList>(); }
+std::optional<WindowInfo> activeWindow()
 {
-    auto window = targets.value(reinterpret_cast<quintptr>(handle));
-    return window && window->isValid() && !window->isMinimized() && manager && manager->windows().contains(window)
-        ? window.data() : nullptr;
+    for (auto& window : windows().windows())
+        if (window.flags & WindowInfo::Active) return window;
+    return {};
+}
+// 句柄是窗口的出现次序，窗口关掉后不会被别的窗口顶替。
+HWND handleOf(const WindowInfo& window) { return reinterpret_cast<HWND>(quintptr(window.order)); }
+std::optional<WindowInfo> lookup(HWND handle)
+{
+    auto window = handle ? windows().byOrder(reinterpret_cast<quintptr>(handle)) : std::nullopt;
+    if (window && (window->flags & WindowInfo::Minimized)) return {};
+    return window;
 }
 }
 
@@ -52,29 +59,25 @@ SearchResults tasks;
 void refreshTasks()
 {
     SearchResults rows;
-    if (manager) for (auto* window : manager->windows()) {
-        if (!window->isValid() || window->skipTaskbar() || window->title().isEmpty() || window->uuid().isEmpty()) continue;
-        auto id=targets.key(window);
-        if (!id) {
-            id=++nextId;
-            targets.insert(id,window);
-            QObject::connect(window,&QObject::destroyed,[id]{targets.remove(id);});
-        }
+    auto list=windows().windows();
+    std::ranges::sort(list,{},&WindowInfo::order);
+    for (const auto& window : list) {
+        if ((window.flags & WindowInfo::SkipTaskbar) || window.title.isEmpty() || window.id.isEmpty()) continue;
         SearchResult row;
-        row.name=window->title();
+        row.name=window.title;
         row.app=AppKind::Window;
-        row.windowHandle=id;
-        row.windowProcess=window->pid();
-        row.target=window->appId()+u".desktop"_s;
-        row.path=u"linuxshun-window:"_s+QString::fromLatin1(window->uuid());
-        if (window->isActive()) rows.prepend(std::move(row));
+        row.windowHandle=window.order;
+        row.windowProcess=window.pid;
+        row.target=window.app+u".desktop"_s;
+        row.path=u"linuxshun-window:"_s+QString::fromLatin1(window.id);
+        if (window.flags & WindowInfo::Active) rows.prepend(std::move(row));
         else rows.append(std::move(row));
         if (rows.size()==256) break;
     }
     QMutexLocker lock(&tasksMutex);
     tasks=std::move(rows);
 }
-void watchWindows(QObject* parent, wl_display* display)
+void watchWindows(QObject* parent, wl_display*)
 {
     keyboard = new RemoteInput(parent,tokenPath(),RemoteInput::Capability::Keyboard,[](bool again) {
         return again ? QObject::tr("键盘连接中断，正在重连。当前仅复制，请按 Ctrl+V。")
@@ -84,28 +87,17 @@ void watchWindows(QObject* parent, wl_display* display)
         diagnostics::record(u"clipboard-portal"_s, {{u"stage"_s,stage},{u"copy_only"_s,true}});
         showDesktopError(message);
     });
-    auto* registry = new Registry(parent);
-    QObject::connect(registry,&Registry::plasmaWindowManagementAnnounced,registry,[registry](quint32 id, quint32 version) {
-        manager = registry->createPlasmaWindowManagement(id,version,registry);
-        if (manager && whenReady) std::exchange(whenReady,{})();
-        QObject::connect(manager,&PlasmaWindowManagement::windowCreated,registry,[registry](PlasmaWindow* window) {
-            QObject::connect(window,&PlasmaWindow::titleChanged,registry,refreshTasks);
-            QObject::connect(window,&PlasmaWindow::appIdChanged,registry,refreshTasks);
-            QObject::connect(window,&PlasmaWindow::skipTaskbarChanged,registry,refreshTasks);
-            QObject::connect(window,&PlasmaWindow::unmapped,registry,refreshTasks,Qt::QueuedConnection);
-            refreshTasks();
-        });
-        QObject::connect(manager,&PlasmaWindowManagement::activeWindowChanged,registry,[] {
-            refreshTasks();
-            auto* front=manager->activeWindow();
-            if (front && front->pid()!=QCoreApplication::applicationPid() && front->uuid()!=lastExternal) {
-                lastExternal=front->uuid();
-                ++epoch;
-            }
-        });
+    auto* list = &windows();
+    QObject::connect(list,&desktop::WindowList::changed,parent,refreshTasks);
+    QObject::connect(list,&desktop::WindowList::activeChanged,parent,[] {
+        refreshTasks();
+        const auto front=activeWindow();
+        if (front && front->pid!=QCoreApplication::applicationPid() && front->id!=lastExternal) {
+            lastExternal=front->id;
+            ++epoch;
+        }
     });
-    registry->create(display);
-    registry->setup();
+    if (whenReady) std::exchange(whenReady,{})();
     if (profile::safeFile(tokenPath()) && QFile::exists(tokenPath())) keyboard->enable(true);
 }
 
@@ -131,64 +123,61 @@ bool copySelection(HWND target)
 {
     return authorized() && target && isForeground(target) && !modifiersDown() && keyboard->send({KEY_LEFTCTRL,KEY_C});
 }
-bool fullscreen() { return manager && manager->activeWindow() && manager->activeWindow()->isFullscreen(); }
+bool fullscreen() { const auto front = activeWindow(); return front && (front->flags & WindowInfo::FullScreen); }
 bool sending() { return lastKeys.isValid() && lastKeys.elapsed()<150; }
 HWND foreground()
 {
     if (screenLocked()) return nullptr;
-    if (!manager) { unsupported("PlasmaWindowManagement: check X-KDE-Wayland-Interfaces"); return nullptr; }
-    auto* window = manager->activeWindow();
-    if (!window || !window->isActive() || !window->isValid() || window->isMinimized() || window->uuid().isEmpty()
-        || window->pid() == QCoreApplication::applicationPid() || window->appId().isEmpty()
-        || window->appId().size() > 256 || window->appId().contains(u'/')
-        || window->appId() == u"org.kde.plasmashell" || window->appId().startsWith(u"org.freedesktop.impl.portal.")
-        || window->appId().contains(u"kscreenlocker")) return nullptr;
-    // 句柄只在同一个窗口对象与 UUID 的生命周期内有效，避免重用地址。
-    auto id = targets.key(window);
-    if (!id) {
-        id = ++nextId;
-        targets.insert(id,window);
-        QObject::connect(window,&QObject::destroyed,[id]{ targets.remove(id); });
-    }
-    return reinterpret_cast<HWND>(id);
+    if (!windows().support()) { unsupported("PlasmaWindowManagement: check X-KDE-Wayland-Interfaces"); return nullptr; }
+    const auto window = activeWindow();
+    if (!window || (window->flags & WindowInfo::Minimized) || window->id.isEmpty()
+        || window->pid == QCoreApplication::applicationPid() || window->app.isEmpty()
+        || window->app.size() > 256 || window->app.contains(u'/')
+        || window->app == u"org.kde.plasmashell" || window->app.startsWith(u"org.freedesktop.impl.portal.")
+        || window->app.contains(u"kscreenlocker")) return nullptr;
+    return handleOf(*window);
 }
 QString source()
 {
-    if (auto* window = lookup(foreground())) return window->appId();
+    if (const auto window = lookup(foreground())) return window->app;
     return {};
 }
 std::wstring programNameOf(HWND target)
 {
-    if (auto* window = lookup(target)) return window->appId().toStdWString();
+    if (const auto window = lookup(target)) return window->app.toStdWString();
     return {};
 }
 // 只处理本程序自己的窗口，按标题对应。
 void keepAbove(QWindow* window, bool on)
 {
-    if (!manager) return unsupported("Keep above: check X-KDE-Wayland-Interfaces");
-    const auto apply = [window = QPointer(window), on](PlasmaWindow* shown) {
-        if (!window || shown->pid() != QCoreApplication::applicationPid() || shown->title() != window->title()) return false;
-        if (shown->isKeepAbove() != on) shown->requestToggleKeepAbove();
-        return true;
+    if (!windows().support()) return unsupported("Keep above: check X-KDE-Wayland-Interfaces");
+    const auto apply = [window = QPointer(window), on] {
+        if (!window) return false;
+        for (const auto& shown : windows().windows()) {
+            if (shown.pid != QCoreApplication::applicationPid() || shown.title != window->title()) continue;
+            if (bool(shown.flags & WindowInfo::KeepAbove) != on)
+                windows().request(shown.id, desktop::WindowList::Action::ToggleKeepAbove);
+            return true;
+        }
+        return false;
     };
-    if (std::ranges::any_of(manager->windows(), apply)) return;
+    if (apply()) return;
     auto* later = new QObject(window); // 还没映射，出现后再设
-    const auto once = [apply, later](PlasmaWindow* shown) {
-        if (apply(shown)) later->deleteLater();
-    };
-    QObject::connect(manager, &PlasmaWindowManagement::windowCreated, later, [once, later](PlasmaWindow* shown) {
-        QObject::connect(shown, &PlasmaWindow::titleChanged, later, [once, shown] { once(shown); });
-        once(shown);
+    QObject::connect(&windows(), &desktop::WindowList::changed, later, [apply, later] {
+        if (!apply()) return;
+        QObject::disconnect(&windows(), nullptr, later, nullptr);
+        later->deleteLater();
     });
 }
 HWND usableTarget(HWND target) { return lookup(target) ? target : nullptr; }
 bool isForeground(HWND target) { return target && target == foreground() && !QGuiApplication::focusWindow(); }
 void activate(HWND target)
 {
-    auto* window = lookup(target);
-    if (!window || !manager || screenLocked()) return;
-    auto* front = manager->activeWindow();
-    if (!front || front == window || front->pid() == QCoreApplication::applicationPid()) window->requestActivate();
+    const auto window = lookup(target);
+    if (!window || screenLocked()) return;
+    const auto front = activeWindow();
+    if (!front || front->id == window->id || front->pid == QCoreApplication::applicationPid())
+        windows().request(window->id, desktop::WindowList::Action::Activate);
 }
 bool readsClipboardOnActivation(HWND) { return false; }
 bool reactivate(HWND) { return false; }
@@ -227,10 +216,10 @@ bool current(const SearchResult& row)
 Activation activate(const SearchResult& row)
 {
     if (!current(row)) return Activation::Gone;
-    auto* window=paste::targets.value(row.windowHandle).data();
-    if (!window || !window->isValid()) return Activation::Gone;
+    const auto window=paste::windows().byOrder(row.windowHandle);
+    if (!window) return Activation::Gone;
     if (paste::screenLocked()) return Activation::Refused;
-    window->requestActivate();
+    paste::windows().request(window->id,ws::desktop::WindowList::Action::Activate);
     return Activation::Switched;
 }
 }

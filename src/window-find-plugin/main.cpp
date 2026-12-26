@@ -393,7 +393,7 @@ int main(int argc,char** argv)
     QGuiApplication app(argc,argv);
     app.setDesktopFileName(QStringLiteral("org.linuxshun.window-find"));
     app.setQuitOnLastWindowClosed(false);
-    ws::plugins::desktop();
+    ws::plugins::windows();
 #else
 int main()
 {

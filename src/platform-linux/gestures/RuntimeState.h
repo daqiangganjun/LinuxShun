@@ -2,12 +2,11 @@
 // 手势运行时的内部状态，供 Runtime.cpp、Hotkeys.cpp、Power.cpp 共用。
 #include "Input.h"
 #include "Mouse.h"
-#include "gestures/gesture_keys.h"
 #include "desktop/Select.h"
+#include "desktop/ModifierKeys.h"
 #include "desktop/Session.h"
 #include "../plugins/Desktop.h"
 #include "../RemoteInput.h"
-#include <KWayland/Client/plasmawindowmanagement.h>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
@@ -15,10 +14,7 @@
 #include <QThread>
 #include <QPointer>
 #include <QUuid>
-#include <wayland-client.h>
 
-
-using namespace KWayland::Client;
 using namespace desktop;
 
 using namespace Qt::StringLiterals;
@@ -43,12 +39,9 @@ public:
     std::function<void()> closeBar;
     Notify tell;
     std::function<void()> denied,pointerDenied;
-    QPointer<PlasmaWindowManagement> windows;
-    QMap<HWND,QPointer<PlasmaWindow>> handles;
-    QMap<QByteArray,HWND> ids;
-    uintptr_t nextId=0;
-    wl_registry* registry=nullptr;
-    org_kde_kwin_keystate* keyboard=nullptr;
+    ws::desktop::WindowList& windows=ws::plugins::windows();
+    ws::desktop::ModifierKeys& keyboard=ws::desktop::get<ws::desktop::ModifierKeys>();
+    QMap<HWND,QByteArray> handles;
     std::unique_ptr<QObject> activity;
     QTimer pulse;
     HWND__ shortcuts;
@@ -62,28 +55,21 @@ public:
         next->doubleDistance=qGuiApp->styleHints()->mouseDoubleClickDistance();
         next->doubleTime=qGuiApp->styleHints()->mouseDoubleClickInterval();
         for (auto s:qGuiApp->screens()) next->screens<<s->geometry();
-        next->initialized=windows && keyboard;
-        if (windows) {
-            const auto active=windows->activeWindow();
-            auto& desktop=ws::plugins::desktop();
-            for (auto w:desktop.windows()) {
-                if (!w->isValid() || w->uuid().isEmpty()) continue;
-                auto& handle=ids[w->uuid()];
-                if (!handle) handle=reinterpret_cast<HWND>(++nextId);
-                handles[handle]=w;
-                const bool here=desktop.here(w);
-                auto id=w->appId().toLower();
-                bool usable=here && !w->isMinimized() && !w->skipTaskbar() && !id.isEmpty()
-                    && id!=u"org.kde.plasmashell" && id!=u"plasmashell" && id!=u"org.kde.kscreenlocker" && w->pid();
-                next->windows.insert(handle,{w->uuid(),id,w->pid(),w->geometry(),w->isFullscreen(),usable});
-                if (here && !w->isMinimized()) next->stacking.append(handle);
-                if (w==active && w->isActive() && usable) next->active=handle;
-            }
-            for (auto it=ids.begin();it!=ids.end();) {
-                if (next->windows.contains(it.value())) {++it;continue;}
-                handles.remove(it.value());
-                it=ids.erase(it);
-            }
+        next->initialized=windows.support() && keyboard.support();
+        using Info=ws::desktop::WindowInfo;
+        handles.clear();
+        for (const auto& w:windows.windows()) {
+            if (w.id.isEmpty()) continue;
+            const auto handle=reinterpret_cast<HWND>(uintptr_t(w.order));
+            handles[handle]=w.id;
+            const bool here=ws::plugins::here(w);
+            const bool minimized=w.flags & Info::Minimized;
+            auto id=w.app.toLower();
+            bool usable=here && !minimized && !(w.flags & Info::SkipTaskbar) && !id.isEmpty()
+                && id!=u"org.kde.plasmashell" && id!=u"plasmashell" && id!=u"org.kde.kscreenlocker" && w.pid;
+            next->windows.insert(handle,{w.id,id,DWORD(w.pid),w.frame,bool(w.flags & Info::FullScreen),usable});
+            if (here && !minimized) next->stacking.append(handle);
+            if ((w.flags & Info::Active) && usable) next->active=handle;
         }
         next->windows.insert(desktop::shellSurface,{{},u"org.kde.plasmashell"_s,1,{},false,true});
         auto previous=sharedContext->view.exchange(next);
@@ -94,66 +80,36 @@ public:
             desktop::invalidateSelection();desktop::dismissBar();
         }
     }
+    // 修饰键到手势用的虚拟键码。
+    static int virtualKey(Qt::Key key)
+    {
+        switch (key) {
+        case Qt::Key_Alt: return VK_MENU;
+        case Qt::Key_Control: return VK_CONTROL;
+        case Qt::Key_Shift: return VK_SHIFT;
+        case Qt::Key_Meta: return VK_LWIN;
+        case Qt::Key_AltGr: return 0xa5;
+        default: return 0;
+        }
+    }
     Runtime()
     {
-        auto* wayland=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-        if (wayland) {
-            auto& desktop=ws::plugins::desktop();
-            windows=desktop.wm;
-            if (windows) {
-                connect(windows,&PlasmaWindowManagement::showingDesktopChanged,this,&Runtime::refresh);
-                connect(windows,&PlasmaWindowManagement::activeWindowChanged,this,&Runtime::refresh);
-                connect(windows,&PlasmaWindowManagement::stackingOrderUuidsChanged,this,&Runtime::refresh);
-                auto watch=[this](PlasmaWindow* w){
-                    connect(w,&PlasmaWindow::fullscreenChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::minimizedChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::geometryChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::appIdChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::skipTaskbarChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::plasmaVirtualDesktopEntered,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::plasmaVirtualDesktopLeft,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::unmapped,this,&Runtime::refresh);
-                };
-                for (auto w:windows->windows()) watch(w);
-                connect(windows,&PlasmaWindowManagement::windowCreated,this,[this,watch](PlasmaWindow* w){
-                    watch(w);
-                    refresh();
-                });
-            }
-            if (desktop.desktops) {
-                auto subscribe=[this]{
-                    for (auto entry:ws::plugins::desktop().desktops->desktops()) {
-                        connect(entry,&PlasmaVirtualDesktop::activated,this,&Runtime::refresh,Qt::UniqueConnection);
-                        connect(entry,&PlasmaVirtualDesktop::deactivated,this,&Runtime::refresh,Qt::UniqueConnection);
-                    }
-                    refresh();
-                };
-                connect(desktop.desktops,&PlasmaVirtualDesktopManagement::done,this,subscribe);
-                subscribe();
-            }
-            registry=wl_display_get_registry(wayland->display());
-            static const wl_registry_listener globals{
-                [](void* p,wl_registry* reg,uint32_t id,const char* iface,uint32_t version){
-                    auto self=static_cast<Runtime*>(p);
-                    if (strcmp(iface,org_kde_kwin_keystate_interface.name) || version<5) return;
-                    self->keyboard=static_cast<org_kde_kwin_keystate*>(wl_registry_bind(reg,id,&org_kde_kwin_keystate_interface,5));
-                    static const org_kde_kwin_keystate_listener states{
-                        [](void*,org_kde_kwin_keystate*,uint32_t code,uint32_t value){
-                            if (code<3 || code>=8) return;
-                            const bool down=value==ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED;
-                            sharedContext->keys[modifiers[code]]=down;
-                            if (down) desktop::dismissBar();
-                        }};
-                    org_kde_kwin_keystate_add_listener(self->keyboard,&states,p);
-                    org_kde_kwin_keystate_fetchStates(self->keyboard);
-                },[](void*,wl_registry*,uint32_t){}};
-            wl_registry_add_listener(registry,&globals,this);
-        }
+        connect(&windows,&ws::desktop::WindowList::changed,this,&Runtime::refresh);
+        connect(&windows,&ws::desktop::WindowList::activeChanged,this,&Runtime::refresh);
+        connect(&keyboard,&ws::desktop::ModifierKeys::edge,this,[](Qt::Key key,bool down){
+            if (const int code=virtualKey(key)) sharedContext->keys[code]=down;
+            if (down) desktop::dismissBar();
+        });
+        const auto held=keyboard.held(); // 启动时已经按着的键
+        sharedContext->keys[VK_MENU]=bool(held & Qt::AltModifier);
+        sharedContext->keys[VK_CONTROL]=bool(held & Qt::ControlModifier);
+        sharedContext->keys[VK_SHIFT]=bool(held & Qt::ShiftModifier);
+        sharedContext->keys[VK_LWIN]=bool(held & Qt::MetaModifier);
         refresh();
         pulse.setInterval(70);
         connect(&pulse,&QTimer::timeout,this,[this]{
             sharedContext->guiBeat=GetTickCount64();
-            if (sharedContext->view.load()->initialized!=bool(windows && keyboard)) refresh();
+            if (sharedContext->view.load()->initialized!=bool(windows.support() && keyboard.support())) refresh();
         });
         connect(qGuiApp,&QGuiApplication::screenAdded,this,&Runtime::refresh);
         connect(qGuiApp,&QGuiApplication::screenRemoved,this,&Runtime::refresh);
@@ -165,11 +121,6 @@ public:
             emergencyStop(input);
             tell(L"已紧急停用手势。请在常规页点重新连接以恢复。");
         };
-    }
-    ~Runtime() override
-    {
-        if (keyboard) org_kde_kwin_keystate_destroy(keyboard);
-        if (registry) wl_registry_destroy(registry);
     }
     void bar(bool visible)
     {

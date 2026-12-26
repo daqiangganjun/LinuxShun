@@ -20,6 +20,27 @@ function(desktop_contract id source)
     set_tests_properties(contract_${id} PROPERTIES TIMEOUT 30)
 endfunction()
 
+# 没有合成器和总线的环境：后端要在 100 毫秒内说明不可用。
+function(desktop_contract_bare id)
+    add_test(NAME contract_${id}_bare COMMAND contract_${id} bare)
+    set_tests_properties(contract_${id}_bare PROPERTIES TIMEOUT 30 ENVIRONMENT "CONTRACT_BARE=1;QT_QPA_PLATFORM=offscreen;WAYLAND_DISPLAY=none;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent")
+endfunction()
+
+# 契约测试注入按键、指针用的协议。
+function(desktop_contract_input id)
+    set(xml "${repo}/build/deps/kde/usr/share/plasma-wayland-protocols/fake-input.xml")
+    set(dir "${CMAKE_CURRENT_BINARY_DIR}/input-${id}")
+    file(MAKE_DIRECTORY "${dir}")
+    add_custom_command(OUTPUT "${dir}/fake-input.h" "${dir}/fake-input.c"
+        COMMAND "${repo}/build/deps/kde/usr/bin/wayland-scanner" client-header "${xml}" "${dir}/fake-input.h"
+        COMMAND "${repo}/build/deps/kde/usr/bin/wayland-scanner" private-code "${xml}" "${dir}/fake-input.c"
+        DEPENDS "${xml}" VERBATIM)
+    target_sources(contract_${id} PRIVATE "${dir}/fake-input.h" "${dir}/fake-input.c")
+    target_include_directories(contract_${id} PRIVATE "${dir}")
+    target_include_directories(contract_${id} SYSTEM PRIVATE "${repo}/build/deps/kde/usr/include")
+    target_link_libraries(contract_${id} PRIVATE -l:libwayland-client.so.0)
+endfunction()
+
 set(capabilities hotkeys modifiers windows pointer overlays grab cast clipboard input session secrets shell files)
 foreach(capability IN LISTS capabilities)
     include(deps/${capability}.cmake)

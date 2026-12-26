@@ -1,10 +1,10 @@
 #include "Input.h"
 #include "desktop/Select.h"
 #include "desktop/Session.h"
+#include "desktop/Pointer.h"
 #include "Mouse.h"
 #include "Devices.h"
 #include "Grant.h"
-#include <QDBusContext>
 #include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusConnectionInterface>
@@ -16,7 +16,6 @@
 #include <QProcess>
 #include <QSocketNotifier>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -45,7 +44,7 @@ constexpr auto iface="org.kde.KWin.InputDeviceManager";
 class Hook;
 thread_local Hook* local=nullptr;
 QThread thread;
-class Hook final : public QObject,protected QDBusContext {
+class Hook final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface","org.linuxshun.Gestures")
 public:
@@ -62,7 +61,10 @@ public:
     QByteArray wire;
     std::array<uint32_t,KEY_CNT> down{};
     QMap<UINT_PTR,QTimer*> timers;
-    QString script,kwin,device,current;
+    // 在输入线程上单独建一个，界面卡顿时指针回报照常到达。
+    std::unique_ptr<ws::desktop::Pointer> watch=ws::desktop::detail::choose<ws::desktop::Pointer>();
+    QString device,current;
+    bool watching=false;
     bool remembered=false,reconnecting=false;
     std::deque<int64_t> attempts;
     QTimer again;
@@ -86,6 +88,9 @@ public:
         :shared(std::move(s)),hooks(std::move(callbacks)),feedback(std::move(report)),cancel(std::move(reset))
     {
         local=this;
+        setProperty("scriptName",u"linuxshun-gestures-%1"_s.arg(getpid()));
+        connect(watch.get(),&ws::desktop::Pointer::moved,this,&Hook::moved);
+        connect(watch.get(),&ws::desktop::Pointer::moving,this,&Hook::moving);
         auto bus=QDBusConnection::sessionBus();
         bus.connect(inputService,QString::fromLatin1(manager),QString::fromLatin1(iface),u"deviceRemoved"_s,this,SLOT(removed(QString)));
         bus.connect(inputService,QString::fromLatin1(manager),QString::fromLatin1(iface),u"deviceAdded"_s,this,SLOT(added(QString)));
@@ -240,7 +245,7 @@ public:
             const auto transport=QCoreApplication::applicationDirPath()+u"/gesture_device"_s;
             if (QFileInfo(transport).canonicalFilePath()!=transport || !QFileInfo(transport).isExecutable()) return;
             track();
-            if (script.isEmpty()) return;
+            if (!watching) return;
             helper.start(transport,QStringList{});
             beat.start();
             return;
@@ -259,7 +264,7 @@ public:
         }
 #endif
         track();
-        if (script.isEmpty()) {feedback(u"KWin 指针跟踪启动失败。请检查脚本接口与运行目录权限。"_s);return;}
+        if (!watching) {feedback(u"KWin 指针跟踪启动失败。请检查脚本接口与运行目录权限。"_s);return;}
 #ifdef GESTURE_FIXTURE
         helper.start(QCoreApplication::applicationDirPath()+u"/gesture_device"_s,QStringList{});
 #else
@@ -475,26 +480,28 @@ public slots:
     }
     Q_SCRIPTABLE void stall(){postUi([]{QThread::msleep(2000);});}
 #endif
-    Q_SCRIPTABLE void moving(const QString& id,bool active)
+private:
+    void moving(const QByteArray& id,bool active)
     {
-        if (!calledFromDBus() || message().service()!=kwin || !drag || QUuid(id)!=moveWindow) return;
+        if (!drag || QUuid(id)!=moveWindow) return;
         auto sent=Move::Submitted;
         if (!active) { *drag=Move::Finished;return; }
         // KWin 开始交互式移动后归还中键，随后由原始的松开事件结束拖动。
         if (drag->compare_exchange_strong(sent,Move::Active)) send({Kind::Replay,down[BTN_MIDDLE]});
     }
-    Q_SCRIPTABLE void moved(int x,int y,const QString& id)
+    void moved(const ws::desktop::Pointer::Sample& at)
     {
-        if (!calledFromDBus() || message().service()!=kwin || shared->locked) return;
+        if (shared->locked) return;
 #ifdef GESTURE_FIXTURE
         if (!tracking) qInfo("KWin pointer ready");
 #endif
+        const int x=at.pos.x(),y=at.pos.y();
         tracking=true;
         lastSample=GetTickCount64();
         auto v=shared->view.load();
         HWND hit=nullptr;
-        const auto uuid=QUuid(id);
-        if (id==u"shell") hit=shellSurface;
+        const auto uuid=QUuid(at.window);
+        if (at.window=="shell") hit=shellSurface;
         else if (!uuid.isNull()) for (auto w:v->stacking) {
             if (QUuid(v->windows.value(w).uuid)==uuid) {hit=w;break;}
         }
@@ -533,66 +540,20 @@ private slots:
 
 void Hook::track()
     {
-        auto bus=QDBusConnection::sessionBus();
-        kwin=bus.interface()->serviceOwner(u"org.kde.KWin"_s).value();
-        if (kwin.isEmpty() || !bus.registerObject(u"/Gestures"_s,this,QDBusConnection::ExportScriptableSlots)) return;
-        QTemporaryFile file(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)+u"/gesture-XXXXXX.js"_s);
-        if (!file.open()) {untrack();return;}
-        script=u"linuxshun-gestures-%1"_s.arg(getpid());
-        auto js=QString::fromLatin1(R"(
-const owner="%1";
-let alive=true;
-function moved() {
-    if (!alive) return;
-    const p=workspace.cursorPos;
-    const w=workspace.windowAt(p,1)[0];
-    const id=!w ? "" : w.desktopWindow || w.dock ? "shell" : w.specialWindow ? "" : String(w.internalId);
-    callDBus(owner,"/Gestures","org.linuxshun.Gestures","moved",Math.round(p.x),Math.round(p.y),id);
-}
-function observe(w) {
-    const report=function(active) {
-        if (alive) callDBus(owner,"/Gestures","org.linuxshun.Gestures","moving",String(w.internalId),active);
-    };
-    w.interactiveMoveResizeStarted.connect(function(){if (w.move) report(true);});
-    w.interactiveMoveResizeFinished.connect(function(){report(false);});
-}
-const watch=new QTimer();
-watch.interval=500;
-watch.timeout.connect(function(){
-    moved();
-    callDBus("org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","NameHasOwner",owner,function(active){
-        if (active) return;
-        alive=false;
-        workspace.cursorPosChanged.disconnect(moved);
-        watch.stop();
-        callDBus("org.kde.KWin","/Scripting","org.kde.kwin.Scripting","unloadScript","%2");
-    });
-});
-watch.start();
-workspace.cursorPosChanged.connect(moved);
-workspace.windowActivated.connect(moved);
-workspace.windowAdded.connect(observe);
-workspace.windowAdded.connect(moved);
-workspace.windowRemoved.connect(moved);
-workspace.windowList().forEach(observe);
-moved();
-)").arg(bus.baseService(),script).toUtf8();
-        if (file.write(js)!=js.size() || !file.flush()) {script.clear();untrack();return;}
-        QDBusInterface scripting(u"org.kde.KWin"_s,u"/Scripting"_s,u"org.kde.kwin.Scripting"_s);
-        QDBusReply<int> number=scripting.call(u"loadScript"_s,file.fileName(),script);
-        if (!number.isValid() || number.value()<0) {qWarning("KWin gesture cursor script unavailable");untrack();return;}
-        QDBusInterface runner(u"org.kde.KWin"_s,u"/Scripting/Script%1"_s.arg(number.value()),u"org.kde.kwin.Script"_s);
-        auto result=runner.call(u"run"_s);
-        if (result.type()==QDBusMessage::ErrorMessage) {qWarning()<<"Cursor script:"<<result.errorName();untrack();}
+#ifdef GESTURE_FIXTURE
+        if (!QDBusConnection::sessionBus().registerObject(u"/Gestures"_s,this,QDBusConnection::ExportScriptableSlots)) return;
+#endif
+        watch->track(this,true);
+        watching=bool(watch->support());
+        if (!watching) untrack();
     }
 void Hook::untrack()
     {
-        if (!script.isEmpty()) {
-            QDBusInterface scripting(u"org.kde.KWin"_s,u"/Scripting"_s,u"org.kde.kwin.Scripting"_s);
-            scripting.call(QDBus::NoBlock,u"unloadScript"_s,script);
-            script.clear();
-        }
+        watch->track(this,false);
+        watching=false;
+#ifdef GESTURE_FIXTURE
         QDBusConnection::sessionBus().unregisterObject(u"/Gestures"_s);
+#endif
         tracking=accepted=pendingCheck=reported=false;
         ++checkId;
         device.clear();

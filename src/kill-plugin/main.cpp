@@ -206,7 +206,7 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     app.setDesktopFileName(QStringLiteral("org.linuxshun.kill"));
-    ws::plugins::desktop();
+    ws::plugins::windows();
 #else
 int main()
 {

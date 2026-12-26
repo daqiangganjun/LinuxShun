@@ -5,6 +5,8 @@
 #include <QList>
 #include <QRect>
 
+#include <optional>
+
 namespace ws::desktop {
 
 struct WindowInfo {
@@ -15,6 +17,8 @@ struct WindowInfo {
     qint64 pid = 0;
     QRect frame; // 逻辑坐标
     quint32 flags = 0;
+    QRect client; // 不含边框的区域，不知道时为空
+    quint64 order = 0; // 出现次序，单调递增且不复用
 };
 
 // 窗口列表与操作。
@@ -30,6 +34,20 @@ public:
     virtual QList<WindowInfo> windows() const = 0; // 顶层在前；任意线程可取快照
     virtual bool request(const QByteArray& id, Action action, const QString& activationToken = {}) = 0;
     virtual void showDesktop(bool on) = 0;
+    virtual bool showingDesktop() const { return false; }
+    virtual void sync() {} // 等到桌面已发来的状态都处理完，只在界面线程调用
+    std::optional<WindowInfo> window(const QByteArray& id) const
+    {
+        for (auto& info : windows())
+            if (info.id == id) return info;
+        return {};
+    }
+    std::optional<WindowInfo> byOrder(quint64 order) const
+    {
+        for (auto& info : windows())
+            if (info.order == order) return info;
+        return {};
+    }
 signals:
     void changed();
     void activeChanged(const QByteArray& id);

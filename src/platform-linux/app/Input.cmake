@@ -14,8 +14,8 @@ function(client_protocol target name xml)
 endfunction()
 
 target_sources(linuxshun PRIVATE ModifierInput.cpp)
+target_link_libraries(linuxshun PRIVATE desktop_modifiers)
 winshun_recorder_keys(linuxshun)
-client_protocol(linuxshun keystate "${protocols}/keystate.xml")
 target_link_libraries(linuxshun PRIVATE -l:libwayland-client.so.0)
 
 add_executable(nested_input NestedInput.cpp)

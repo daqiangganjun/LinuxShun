@@ -27,7 +27,7 @@ public:
     static std::vector<Candidate<ScreenGrab>> candidates();
     static std::unique_ptr<ScreenGrab> none(Support why);
     enum Feature { Silent = 1, PerScreen = 2, ChooseCursor = 4, HideOwnWindows = 8 };
-    // done 恰好一次，在界面线程。
+    // done 恰好一次，在调用线程（界面线程或自带事件循环的线程）；返回前就可能已经调用。
     virtual void grab(const QList<QScreen*>& screens, bool cursor, bool hideOwn,
                       std::function<void(QList<Shot>, Support)> done) = 0;
 };

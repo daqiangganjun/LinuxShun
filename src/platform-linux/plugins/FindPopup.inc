@@ -100,7 +100,7 @@ struct PopupController::Impl : QObject {
     Access scan;
     PopupLayout metrics;
     std::unique_ptr<Layer> panel, mark;
-    QPointer<PlasmaWindow> target;
+    std::optional<WindowInfo> target; // 打开时及最近一次变化后的状态
     QTimer preview;
     QString issue;
     QRect position;
@@ -121,8 +121,8 @@ struct PopupController::Impl : QObject {
         scan={};
         view.targets.clear();
         view.matches.clear();
-        if (target) disconnect(target,nullptr,this,nullptr);
-        target=nullptr;
+        disconnect(&windows(),nullptr,this,nullptr);
+        target.reset();
     }
     void refresh(bool rematch)
     {
@@ -136,7 +136,7 @@ struct PopupController::Impl : QObject {
         view.scrollTop=std::clamp(view.scrollTop,std::max(0,view.selectedRow-7),view.selectedRow);
         metrics=layout(view);
         auto work=panel->screen()->availableGeometry();
-        auto frame=target?target->geometry():work;
+        auto frame=target?target->frame:work;
         const auto rect=computePopupRect(Mode::Window,{},edges(frame),edges(work),metrics.width,metrics.height);
         position=box(rect);
         panel->place(position);
@@ -148,13 +148,13 @@ struct PopupController::Impl : QObject {
     }
     void highlight()
     {
-        if (!panel || !target || view.matches.empty() || !desktop().here(target)) return;
+        if (!panel || !target || view.matches.empty() || !here(*target)) return;
         auto selected=view.matches[view.selectedRow].targetIndex;
         if (attempts++==0) scan.prepare(selected);
         if (!view.look.highlight) return;
-        QRect client=target->clientGeometry();
-        if (client.isEmpty()) client=target->geometry();
-        auto bounds=scan.bounds(selected,client,target->appId());
+        QRect client=target->client;
+        if (client.isEmpty()) client=target->frame;
+        auto bounds=scan.bounds(selected,client,target->app);
         auto* screen=panel->screen();
         bounds=bounds.intersected(screen->geometry());
         if (bounds.isEmpty()) {
@@ -183,12 +183,12 @@ struct PopupController::Impl : QObject {
     {
         if (view.matches.empty() || !target) return;
         auto index=view.matches[view.selectedRow].targetIndex;
-        if (!desktop().here(target) || !scan.activate(index,actionFor(view.targets[index].kind,secondary))) {
+        if (!here(*target) || !scan.activate(index,actionFor(view.targets[index].kind,secondary))) {
             issue=zh()?QStringLiteral("控件不可用或拒绝了辅助功能操作，请重新定位"):QStringLiteral("Control unavailable or action refused. Scan again");
             panel->update();
             return;
         }
-        if (target) target->requestActivate();
+        if (target) windows().request(target->id,ws::desktop::WindowList::Action::Activate);
         dismiss();
     }
     void open(HWND root)
@@ -197,26 +197,30 @@ struct PopupController::Impl : QObject {
         view.query=std::exchange(initial,{});
         view.filter=Filter::All;
         target=windowOf(root);
-        auto* s=target?qGuiApp->screenAt(target->geometry().center()):nullptr;
+        auto* s=target?qGuiApp->screenAt(target->frame.center()):nullptr;
         panel=std::make_unique<Layer>(s?s:qGuiApp->primaryScreen(),true,true);
         panel->installEventFilter(this);
         panel->shadowRadius=view.look.rounded?8:0;
         panel->draw=[this](QPainter& p) { paint(p,view,metrics,issue); };
         view.scanning=true;
         refresh(true);
-        if (target) {
-            connect(target,&PlasmaWindow::geometryChanged,this,[this]{ refresh(false); });
-            connect(target,&PlasmaWindow::clientGeometryChanged,this,[this]{ refresh(false); });
-            connect(target,&PlasmaWindow::unmapped,this,&Impl::dismiss);
-            connect(target,&PlasmaWindow::minimizedChanged,this,&Impl::dismiss);
-        }
+        if (target) connect(&windows(),&ws::desktop::WindowList::changed,this,&Impl::follow);
         QTimer::singleShot(0,this,[this,round=generation] {
             if (generation!=round) return;
-            scan.scan(target?target->pid():0,target?target->title():QString(),zh());
+            scan.scan(target?target->pid:0,target?target->title:QString(),zh());
             view.scanning=false;
             view.targets=scan.targets;
             refresh(true);
         });
+    }
+    void follow()
+    {
+        if (!target) return;
+        const auto now=windows().window(target->id);
+        if (!now || (now->flags & WindowInfo::Minimized)!=(target->flags & WindowInfo::Minimized)) return dismiss();
+        const bool moved=now->frame!=target->frame || now->client!=target->client;
+        target=now;
+        if (moved) refresh(false);
     }
     bool eventFilter(QObject* watched,QEvent* ev) override
     {

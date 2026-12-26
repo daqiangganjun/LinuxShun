@@ -15,7 +15,7 @@ using namespace Qt::StringLiterals;
 namespace desktop {
 void watchPrograms(QObject*)
 {
-    if (qGuiApp->platformName()==u"wayland") ws::plugins::desktop();
+    if (qGuiApp->platformName()==u"wayland") ws::plugins::windows();
 }
 QString programId(const QString& path)
 {
@@ -24,10 +24,10 @@ QString programId(const QString& path)
     const QString executable=info.canonicalFilePath();
     if (!info.isExecutable() || executable.isEmpty() || !info.isFile()) return {};
     QSet<QString> ids;
-    if (qGuiApp->platformName()==u"wayland") for (auto w:ws::plugins::desktop().windows()) {
-        if (w->isValid() && w->pid() && !w->appId().isEmpty() &&
-            QFileInfo(u"/proc/%1/exe"_s.arg(w->pid())).canonicalFilePath()==executable)
-            ids.insert(w->appId().toLower());
+    if (qGuiApp->platformName()==u"wayland") for (const auto& w:ws::plugins::windows().windows()) {
+        if (w.pid && !w.app.isEmpty() &&
+            QFileInfo(u"/proc/%1/exe"_s.arg(w.pid)).canonicalFilePath()==executable)
+            ids.insert(w.app.toLower());
     }
     if (!ids.isEmpty()) return ids.size()==1?*ids.begin():QString{};
     for (const auto& dir:QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
@@ -43,9 +43,9 @@ QString programId(const QString& path)
 QStringList programs()
 {
     QStringList result;
-    if (qGuiApp->platformName()==u"wayland") for (auto w:ws::plugins::desktop().windows()) {
-        if (w->isValid() && w->pid()!=getpid() && !w->appId().isEmpty() && !w->skipTaskbar())
-            result.append(w->appId().toLower());
+    if (qGuiApp->platformName()==u"wayland") for (const auto& w:ws::plugins::windows().windows()) {
+        if (w.pid!=getpid() && !w.app.isEmpty() && !(w.flags&ws::plugins::WindowInfo::SkipTaskbar))
+            result.append(w.app.toLower());
     }
     result.removeDuplicates();
     return result;

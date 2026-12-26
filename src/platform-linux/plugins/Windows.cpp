@@ -1,60 +1,39 @@
 #include "Desktop.h"
 #include "Unsupported.h"
-#include <KWayland/Client/registry.h>
-#include <wayland-client.h>
 
 namespace ws::plugins {
-Desktop& desktop()
-{
-    static QPointer<Desktop> instance;
-    if (!instance) instance = new Desktop(qGuiApp);
-    return *instance;
+namespace {
+quint64 last = 0;
 }
-
-Desktop::Desktop(QObject* parent) : QObject(parent)
+ws::desktop::WindowList& windows()
 {
-    auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    if (!wayland) return;
-    auto* registry = new Registry(this);
-    connect(registry, &Registry::plasmaWindowManagementAnnounced, this, [this, registry](uint32_t id, uint32_t v) {
-        wm = registry->createPlasmaWindowManagement(id, v, registry);
-        connect(wm, &PlasmaWindowManagement::activeWindowChanged, this, [this] {
-            auto* w = wm->activeWindow();
-            if (w && !w->skipTaskbar() && w->pid() != QCoreApplication::applicationPid()) last = w;
+    static ws::desktop::WindowList* list = nullptr;
+    auto& current = ws::desktop::get<ws::desktop::WindowList>();
+    if (list != &current) {
+        list = &current;
+        QObject::connect(list, &ws::desktop::WindowList::activeChanged, list, [] {
+            const auto w = activeWindow();
+            if (w && !(w->flags & WindowInfo::SkipTaskbar) && w->pid != QCoreApplication::applicationPid()) last = w->order;
         });
-    });
-    connect(registry, &Registry::plasmaVirtualDesktopManagementAnnounced, this, [this, registry](uint32_t id, uint32_t v) {
-        desktops = registry->createPlasmaVirtualDesktopManagement(id, v, registry);
-    });
-    registry->create(wayland->display());
-    registry->setup();
-    // 注册表、管理器、窗口及桌面的初始属性分三次到达。
-    for (int i = 0; i < 3; ++i) {
-        if (wl_display_roundtrip(wayland->display()) < 0) break;
-        if (wm) QCoreApplication::sendPostedEvents(wm, QEvent::MetaCall);
+        list->sync();
+        if (!list->support()) unsupported("KWin plasma window management (check the installed desktop file)");
     }
-    if (!wm) unsupported("KWin plasma window management (check the installed desktop file)");
+    return current;
 }
-bool Desktop::here(PlasmaWindow* w) const
+std::optional<WindowInfo> activeWindow()
 {
-    if (!wm || wm->isShowingDesktop() || !w || w->isMinimized()) return false;
-    if (w->isOnAllDesktops() || w->plasmaVirtualDesktops().isEmpty()) return true;
-    if (desktops)
-        for (auto* d : desktops->desktops())
-            if (d->isActive()) return w->plasmaVirtualDesktops().contains(d->id());
-    return false;
+    for (auto& w : windows().windows())
+        if (w.flags & WindowInfo::Active) return w;
+    return {};
 }
-bool Desktop::fullScreen() const
+bool here(const WindowInfo& w)
 {
-    auto* w = wm ? wm->activeWindow() : nullptr;
-    return here(w) && w->isFullscreen();
+    return !windows().showingDesktop() && !(w.flags & WindowInfo::Minimized) && (w.flags & WindowInfo::OnThisDesktop);
 }
-QList<PlasmaWindow*> Desktop::windows() const
+bool fullScreen()
 {
-    if (!wm) return {};
-    auto list = wm->windows();
-    const auto order = wm->stackingOrderUuids();
-    std::ranges::stable_sort(list, std::greater<>(), [&](PlasmaWindow* w) { return order.indexOf(w->uuid()); });
-    return list;
+    const auto w = activeWindow();
+    return w && here(*w) && (w->flags & WindowInfo::FullScreen);
 }
+quint64 lastExternal() { windows(); return last; }
 }

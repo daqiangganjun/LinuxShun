@@ -71,7 +71,8 @@ class Source {
     std::unique_ptr<Impl> d;
 public:
     // 给了 sink 时每帧在 PipeWire 线程交给它（画面只在回调期间有效），不再用 next()。
-    explicit Source(const Options&, std::function<void(const QImage&)> sink = {});
+    // remote 是门户给的 PipeWire 描述符（不接管）；crop 是画面中要保留的部分（0 到 1）。
+    explicit Source(const Options&, std::function<void(const QImage&)> sink = {}, int remote = -1, QRectF crop = {});
     bool lost() const;
     ~Source();
     QImage* next();

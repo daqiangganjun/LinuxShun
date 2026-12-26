@@ -4,6 +4,7 @@
 #include <QScopeGuard>
 #include <deque>
 #include <mutex>
+#include <fcntl.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/param/audio/format-utils.h>
@@ -17,10 +18,13 @@ struct Feed {
     pw_thread_loop* loop = nullptr;
     pw_stream* stream = nullptr;
     std::atomic<bool> failed{false}, started{false}, closing{false};
+    pw_context* context = nullptr; // 只在用别人给的描述符时自建
+    pw_core* core = nullptr;
+    spa_hook listener{};
     std::mutex mutex;
     virtual void frame(spa_buffer*)=0;
     virtual void format(const spa_pod*) {}
-    void connect(pw_properties* props, uint32_t node, const spa_pod* param, bool automatic)
+    void connect(pw_properties* props, uint32_t node, const spa_pod* param, bool automatic, int remote = -1)
     {
         static std::once_flag once;
         std::call_once(once,[]{ pw_init(nullptr,nullptr); });
@@ -54,7 +58,15 @@ struct Feed {
             };
             return e;
         }();
-        stream = pw_stream_new_simple(pw_thread_loop_get_loop(loop),"LinuxShun",props,&events,this);
+        if (remote<0) stream = pw_stream_new_simple(pw_thread_loop_get_loop(loop),"LinuxShun",props,&events,this);
+        else {
+            context = pw_context_new(pw_thread_loop_get_loop(loop),nullptr,0);
+            // 连接会接管描述符，复制一份给它。
+            if (context) core = pw_context_connect_fd(context,fcntl(remote,F_DUPFD_CLOEXEC,3),nullptr,0);
+            if (core) stream = pw_stream_new(core,"LinuxShun",props);
+            else pw_properties_free(props);
+            if (stream) pw_stream_add_listener(stream,&listener,&events,this);
+        }
         if (!stream) throw Failure{u"PipeWire connection"_s,-EIO};
         auto flags = pw_stream_flags(PW_STREAM_FLAG_MAP_BUFFERS|PW_STREAM_FLAG_AUTOCONNECT);
         if (!automatic) flags=pw_stream_flags(flags|PW_STREAM_FLAG_DONT_RECONNECT);
@@ -72,6 +84,11 @@ struct Feed {
         closing=true;
         pw_thread_loop_stop(loop);
         if (stream) pw_stream_destroy(stream);
+        if (core) pw_core_disconnect(core);
+        if (context) pw_context_destroy(context);
+        stream=nullptr;
+        core=nullptr;
+        context=nullptr;
         pw_thread_loop_destroy(loop);
         loop=nullptr;
     }
@@ -88,6 +105,9 @@ struct Source::Impl : Feed {
     QString ink;
     bool metadata=false;
     std::function<void(const QImage&)> sink;
+    QRectF crop;
+    QPoint origin; // crop 左上角在流画面中的像素位置
+    int remote=-1;
     explicit Impl(const Options& o) : wanted(o.region.size()), ink(o.overlayFile), metadata(o.cursor && o.cursorTrail) {}
     ~Impl() override { close(); }
     void open(const Options& o)
@@ -104,7 +124,7 @@ struct Source::Impl : Feed {
                 SPA_VIDEO_FORMAT_BGRA,SPA_VIDEO_FORMAT_RGBx,SPA_VIDEO_FORMAT_RGBA),
             SPA_FORMAT_VIDEO_maxFramerate,SPA_POD_Fraction(&fps)));
         connect(pw_properties_new(PW_KEY_MEDIA_TYPE,"Video",PW_KEY_MEDIA_CATEGORY,"Capture",
-            PW_KEY_MEDIA_ROLE,"Screen",nullptr),o.node,format,false);
+            PW_KEY_MEDIA_ROLE,"Screen",nullptr),o.node,format,false,remote);
     }
     void format(const spa_pod* pod) override
     {
@@ -154,7 +174,13 @@ struct Source::Impl : Feed {
             failed=true;
             return;
         }
-        QImage image(static_cast<const uchar*>(source.data)+chunk->offset,width,height,chunk->stride,QImage::Format_RGB32);
+        const QRect keep=crop.isEmpty() ? QRect(0,0,width,height)
+            : QRect(qRound(crop.x()*width),qRound(crop.y()*height),qRound(crop.width()*width),qRound(crop.height()*height))
+                .intersected(QRect(0,0,width,height));
+        if (keep.isEmpty()) return;
+        origin=keep.topLeft();
+        QImage image(static_cast<const uchar*>(source.data)+chunk->offset+qsizetype(keep.y())*chunk->stride+keep.x()*4,
+            keep.width(),keep.height(),chunk->stride,QImage::Format_RGB32);
         const bool rgb=info.format==SPA_VIDEO_FORMAT_RGBx || info.format==SPA_VIDEO_FORMAT_RGBA;
         if (sink) {
             if (rgb) sink(image.rgbSwapped());
@@ -164,9 +190,12 @@ struct Source::Impl : Feed {
         latest=rgb ? image.rgbSwapped() : image.copy();
     }
 };
-Source::Source(const Options& o, std::function<void(const QImage&)> sink) : d(std::make_unique<Impl>(o))
+Source::Source(const Options& o, std::function<void(const QImage&)> sink, int remote, QRectF crop)
+    : d(std::make_unique<Impl>(o))
 {
     d->sink=std::move(sink);
+    d->remote=remote;
+    d->crop=crop;
     d->open(o);
 }
 Source::~Source() = default;
@@ -181,7 +210,7 @@ QImage* Source::next()
         if (!d->latest.isNull()) d->cached=std::exchange(d->latest,{});
         if (d->cached.isNull()) return nullptr;
         bitmap=d->shape;
-        cursor=d->at;
+        cursor=d->at-d->origin;
         pos=cursor-d->hotspot;
     }
     d->current=d->cached;

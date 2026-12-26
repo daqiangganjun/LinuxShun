@@ -1,6 +1,7 @@
 #include "Desktop.h"
 #include <KGlobalAccel>
 #include <KWayland/Client/fakeinput.h>
+#include <KWayland/Client/plasmavirtualdesktop.h>
 #include <KWayland/Client/registry.h>
 #include <wayland-client.h>
 #include <linux/input-event-codes.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 
 using namespace ws::plugins;
+using namespace KWayland::Client;
 using namespace Qt::StringLiterals;
 namespace {
 void report(const char* s) { puts(s); fflush(stdout); }
@@ -41,9 +43,13 @@ int main(int argc, char** argv)
     QGuiApplication app(argc,argv);
     app.setQuitOnLastWindowClosed(false);
     app.setDesktopFileName(u"org.linuxshun.PluginFixture"_s);
-    auto& desk = desktop();
-    if (!desk.wm || !desk.desktops) return 3;
+    auto& desk = windows();
+    if (!desk.support()) return 3;
     Registry registry;
+    PlasmaVirtualDesktopManagement* spaces = nullptr;
+    QObject::connect(&registry,&Registry::plasmaVirtualDesktopManagementAnnounced,[&](uint32_t id,uint32_t v) {
+        spaces = registry.createPlasmaVirtualDesktopManagement(id,v,&registry);
+    });
     FakeInput* inputDevice = nullptr;
     QObject::connect(&registry,&Registry::fakeInputAnnounced,[&](uint32_t id,uint32_t v) {
         inputDevice = registry.createFakeInput(id,v,&registry);
@@ -52,8 +58,8 @@ int main(int argc, char** argv)
     auto* display = app.nativeInterface<QNativeInterface::QWaylandApplication>()->display();
     registry.create(display);
     registry.setup();
-    wl_display_roundtrip(display);
-    if (!inputDevice) return 4;
+    for (int i = 0; i < 3; ++i) wl_display_roundtrip(display);
+    if (!inputDevice || !spaces) return 4;
     Target a(u"Editor 713"_s), b(u"Browser 829"_s);
     a.show();
     QAction shortcut;
@@ -65,7 +71,7 @@ int main(int argc, char** argv)
     QObject::connect(&input,&QSocketNotifier::activated,[&] {
         char cmd;
         if (read(0,&cmd,1) != 1) return app.quit();
-        const auto desktops = desk.desktops->desktops();
+        const auto desktops = spaces->desktops();
         switch (cmd) {
         case 'h': inputDevice->requestKeyboardKeyPress(KEY_ESC); break;
         case 'u': inputDevice->requestKeyboardKeyRelease(KEY_ESC); break;
@@ -79,14 +85,15 @@ int main(int argc, char** argv)
         case 'n': a.showNormal(); a.requestActivate(); break;
         case 'r': a.resize(640,410); break;
         case 'f': a.showFullScreen(); break;
-        case 'd': desk.desktops->requestCreateVirtualDesktop(u"Additional"_s,1); break;
+        case 'd': spaces->requestCreateVirtualDesktop(u"Additional"_s,1); break;
         case '1': if (desktops.isEmpty()) return report("missing"); desktops.front()->requestActivate(); break;
         case '2': if (desktops.size()<2) return report("missing"); desktops[1]->requestActivate(); break;
         case '?':
-            for (auto* w : desk.windows()) if (w->title() == a.title()) {
-                const auto g = w->geometry();
+            for (const auto& w : desk.windows()) if (w.title == a.title()) {
+                const auto g = w.frame;
                 printf("%d %d %d %d %d %d %d %d\n",g.x(),g.y(),g.width(),g.height(),
-                    int(w->isKeepAbove()),int(w->isMinimized()),int(w->isFullscreen()),int(desk.here(w)));
+                    int(bool(w.flags & WindowInfo::KeepAbove)),int(bool(w.flags & WindowInfo::Minimized)),
+                    int(bool(w.flags & WindowInfo::FullScreen)),int(here(w)));
                 fflush(stdout);
                 return;
             }

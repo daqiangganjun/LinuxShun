@@ -1,87 +1,97 @@
 namespace ws::integration {
+using desktop::WindowInfo;
 Front front()
 {
-    auto* active = paste::manager ? paste::manager->activeWindow() : nullptr;
-    if (!active || !active->isValid() || !active->isActive() || active->isMinimized()
-        || active->uuid().isEmpty() || paste::screenLocked()) return {};
-    return {active->pid(), active->uuid(), active->appId(),bool(active->parentWindow())};
+    const auto active = paste::activeWindow();
+    if (!active || (active->flags & WindowInfo::Minimized) || active->id.isEmpty() || paste::screenLocked()) return {};
+    return {active->pid, active->id, active->app, !active->parent.isEmpty()};
 }
 
 QByteArray parentProgram()
 {
-    auto* active = paste::manager ? paste::manager->activeWindow() : nullptr;
+    const auto active = paste::activeWindow();
     if (!active) return {};
-    auto parent = active->parentWindow();
-    return (parent && parent->isValid() ? parent->appId() : active->appId()).toUtf8();
-}
-
-namespace {
-paste::PlasmaWindow* window(const QByteArray& uuid)
-{
-    if (paste::manager)
-        for (auto* item : paste::manager->windows())
-            if (item->isValid() && item->uuid()==uuid) return item;
-    return nullptr;
-}
+    const auto parent = paste::windows().window(active->parent);
+    return (parent ? parent->app : active->app).toUtf8();
 }
 
 QRect frameOf(const QByteArray& uuid)
 {
-    auto* found=window(uuid);
-    return found ? found->geometry() : QRect();
+    const auto found = paste::windows().window(uuid);
+    return found ? found->frame : QRect();
 }
 
 void follow(const QByteArray& uuid,QObject* context,std::function<void(QRect)> moved,std::function<void()> closed)
 {
-    auto* found=window(uuid);
+    const auto found = paste::windows().window(uuid);
     if (!found) return;
-    QObject::connect(found,&paste::PlasmaWindow::geometryChanged,context,[found,moved=std::move(moved)]{ moved(found->geometry()); });
-    QObject::connect(found,&paste::PlasmaWindow::unmapped,context,std::move(closed));
+    auto* link = new QObject(context);
+    QObject::connect(&paste::windows(),&desktop::WindowList::changed,link,
+        [uuid,link,last=found->frame,moved=std::move(moved),closed=std::move(closed)]() mutable {
+            const auto now = paste::windows().window(uuid);
+            if (!now) {
+                QObject::disconnect(&paste::windows(),nullptr,link,nullptr);
+                link->deleteLater();
+                closed();
+            } else if (now->frame != last) {
+                last = now->frame;
+                moved(last);
+            }
+        });
 }
 
 void activateDialog(const QByteArray& uuid)
 {
-    if (auto* found=window(uuid); found && !paste::screenLocked()) found->requestActivate();
+    if (!paste::screenLocked()) paste::windows().request(uuid, desktop::WindowList::Action::Activate);
 }
 
 QList<qint64> dolphinProcesses()
 {
     QList<qint64> processes;
-    if (!paste::manager || paste::screenLocked()) return processes;
-    for (auto* window : paste::manager->windows())
-        if (window->isValid() && (window->appId()==u"org.kde.dolphin" || window->appId()==u"dolphin")
-            && !processes.contains(window->pid())) processes.append(window->pid());
+    if (paste::screenLocked()) return processes;
+    for (const auto& window : paste::windows().windows())
+        if ((window.app==u"org.kde.dolphin" || window.app==u"dolphin") && !processes.contains(window.pid))
+            processes.append(window.pid);
     return processes;
 }
 
 void returnFocus()
 {
-    if (!paste::manager || paste::screenLocked()) return;
-    for (auto* window : paste::manager->windows())
-        if (window->isValid() && !window->isMinimized() && window->uuid()==paste::lastExternal) return window->requestActivate();
+    if (paste::screenLocked()) return;
+    for (const auto& window : paste::windows().windows())
+        if (!(window.flags & WindowInfo::Minimized) && window.id==paste::lastExternal) {
+            paste::windows().request(window.id, desktop::WindowList::Action::Activate);
+            return;
+        }
 }
 
 void observe(QObject* observer, std::function<void()> change)
 {
-    if (!paste::manager) {
+    if (!paste::keyboard) {
         paste::whenReady=[observer=QPointer(observer),change=std::move(change)]{
             if (observer) observe(observer,change);
         };
         return;
     }
-    if (paste::keyboard)
-        QObject::connect(paste::keyboard, &RemoteInput::changed, observer, change);
-    auto watch=[observer,change](paste::PlasmaWindow* window) {
-        auto update=[window,change] {
-            if (paste::manager && paste::manager->activeWindow()==window) change();
-        };
-        QObject::connect(window,&paste::PlasmaWindow::parentWindowChanged,observer,update);
-        QObject::connect(window,&paste::PlasmaWindow::appIdChanged,observer,update);
-        if (window->parentWindow()) update();
+    QObject::connect(paste::keyboard, &RemoteInput::changed, observer, change);
+    if (!paste::windows().support()) return;
+    // 只在前台窗口换了，或它的父窗口、应用标识变了时通知。
+    struct Seen {
+        QByteArray id, parent;
+        QString app;
+        bool operator==(const Seen&) const = default;
     };
-    for (auto* window : paste::manager->windows()) watch(window);
-    QObject::connect(paste::manager,&paste::PlasmaWindowManagement::windowCreated,observer,watch);
-    QObject::connect(paste::manager,&paste::PlasmaWindowManagement::activeWindowChanged,observer,change);
+    const auto current = [] {
+        const auto active = paste::activeWindow();
+        return active ? Seen{active->id, active->parent, active->app} : Seen{};
+    };
+    const auto seen = std::make_shared<Seen>(current());
+    QObject::connect(&paste::windows(),&desktop::WindowList::changed,observer,[seen,current,change]{
+        const auto now = current();
+        if (now == *seen) return;
+        *seen = now;
+        change();
+    });
     change();
 }
 

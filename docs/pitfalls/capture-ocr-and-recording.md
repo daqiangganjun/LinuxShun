@@ -86,6 +86,7 @@
 - **录屏键帽低级钩子随前台装卸致切回首击丢失（#98）**：本进程已登记键盘 Raw Input，自身窗口在前台时装低级钩子会干扰按键接收，故仅在外部程序前台时挂 `WH_KEYBOARD_LL` / `WH_MOUSE_LL`；但从控制条点回目标窗的首下点击先过完钩子链才切前台，`EVENT_SYSTEM_FOREGROUND` 到达装钩子时按下已过 → 前台事件装钩子时用 `GetAsyncKeyState` 读当前按着的鼠标键（按 `SM_SWAPBUTTON` 换算逻辑左右键），指针在目标窗上即补作一次按下（`KeyHook::pressHeld`，定时器与恢复重装不补）。注意：剪贴板面板不抢焦点，前台仍是外部程序，其搜索框打字会显示为键帽。
 - **低级钩子防缺页超时与失联自恢复**：`WH_KEYBOARD_LL` / `WH_MOUSE_LL` 回调若因 `IdleTrim` 30 s 清工作集引起硬缺页而超过 `LowLevelHooksTimeout`（Win10 1709+ 硬封 1 s），系统会提前放行输入造成漏记或异常 → `IdleTrim` 的 `busy` 回调在 `Capture::busy()`（录屏 / 延时 / 长截图）时禁止清工作集；两钩子入口盖 `GetTickCount`，250 ms 定时器见 `GetLastInputInfo` 晚于它 500 ms 以上（`inputWentPast` 含回绕处理）且前台非高完整性 / 安全桌面时自动重装新钩子再卸旧钩子（`KeyHook::checkDropped` / `refresh`）。
 - **录屏自动化测试环境约束**：Qt Quick 普通 `Text` 未设 `Accessible.role` 不进 UIA 树，窗口设 `applicationDisplayName` 后原生标题会追加程序名；手动直接运行 `tst_recording` 不设平台变量会导致 `gpu-click-highlight` 淡出尾帧失败 → 脚本用按钮 `TogglePattern` 代替读说明文字、用 `EnumWindows` 标题前缀找窗；手动跑 `tst_recording` 须照 CTest `ENVIRONMENT` 设 `QT_QPA_PLATFORM=offscreen`。
+- **KWin 区域投放不含申请者自己的窗口**：测试里用本进程的全屏窗口当画面内容，收到的帧全黑（节点号、尺寸都正常） → 画面内容由另一个进程提供（`tests/desktop/contract_cast.cpp`）。
 
 ## OCR 与二维码识别
 

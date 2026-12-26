@@ -18,12 +18,8 @@ set(edit_sources "${editor}/GestureEditor.cpp" "${editor}/GestureEditor.h" "${ed
 include(Editor.cmake)
 set(runtime "${g}/main.cpp" "${g}/Engine.cpp" "${g}/Cards.cpp" "${g}/EditorHost.cpp" "${g}/QrEncode.cpp"
     "${g}/Selection.cpp" Entry.cpp Drawing.cpp Keyboard.cpp Devices.cpp)
-set(keys "${kde}/share/plasma-wayland-protocols/keystate.xml")
-add_custom_command(OUTPUT gesture_keys.c gesture_keys.h
-    COMMAND "${kde}/bin/wayland-scanner" client-header "${keys}" gesture_keys.h
-    COMMAND "${kde}/bin/wayland-scanner" private-code "${keys}" gesture_keys.c DEPENDS "${keys}" VERBATIM)
-add_library(gesture_shared OBJECT ${runtime} gesture_keys.c gesture_keys.h)
-target_link_libraries(gesture_shared PUBLIC desktop_session Qt6::GuiPrivate gesture_rules wscapture plugin_desktop remote_input desktop_open desktop_hotkeys desktop_shell gesture_grant -l:libudev.so.1)
+add_library(gesture_shared OBJECT ${runtime})
+target_link_libraries(gesture_shared PUBLIC desktop_session desktop_modifiers desktop_pointer Qt6::GuiPrivate gesture_rules wscapture plugin_desktop remote_input desktop_open desktop_hotkeys desktop_shell gesture_grant -l:libudev.so.1)
 qt_add_resources(gesture_shared gestureIcons PREFIX /gestures BASE "${g}/icons" FILES "${g}/icons/PhosphorGestures.ttf")
 foreach(target IN ITEMS LinuxShunGestures gesture_probe)
     add_executable(${target} Runtime.cpp Hotkeys.cpp Power.cpp Input.cpp SelectionWayland.cpp)

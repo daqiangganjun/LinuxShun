@@ -27,9 +27,9 @@ list(TRANSFORM common APPEND ".cpp")
 add_library(wscapture STATIC ${common} ${plugin}/CaptureSettings.cpp Portable.cpp Desktop.cpp Frames.cpp Windows.cpp)
 target_include_directories(wscapture BEFORE PRIVATE ${generated} ${CMAKE_CURRENT_BINARY_DIR}/zxing)
 target_include_directories(wscapture PUBLIC . ${cap} ${plugin} ${app} ${app}/platform ${repo}/third_party/miniz
-    ${kde}/usr/include ${kde}/usr/include/KWayland)
+    ${kde}/usr/include)
 target_link_libraries(wscapture PUBLIC wscore Qt6::Quick Qt6::Widgets Qt6::DBus Qt6::Svg ZXing::ZXing miniz
-    desktop_dep_windows desktop_dep_overlays -l:libwayland-client.so.0)
+    desktop_windows desktop_grab desktop_dep_overlays -l:libwayland-client.so.0)
 function(capture_unit name)
     set(target "tst_${name}")
     if(name STREQUAL "ocrpackage")
@@ -353,7 +353,7 @@ add_library(capture_translation STATIC TranslationService.cpp)
 target_link_libraries(capture_translation PRIVATE translation wscapture)
 target_link_libraries(capture_ui PRIVATE capture_translation)
 target_sources(capture_ui PRIVATE Translation.cpp ScrollPortal.cpp PointerWatch.cpp)
-target_link_libraries(capture_ui PRIVATE desktop_input)
+target_link_libraries(capture_ui PRIVATE desktop_input desktop_pointer desktop_modifiers)
 configure_file(TestFonts.conf.in test-fonts.conf @ONLY)
 set_source_files_properties(${cap}/ScrollStitcher.cpp ${app}/platform/PaddleOcr.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
@@ -365,30 +365,22 @@ add_test(NAME capture_accuracy COMMAND reader_metrics)
 set_tests_properties(capture_accuracy PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;FONTCONFIG_FILE=${CMAKE_CURRENT_BINARY_DIR}/test-fonts.conf")
 
-set(keysXml "${kde}/usr/share/plasma-wayland-protocols/keystate.xml")
-add_custom_command(OUTPUT capture_keys.c capture_keys.h
-    COMMAND "${scanner}" client-header "${keysXml}" capture_keys.h
-    COMMAND "${scanner}" private-code "${keysXml}" capture_keys.c DEPENDS "${keysXml}" "${scanner}" VERBATIM)
-target_sources(capture_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/capture_keys.c" "${CMAKE_CURRENT_BINARY_DIR}/capture_keys.h")
 target_link_options(capture_flow PRIVATE -Wl,--wrap=memfd_create -Wl,--wrap=posix_fallocate -Wl,--wrap=renameat2)
 qt_add_resources(capture_translation translateManifest PREFIX /translate BASE "${bundle}"
     FILES "${bundle}/plugin.json")
 set_tests_properties(tst_capture tst_pinclipboard tst_capturesurface capture_accuracy PROPERTIES TIMEOUT 30)
 
 
-set(castXml "${kde}/usr/share/plasma-wayland-protocols/zkde-screencast-unstable-v1.xml")
-add_custom_command(OUTPUT cast.c cast.h
-    COMMAND "${scanner}" client-header "${castXml}" cast.h
-    COMMAND "${scanner}" private-code "${castXml}" cast.c DEPENDS "${castXml}" "${scanner}" VERBATIM)
 target_sources(wscapture PRIVATE ${cap}/Recording.cpp ${cap}/RecordingWorker.cpp ${cap}/RecordingAudio.cpp
     ${cap}/RecordingPointer.cpp ${cap}/GifExport.cpp ${cap}/KeyStream.cpp ${cap}/Keycaps.cpp ${cap}/KeycapRender.cpp
     ${cap}/CursorTrail.cpp ${cap}/LaserTrail.cpp ${cap}/LaserTrailItem.cpp ${cap}/Presenter.cpp
-    Media.cpp Cast.cpp PipeStream.cpp ScrollStream.cpp "${CMAKE_CURRENT_BINARY_DIR}/cast.c")
+    Media.cpp Cast.cpp PipeStream.cpp ScrollStream.cpp)
 target_include_directories(wscapture SYSTEM PRIVATE ${kde}/usr/include/x86_64-linux-gnu
     ${kde}/usr/include/pipewire-0.3 ${kde}/usr/include/spa-0.2)
 target_link_libraries(wscapture PRIVATE -l:libavcodec.so.62 -l:libavformat.so.62 -l:libavutil.so.60
-    -l:libswscale.so.9 desktop_dep_cast -l:libgif.so.7)
+    -l:libswscale.so.9 desktop_cast desktop_dep_cast -l:libgif.so.7)
 target_sources(capture_ui PRIVATE ${cap}/Recorder.cpp ${plugin}/PresenterHost.cpp RecordingInput.cpp KeyInput.cpp)
+target_link_libraries(capture_ui PRIVATE desktop_modifiers)
 
 foreach(test presenter keycaps)
     add_executable(tst_${test} ${renamed}/tests/tst_${test}.cpp)
