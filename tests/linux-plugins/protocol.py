@@ -167,13 +167,14 @@ def controls():
         p.update(keepAwakeScreen=False)
         assert write('keep-awake','off')['on'] == 0
         p.call('systemSwitches/power',action='shutdown',error=True)
-        for action in ['lock','logout','shutdown','sleep','restart','hibernate','screen-off']:
+        for action in ['lock','logout','shutdown','sleep','restart','hibernate']:
             assert p.call('systemSwitches/power',action=action,confirmed=action!='lock')['ok']
+        # 熄屏走合成器协议，这里没有 Wayland，必须报错而不是假装成功。
+        p.call('systemSwitches/power',action='screen-off',confirmed=True,error=True)
         p.update(powerCommands=False)
         p.call('systemSwitches/power',action='restart',confirmed=True,error=True)
     calls = (Path.home()/'events').read_text().splitlines()
     assert calls == ['sleep','handle-lid-switch','Lock','logout','PowerOff','Suspend','Reboot','Hibernate'], calls
-    assert (Path.home()/'off').exists()
 
 
 def bookmarks():

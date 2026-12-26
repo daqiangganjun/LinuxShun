@@ -9,6 +9,8 @@
 #include "HealthMonitor.h"
 #include "LayerFocus.h"
 #include "clipboard/WinV.h"
+#include "desktop/Select.h"
+#include "desktop/kde/KGlobalAccelBus.h"
 #include "clipboard/Restore.h"
 #include "../packaging/Session.h"
 #include "../integration/Bridge.h"
@@ -24,9 +26,6 @@
 #include "TrayAction.h"
 #include <QDBusServiceWatcher>
 #include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -175,32 +174,32 @@ void App::attachDesktop()
         if (m_index) m_desktop->note("index-state",int(m_index->state()));
     });
     m_updater->afterStart();
+    auto& hotkeys = ws::desktop::get<ws::desktop::Hotkeys>();
     // 只有已拿到本配置单实例锁的进程才回收自己的动作。
-    auto unregister = [](int id) {
-        auto message = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s, u"/kglobalaccel"_s, u"org.kde.KGlobalAccel"_s, u"unregister"_s);
-        message << instanceId() << u"open%1"_s.arg(id);
-        QDBusConnection::sessionBus().send(message);
-    };
-    if (KGlobalAccel::isComponentActive(instanceId()) || !KGlobalAccel::self()->globalShortcut(instanceId(),u"open4"_s).isEmpty()) {
-        for (int id = 1; id <= 5; ++id) unregister(id);
-        for (int id = 200; id < 432; ++id) unregister(id);
-        for (int id = 100; id < 132; ++id) unregister(id);
+    if (!qstrcmp(hotkeys.name(), "kde")) {
+        namespace accel = ws::desktop::accel;
+        const auto open4 = accel::keys(accel::actionId(instanceId(), u"open4"_s));
+        if (accel::componentActive(instanceId()) || (open4 && !open4->isEmpty())) {
+            const auto reclaim = [](int id) { accel::unregister(instanceId(), u"open%1"_s.arg(id)); };
+            for (int id = 1; id <= 5; ++id) reclaim(id);
+            for (int id = 200; id < 432; ++id) reclaim(id);
+            for (int id = 100; id < 132; ++id) reclaim(id);
+        }
     }
-    auto* watcher = new QDBusServiceWatcher(u"org.kde.kglobalaccel"_s, QDBusConnection::sessionBus(),
+    auto* watcher = new QDBusServiceWatcher(u"org.kde.plasmashell"_s, QDBusConnection::sessionBus(),
         QDBusServiceWatcher::WatchForOwnerChange, this);
-    watcher->addWatchedService(u"org.kde.plasmashell"_s);
-    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString& name, const QString&, const QString& owner) {
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString&, const QString&, const QString& owner) {
         if (m_desktop->stopping) return;
         m_desktop->retry.setProperty("winVAttempts",0);
-        if (name==u"org.kde.plasmashell") {
-            if (!owner.isEmpty()) QTimer::singleShot(200,this,[this] {
-                if (!m_desktop->stopping && !recordingHotkey()) applyHotkey();
-            });
-            return;
-        }
+        if (!owner.isEmpty()) QTimer::singleShot(200,this,[this] {
+            if (!m_desktop->stopping && !recordingHotkey()) applyHotkey();
+        });
+    });
+    connect(&hotkeys, &ws::desktop::Backend::supportChanged, this, [this, keys = &hotkeys] {
         if (m_desktop->stopping) return;
+        m_desktop->retry.setProperty("winVAttempts",0);
         m_desktop->taps.reset();
-        if (owner.isEmpty()) return;
+        if (!keys->support()) return;
         QTimer::singleShot(150, this, [this] {
             if (m_desktop->stopping) return;
             for (int key : m_desktop->shortcuts.keys()) m_desktop->unbind(key);
@@ -219,8 +218,8 @@ void App::attachDesktop()
         }
         if (std::ranges::any_of(m_desktop->errors, [](const auto& error) { return !error.isEmpty(); })) applyHotkey();
     });
-    connect(KGlobalAccel::self(), &KGlobalAccel::globalShortcutChanged, this, [this](QAction* action, const QKeySequence&) {
-        if (!m_desktop->stopping && m_desktop->shortcuts.values().contains(action))
+    connect(&hotkeys, &ws::desktop::Hotkeys::assigned, this, [this](const QString& id, const QString&) {
+        if (!m_desktop->stopping && std::ranges::any_of(m_desktop->shortcuts, [&](auto* action) { return action->objectName() == id; }))
             QTimer::singleShot(0, this, [this] { if (!m_desktop->stopping && !recordingHotkey()) applyHotkey(); });
     });
     d.retry.start();
@@ -280,7 +279,6 @@ void App::resetDesktop()
     m_health.reset();
     m_background.reset();
     m_updater.reset();
-    qApp->setProperty("notifier", {});
     m_desktop->tray.reset();
     m_desktop->menu = nullptr;
     m_launcher.reset();

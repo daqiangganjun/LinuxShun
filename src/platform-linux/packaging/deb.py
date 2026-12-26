@@ -29,9 +29,9 @@ python3 at-spi2-core apt hicolor-icon-theme desktop-file-utils shared-mime-info'
 # 缺了仍能用，对应功能在界面里说明装什么。
 # pulseaudio-utils 提供 pactl 和 paplay：音量开关、截图提示音。libsmbclient0：搜索 SMB 共享。
 RECOMMENDS = 'pulseaudio-utils, libsmbclient0'
-# libkscreen-bin：关闭屏幕；plasma-workspace：深浅色开关、面板部件；libkf6config-bin：Dolphin 标签页；
+# plasma-workspace：深浅色开关、面板部件；libkf6config-bin：Dolphin 标签页；
 # 密钥服务任选一种，桌面通常已经带了，不替用户决定。
-SUGGESTS = ('kwallet6 | gnome-keyring | keepassxc, plasma-workspace, libkscreen-bin, dolphin, libkf6config-bin, '
+SUGGESTS = ('kwallet6 | gnome-keyring | keepassxc, plasma-workspace, dolphin, libkf6config-bin, '
             'libreoffice-writer, libreoffice-calc, libreoffice-impress, libvulkan1, mesa-vulkan-drivers')
 
 

@@ -235,12 +235,12 @@ private slots:
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write("one");
         file.flush();
-        const auto first=fileDigest(file.fileName().toLocal8Bit().constData());
+        const auto first=fileDigest(QFile::encodeName(file.fileName()).constData());
         QCOMPARE(first,std::string("7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"));
         file.write("two");
         file.flush();
-        QVERIFY(fileDigest(file.fileName().toLocal8Bit().constData())!=first);
-        QVERIFY(fileDigest(dir.filePath(u"missing"_s).toLocal8Bit().constData()).empty());
+        QVERIFY(fileDigest(QFile::encodeName(file.fileName()).constData())!=first);
+        QVERIFY(fileDigest(QFile::encodeName(dir.filePath(u"missing"_s)).constData()).empty());
     }
 };
 QTEST_GUILESS_MAIN(GrantTest)

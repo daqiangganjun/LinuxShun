@@ -5,12 +5,9 @@
 #include "gestures/gesture_keys.h"
 #include "desktop/Select.h"
 #include "desktop/Session.h"
-#include "gestures/dpms.h"
 #include "../plugins/Desktop.h"
 #include "../RemoteInput.h"
 #include <KWayland/Client/plasmawindowmanagement.h>
-#include <KGlobalAccel>
-#include <QAction>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
@@ -53,8 +50,6 @@ public:
     wl_registry* registry=nullptr;
     org_kde_kwin_keystate* keyboard=nullptr;
     std::unique_ptr<QObject> activity;
-    org_kde_kwin_dpms_manager* dpms=nullptr;
-    QMap<uint32_t,wl_output*> outputs;
     QTimer pulse;
     HWND__ shortcuts;
     QString chosen;
@@ -140,9 +135,6 @@ public:
             static const wl_registry_listener globals{
                 [](void* p,wl_registry* reg,uint32_t id,const char* iface,uint32_t version){
                     auto self=static_cast<Runtime*>(p);
-                    if (!strcmp(iface,"wl_output")) self->outputs[id]=static_cast<wl_output*>(wl_registry_bind(reg,id,&wl_output_interface,1));
-                    if (!strcmp(iface,"org_kde_kwin_dpms_manager")) self->dpms=static_cast<org_kde_kwin_dpms_manager*>(
-                        wl_registry_bind(reg,id,&org_kde_kwin_dpms_manager_interface,1));
                     if (strcmp(iface,org_kde_kwin_keystate_interface.name) || version<5) return;
                     self->keyboard=static_cast<org_kde_kwin_keystate*>(wl_registry_bind(reg,id,&org_kde_kwin_keystate_interface,5));
                     static const org_kde_kwin_keystate_listener states{
@@ -154,10 +146,7 @@ public:
                         }};
                     org_kde_kwin_keystate_add_listener(self->keyboard,&states,p);
                     org_kde_kwin_keystate_fetchStates(self->keyboard);
-                },[](void* p,wl_registry*,uint32_t id){
-                    auto& outputs=static_cast<Runtime*>(p)->outputs;
-                    if (auto output=outputs.take(id)) wl_output_destroy(output);
-                }};
+                },[](void*,wl_registry*,uint32_t){}};
             wl_registry_add_listener(registry,&globals,this);
         }
         refresh();
@@ -180,8 +169,6 @@ public:
     ~Runtime() override
     {
         if (keyboard) org_kde_kwin_keystate_destroy(keyboard);
-        for (auto output:outputs) wl_output_destroy(output);
-        if (dpms) org_kde_kwin_dpms_manager_destroy(dpms);
         if (registry) wl_registry_destroy(registry);
     }
     void bar(bool visible)

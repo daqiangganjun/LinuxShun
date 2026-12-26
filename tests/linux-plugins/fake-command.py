@@ -10,9 +10,6 @@ cmd = Path(sys.argv[0]).name
 arg = sys.argv[1]
 if cmd == 'plasma-apply-colorscheme':
     (base/'config/kdeglobals').write_text('[General]\nColorScheme='+arg+'\n')
-elif cmd == 'kscreen-doctor':
-    assert sys.argv[1:] == ['--dpms', 'off']
-    (base/'off').touch()
 elif arg == 'subscribe':
     time.sleep(24)
 elif arg.startswith('get-sink'):

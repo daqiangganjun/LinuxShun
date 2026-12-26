@@ -1,5 +1,7 @@
 #include "Bridge.h"
 #include "ServiceMenus.h"
+#include "desktop/FileManager.h"
+#include "desktop/Select.h"
 #include "Accessibility.h"
 #include "Probe.h"
 #include "DialogHost.h"
@@ -324,7 +326,12 @@ public:
             if (!dolphin) dialogFound();
         });
     }
-    static bool isDolphin(const QString& id) { return id == u"org.kde.dolphin" || id == u"dolphin"; }
+    static bool isDolphin(const QString& id)
+    {
+        desktop::WindowInfo window;
+        window.app = id;
+        return desktop::get<desktop::FileManager>().owns(window);
+    }
     static bool isPortal(const QString& id)
     {
         return id == u"org.freedesktop.impl.portal.desktop.kde"

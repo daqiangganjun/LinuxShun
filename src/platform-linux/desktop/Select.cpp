@@ -1,6 +1,7 @@
 #include "Select.h"
 
 #include <QCoreApplication>
+#include <QMap>
 #include <QThread>
 
 using namespace Qt::StringLiterals;
@@ -29,9 +30,28 @@ std::recursive_mutex& mutex()
     static std::recursive_mutex lock;
     return lock;
 }
+QMap<QByteArray, QByteArray>& chosen()
+{
+    static auto* held = new QMap<QByteArray, QByteArray>;
+    return *held;
+}
+void chose(const char* id, const char* name)
+{
+    if (qstrcmp(name, "none")) chosen().insert(id, name);
+}
 void adopt(QObject* backend)
 {
     auto* app = QCoreApplication::instance();
     if (app && backend->thread() != app->thread()) backend->moveToThread(app->thread());
+}
+}
+
+namespace ws::desktop {
+QByteArray selection()
+{
+    const std::lock_guard lock(detail::mutex());
+    QByteArrayList list;
+    for (auto it = detail::chosen().cbegin(); it != detail::chosen().cend(); ++it) list << it.key() + ':' + it.value();
+    return list.join(',');
 }
 }

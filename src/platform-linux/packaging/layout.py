@@ -21,7 +21,6 @@ SCREEN = 'org.kde.KWin.ScreenShot2'
 WINDOWS = 'org_kde_plasma_window_management'
 # 还在用的 KDE 库。去掉一个就从这里删掉一个，只减不增；做法见各自的替代接口。
 KDE_LIBRARIES = {
-    'libKF6GlobalAccel.so.6',
     'libKF6StatusNotifierItem.so.6',
     'libKF6WindowSystem.so.6',  # 窗口阴影（KWindowShadow），只在 decor 里用
     'libKWaylandClient.so.6',

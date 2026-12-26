@@ -1,10 +1,10 @@
 #include "FocusShortcut.h"
 #include "Desktop.h"
-#include <KGlobalAccel>
+#include "desktop/Select.h"
+#include "desktop/kde/KGlobalAccelBus.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 
 using namespace Qt::StringLiterals;
@@ -22,7 +22,6 @@ QDBusMessage method(const QString& name,const QVariantList& arguments)
 FocusShortcut::FocusShortcut(const QString& action,const QString& title,const QKeySequence& key,QObject* parent)
     : QObject(parent), m_id{instanceId(),action,u"LinuxShun"_s,title}, m_keys{key}
 {
-    KGlobalAccel::self(); // 登记按键在 D-Bus 上的类型
     auto bus=QDBusConnection::sessionBus();
     bus.connect(service,{},u"org.kde.kglobalaccel.Component"_s,u"globalShortcutPressed"_s,{m_id[0],action},{},
         this,SLOT(pressed(QString,QString,qlonglong)));
@@ -43,7 +42,8 @@ FocusShortcut::~FocusShortcut()
 
 void FocusShortcut::take(std::function<void()> triggered,std::function<void()> refused)
 {
-    if (m_state!=State::Free) return;
+    auto& hotkeys=desktop::get<desktop::Hotkeys>();
+    if (m_state!=State::Free || !(hotkeys.features() & desktop::Hotkeys::Transient)) return;
     m_triggered=std::move(triggered);
     m_refused=std::move(refused);
     enlist();
@@ -56,19 +56,20 @@ void FocusShortcut::enlist()
     bus.send(method(u"doRegister"_s,{m_id}));
     constexpr uint present=2, noAutoloading=4;
     auto* reply=new QDBusPendingCallWatcher(bus.asyncCall(
-        method(u"setShortcutKeys"_s,{m_id,QVariant::fromValue(m_keys),present|noAutoloading})),this);
+        method(u"setShortcutKeys"_s,{m_id,desktop::accel::wire(m_keys),present|noAutoloading})),this);
     connect(reply,&QDBusPendingCallWatcher::finished,this,[this,stamp=++m_serial](QDBusPendingCallWatcher* call) {
         call->deleteLater();
         if (stamp!=m_serial) return;
-        const QDBusPendingReply<QList<QKeySequence>> assigned=*call;
-        if (assigned.isValid() && assigned.value()==m_keys) {
+        const auto reply=call->reply();
+        const auto assigned=desktop::accel::unwire(reply.arguments().value(0));
+        if (assigned && *assigned==m_keys) {
             m_state=State::Held;
             return;
         }
         const auto refused=m_refused;
         release();
-        if (assigned.isValid()) refused();
-        else qWarning().noquote()<<"Focus shortcut was not registered:"<<m_id[1]<<assigned.error().name();
+        if (assigned) refused();
+        else qWarning().noquote()<<"Focus shortcut was not registered:"<<m_id[1]<<reply.errorName();
     });
 }
 

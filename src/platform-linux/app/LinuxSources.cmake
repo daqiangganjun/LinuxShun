@@ -48,7 +48,8 @@ adapt([=[#include "SettingsEditor.h"]=] [=[#include "SettingsEditor.h"
 #include "IndexDesktop.h"
 #include "MountPaths.h"
 #include "Unsupported.h"
-#include <KGlobalAccel>]=])
+#include "desktop/Select.h"
+#include "desktop/Hotkeys.h"]=])
 adapt("    const auto isAbsolutePath = [](const QString& p) {" "    const auto isAbsolutePath = [](const QString& p) {\n        if (p.startsWith(u'/')) return true;")
 adapt("bool hasEnvVar(QStringView text) { return Settings::hasEnvVar(text); }" "bool hasEnvVar(QStringView text) { return !text.startsWith(u'/') && Settings::hasEnvVar(text); }")
 adapt(".compare(folder, Qt::CaseInsensitive)" ".compare(folder, Qt::CaseSensitive)")
@@ -60,7 +61,7 @@ adapt([=[    if (recording)
 adapt([=[    if (askSystem && m_hotkeyProbe) {
         if (const auto vk = ClipboardKeys::toVirtualKey(key); vk && !m_hotkeyProbe(vk->modifiers, vk->vk))]=]
     [=[    if (askSystem && property("globalHotkeysAvailable").toBool()) {
-        if (!KGlobalAccel::isGlobalShortcutAvailable(QKeySequence(key)))]=])
+        if (desktop::get<desktop::Hotkeys>().probe(QKeySequence(key)) == desktop::Hotkeys::Bound::Taken)]=])
 adapt([=[list.insert(list.size() - 1, QVariantMap]=] [=[list.append(QVariantMap]=])
 adapt("%1（没找到，现在开命令提示符）" "%1（未安装，请重新选择）")
 adapt("const QString app = Settings::programFileName(name);" "const QString app = QFileInfo(name.trimmed()).fileName();")

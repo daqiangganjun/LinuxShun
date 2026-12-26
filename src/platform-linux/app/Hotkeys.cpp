@@ -3,6 +3,8 @@
 #include "DesktopSearch.h"
 #include "platform/Paster.h"
 #include "clipboard/WinV.h"
+#include "desktop/Select.h"
+#include "desktop/kde/KGlobalAccelBus.h"
 
 using namespace Qt::StringLiterals;
 namespace ws {
@@ -11,20 +13,35 @@ Desktop::~Desktop()
     for (int id : shortcuts.keys()) unbind(id);
 }
 
+namespace {
+ws::desktop::Hotkeys& shortcutService()
+{
+    qApp->setProperty("hotkeyComponent", instanceId()); // 各配置实例各自一个组件
+    qApp->setProperty("hotkeyComponentName", u"LinuxShun"_s);
+    return ws::desktop::get<ws::desktop::Hotkeys>();
+}
+}
+
+bool Desktop::taken(const QString& chord)
+{
+    return shortcutService().probe(QKeySequence(chord)) == ws::desktop::Hotkeys::Bound::Taken;
+}
+
 ShortcutHolder shortcutHolder(const QString& keys)
 {
     const auto key = QKeySequence::fromString(QString(keys).replace(u"Win+"_s, u"Meta+"_s), QKeySequence::PortableText);
-    if (key.isEmpty()) return {};
-    for (const auto& info : KGlobalAccel::globalShortcutsByKey(key))
-        return {info.componentFriendlyName(), info.friendlyName(), info.componentUniqueName() == instanceId()};
-    return {};
+    if (key.isEmpty() || qstrcmp(shortcutService().name(), "kde")) return {};
+    const auto list = ws::desktop::accel::holders(key);
+    if (!list || list->isEmpty()) return {};
+    const auto& info = list->first();
+    return {info.componentName, info.name, info.component == instanceId()};
 }
 
 void Desktop::unbind(int id)
 {
     if (id==6) { winv::detach(*this); return; }
     if (auto* action = shortcuts.take(id)) {
-        KGlobalAccel::self()->removeAllShortcuts(action);
+        shortcutService().unbind(action->objectName());
         delete action;
     }
 }
@@ -45,42 +62,25 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
         qWarning("Reserved paste or clipboard shortcut");
         return false;
     }
-    auto* service = KGlobalAccel::self();
     auto* previous = shortcuts.value(id);
     const auto name = u"open%1"_s.arg(id);
-    const auto matches = [&](const QList<QKeySequence>& assigned) {
-        if (assigned.isEmpty() || assigned.first().isEmpty()) return false;
-        if (assigned.first() == key) return true;
-        return (id == 4 || id == 8) && assigned.first()[0].toCombined() ==
-            (value == u"Control" ? Qt::ControlModifier : value == u"Shift" ? Qt::ShiftModifier : Qt::AltModifier);
-    };
-    if (previous && previous->data().value<QKeySequence>() == key
-        && matches(service->globalShortcut(instanceId(), name))) return true;
-    if (!KGlobalAccel::isGlobalShortcutAvailable(key, instanceId()) && !matches(service->globalShortcut(instanceId(), name))) {
+    for (const auto* action : std::as_const(shortcuts))
+        if (action != previous && action->data().value<QKeySequence>() == key) return false;
+    const auto title = id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"插件快捷键 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
+        : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 LinuxShun"_s;
+    auto& service = shortcutService();
+    if (service.bind(name, title, key) != ws::desktop::Hotkeys::Bound::Yes) {
         if (isolatedTest()) qInfo("Shortcut conflict on action %d", id);
         return false;
     }
-    for (const auto* action : std::as_const(shortcuts))
-        if (action != previous && action->data().value<QKeySequence>() == key) return false;
     auto* action = previous ? previous : new QAction;
     if (!previous) {
         action->setObjectName(name);
-        action->setProperty("componentName", instanceId());
-        action->setProperty("componentDisplayName", u"LinuxShun"_s);
-        action->setText(id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"插件快捷键 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
-            : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 LinuxShun"_s);
+        action->setText(title);
         QObject::connect(action, &QAction::triggered, action, std::move(callback));
-    }
-    const auto old = previous ? previous->data().value<QKeySequence>() : QKeySequence();
-    if (!service->setShortcut(action, {key}, KGlobalAccel::NoAutoloading) || !matches(service->globalShortcut(instanceId(), name))) {
-        if (previous) {
-            if (KGlobalAccel::isGlobalShortcutAvailable(old, instanceId()))
-                service->setShortcut(action, {old}, KGlobalAccel::NoAutoloading);
-        } else {
-            service->removeAllShortcuts(action);
-            delete action;
-        }
-        return false;
+        QObject::connect(&service, &ws::desktop::Hotkeys::activated, action, [action, name](const QString& pressed) {
+            if (pressed == name) action->trigger();
+        });
     }
     action->setData(key);
     if (id < 100) registered.insert(id, value);
@@ -97,7 +97,7 @@ void SettingsEditor::refreshNumberKeys()
         QStringList held;
         for (int i = 1; i <= 9; ++i) {
             const auto name = prefix + QString::number(i);
-            if (!KGlobalAccel::isGlobalShortcutAvailable(QKeySequence(name))) held << name;
+            if (shortcutService().probe(QKeySequence(name)) == ws::desktop::Hotkeys::Bound::Taken) held << name;
         }
         return held.isEmpty() ? QString() : tr("%1 已用作全局快捷键，无法在这里选行。").arg(held.join(u"、"_s));
     };
@@ -112,7 +112,7 @@ void SettingsEditor::refreshNumberKeys()
 void SettingsEditor::refreshDoubleCtrlClash()
 {
     if (!property("globalHotkeysAvailable").toBool()) { unsupported("SettingsEditor::refreshDoubleCtrlClash"); return; }
-    // 实际占用以 App 注册 KGlobalAccel 的结果为准。
+    // 实际占用以 App 注册全局快捷键的结果为准。
     if (m_window && m_window->isVisible()) emit doubleCtrlClashChanged();
 }
 
@@ -127,6 +127,11 @@ void App::initHotkeys()
     }
     m_launcher->setNumberKeysLeft(reserved);
     auto& desktop = *m_desktop;
+    // 查询不到快捷键服务时不能说成“已被占用”。
+    const auto bindProblem = [this](const QString& key) {
+        if (shortcutService().support()) return hotkeyTakenMessage(key);
+        return QCoreApplication::translate("ws::Launcher", "无法访问全局快捷键服务，请确认当前桌面提供全局快捷键。");
+    };
     const auto bare = m_settings.doubleTapKey == u"alt" ? u"Alt"_s : m_settings.doubleTapKey == u"shift" ? u"Shift"_s : u"Control"_s;
     auto key = m_settings.doubleCtrl ? bare : QString();
     const auto listen = [&] {
@@ -147,7 +152,7 @@ void App::initHotkeys()
     if (desktop.bind(4, key, activate)) {
         desktop.errors.remove(4);
     } else {
-        const auto message = hotkeyTakenMessage(bare);
+        const auto message = bindProblem(bare);
         if (!settingsShown() && desktop.errors.value(4) != message) showDesktopError(message);
         desktop.errors[4] = message;
         const auto prior = desktop.registered.value(4);
@@ -161,7 +166,7 @@ void App::initHotkeys()
     if (key.isEmpty() || !desktop.shortcuts.contains(4)) desktop.taps.reset();
     else listen();
     const auto pieKey=m_settings.dropPie && !recordingHotkey() ? m_settings.dropPieHotkey : QString();
-    const auto pieError=desktop.bind(10,pieKey,[this]{showDropPie();}) ? QString() : hotkeyTakenMessage(pieKey);
+    const auto pieError=desktop.bind(10,pieKey,[this]{showDropPie();}) ? QString() : bindProblem(pieKey);
     if (m_settingsEditor) m_settingsEditor->setDropPieHotkeyError(pieError);
     if (!pieError.isEmpty() && desktop.errors.value(10)!=pieError) showDesktopError(pieError);
     desktop.errors[10]=pieError;
@@ -180,7 +185,7 @@ void App::initHotkeys()
                     toggleClipboard(first);
             });
     } else {
-        const auto problem=hotkeyTakenMessage(clipKey);
+        const auto problem=bindProblem(clipKey);
         if (desktop.errors.value(8)!=problem) showDesktopError(problem);
         desktop.errors[8]=problem;
     }

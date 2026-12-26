@@ -68,7 +68,7 @@ python3 src/platform-linux/packaging/publish-library.py       # 演练；加 --e
 安装包不会拉取整套桌面环境。缺少下列软件时其余功能照常，对应的开关或条目会变灰并说明要装什么。
 
 - pulseaudio-utils（Recommends，默认一起安装）：音量开关、手势音量步长、截图提示音。
-- libkscreen-bin：在搜索框里关闭屏幕。plasma-workspace：深浅色开关、面板搜索部件。
+- plasma-workspace：深浅色开关、面板搜索部件。
 - dolphin、libkf6config-bin：文件管理器菜单、隐藏文件开关、Dolphin 标签页。
 - LibreOffice：文档按原版式预览。Vulkan 驱动：本地模型加速。
 

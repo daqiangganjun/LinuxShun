@@ -53,7 +53,6 @@ namespace ws { bool localSendNeedsUpdate(const plugin::Catalog&); }
 #include <QScreen>
 #include <QThreadPool>
 #include <KStatusNotifierItem>
-#include <KGlobalAccel>
 #include <LayerShellQt/Window>
 #include <chrono>
 
@@ -87,12 +86,13 @@ struct Desktop {
     QMetaObject::Connection focus;
     ~Desktop();
     bool bind(int id, const QString& value, std::function<void()> action);
+    static bool taken(const QString& chord); // 被别的程序或动作占用
     void unbind(int id);
 };
 QString statePath();
 QString rendererName();
 QString instanceId();
-// 占用某个快捷键的系统动作（KGlobalAccel 所知），own 表示是本程序自己的。
+// 占用某个快捷键的系统动作（桌面所知），own 表示是本程序自己的。
 struct ShortcutHolder { QString component, name; bool own = false; };
 ShortcutHolder shortcutHolder(const QString& keys);
 std::uint64_t steadyMs();

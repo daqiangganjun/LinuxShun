@@ -23,4 +23,4 @@ set_source_files_properties("${port}/app/DesktopApps.cpp" DIRECTORY "${bridge}" 
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties(${catalog_files} DIRECTORY "${bridge}" PROPERTIES INCLUDE_DIRECTORIES
     "${port}/app;${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
-target_link_libraries(wscore PRIVATE -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+target_link_libraries(wscore PRIVATE desktop_shell -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)

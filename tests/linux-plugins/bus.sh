@@ -7,7 +7,7 @@ export HOME=$work XDG_RUNTIME_DIR=$work XDG_DATA_HOME=$work/data XDG_CONFIG_HOME
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 mkdir -p "$work/config" "$work/bin"
 sed "s@unix:tmpdir=/tmp@unix:path=$work/bus@;/<standard_session_servicedirs/d" /usr/share/dbus-1/session.conf > "$work/dbus.conf"
-for command in pactl plasma-apply-colorscheme kscreen-doctor; do
+for command in pactl plasma-apply-colorscheme; do
     ln -s "$fixtures/fake-command.py" "$work/bin/$command"
 done
 export PATH="$work/bin:/usr/bin:/bin" PULSE_SERVER="unix:$work/no-pulse" PIPEWIRE_REMOTE=disabled

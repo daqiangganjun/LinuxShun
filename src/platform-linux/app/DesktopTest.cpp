@@ -1,3 +1,4 @@
+#include <KGlobalAccel>
 #include "Desktop.h"
 #include "desktop/Report.h"
 #include "WebDav.h"

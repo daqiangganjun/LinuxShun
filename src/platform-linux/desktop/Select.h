@@ -16,6 +16,7 @@ Support unknownBackend(const QByteArray& name);
 Support notMigrated(); // 候选表还是空的能力
 std::recursive_mutex& mutex();
 void adopt(QObject* backend); // 移到界面线程
+void chose(const char* id, const char* name);
 
 template<class T> std::unique_ptr<T>& slot()
 {
@@ -52,9 +53,13 @@ template<class T> T& get()
     if (!held) {
         held = detail::choose<T>();
         detail::adopt(held.get());
+        detail::chose(T::kId, held->name());
     }
     return *held;
 }
+
+// 本进程已经选定的后端，格式同 LINUXSHUN_BACKEND。主程序启动官方插件时传下去，保证各进程一致。
+QByteArray selection();
 
 // 测试替身。须在使用者连接信号之前调用；传空指针恢复自动选择。
 template<class T> void inject(std::unique_ptr<T> backend)

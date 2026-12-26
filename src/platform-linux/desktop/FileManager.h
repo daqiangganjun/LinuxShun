@@ -11,6 +11,8 @@ struct MenuEntry {
     QString id, title, icon;
     QStringList command; // 选中的路径追加在末尾
     QStringList mimeTypes;
+    QString english; // 英文界面下的标题
+    int maxItems = 1;
 };
 
 // 文件管理器的菜单与状态。按装了哪个文件管理器选，不看桌面。

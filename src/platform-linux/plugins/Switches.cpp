@@ -1,5 +1,7 @@
 #include "Power.h"
-#include "Dolphin.h"
+#include "desktop/FileManager.h"
+#include "desktop/Select.h"
+#include "desktop/ShellControls.h"
 #include "Unsupported.h"
 #include "platform/SystemSwitches.h"
 #include "platform/SwitchAudio.h"
@@ -10,10 +12,8 @@
 #include <QDBusReply>
 #include <QDBusMetaType>
 #include <QDir>
-#include <QFileSystemWatcher>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -97,13 +97,13 @@ public:
         return true;
     }
 };
-QString kdeglobals() { return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + u"/kdeglobals"; }
+ws::desktop::ShellControls& shellControls() { return ws::desktop::get<ws::desktop::ShellControls>(); }
+ws::desktop::FileManager& fileManager() { return ws::desktop::get<ws::desktop::FileManager>(); }
 
 class Controls : public QObject, public SwitchBackend {
     Q_OBJECT
     Notify notify;
     QProcess pulse;
-    QFileSystemWatcher watcher;
     QStringList adapters;
     const QString sink = u"@DEFAULT_SINK@"_s;
 public:
@@ -116,11 +116,7 @@ public:
         notify = std::move(changed);
         for (const auto& service : {nm,blue})
             Bus::systemBus().connect(service,{},props,u"PropertiesChanged"_s,this,SLOT(radioChanged()));
-        if (QFile::exists(kdeglobals())) watcher.addPath(kdeglobals());
-        connect(&watcher,&QFileSystemWatcher::fileChanged,this,[this] {
-            if (!watcher.files().contains(kdeglobals())) watcher.addPath(kdeglobals());
-            notify(u"theme"_s);
-        });
+        connect(&shellControls(),&ws::desktop::ShellControls::darkChanged,this,[this] { notify(u"theme"_s); });
         connect(&pulse,&QProcess::readyReadStandardOutput,this,[this] {
             auto changes = pulse.readAllStandardOutput();
             if (changes.contains("sink") || changes.contains("server")) notify(u"volume"_s);
@@ -140,13 +136,10 @@ public:
     SwitchState read(const QString& id) override
     {
         if (id == u"theme") {
-            QSettings config(kdeglobals(), QSettings::IniFormat);
-            const auto rgb = config.value(u"Colors:Window/BackgroundNormal"_s).toStringList();
-            const bool dark = rgb.size() >= 3 ? (rgb[0].toInt()*3 + rgb[1].toInt()*6 + rgb[2].toInt() < 1280)
-                : config.value(u"ColorScheme"_s).toString().contains(u"dark",Qt::CaseInsensitive);
-            if (QStandardPaths::findExecutable(u"plasma-apply-colorscheme"_s).isEmpty())
+            const auto dark = shellControls().dark();
+            if (!dark)
                 return unavailable(u"需要 Plasma 的配色工具，请安装 plasma-workspace"_s,u"Needs the Plasma color scheme tool. Install plasma-workspace"_s);
-            return SwitchTheme::stateOf(dark,dark,false);
+            return SwitchTheme::stateOf(*dark,*dark,false);
         }
         if (id == u"volume") {
             if (QStandardPaths::findExecutable(u"pactl"_s).isEmpty())
@@ -191,7 +184,7 @@ public:
         if (id == u"hidden-files") {
             if (QStandardPaths::findExecutable(u"dolphin"_s).isEmpty())
                 return unavailable(u"需要先安装 Dolphin 文件管理器"_s,u"Install Dolphin file manager"_s);
-            if (auto hidden = plugins::hiddenFiles()) {
+            if (auto hidden = fileManager().showHidden()) {
                 SwitchState state;
                 state.availability = Availability::Ready;
                 state.on = *hidden ? Value::On : Value::Off;
@@ -222,11 +215,11 @@ public:
         } else if (!on && intent.kind != Kind::Off) return {false,false,u"Expected on or off"_s,before};
         else if ((before.on == Value::On) == on) return {true,false,{},before};
         else if (id == u"hidden-files") {
-            if (!plugins::hiddenFiles(on))
+            if (!fileManager().showHidden(on))
                 return {false,false,local(u"无法保存，请检查 Dolphin 默认视图的写入权限"_s,
                                           u"Check write access to Dolphin view settings"_s),before};
         } else if (id == u"theme") {
-            accepted = !run(u"plasma-apply-colorscheme"_s,{on ? u"BreezeDark"_s : u"BreezeLight"_s}).isNull();
+            accepted = shellControls().setDark(on);
         } else {
             const auto set = [&](const QString& service,const QString& path,const QString& iface,const QString& key) {
                 return ok(call(Bus::systemBus(),service,path,props,u"Set"_s,
@@ -266,13 +259,14 @@ bool Inhibitor::holdScreen(bool on)
 Inhibitor::~Inhibitor() { holdScreen(false); }
 QString powerCommand(const QString& action)
 {
+    using Action = ws::desktop::ShellControls::Action;
     if (action == u"screen-off")
-        return run(u"kscreen-doctor"_s,{u"--dpms"_s,u"off"_s}).isNull() ? u"Check KScreen and DPMS"_s : QString();
+        return shellControls().run(Action::ScreenOff) ? QString() : u"Check KScreen and DPMS"_s;
     QDBusMessage reply;
     if (action == u"lock")
         reply = call(Bus::sessionBus(),saver,u"/ScreenSaver"_s,saver,u"Lock"_s);
     else if (action == u"logout")
-        reply = call(Bus::sessionBus(),u"org.kde.Shutdown"_s,u"/Shutdown"_s,u"org.kde.Shutdown"_s,u"logout"_s);
+        return shellControls().run(Action::LogOut) ? QString() : u"org.kde.Shutdown – check system permissions and session services"_s;
     else {
         static const QMap<QString,QString> methods{{u"sleep"_s,u"Suspend"_s},{u"hibernate"_s,u"Hibernate"_s},
             {u"restart"_s,u"Reboot"_s},{u"shutdown"_s,u"PowerOff"_s}};

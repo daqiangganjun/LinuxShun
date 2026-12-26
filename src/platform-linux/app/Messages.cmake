@@ -1,6 +1,7 @@
 # 文件操作、密码保管服务的提示和译文。
 translation(ws::Launcher "正在粘贴到“%1”：%2%" "Pasting into “%1”: %2%" "Вставка в «%1»: %2%")
-translation(ws::Launcher "需要 kscreen-doctor，请安装 libkscreen-bin" "Needs kscreen-doctor. Install libkscreen-bin" "Требуется kscreen-doctor. Установите libkscreen-bin")
+translation(ws::Launcher "当前桌面无法关闭屏幕" "This desktop cannot turn the screen off" "Этот рабочий стол не позволяет выключить экран")
+translation(ws::Launcher "无法访问全局快捷键服务，请确认当前桌面提供全局快捷键。" "The global shortcut service is unavailable. Check that this desktop provides global shortcuts." "Служба глобальных сочетаний клавиш недоступна. Проверьте, поддерживает ли их рабочий стол.")
 translation(ws::FileTransfer "剪贴板里有不在本机上的文件，无法直接粘贴。" "The clipboard holds files that are not on this computer." "В буфере обмена есть файлы не с этого компьютера.")
 translation(ws::FileTransfer "操作已取消。" "Cancelled." "Операция отменена.")
 translation(ws::FileTransfer "找不到“%1”，它可能已被移走或磁盘已断开。" "“%1” was not found. It may have been moved, or its drive is disconnected." "«%1» не найден. Возможно, он перемещён или диск отключён.")

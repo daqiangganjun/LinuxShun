@@ -259,9 +259,7 @@ if (mode.startsWith("installed-pack-")) {
             });
         };
         VERIFY(refused(english ? u"Volume"_s : u"音量"_s,u"volume"_s,u"pulseaudio-utils"_s) && shot(u"volume-missing"_s));
-        const auto off=u"winshun:power/screen-off"_s;
-        VERIFY(refused(english ? u"Turn screen off"_s : u"关闭屏幕"_s,off,u"libkscreen-bin"_s) && enter(find(off)));
-        VERIFY(shot(u"screen-off-missing"_s) && visible() && !QFileInfo::exists(QDir::homePath()+u"/off"_s) && stop(id));
+        VERIFY(stop(id));
         return true;
     }
 #include "DataFlow.inc"

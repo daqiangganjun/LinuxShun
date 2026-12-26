@@ -12,6 +12,8 @@
 #include "ShareOpen.h"
 #include "Unc.h"
 #include "Unsupported.h"
+#include "desktop/Select.h"
+#include "desktop/ShellControls.h"
 #include <fcntl.h>
 #include <QClipboard>
 #include <QAction>
@@ -22,7 +24,6 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThreadPool>
 
@@ -229,10 +230,9 @@ void run(const QString& command, Done done)
 {
     if (command == u"file:///") return perform([] { return opening::openUri("file:///"); }, std::move(done));
     if (command == u"trash:/") return perform([] { return opening::openUri("trash:///"); }, std::move(done));
-    static const QRegularExpression module(u"^(systemsettings|kcmshell6) (kcm_[a-zA-Z0-9_-]+)$"_s);
-    const auto match = module.match(command);
-    if (!match.hasMatch()) unsupported("shell::run");
-    perform([match,command] { return match.hasMatch() && detached(match.captured(1),{match.captured(2)}); }, std::move(done));
+    const auto page = desktop::get<desktop::ShellControls>().settingsCommand(command);
+    if (page.isEmpty()) unsupported("shell::run");
+    perform([page] { return !page.isEmpty() && detached(page.first(), page.mid(1)); }, std::move(done));
 }
 
 std::vector<InstalledBrowser> installedBrowsers()
@@ -300,7 +300,8 @@ void revealInExplorer(const QString& path) { reveal(path); }
 std::vector<TerminalChoice> installedTerminals()
 {
     std::vector<TerminalChoice> rows {{u"auto"_s, QCoreApplication::translate("ws::SettingsEditor", "自动选择")}};
-    for (const auto& name : {u"konsole"_s, u"kitty"_s, u"alacritty"_s, u"x-terminal-emulator"_s})
+    for (const auto& name : {u"konsole"_s, u"kitty"_s, u"alacritty"_s, u"x-terminal-emulator"_s,
+             u"xdg-terminal-exec"_s, u"gnome-terminal"_s, u"ptyxis"_s, u"xfce4-terminal"_s, u"foot"_s})
         if (!QStandardPaths::findExecutable(name).isEmpty()) rows.push_back({name, name});
     rows.push_back({u"custom"_s, QCoreApplication::translate("ws::SettingsEditor", "自定义")});
     return rows;
@@ -311,11 +312,15 @@ bool openTerminalProgram(const QString&, const QString& program, const QString& 
     perform([=] {
         if (!valid || !QFileInfo(folder).isDir()) return false;
         QStringList args;
-        if (QFileInfo(program).fileName() == u"konsole") args << u"--workdir"_s << folder;
+        const auto name=QFileInfo(program).fileName();
+        if (name == u"konsole") args << u"--workdir"_s << folder;
+        // 这几个终端的窗口由常驻进程创建，只给工作目录不一定生效。
+        else if (name == u"gnome-terminal" || name == u"xfce4-terminal") args << u"--working-directory="_s + folder;
+        else if (name == u"ptyxis") args << u"--new-window"_s << u"--working-directory="_s + folder;
         if (admin) {
-            const auto name=QFileInfo(program).fileName();
-            if (name==u"kitty") args << u"--"_s;
-            else args << u"-e"_s;
+            if (name==u"kitty" || name==u"gnome-terminal" || name==u"ptyxis") args << u"--"_s;
+            else if (name==u"xfce4-terminal") args << u"-x"_s;
+            else if (name!=u"foot" && name!=u"xdg-terminal-exec") args << u"-e"_s;
             args << u"pkexec"_s << u"--keep-cwd"_s << u"/bin/bash"_s << u"-i"_s;
             if (QStandardPaths::findExecutable(u"pkexec"_s).isEmpty()) return false;
         }
