@@ -3,12 +3,14 @@ set -euo pipefail
 out=$(realpath "$1")
 fixtures=$(dirname "$(realpath "$0")")
 work=$(mktemp -d "$(dirname "$out")/a.XXXXX")
+source "$(dirname "$(realpath "$0")")/../../src/platform-linux/test-session.sh"
+own_test_session "$work"
 echo "Nested session $work"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/home/.config/menus" "$(dirname "$out")/plugins2-screens"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
 if [[ "$2" == bridge || "$2" == shortcuts ]]; then
-    cmake --install "$out" --prefix "$work/prefix" >"$work/install.log"
+    install_test_prefix "$out" "$work/prefix" >"$work/install.log"
     for exe in ws linuxshun LinuxShunMcp; do test -x "$work/prefix/bin/$exe"; done
     export NESTED_DATA_DIRS="$work/prefix/share:/usr/share"
     entries=$work/prefix

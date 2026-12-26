@@ -84,6 +84,9 @@ def main():
             problems.append(f'{TABLE}: unused entry {source!r}')
         if CHINESE.search(text) or sorted(PLACE.findall(source)) != sorted(PLACE.findall(text)):
             problems.append(f'{TABLE}: check the English of {source!r}')
+    for source in re.findall(r'^\{"(?:windows|files)",\n ("(?:[^"\\]|\\.)*"),', (PORT / 'i18n/DesktopTexts.inc').read_text(encoding='utf-8'), re.M):
+        if ast.literal_eval(source) not in used:
+            problems.append(f'DesktopTexts.inc: unused entry {source}')
     russian = table(RUSSIAN)
     for source in texts.keys() | fixed:
         if source not in russian:

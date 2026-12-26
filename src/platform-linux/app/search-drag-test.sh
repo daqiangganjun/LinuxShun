@@ -7,6 +7,8 @@ port=$2
 driver=${3:-$port/app/search-drag.py}
 base=$(realpath "$port/../../build")
 work=$(mktemp -d "$base/sd.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/profile/linuxshun" "$work/owned"

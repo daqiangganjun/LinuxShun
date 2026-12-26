@@ -4,9 +4,11 @@ out=$(realpath "$1")
 port=$(cd "$(dirname "$0")/.." && pwd -P)
 repo=$(realpath "$port/../..")
 work=$(mktemp -d "$repo/build/gi.XXXXXX")
+source "$repo/src/platform-linux/test-session.sh"
+own_test_session "$work"
 echo "Installed gesture session $work"
 prefix=$work/prefix
-cmake --install "$out" --prefix "$prefix" >"$work/install.log"
+install_test_prefix "$out" "$prefix" >"$work/install.log"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/home/.config/menus" "$work/screens" "$work/profile/linuxshun" "$work/owned"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"

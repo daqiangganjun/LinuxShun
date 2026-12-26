@@ -1,5 +1,6 @@
 #pragma once
 #include "../brand/Brand.h"
+#include "NativeWords.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QMutex>
@@ -18,6 +19,8 @@ public:
     {
         const bool chinese = m_language == QLatin1StringView("zh");
         const bool russian = m_language == QLatin1StringView("ru");
+        if (const auto* other = otherDesktop(source); other && !native(other->capability))
+            return QString::fromUtf8(russian ? other->ru : chinese ? other->zh : other->en);
         if (const auto* fixed = brand::overrideFor(source)) {
             const char* own = russian ? russianText(source) : nullptr;
             return QString::fromUtf8(own ? own : chinese ? fixed->zh : fixed->en);
@@ -49,6 +52,19 @@ private:
         QHash<QByteArray, const char*> found;
         for (const auto& entry : entries) found.insert(entry.source, entry.text);
         return found;
+    }
+    struct Other { const char *capability, *source, *zh, *en, *ru; };
+    static const Other* otherDesktop(const char* source)
+    {
+        static constexpr Other entries[] {
+#include "DesktopTexts.inc"
+        };
+        static const auto table = [] {
+            QHash<QByteArray, const Other*> found;
+            for (const auto& entry : entries) found.insert(entry.source, &entry);
+            return found;
+        }();
+        return table.value(QByteArray::fromRawData(source, qstrlen(source)));
     }
     static const char* linuxText(const char* source)
     {

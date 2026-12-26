@@ -343,3 +343,5 @@ if __name__ == '__main__':
     else:
         raise ValueError(case)
     print('Plugin protocol passed:',case)
+    helper = Path(__file__).resolve().parents[2]/'src/platform-linux/test-session.sh'
+    subprocess.run(['bash', '-c', 'source "$1"; finish_test_session 0 "$2"', 'cleanup', str(helper), str(work)], check=True)

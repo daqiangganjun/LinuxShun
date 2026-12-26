@@ -9,7 +9,8 @@ out=$(realpath "$1") samba=$(realpath "$2") port=$(realpath "$here/..") part=$3
 work=$(mktemp -d "$(realpath "$here/../../../build")/sh.XXXXXX")
 prefix=$work/prefix apps=$work/home/.local/share/applications
 echo "Share session: $work"
-cmake --install "$out" --prefix "$prefix" > "$work/install.log"
+source "$here/../test-session.sh"
+install_test_prefix "$out" "$prefix" > "$work/install.log"
 unset LD_LIBRARY_PATH CMAKE_PREFIX_PATH LD_PRELOAD
 export PATH=/usr/bin:/bin
 mkdir -p "$apps" "$work"/{owned,nosmb,tools,screens,control,profile/linuxshun,dav/照片,smb/docs/项目} "$work/home/.config/menus"
@@ -109,5 +110,6 @@ if grep -rlF 'Pa55 word' "$work/profile" "$work/unpacked" "$work/runtime.log" "$
     echo "The password was written to one of these files" >&2
     status=1
 fi
-if ((status == 0)) && [[ $work == */build/sh.* ]]; then rm -rf --one-file-system -- "$work"; else echo "Kept $work" >&2; fi
+source "$here/../test-session.sh"
+finish_test_session "$status" "$work"
 exit "$status"

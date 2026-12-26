@@ -5,6 +5,8 @@ cd "$root"
 out=$1
 test=$2
 work=$(mktemp -d "$root/build/m.XXXXXX")
+source "$root/src/platform-linux/test-session.sh"
+own_test_session "$work"
 apps="$work/home/.local/share/applications"
 mkdir -p "$apps" "$work/home/.config/wireplumber/wireplumber.conf.d" "$work/home/.config/pipewire/pipewire.conf.d" "$out/capture/screens"
 mkdir -p "$work/home/.config/menus"

@@ -6,6 +6,8 @@ bin=$1
 port=$2
 base=$(realpath "$port/../../build")
 work=$(mktemp -d "$base/bare.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Private session: $work"
 mkdir -p "$work/profile/linuxshun" "$work/owned" "$work/home/.local/share/applications"
 echo x >"$work/owned/bare-target.txt"

@@ -66,7 +66,7 @@ add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
 target_link_libraries(linuxshun PRIVATE desktop_session desktop_report linux_actions plugin_services capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
-    desktop_hotkeys desktop_files desktop_shell desktop_notify desktop_dep_tray desktop_dep_overlays -l:libcrypto.so.3)
+    desktop_hotkeys desktop_files desktop_clipboard desktop_shell desktop_notify desktop_dep_tray desktop_dep_overlays -l:libcrypto.so.3)
 if(NOT "$ENV{LINUXSHUN_PACKAGE}" STREQUAL "1")
     target_link_libraries(linuxshun PRIVATE desktop_dep_hotkeys) # 进程内测试以别的程序的身份操作快捷键
 endif()

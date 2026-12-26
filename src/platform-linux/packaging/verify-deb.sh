@@ -8,6 +8,8 @@ if [[ ${1:-} != --inside && ${1:-} != --setup ]]; then
     root=$(cd "$here/../../.." && pwd -P)
     mkdir -p "$root/build/pkg"
     work=$(mktemp -d "$root/build/pkg/d.XXXXXX")
+    source "$root/src/platform-linux/test-session.sh"
+    own_test_session "$work"
     echo "Isolated test: $work"
     mkdir "$work/pdf"
     for dep in libqt6pdfquick6 qt6-image-formats-plugin-pdf qml6-module-qtquick-pdf; do
@@ -32,7 +34,7 @@ EOF
     chmod +x "$work/apt-test"
     export PATH=/usr/bin:/bin
     unset LD_LIBRARY_PATH LD_PRELOAD WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
-    exec bwrap --clearenv --setenv PATH /system/bin --setenv WORK "$work" --die-with-parent --unshare-all --uid 0 --gid 0 \
+    bwrap --clearenv --setenv PATH /system/bin --setenv WORK "$work" --die-with-parent --unshare-all --uid 0 --gid 0 \
         --ro-bind /usr /system --ro-bind "$work/apt-test" /system/bin/apt-get \
         --ro-bind /etc /etc --tmpfs /etc/xdg --tmpfs /etc/polkit-1 --tmpfs /usr --cap-add CAP_SYS_CHROOT \
         --ro-bind /var/lib/dpkg /system-dpkg --tmpfs /var/lib/dpkg --dir /var/log --dir /var/cache --dir /run \
@@ -43,6 +45,7 @@ EOF
         --proc /proc --dev /dev --dir /sys --ro-bind "$here/../nested-session.sh" /session --ro-bind "$here" /probe \
         --ro-bind "$(realpath -e "$1")" /input/old.deb --ro-bind "$(realpath -e "$2")" /input/new.deb \
         --bind "$work" "$work" --chdir "$work" -- /system/bin/bash /probe/verify-deb.sh --setup
+    exit
 fi
 [[ $EUID == 0 && $here == /probe && -f /input/new.deb && $PWD == "$WORK" ]]
 for dir in /usr /etc/xdg /etc/polkit-1 /var/lib/dpkg; do

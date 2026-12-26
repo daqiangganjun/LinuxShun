@@ -3,6 +3,8 @@ set -euo pipefail
 bin=$1
 root=$2
 work=$(mktemp -d "$root/session-check.XXXXXXXX")
+source "$(dirname "$0")/../test-session.sh"
+own_test_session "$work"
 export HOME=$work TMPDIR=$work XDG_RUNTIME_DIR=$work QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 mkdir "$work/owned" "$work/owned/linuxshun" "$work/owned/history" "$work/owned/history/dragged"

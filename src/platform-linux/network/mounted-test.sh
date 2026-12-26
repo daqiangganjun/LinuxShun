@@ -16,10 +16,7 @@ if grep -qF " $work/mnt " /proc/self/mountinfo; then
     echo "The test left a mount behind" >&2
     status=1
 fi
-# 只有确认没有挂载时才清理。
-if ((status == 0)) && [[ $work == */build/mt.* ]] && ! grep -qF " $work/" /proc/self/mountinfo; then
-    rm -rf --one-file-system -- "$work"
-else
-    echo "Kept $work" >&2
-fi
+# 还挂着东西时清理函数会拒绝。
+source "$here/../test-session.sh"
+finish_test_session "$status" "$work"
 exit "$status"

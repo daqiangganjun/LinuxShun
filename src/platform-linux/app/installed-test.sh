@@ -4,9 +4,11 @@ out=$1
 port=$2
 mode=${3:-installed}
 work=$(mktemp -d "$(realpath "$port/../../build")/ie.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Installed test: $work"
 prefix=$work/prefix
-cmake --install "$out" --prefix "$prefix" >"$work/install.log"
+install_test_prefix "$out" "$prefix" >"$work/install.log"
 unset LD_LIBRARY_PATH CMAKE_PREFIX_PATH LD_PRELOAD
 export PATH=/usr/bin:/bin
 cd "$work"

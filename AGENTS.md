@@ -16,6 +16,7 @@ C++20 + Qt 6 Quick 的 Windows 搜索与启动工具。代码、注释和测试�
 | `installer/`、应用内更新、`WinShunService`、CMake、`lupdate`、`IdleTrim`、崩溃、`--preview-*` 和探针、**任何递归删除** | [pitfalls/installer-build-and-testing.md](docs/pitfalls/installer-build-and-testing.md) |
 | 线程、DPI、异常提示与诊断、安全和隐私边界（各处通用） | [pitfalls.md](docs/pitfalls.md) |
 | 主题部件 `Look.qml`、`Hook`，颜色令牌（用法写在 `Theme.qml` 旁） | [themes/README.md](src/app/qml/themes/README.md) |
+| 桌面后端（`desktop/`）、别的桌面支持、灰显和点名 KDE 的文案 | [desktop-backends.md](docs/desktop-backends.md) |
 | AutoCAD、Blender、WPS、Tessoa、XYplorer 等自绘文件窗口 | [dialog-compatibility.md](docs/dialog-compatibility.md) |
 | 插件协议、宿主界面、SDK；同步协议 | [plugins.md](docs/plugins.md)、[DEVELOPMENT.md](src/plugins-sdk/DEVELOPMENT.md)、[shunsync-protocol.md](docs/shunsync-protocol.md) |
 | 发布新版本、海报和截图、插件库、CNB 镜像 | [releasing.md](docs/releasing.md)、[screenshots/README.md](tools/screenshots/README.md) |

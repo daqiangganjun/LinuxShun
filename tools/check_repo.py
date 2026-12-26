@@ -24,7 +24,7 @@ from pathlib import Path
 # the commit message or the release; git history is the archive.
 DOCS_FOLDERS = {"images", "pitfalls", "release-notes"}
 DOCS_FILES = {
-    "dialog-compatibility.md", "features.en.md", "pitfalls.md", "plugins.en.md", "plugins.md",
+    "desktop-backends.md", "dialog-compatibility.md", "features.en.md", "pitfalls.md", "plugins.en.md", "plugins.md",
     "releasing.md", "shunsync-protocol.md", "shunsync-test-vectors.json", "使用说明.md", "截图.md",
 }
 ARCHIVE_NAMES = re.compile(r"^(plans?|archives?|validation|rfcs?|worklogs?|scratch)$", re.I)

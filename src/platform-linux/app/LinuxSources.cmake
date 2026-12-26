@@ -14,8 +14,19 @@ macro(copy_source file)
     file(READ "${source}" body)
 endmacro()
 
+# 平台文案和可用性的改写集中在 i18n/platform_texts.py，按文件名套用。
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${port}/i18n/platform_texts.py")
+function(platform_texts group)
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/platform_texts.tmp")
+    file(WRITE "${copy}" "${body}")
+    execute_process(COMMAND python3 -I "${port}/i18n/platform_texts.py" apply "${group}" "${copy}" COMMAND_ERROR_IS_FATAL ANY)
+    file(READ "${copy}" result)
+    set(body "${result}" PARENT_SCOPE)
+endfunction()
 include("${port}/brand/Qml.cmake")
 macro(save_qml)
+    file(RELATIVE_PATH text_group "${app}" "${source}")
+    platform_texts("${text_group}")
     brand_qml()
     get_filename_component(name "${source}" NAME)
     set(output "${CMAKE_CURRENT_BINARY_DIR}/linux/${name}")
@@ -25,7 +36,6 @@ macro(save_qml)
 endmacro()
 
 copy_source(SettingsEditor.cpp)
-adapt([=[tr("选择程序"), {{tr("程序"), u"*.exe"_s}}]=] [=[tr("选择程序"), {{tr("程序"), u"*"_s}}]=])
 adapt([=[    if (!path.endsWith(u".exe", Qt::CaseInsensitive)) {
         m_fileActionError = tr("请选择 .exe 程序");]=] [=[    const QFileInfo programInfo(path);
     if (!programInfo.isFile() || !programInfo.isExecutable()) {
@@ -63,7 +73,6 @@ adapt([=[    if (askSystem && m_hotkeyProbe) {
     [=[    if (askSystem && property("globalHotkeysAvailable").toBool()) {
         if (desktop::get<desktop::Hotkeys>().probe(QKeySequence(key)) == desktop::Hotkeys::Bound::Taken)]=])
 adapt([=[list.insert(list.size() - 1, QVariantMap]=] [=[list.append(QVariantMap]=])
-adapt("%1（没找到，现在开命令提示符）" "%1（未安装，请重新选择）")
 adapt("const QString app = Settings::programFileName(name);" "const QString app = QFileInfo(name.trimmed()).fileName();")
 adapt("value.compare(QDir::fromNativeSeparators(Settings::dataDir()), Qt::CaseInsensitive)" "value.compare(QDir(Settings::dataDir()).filePath(u\"index\"_s), Qt::CaseSensitive)")
 adapt("folder.compare(QDir::fromNativeSeparators(other), Qt::CaseInsensitive)" "folder.compare(QDir::fromNativeSeparators(other), Qt::CaseSensitive)")
@@ -84,19 +93,11 @@ adapt([=[    // WebDAV goes through Windows' WebClient service: with it disabled
         return SettingsEditor::tr("%1 的证书不受信任：请换用有效的证书，或把它的证书装进系统的信任列表").arg(host);
     // WebDAV goes through Windows' WebClient service: with it disabled, no address opens.
 ]=])
-adapt([=[需要登录：Windows 还没有 %1 的用户名和密码]=] [=[需要登录：还没有 %1 的用户名和密码，或者不正确]=])
-adapt([=[%1 不支持 Windows 要求的 SMB 签名，多见于老 NAS：请升级它的固件，或请管理员调整签名设置]=] [=[%1 不支持要求的 SMB 签名，多见于老 NAS：请升级它的固件，或请管理员调整签名设置]=])
-adapt([=[%1 只支持老旧的 SMB1，Windows 不再用它连接：请在 %1 上启用 SMB 2 或 SMB 3]=] [=[%1 只支持老旧的 SMB1，系统默认不用它连接：请在 %1 上启用 SMB 2 或 SMB 3]=])
-adapt([=[可能需要登录：%1 不让 Windows 读取，点“登录”输入用户名和密码试试]=] [=[可能需要登录：%1 拒绝读取，点“登录”输入用户名和密码试试]=])
-adapt([=[这是网络或 WSL 位置，请在“网络与 WSL”里添加]=] [=[这是网络位置，请在“网络”里添加]=])
-adapt([=[请选择本地文件夹。网络共享可在「网络与 WSL」中设置。]=] [=[请选择本地文件夹。网络共享可在「网络」中设置。]=])
 adapt([=[            return tr("请使用带发行版名的 WSL 路径，例如 %1；可以从资源管理器复制文件夹路径")
                 .arg(u"\\\\wsl.localhost\\"_s
                     + (m_knownWsl.empty() ? u"Ubuntu"_s : QString::fromStdWString(m_knownWsl.front().name)) + u"\\home"_s);
         if (t.size()]=] [=[            return tr("这是本机上的文件夹。已经挂载好的网络目录，请到“文件夹”页添加");
         if (t.size()]=])
-adapt([=[WebDAV 网址要以 http:// 或 https:// 开头，例如 https://192.168.1.10:5006/资料]=] [=[地址要以 smb://、https:// 或 http:// 开头，例如 smb://192.168.1.10/资料、https://192.168.1.10:5006/资料]=])
-adapt([=[请输入服务器、共享路径或 WebDAV 网址，例如 \\\\192.168.1.10、\\\\192.168.1.10\\资料、https://192.168.1.10:5006/资料]=] [=[请输入服务器、共享路径或 WebDAV 网址，例如 smb://192.168.1.10、smb://192.168.1.10/资料、https://192.168.1.10:5006/资料]=])
 adapt([=[QString SettingsEditor::addShare(const QString& text)
 {
     const QString path = Settings::sharePath(text);
@@ -134,14 +135,11 @@ adapt([=[                if (!s.watching && (s.state == State::Ready || s.state 
                         : hours == 1 ? tr("服务器不会通知变化，每小时核对一次") : tr("服务器不会通知变化，每 %n 小时核对一次", "", hours));
                 } else if (!s.watching && (s.state == State::Ready || s.state == State::Waiting))
 ]=])
+platform_texts("SettingsEditor.cpp")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" CONTENT "${body}" @ONLY)
 
 copy_source(qml/SettingsWindow.qml)
 # 挂载选择使用与索引相同的快照。
-adapt("索引所有固定磁盘上的文件" "索引选中的磁盘，按下方选项包含移动盘")
-adapt("没有索引服务、也没有以管理员身份运行时只索引选中的文件夹，否则索引整个磁盘" "自动模式默认索引主目录，可在下方增减文件夹")
-adapt("通知区域和任务栏搜索框里的图标。单色随任务栏的浅色、深色变成黑或白，和系统图标一致" "设置托盘和 Plasma 搜索部件图标，单色图标跟随桌面主题。")
-adapt("在“全部”里列出 Windows 设置页、控制面板和系统开关（如“关蓝牙”“音量 30”）；关掉后只找文件和内容" "在“全部”里列出 KDE 系统设置页，关掉后只找文件和内容")
 
 
 adapt([=[title: qsTr("备份插件的密码和密钥")]=] [=[title: window.backup.walletProblem.length ? qsTr("本次会话只备份普通设置") : qsTr("备份插件的密码和密钥")]=])
@@ -151,7 +149,6 @@ adapt("if (on) {\n                                sealRow.editing = true" "if (w
 adapt("    id: window\n" "    id: window\n    property string linuxWriteError: \"\"\n")
 include(clipboard/Settings.cmake)
 adapt("d3d11" "opengl")
-adapt("的 Windows 凭据管理器" "的系统密码保管服务")
 adapt([=[visible: window.backup.sealing && !sealRow.editing
                         text: qsTr("更改密码")]=] [=[objectName: "backupUnlock"
                         visible: window.backup.walletProblem.length > 0 && typeof linuxSecrets !== "undefined" && linuxSecrets.problem.length > 0
@@ -165,44 +162,19 @@ adapt([=[visible: window.backup.sealing && !sealRow.editing
                         visible: window.backup.sealing && !sealRow.editing && !window.backup.walletProblem.length
                         text: qsTr("更改密码")]=])
 
-adapt("登录 Windows 后在后台运行" "登录桌面后在后台运行")
-adapt("检查更新和匿名统计都不发送文件、剪贴板或任何个人信息。" "仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")
+adapt([=[检查更新和匿名统计都不发送文件、剪贴板或任何个人信息。]=] [=[仅检查 LinuxShun 的 GitHub Release，不发送本机信息。]=])
 adapt([=[note: qsTr("仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")]=]
     [=[note: window.linuxWriteError || qsTr("仅检查 LinuxShun 的 GitHub Release，不发送本机信息。")]=])
-adapt("检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。" "向 GitHub 查询 LinuxShun 的最新版本和插件库列表，不发送本机信息。")
-adapt("每天最多一次，只发送电脑标识的单向哈希（不能还原）、版本号和 Windows 版本。" "Linux 版暂不发送统计。")
-adapt("每天最多一次告诉 lcstp.com 这台电脑在用 Win顺，用来统计用户数" "Linux 版暂不发送统计。")
 adapt("checked: window.editor.usageReport" "checked: false")
 adapt("onToggled: (on) => window.editor.usageReport = on" "enabled: false\n                        objectName: \"linuxStatistics\"")
-adapt("不要新权限的插件更新自动装上，Win顺 更新时一起更新；正在用的插件，等你离开电脑时再换" "不要新权限的第三方插件自动更新，正在用的等你离开电脑时再换。官方插件随 LinuxShun 安装包更新。")
 adapt([=[: window.updater.available ? qsTr("有新版本 %1").arg(window.updater.availableVersion)
                                : window.updater.problem.length > 0 ? window.updater.problem]=]
     [=[: window.updater.problem.length > 0 ? window.updater.problem
                                : window.updater.available ? qsTr("有新版本 %1").arg(window.updater.availableVersion)]=])
 adapt("!isNaN(window.updater.lastChecked.getTime())" "window.updater.noReleases ? qsTr(\"还没有发布版本\")\n                               : !isNaN(window.updater.lastChecked.getTime())")
-adapt("管理员或部分输入法窗口中需要 Win顺 服务支持" "由 KDE 全局快捷键服务处理。")
-foreach(title IN ITEMS "任务栏入口" "系统搜索接管" "文件管理器整合" "文件夹快捷菜单" "对话框联动" "索引方式"
-
-         "默认使用系统右键菜单" "在资源管理器里按空格预览" "记住以管理员身份运行"
-        "打开时切换为英文输入"
-          "记录浏览器无痕窗口里的复制"
-        "任务栏搜索框里的常用应用" "透明效果")
-    adapt("title: qsTr(\"${title}\")" "linuxUnavailable: true\n                    enabled: false\n                    title: qsTr(\"${title}\")")
-endforeach()
-adapt([=[SettingsLinkRow { // GitHub #637
-                    linuxUnavailable: true]=] [=[SettingsLinkRow { // GitHub #637]=])
 adapt([=[destination: window.editor.spacePreview ? qsTr("已开启") : qsTr("去开启")]=] [=[destination: qsTr("Linux 版暂不支持此功能。")]=])
-adapt("QuickLook 或 Seer 在后台运行时交给它，否则用 Win顺 自己的预览" "Linux 使用 Win顺 内置预览，文档格式由本地提取器读取。")
 adapt("current: window.editor.previewWith === \"builtin\" ? 1 : 0" "current: 1\n                        enabled: false")
 adapt("id: indexServiceRow\n" "id: indexServiceRow\n                    enabled: false\n                    linuxUnavailable: true\n")
-adapt("索引引擎与服务" "文件扫描和索引位置")
-adapt("输入程序文件名，例如 TheFinals.exe" "输入应用标识或程序名，例如 org.kde.konsole")
-adapt("连按两下打开，再连按两下收起。可以用左右 Ctrl、Alt、Shift，Caps Lock 或 F 键" "连按两下打开，再连按两下收起。KDE 支持 Ctrl、Alt 或 Shift，不区分左右。")
-adapt("输入中途按 Esc 或切换窗口会立即停止，且不会覆盖系统剪贴板；管理员身份运行的程序里无法模拟输入" "需先授权模拟键盘。仅支持当前键盘布局可直接输入的字符，切换窗口即停止，不改动剪贴板。")
-adapt("点一下就粘贴，和 Windows 自带的剪贴板一样" "点一下就粘贴")
-adapt("像 Windows 自带的剪贴板，每条只显示复制的内容：" "每条只显示复制的内容：")
-adapt("Windows 设置里关掉了“动画效果”时，始终没有动画" "切换时使用窗口弹出动画")
-adapt("Windows 只给带阴影的窗口画圆角。搜索面板和其他窗口照常有阴影" "搜索面板和其他窗口照常有阴影")
 adapt([=[                SettingRow { // GitHub #412
                     id: searchShadowRow]=] [=[                SettingRow {
                     objectName: "windowDrawingRow"
@@ -221,38 +193,7 @@ adapt([=[                SettingRow { // GitHub #412
 
                 SettingRow { // GitHub #412
                     id: searchShadowRow]=])
-adapt("没找到 LinuxShunSearch.exe，重新安装 Win顺 就有了" "链接处理程序由桌面安装包注册")
-adapt("Windows 11 在“显示更多选项”里" "由文件管理器的服务菜单提供")
-adapt("例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面" "例如搜 report 时 report.pdf 排在文件夹 report 和 report.txt 前面")
-adapt("比如 curl.exe 排在同名文件夹前" "比如 report.pdf 排在同名文件夹前")
 adapt("title: qsTr(\"用哪个 %1\")" "enabled: false\n                    title: qsTr(\"用哪个 %1\")")
-adapt("同一个 %1 连按两下才算。和别的软件撞了时，可以只用一边" "KDE Wayland 只提供合并的 %1 状态，无法区分左右键。")
-adapt("游戏全屏或藏起鼠标时不打开，免得误触" "忽略桌面应用分类为游戏的程序和 Steam 游戏。")
-adapt("游戏全屏或藏起鼠标时不打开，免得蹲下时误触" "忽略桌面应用分类为游戏的程序和 Steam 游戏。")
-adapt("例如 exe; bat; cmd" "例如 desktop; AppImage; sh")
-adapt("扩展名;exe;bat;cmd;ps1;msi" "扩展名;desktop;AppImage;sh")
-adapt("音量跟着 Windows 的“系统声音”" "音量跟随桌面的通知音量")
-adapt("支持 %USERPROFILE% 等环境变量" "可使用绝对路径")
-adapt([=["D:\\Work").arg("%USERPROFILE%\\Documents"]=] [=["/mnt/work").arg("/home/me/Documents"]=])
-adapt([=["\"C:\\Program Files\\Tessoa\\tessoa.exe\" {path}"]=] [=["dolphin {path}"]=])
-adapt("例如 exe、lnk" "例如 desktop、AppImage")
-adapt("例如 exe, lnk" "例如 desktop, AppImage")
-adapt("Windows 的“最近使用”记录和 " "")
-adapt("程序或 Windows 原本选的位置" "程序或桌面原本选的位置")
-adapt("资源管理器" "文件管理器")
-adapt("要找的可能是 Windows 的设置：" "要找的可能是 KDE 的设置：")
-adapt("跟随 Windows 显示语言" "跟随桌面显示语言")
-adapt("随 Windows 的浅色、深色模式" "随桌面的浅色、深色模式")
-adapt("用 Windows 设置里的代理（包括自动检测和 PAC 脚本）" "用系统代理")
-adapt("Windows、Program Files、AppData 等" "系统、程序和用户数据目录等")
-adapt("，和 Windows 10 一样" "")
-adapt("结果上的“在终端中打开”用哪个。选“Windows 终端”就用它里面设的默认配置" "选择在结果所在目录中打开的终端；管理员终端需要通过系统身份验证")
-adapt([=[qsTr("网络与 WSL")]=] [=[qsTr("网络")]=])
-adapt([=[没有选择本机磁盘，只搜索你添加的网络和 WSL 位置]=] [=[没有选择本机磁盘，只搜索你添加的网络位置]=])
-adapt([=[qsTr("网络与 WSL 文件夹")]=] [=[qsTr("网络文件夹")]=])
-adapt([=[映射;网络驱动器;WSL;Linux;Ubuntu;子系统;WebDAV]=] [=[映射;网络驱动器;WebDAV]=])
-adapt([=[qsTr("添加整台服务器（如 %1）、共享文件夹或 WSL 目录，和本机文件一起搜索").arg("\\\\192.168.1.10")]=] [=[qsTr("添加整台服务器（如 %1）、共享文件夹或 WebDAV 网址，和本机文件一起搜索。已经挂载好的网络目录请到“文件夹”页添加").arg("smb://192.168.1.10")]=])
-adapt([=[粘贴服务器、共享路径、WebDAV 或 WSL 路径]=] [=[粘贴 smb:// 地址、共享路径或 WebDAV 网址]=])
 adapt([=[                            FlatButton {
                                 dpr: window.dpr
                                 text: qsTr("选择文件夹…")
@@ -263,8 +204,6 @@ adapt([=[                            FlatButton {
                                 text: qsTr("选择文件夹…")
                                 onClicked: {
                                     const path = window.editor.pickFolder(qsTr("选择要搜索的网络或 WSL 文件夹"))]=])
-adapt([=[统一限制所有网络与 WSL 位置的自动扫描时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各位置也可单独覆盖]=] [=[统一限制所有网络位置和本机文件夹的自动核对时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各网络位置也可单独覆盖]=])
-adapt([=[服务器离线或 WSL 停止时，收录过的照样能搜到；恢复后自动更新。]=] [=[读取内容需要下载文件。服务器离线时，收录过的照样能搜到；恢复后自动更新。]=])
 save_qml()
 foreach(section AiAccessSection AiCommandLineSection AiClientsSection)
     copy_source(qml/${section}.qml)
@@ -272,57 +211,36 @@ foreach(section AiAccessSection AiCommandLineSection AiClientsSection)
     save_qml()
 endforeach()
 copy_source(qml/OnboardingWindow.qml)
-adapt("用 Win+V 打开，替代 Windows 剪贴板历史" "用 Meta+V 打开，替代 Plasma 剪贴板历史")
 save_qml()
 copy_source(qml/OcrPackageRow.qml)
-adapt("未安装时，剪贴板使用 Windows 支持的识别语言。" "识别需要本地文字识别组件。")
 save_qml()
 copy_source(qml/FavoriteForm.qml)
 adapt([=["C:\\Tools\\Code.exe" {query}]=] "kate {query}")
 adapt([=["D:\\Projects"]=] [=["/home/me/Projects"]=])
-adapt("在资源管理器里右键文件或文件夹，“Win顺 命令”里选它，就把完整路径交给 {query}；Windows 11 在“显示更多选项”里" "Dolphin 只注册随包插件声明的文件命令。")
 adapt([=[objectName: "favoriteFileMenu"
             visible: form.runsCommand]=] [=[objectName: "favoriteFileMenu"
             visible: false]=])
-adapt("控制台程序、.bat、.cmd 和 .ps1 不弹出黑色窗口，输出不显示。自带窗口的程序照常显示" "在后台运行命令，不打开终端。自带窗口的程序照常显示")
 save_qml()
 copy_source(qml/GuidePage.qml)
-adapt("选中文件按空格，看一眼里面是什么" "在 Dolphin 中预览文件")
-adapt("资源管理器和桌面里都行：图片、文档、代码、视频直接看，再按一次空格关掉" "选中文件后按 Ctrl+Alt+Space，或右键选择预览。")
-adapt("在资源管理器或桌面的空白处双击，弹出文件夹菜单" "Wayland 不允许监听其他窗口里的空白处双击。")
-adapt("拖文件时按 ` 键或点中键，扔进收藏的文件夹" "用快捷键打开收藏圆盘")
-adapt("键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个" "选中文件后按下快捷键，点选目标文件夹。")
 save_qml()
 copy_source(qml/Shortcuts.qml)
-adapt("在资源管理器、桌面里预览选中的文件" "在 Dolphin 中预览选中的文件")
 save_qml()
 copy_source(qml/ResultRow.qml)
 adapt("    required property bool missing // a favorite no longer there: dimmed, tagged\n" "    required property bool missing // a favorite no longer there: dimmed, tagged\n    required property bool unavailable\n")
 adapt("opacity: (row.offline && !row.startWsl) || row.missing ? 0.6 : 1" "opacity: (row.offline && !row.startWsl) || row.missing || row.unavailable ? 0.6 : 1")
 save_qml()
 copy_source(qml/UserAppsSection.qml)
-adapt("里面的程序（.exe 和快捷方式）像开始菜单里的软件一样搜得到；每个软件一个文件夹时也看下一层，有和文件夹同名的程序就只取它" "搜索文件夹里的应用启动器和可执行程序。")
 save_qml()
 copy_source(qml/PasteFileCard.qml)
-adapt("资源管理器" "文件管理器")
-adapt("；Windows 11 在“显示更多选项”里" "")
 save_qml()
 copy_source(qml/RowActionsEditor.qml)
-adapt("资源管理器" "文件管理器")
 save_qml()
 copy_source(qml/FavoritesSection.qml)
-adapt("文件和文件夹可以拖到这里；Win顺 以管理员身份运行时，Windows 不让浏览器里的链接拖进来，用“添加网址”粘贴。" "文件和文件夹可以拖到这里，用“添加网址”粘贴链接。")
-adapt("在资源管理器或桌面空白处弹出" "在文件管理器或桌面空白处弹出")
-adapt("拖文件时按 ` 键或点中键，弹出收藏圆盘" "用快捷键打开收藏圆盘")
-adapt("在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·），或点一下鼠标中键。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）" "选中文件后按下方快捷键，点文件夹移动或复制，点收藏可添加或取消收藏。Wayland 不支持拦截其他程序的拖放。")
-adapt("在资源管理器或桌面选中文件后按它，点文件夹就移过去（按住 Ctrl 复制）。鼠标手势软件里把手势设成发送这个键就行" "在搜索结果中选中文件后按下快捷键。文件管理器需要先在剪贴板设置授权模拟键盘。按住 Ctrl 复制，按住 Shift 移动。")
 adapt("section.favorites.remove(removed)" "section.favorites.removeStable(favRow.modelData.path)")
 save_qml()
 copy_source(qml/PluginGallerySection.qml)
 adapt("delegate: PluginGalleryEntry {" "delegate: PluginGalleryEntry {\n                            bundledSettings: gallerySection.plugins")
 # 分类后面多一个开关：藏起 Windows 程序。
-adapt([=[model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories)]=]
-    [=[model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories, [{ key: "linux", label: qsTr("能在 Linux 上用的") }])]=])
 adapt("isAll: modelData.key.length === 0\n                        checkable: false\n                        checked: modelData.key === gallerySection.gallery.category"
     "readonly property bool runnable: modelData.key === \"linux\"\n                        isAll: modelData.key.length === 0\n                        checkable: false\n                        checked: runnable ? gallerySection.gallery.runnableOnly : modelData.key === gallerySection.gallery.category")
 adapt("Accessible.role: Accessible.RadioButton" "Accessible.role: runnable ? Accessible.CheckBox : Accessible.RadioButton")
@@ -348,7 +266,6 @@ adapt("enabled: entry.busy ||" "enabled: entry.stage === \"bundled\" || entry.bu
 adapt("if (entry.busy)\n                        entry.gallery.cancel" "if (entry.stage === \"bundled\") entry.bundledSettings.setEnabled(entry.pluginId, !entry.pluginEnabled)\n                    else if (entry.busy)\n                        entry.gallery.cancel")
 save_qml()
 copy_source(qml/PluginsSection.qml)
-adapt("资源管理器" "文件管理器")
 foreach(tile IN ITEMS paste folderMenu dialogBar explorerTyping opusTyping oneCommanderTyping arkeTyping)
     adapt("visible: builtinRow.kept(builtinRow.${tile}Found)" "visible: builtinRow.kept(builtinRow.${tile}Found)\n                enabled: false\n                opacity: 0.5")
 endforeach()
@@ -372,18 +289,13 @@ adapt("    SettingRow { // over the cards: in sight of 添加插件 and of a fil
     }
 
     SettingRow { // over the cards: in sight of 添加插件 and of a file dropped]=])
-adapt("用到哪个开哪个" "可启用收藏圆盘。其他卡片依赖 Windows 外壳或跨窗口键盘监听。")
-adapt("按住文件时按数字 1 左边那个键或点鼠标中键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个" "选中文件后用快捷键打开圆盘，选择要放入的文件夹。")
 save_qml()
 copy_source(qml/PluginDevSection.qml)
 adapt([=[["powershell", "python", "python-resident", "python-ui", "cpp", "zero"]]=] [=[["python", "python-resident", "python-ui", "zero"]]=])
-adapt([=[[qsTr("PowerShell 常驻"), qsTr("Python 一次性"), qsTr("Python 常驻"), qsTr("Python 界面"), qsTr("C++ 常驻"), qsTr("零代码")]]=]
-    [=[[qsTr("Python 一次性"), qsTr("Python 常驻"), qsTr("Python 界面"), qsTr("零代码")]]=])
-adapt("按模板在插件文件夹里建一个，SDK 文件一起放进去：PowerShell、Python、Python 主程序界面、C++ 常驻，Python 一次性，或零代码" "按模板在插件文件夹里建一个，SDK 文件一起放进去：Python 一次性、Python 常驻、Python 界面或零代码。")
 save_qml()
 copy_source(qml/SettingRow.qml)
-adapt("    id: row\n" "    id: row\n    property bool linuxUnavailable: false\n    property string linuxReason: \"\"\n")
-adapt("text: row.found ? row.hit.description : row.description" [=[text: row.linuxUnavailable ? row.linuxReason || qsTr("Linux 版暂不支持此功能。") : row.found ? row.hit.description : row.description]=])
+adapt("    id: row\n" "    id: row\n    property bool linuxUnavailable: false\n    property bool linuxBlocked: false // 当前桌面缺这项能力\n    property string linuxReason: \"\"\n    Binding { target: row; property: \"enabled\"; value: false; when: row.linuxBlocked }\n")
+adapt("text: row.found ? row.hit.description : row.description" [=[text: row.linuxUnavailable || row.linuxBlocked ? row.linuxReason || qsTr("Linux 版暂不支持此功能。") : row.found ? row.hit.description : row.description]=])
 save_qml()
 copy_source(qml/SettingsSection.qml)
 adapt("    id: section\n" "    id: section\n    property bool linuxUnavailable: false\n    property string linuxReason: \"\"\n")
@@ -398,7 +310,6 @@ adapt("        close()\n        if (kind === \"permissions\")\n            plugi
     "        close()\n        if (listsPermissions && (details.folders ?? []).length > 0)\n            plugins.chooseFolders(details.id, openFolders)\n        if (kind === \"permissions\")\n            plugins.confirmEnable(details.id)")
 adapt("height: dialog.info.unreviewed === true ? Math.min(content.implicitHeight + 48, dialog.height - 32) : content.implicitHeight + 48" "height: Math.min(content.implicitHeight + 48, dialog.height - 32)")
 adapt("visible: dialog.info.unreviewed === true && dialogScroll" "visible: dialogScroll")
-adapt("text: qsTr(\"仅声明\")" "text: permissionRow.modelData.tag || qsTr(\"仅声明\")")
 adapt("                Text { // the plugin design, §3.3: what is enforced and what is only said"
     "                PluginFolderChoices {
                     visible: dialog.listsPermissions && folders.length > 0

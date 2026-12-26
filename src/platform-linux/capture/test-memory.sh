@@ -32,3 +32,8 @@ else
 fi
 cat "$run/log"
 [[ -f $run/status && $(cat "$run/status") == 0 ]]
+# 读者跨两次调用存活，只在第二次查完后清理。
+if [[ $phase != load ]]; then
+    source "$dir/../test-session.sh"
+    finish_test_session 0 "$run"
+fi

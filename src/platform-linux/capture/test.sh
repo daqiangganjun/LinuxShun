@@ -8,6 +8,8 @@ if [[ -z ${2:-} && ${LINUXSHUN_CAPTURE_TESTS:-} == services ]]; then
     set -- "$out" "recovery,hostAndLatency,singleInstance,slowClipboard,storage,plugin"
 fi
 work=$(mktemp -d "$root/build/cw.XXXXXX")
+source "$root/src/platform-linux/test-session.sh"
+own_test_session "$work"
 mkdir -p "$work/home/.config/menus" "$work/home/.local/share/applications" "$out/capture/screens"
 cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
 # 虚拟会话使用私有测试门户。禁止自动激活桌面门户和文档挂载。

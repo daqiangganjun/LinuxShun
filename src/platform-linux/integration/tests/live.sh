@@ -11,14 +11,16 @@ case "$1" in
         base=$(getent passwd "$(id -u)" | cut -d: -f6)/my_tmp/help-me-codex
         [[ -d $base ]] || base=$root/build
         work=$(mktemp -d "$base/i.XXXXXX")
+        source "$port/test-session.sh"
+        own_test_session "$work"
         echo "Integration test: $work ($2)"
         share=$work/prefix/share
         apps=$work/home/.local/share/applications
         mkdir -p "$work/home/.config/menus" "$apps" "$work/profile/linuxshun" "$work/prefix/bin" "$work/prefix/lib/linuxshun" \
             "$share/icons/hicolor/scalable/apps" "$share/plasma/plasmoids" "$root/build/integration-screens"
         cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
-        LD_LIBRARY_PATH="$root/build/deps/tools/usr/lib/x86_64-linux-gnu" "$root/build/deps/tools/usr/bin/cmake" \
-            --install "$out" --prefix "$work/prefix" >"$work/install.log"
+        LD_LIBRARY_PATH="$root/build/deps/tools/usr/lib/x86_64-linux-gnu" \
+            install_test_prefix "$out" "$work/prefix" "$root/build/deps/tools/usr/bin/cmake" >"$work/install.log"
         ! grep -r fake_input "$share/applications" || exit 1
         mv "$work/prefix/lib/linuxshun/access-worker" "$work/prefix/lib/linuxshun/native-access"
         cat >"$work/prefix/lib/linuxshun/access-worker" <<'WORKER'

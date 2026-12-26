@@ -3,6 +3,8 @@ set -euo pipefail
 bin=$1
 port=$3
 work=$(mktemp -d "$(realpath "$port/../../build")/clip.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Private clipboard test: $work"
 # KWin 逐次核验 /proc/PID/exe，使用本轮独立副本，避免并行链接让正在截图的文件失去名称。
 fixture=$work/clipboard_fixture
@@ -106,4 +108,4 @@ if [[ ${4:-} == desktop2 || ${4:-} == host2 || ${4:-} == triage ]]; then
     mkdir -p "$target"
     cp "$work/screens/"*.png "$target/"
 fi
-echo "Clipboard tests passed. Screenshots: $work/screens"
+echo "Clipboard tests passed. Set KEEP_TEST_SESSION=1 to keep the session and its screenshots."

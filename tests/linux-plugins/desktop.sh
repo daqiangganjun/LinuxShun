@@ -3,6 +3,8 @@ set -euo pipefail
 out=$(realpath "$1")
 fixtures=$(dirname "$(realpath "$0")")
 work=$(mktemp -d "$(dirname "$out")/pw.XXXXXX")
+source "$(dirname "$(realpath "$0")")/../../src/platform-linux/test-session.sh"
+own_test_session "$work"
 echo "Nested session $work"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/home/.config/menus" "$(dirname "$out")/plugins-screens"

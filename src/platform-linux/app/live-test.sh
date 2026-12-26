@@ -4,6 +4,8 @@ bin=$1
 port=$2
 base=$(realpath "$port/../../build")
 work=$(mktemp -d "$base/live.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Private KWin: $work"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/profile/linuxshun" "$work/tools"

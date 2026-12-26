@@ -7,6 +7,7 @@
 // on the window, Border.cpp the line round a window it keeps on top.
 
 #ifdef __linux__
+#include "i18n/NativeWords.h"
 #include "Topmost.h"
 #include <QSet>
 #include <QTimer>
@@ -131,8 +132,8 @@ protected:
     {
 #ifdef __linux__
         if (!ws::plugins::windows().support()) {
-            Item error("unsupported", chinese() ? "无法读取窗口，请检查 Plasma Wayland 会话及插件桌面文件" :
-                "Cannot read windows. Check the Plasma Wayland session and the installed desktop file");
+            Item error("unsupported", chinese() ? (ws::linuxtexts::native("windows") ? "无法读取窗口，请检查 Plasma Wayland 会话及插件桌面文件" : "无法读取窗口，当前桌面可能没有提供窗口列表") :
+                (ws::linuxtexts::native("windows") ? "Cannot read windows. Check the Plasma Wayland session and the installed desktop file" : "Cannot read windows. This desktop may not provide a window list"));
             error.valid = false;
             return {error};
         }
