@@ -100,8 +100,8 @@ Facts factsOf(Pid id)
 std::unordered_map<Pid,std::wstring> windowTitles()
 {
     std::unordered_map<Pid,std::wstring> titles;
-    for (auto* w : ws::plugins::desktop().windows())
-        if (!w->skipTaskbar() && !w->title().isEmpty()) titles.try_emplace(w->pid(),w->title().toStdWString());
+    for (const auto& w : ws::plugins::windows().windows())
+        if (!(w.flags & ws::plugins::WindowInfo::SkipTaskbar) && !w.title.isEmpty()) titles.try_emplace(w.pid,w.title.toStdWString());
     return titles;
 }
 std::wstring descriptionOf(const std::wstring& path) { return QFileInfo(QString::fromStdWString(path)).fileName().toStdWString(); }

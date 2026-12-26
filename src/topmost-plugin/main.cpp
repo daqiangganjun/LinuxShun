@@ -8,6 +8,7 @@
 
 #ifdef __linux__
 #include "Topmost.h"
+#include <QSet>
 #include <QTimer>
 #endif
 #include "winshun.h"
@@ -55,7 +56,7 @@ protected:
     QObject m_windowChanges;
     void queryAsync(const Query& q,std::function<void(Json)> reply) override
     {
-        if (auto* wm=ws::plugins::desktop().wm.data(); wm && wm->windows().isEmpty()) {
+        if (auto& list=ws::plugins::windows(); list.support() && list.windows().isEmpty()) {
             QTimer::singleShot(120,&m_windowChanges,[this,q,reply=std::move(reply)] { reply(queryResult(q)); });
         } else reply(queryResult(q));
     }
@@ -71,21 +72,21 @@ protected:
         m_note = std::make_unique<topmost::Note>();
         m_borders = std::make_unique<topmost::Borders>();
 #ifdef __linux__
-        if (auto* wm=ws::plugins::desktop().wm.data()) {
-            using namespace KWayland::Client;
-            auto track=[this](PlasmaWindow* window) {
-                auto changed=[this]{ refresh(); };
-                QObject::connect(window,&PlasmaWindow::unmapped,&m_windowChanges,changed);
-                QObject::connect(window,&PlasmaWindow::titleChanged,&m_windowChanges,changed);
-                QObject::connect(window,&PlasmaWindow::keepAboveChanged,&m_windowChanges,changed);
-                QObject::connect(window,&PlasmaWindow::geometryChanged,&m_windowChanges,changed,Qt::SingleShotConnection);
-            };
-            for (auto* window:wm->windows()) track(window);
-            QObject::connect(wm,&PlasmaWindowManagement::windowCreated,&m_windowChanges,[this,track](PlasmaWindow* window){
-                track(window);
-                refresh();
+        // 列表里有窗口出现、消失、改名、置顶状态变化或第一次拿到位置时刷新结果。
+        const auto seen=[] {
+            QSet<QString> states;
+            for (const auto& w:ws::plugins::windows().windows())
+                states.insert(QStringLiteral("%1\n%2\n%3\n%4").arg(QString::fromLatin1(w.id),w.title)
+                    .arg(bool(w.flags&ws::plugins::WindowInfo::KeepAbove)).arg(!w.frame.isEmpty()));
+            return states;
+        };
+        QObject::connect(&ws::plugins::windows(),&ws::desktop::WindowList::changed,&m_windowChanges,
+            [this,seen,last=seen()]() mutable {
+                if (auto now=seen(); now!=last) {
+                    last=std::move(now);
+                    refresh();
+                }
             });
-        }
 #endif
         applyLook();
         applyBorder();
@@ -129,7 +130,7 @@ protected:
     Items query(const Query& q) override
     {
 #ifdef __linux__
-        if (!ws::plugins::desktop().wm) {
+        if (!ws::plugins::windows().support()) {
             Item error("unsupported", chinese() ? "无法读取窗口，请检查 Plasma Wayland 会话及插件桌面文件" :
                 "Cannot read windows. Check the Plasma Wayland session and the installed desktop file");
             error.valid = false;
@@ -432,7 +433,7 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
     app.setDesktopFileName(QStringLiteral("org.linuxshun.topmost"));
     app.setQuitOnLastWindowClosed(false);
-    ws::plugins::desktop();
+    ws::plugins::windows();
     Topmost plugin;
     return plugin.serveGui();
 #else

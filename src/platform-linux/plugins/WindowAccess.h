@@ -6,7 +6,7 @@ namespace winfind {
 std::string title(HWND);
 bool matchesWindow(HWND, long long pid);
 void setInitialQuery(const std::string&);
-KWayland::Client::PlasmaWindow* windowOf(HWND);
+std::optional<ws::plugins::WindowInfo> windowOf(HWND);
 
 struct Access {
     struct Impl;

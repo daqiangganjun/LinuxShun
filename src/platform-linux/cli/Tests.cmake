@@ -63,28 +63,27 @@ set_tests_properties(access_security PROPERTIES TIMEOUT 30 ENVIRONMENT "${isolat
 # 嵌套输入复用原探针的会话、UID 与合成器检查，只给这份测试程序加点击。
 cli_read("${port}/app/NestedInput.cpp")
 string(REPLACE "#include \"../integration/tests/Input.inc\"" "" body "${body}")
-string(PREPEND body "#include \"${port}/plugins/Desktop.h\"\n#include <QThreadPool>\n#include <QTimer>\n")
+string(PREPEND body "#include \"${port}/plugins/Desktop.h\"\n#include <QTimer>\n")
 string(REPLACE [=[    if (QByteArrayView(argv[1]) == "page") {]=] [=[
     if (QByteArrayView(argv[1]).startsWith("close,")) {
         wl_display_disconnect(display);
         QGuiApplication app(argc,argv);
-        auto& desktop=ws::plugins::desktop();
+        auto& list=ws::plugins::windows();
         const auto pid=QByteArray(argv[1]).mid(6).toUInt();
         for (int n=0;n<100;++n) {
             app.processEvents();
-            for (auto* win:desktop.windows()) {
-                if (win->pid()!=pid || !win->title().startsWith(u"AI ")) continue;
-                QObject::connect(win,&KWayland::Client::PlasmaWindow::unmapped,&app,&QCoreApplication::quit);
+            for (const auto& win:list.windows()) {
+                if (win.pid!=pid || !win.title.startsWith(u"AI ")) continue;
+                QObject::connect(&list,&ws::desktop::WindowList::changed,&app,[&list,id=win.id]{
+                    if (!list.window(id)) QCoreApplication::quit();
+                });
                 QTimer::singleShot(1500,&app,[]{QCoreApplication::exit(9);});
-                win->requestClose();
-                // KWayland 在工作线程上解码窗口图标，须在 QGuiApplication 之前收尾。
-                const int result=app.exec();
-                QThreadPool::globalInstance()->waitForDone();
-                return result;
+                list.request(win.id,ws::desktop::WindowList::Action::Close);
+                return app.exec();
             }
             QThread::msleep(10);
         }
-        qWarning("No matching confirmation for PID %u (%lld windows)",pid,(long long)desktop.windows().size());
+        qWarning("No matching confirmation for PID %u (%lld windows)",pid,(long long)list.windows().size());
         return 8;
     }
     if (QByteArrayView(argv[1]) == "page") {]=] body "${body}")

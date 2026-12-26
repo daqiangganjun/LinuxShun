@@ -26,13 +26,10 @@ const Output& nearest(const std::vector<Output>& outputs, QPoint pixel);
 bool transferFrames(std::vector<Output>& outputs, bool cursor, QString& error, bool hideWindows);
 bool freeze(std::vector<Output>& outputs, bool cursor, QString& error, bool hideWindows = false);
 
-class WindowList : public QObject {
+class WindowList : public QObject { // 吸附用的窗口矩形，取自窗口列表后端
 public:
     WindowList();
     QString recordingWindow(const QRect&) const;
     std::vector<QRect> snapshot(const std::vector<Output>& outputs, QRect* active) const;
-private:
-    struct Registry;
-    Registry* registry = nullptr;
 };
 }

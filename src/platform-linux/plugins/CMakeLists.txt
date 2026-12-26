@@ -15,8 +15,8 @@ add_library(plugin_services STATIC PluginSettings.cpp Vault.cpp QtHttp.cpp)
 target_link_libraries(plugin_services PUBLIC plugin_sdk desktop_secrets Qt6::Gui Qt6::DBus Qt6::Network)
 add_dependencies(official_plugins plugin_services)
 add_library(plugin_desktop STATIC Windows.cpp Layer.cpp)
-target_include_directories(plugin_desktop PUBLIC "${kde}/include" "${kde}/include/KWayland")
-target_link_libraries(plugin_desktop PUBLIC window_frame plugin_sdk Qt6::Gui Qt6::DBus desktop_dep_windows
+target_include_directories(plugin_desktop PUBLIC "${kde}/include")
+target_link_libraries(plugin_desktop PUBLIC window_frame plugin_sdk Qt6::Gui Qt6::DBus desktop_windows
     desktop_dep_overlays -l:libwayland-client.so.0)
 
 function(official id)

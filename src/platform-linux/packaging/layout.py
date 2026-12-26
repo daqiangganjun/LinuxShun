@@ -24,7 +24,6 @@ KDE_LIBRARIES = {
     'libKF6GlobalAccel.so.6',
     'libKF6StatusNotifierItem.so.6',
     'libKF6WindowSystem.so.6',  # 窗口阴影（KWindowShadow），只在 decor 里用
-    'libKWaylandClient.so.6',
     'libLayerShellQtInterface.so.6',
 }
 KDE_FAMILY = re.compile(r'lib(KF[56]|KWayland|LayerShellQt|Plasma|KPipeWire|kwin|kscreen|kworkspace|taskmanager|Kirigami)', re.I)

@@ -6,38 +6,26 @@
 #include <QFileInfo>
 #include <QTimer>
 #include <QElapsedTimer>
-#include <wayland-client.h>
 
 using namespace ws::plugins;
 namespace {
-HWND handle(PlasmaWindow* w)
-{
-    if (!w) return nullptr;
-    static uintptr_t sequence = 0;
-    if (!w->property("handle").isValid()) w->setProperty("handle", qulonglong(++sequence));
-    return reinterpret_cast<HWND>(w->property("handle").toULongLong());
-}
-PlasmaWindow* lookup(HWND h)
-{
-    if (h && desktop().wm)
-        for (auto* w : desktop().wm->windows())
-            if (handle(w) == h) return w;
-    return nullptr;
-}
+HWND handle(const std::optional<WindowInfo>& w) { return w ? reinterpret_cast<HWND>(uintptr_t(w->order)) : nullptr; }
+std::optional<WindowInfo> lookup(HWND h) { return h ? windows().byOrder(uintptr_t(h)) : std::nullopt; }
+bool has(const WindowInfo& w, WindowInfo::Flag flag) { return w.flags & flag; }
 RECT bounds(QRect r) { return {r.x(), r.y(), r.x()+r.width(), r.y()+r.height()}; }
 QRect area(const RECT& r) { return {int(r.left), int(r.top), int(r.right-r.left), int(r.bottom-r.top)}; }
-QScreen* screenOf(PlasmaWindow* w)
+QScreen* screenOf(const std::optional<WindowInfo>& w)
 {
-    QScreen* screen = w ? qGuiApp->screenAt(w->geometry().center()) : nullptr;
+    QScreen* screen = w ? qGuiApp->screenAt(w->frame.center()) : nullptr;
     return screen ? screen : qGuiApp->primaryScreen();
 }
 }
-bool IsWindow(HWND h) { return lookup(h); }
-HWND GetForegroundWindow() { return desktop().wm ? handle(desktop().wm->activeWindow()) : nullptr; }
+bool IsWindow(HWND h) { return lookup(h).has_value(); }
+HWND GetForegroundWindow() { return handle(activeWindow()); }
 void GetWindowThreadProcessId(HWND h, DWORD* id)
 {
-    auto* w = lookup(h);
-    *id = w ? w->pid() : 0;
+    const auto w = lookup(h);
+    *id = w ? w->pid : 0;
 }
 
 namespace topmost {
@@ -50,29 +38,29 @@ namespace {
 Facts factsOf(HWND h)
 {
     Facts f;
-    if (auto* w = lookup(h)) {
+    if (const auto w = lookup(h)) {
         f.visible = true;
-        f.iconic = w->isMinimized();
-        f.titled = !w->title().isEmpty();
-        f.sized = !w->geometry().isEmpty();
-        f.shell = w->appId() == u"org.kde.plasmashell" || w->appId() == u"org.kde.krunner";
-        f.toolWindow = w->skipTaskbar();
-        f.ours = w->pid() == QCoreApplication::applicationPid();
-        f.transient = f.toolWindow && !w->parentWindow();
+        f.iconic = has(*w, WindowInfo::Minimized);
+        f.titled = !w->title.isEmpty();
+        f.sized = !w->frame.isEmpty();
+        f.shell = w->app == u"org.kde.plasmashell" || w->app == u"org.kde.krunner";
+        f.toolWindow = has(*w, WindowInfo::SkipTaskbar);
+        f.ours = w->pid == QCoreApplication::applicationPid();
+        f.transient = f.toolWindow && w->parent.isEmpty();
     }
     return f;
 }
-bool pinned(HWND h) { auto* w = lookup(h); return w && w->isKeepAbove(); }
+bool pinned(HWND h) { const auto w = lookup(h); return w && has(*w, WindowInfo::KeepAbove); }
 Window describe(HWND h)
 {
     Window item;
-    if (auto* w = lookup(h)) {
+    if (const auto w = lookup(h)) {
         item.hwnd = h;
-        item.pid = w->pid();
-        item.title = w->title().toStdWString();
-        item.program = w->appId().toStdWString();
+        item.pid = w->pid;
+        item.title = w->title.toStdWString();
+        item.program = w->app.toStdWString();
         item.path = QFileInfo(QStringLiteral("/proc/%1/exe").arg(item.pid)).symLinkTarget().toStdWString();
-        item.pinned = w->isKeepAbove();
+        item.pinned = has(*w, WindowInfo::KeepAbove);
     }
     return item;
 }
@@ -80,39 +68,42 @@ std::string describeFacts(HWND h) { return "pid=" + std::to_string(describe(h).p
 std::vector<Window> windows()
 {
     std::vector<Window> all;
-    for (auto* w : desktop().windows())
-        if (listed(factsOf(handle(w)))) all.push_back(describe(handle(w)));
+    for (const auto& w : ws::plugins::windows().windows()) {
+        const auto h = handle(w);
+        if (listed(factsOf(h))) all.push_back(describe(h));
+    }
     return all;
 }
 HWND resolveForeground(HWND h, HWND fallback)
 {
-    if (!desktop().wm || desktop().wm->isShowingDesktop()) return nullptr;
+    if (ws::plugins::windows().showingDesktop()) return nullptr;
     if (!h || factsOf(h).transient) h = fallback;
-    return pinnable(factsOf(h)) && desktop().here(lookup(h)) ? h : nullptr;
+    const auto w = lookup(h);
+    return pinnable(factsOf(h)) && w && here(*w) ? h : nullptr;
 }
 HWND current(HWND fallback) { return resolveForeground(GetForegroundWindow(), fallback); }
 void activate(HWND h)
 {
-    if (auto* w = lookup(h)) w->requestActivate();
+    if (const auto w = lookup(h)) ws::plugins::windows().request(w->id, ws::desktop::WindowList::Action::Activate);
 }
 Result setPinned(HWND h, bool on)
 {
-    QPointer<PlasmaWindow> w = lookup(h);
+    auto w = lookup(h);
     if (!w) return Result::Gone;
-    if (w->isKeepAbove() == on) return Result::Done;
-    w->requestToggleKeepAbove();
-    auto* display = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display();
-    wl_display_roundtrip(display);
-    if (!w || !lookup(h)) return Result::Gone;
-    return w->isKeepAbove() == on ? Result::Done : Result::Refused;
+    if (has(*w, WindowInfo::KeepAbove) == on) return Result::Done;
+    ws::plugins::windows().request(w->id, ws::desktop::WindowList::Action::ToggleKeepAbove);
+    ws::plugins::windows().sync();
+    w = lookup(h);
+    if (!w) return Result::Gone;
+    return has(*w, WindowInfo::KeepAbove) == on ? Result::Done : Result::Refused;
 }
 Shape shapeOf(HWND h)
 {
-    auto* w = lookup(h);
-    if (!desktop().here(w) || !w->isKeepAbove() || w->isFullscreen()) return {};
+    const auto w = lookup(h);
+    if (!w || !here(*w) || !has(*w, WindowInfo::KeepAbove) || has(*w, WindowInfo::FullScreen)) return {};
     auto* screen = screenOf(w);
-    return {bounds(w->geometry()), bounds(screen->geometry()), bounds(screen->availableGeometry()),
-            1, true, w->isMaximized(), true, true};
+    return {bounds(w->frame), bounds(screen->geometry()), bounds(screen->availableGeometry()),
+            1, true, has(*w, WindowInfo::Maximized), true, true};
 }
 
 class Borders::Impl : public QObject {
@@ -128,22 +119,12 @@ public:
     {
         refresh.setSingleShot(true);
         connect(&refresh, &QTimer::timeout, this, &Impl::update);
-        if (auto* wm = desktop().wm.data()) connect(wm, &PlasmaWindowManagement::showingDesktopChanged, this, &Impl::queue);
-        if (auto* d = desktop().desktops.data()) {
-            connect(d, &PlasmaVirtualDesktopManagement::desktopCreated, this, &Impl::trackDesktops);
-            trackDesktops();
-        }
+        connect(&ws::plugins::windows(), &ws::desktop::WindowList::changed, this, [this] {
+            if (!lines.empty()) queue();
+        });
         connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Impl::rebuild);
         connect(qGuiApp, &QGuiApplication::screenAdded, this, &Impl::rebuild);
         for (auto* s : qGuiApp->screens()) connect(s, &QScreen::geometryChanged, this, &Impl::rebuild);
-    }
-    void trackDesktops()
-    {
-        for (auto* d : desktop().desktops->desktops()) {
-            connect(d, &PlasmaVirtualDesktop::activated, this, &Impl::queue, Qt::UniqueConnection);
-            connect(d, &PlasmaVirtualDesktop::deactivated, this, &Impl::queue, Qt::UniqueConnection);
-        }
-        queue();
     }
     void queue() { if (!refresh.isActive()) refresh.start(0); }
     void rebuild()
@@ -153,14 +134,8 @@ public:
     }
     void track(HWND h)
     {
-        if (auto* w = lookup(h)) {
+        if (lookup(h)) {
             lines.try_emplace(h);
-            for (auto signal : {&PlasmaWindow::geometryChanged, &PlasmaWindow::fullscreenChanged,
-                 &PlasmaWindow::minimizedChanged, &PlasmaWindow::maximizedChanged, &PlasmaWindow::keepAboveChanged,
-                 &PlasmaWindow::unmapped})
-                connect(w, signal, this, &Impl::queue, Qt::UniqueConnection);
-            connect(w, &PlasmaWindow::plasmaVirtualDesktopEntered, this, &Impl::queue, Qt::UniqueConnection);
-            connect(w, &PlasmaWindow::plasmaVirtualDesktopLeft, this, &Impl::queue, Qt::UniqueConnection);
             update();
         }
     }
@@ -199,7 +174,7 @@ void Borders::setColour(std::uint32_t argb) { m_impl->color = QColor::fromRgba(a
 void Borders::add(HWND h) { m_impl->track(h); }
 void Borders::remove(HWND h) { m_impl->lines.erase(h); }
 void Borders::clear() { m_impl->lines.clear(); }
-HWND Borders::lastActive() const { return handle(desktop().last); }
+HWND Borders::lastActive() const { return handle(ws::plugins::windows().byOrder(ws::plugins::lastExternal())); }
 
 class Note::Impl {
 public:
@@ -214,7 +189,7 @@ void Note::setLook(const Look& look) { m_impl->look = look; }
 void Note::show(HWND h, Tone tone, std::wstring text)
 {
     auto& d = *m_impl;
-    auto* w = lookup(h);
+    const auto w = lookup(h);
     auto* s = screenOf(w);
     d.pill = std::make_unique<Layer>(s, false);
     d.pill->shadowRadius = d.look.rounded ? int(kHeight) / 2 : 0;
@@ -223,8 +198,8 @@ void Note::show(HWND h, Tone tone, std::wstring text)
     font.setPixelSize(kFont);
     QString label = QString::fromStdWString(text);
     const int width = qMin(int(kWidest), QFontMetrics(font).horizontalAdvance(label) + int(2*kPadding));
-    const auto position = [s,width](PlasmaWindow* window) {
-        auto pt = notePosition(window ? bounds(window->geometry()) : RECT{},desktop().here(window),
+    const auto position = [s,width](const std::optional<WindowInfo>& window) {
+        auto pt = notePosition(window ? bounds(window->frame) : RECT{},window && here(*window),
                                bounds(s->availableGeometry()),{width,int(kHeight)},1);
         return QRect(int(pt.x),int(pt.y),width,int(kHeight));
     };
@@ -246,8 +221,8 @@ void Note::show(HWND h, Tone tone, std::wstring text)
         p.drawText(rect, Qt::AlignCenter, label);
     };
     QObject::connect(&d.timer, &QTimer::timeout, d.pill.get(), [&d, stay, h, position, previous=start, screen=QPointer<QScreen>(s)]() mutable {
-        auto* window = lookup(h);
-        if (!screen || (h && (!desktop().here(window) || screenOf(window) != screen))
+        const auto window = lookup(h);
+        if (!screen || (h && (!window || !here(*window) || screenOf(window) != screen))
             || d.time.elapsed() >= qint64(stay+kInMs+kOutMs)) {
             d.timer.stop();
             d.pill->hide();

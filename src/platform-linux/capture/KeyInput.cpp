@@ -3,7 +3,7 @@
 #include "KeyStream.h"
 #include "RecordingPointer.h"
 #include "Recorder.h"
-#include "capture_keys.h"
+#include "desktop/kde/KeyState.h"
 #include <QApplication>
 #include <QKeyEvent>
 #include <QInputMethod>
@@ -66,11 +66,8 @@ public:
         }};
         static const wl_registry_listener listener{
             [](void* data,wl_registry* r,uint name,const char* iface,uint v) {
-                if (v<5 || strcmp(iface,org_kde_kwin_keystate_interface.name)) return;
                 auto* self=static_cast<Input*>(data);
-                self->keys=static_cast<org_kde_kwin_keystate*>(wl_registry_bind(r,name,&org_kde_kwin_keystate_interface,5));
-                org_kde_kwin_keystate_add_listener(self->keys,&state,self);
-                org_kde_kwin_keystate_fetchStates(self->keys);
+                if (!self->keys) self->keys=desktop::kde::bindKeyState(r,name,iface,v,state,self);
             }, [](void*,auto*,uint){}
         };
         if (auto* native=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {

@@ -9,24 +9,18 @@ using namespace Qt::StringLiterals;
 using namespace ws::plugins;
 namespace winfind {
 namespace {
-HWND handle(PlasmaWindow* w)
+HWND handle(const WindowInfo& w) { return reinterpret_cast<HWND>(uintptr_t(w.order)); }
+bool eligible(const WindowInfo& w)
 {
-    static quint64 next=1;
-    if (!w) return nullptr;
-    if (!w->property("wf").isValid()) w->setProperty("wf",next++);
-    return reinterpret_cast<HWND>(w->property("wf").toULongLong());
+    if (!here(w) || !w.pid || w.pid==getpid() || w.pid==getppid()) return false;
+    if (w.app==u"org.kde.plasmashell" || w.app==u"org.linuxshun.LinuxShun"
+        || w.app==u"org.kde.kscreenlocker") return false;
+    return QFileInfo(u"/proc/%1"_s.arg(w.pid)).ownerId()==getuid();
 }
-bool eligible(PlasmaWindow* w)
+LastWindow last(const std::optional<WindowInfo>& w)
 {
-    if (!desktop().here(w) || !w->pid() || w->pid()==getpid() || w->pid()==getppid()) return false;
-    if (w->appId()==u"org.kde.plasmashell" || w->appId()==u"org.linuxshun.LinuxShun"
-        || w->appId()==u"org.kde.kscreenlocker") return false;
-    return QFileInfo(u"/proc/%1"_s.arg(w->pid())).ownerId()==getuid();
-}
-LastWindow last(PlasmaWindow* w)
-{
-    if (!eligible(w)) return {};
-    return {handle(w),nullptr,w->pid()};
+    if (!w || !eligible(*w)) return {};
+    return {handle(*w),nullptr,w->pid};
 }
 using Ref = std::shared_ptr<AtspiAccessible>;
 Ref own(AtspiAccessible* obj)
@@ -77,24 +71,22 @@ bool focus(AtspiAccessible* node)
 }
 }
 
-PlasmaWindow* windowOf(HWND h)
+std::optional<WindowInfo> windowOf(HWND h)
 {
-    if (h) for (auto* w : desktop().windows()) if (handle(w)==h && eligible(w)) return w;
-    return nullptr;
+    if (h) if (auto w=windows().byOrder(uintptr_t(h)); w && eligible(*w)) return w;
+    return {};
 }
-bool matchesWindow(HWND h,long long pid) { auto* w=windowOf(h); return w && w->pid()==pid; }
-std::string title(HWND h) { auto* w=windowOf(h); return w?w->title().toStdString():std::string(); }
+bool matchesWindow(HWND h,long long pid) { const auto w=windowOf(h); return w && w->pid==pid; }
+std::string title(HWND h) { const auto w=windowOf(h); return w?w->title.toStdString():std::string(); }
 
 struct FocusWatch::State : QObject {
-    QPointer<PlasmaWindow> previous;
+    quint64 previous=0;
     State()
     {
-        auto* wm=desktop().wm.data();
-        if (!wm) return;
-        auto changed=[this,wm] {
-            if (eligible(wm->activeWindow())) previous=wm->activeWindow();
+        auto changed=[this] {
+            if (const auto active=activeWindow(); active && eligible(*active)) previous=active->order;
         };
-        connect(wm,&PlasmaWindowManagement::activeWindowChanged,this,changed);
+        connect(&windows(),&ws::desktop::WindowList::activeChanged,this,changed);
         changed();
     }
 };
@@ -103,9 +95,9 @@ FocusWatch::~FocusWatch() = default;
 LastWindow FocusWatch::lastExternal() const
 {
     const auto current=currentTarget();
-    return current.root ? current : last(m_state->previous);
+    return current.root ? current : last(windows().byOrder(m_state->previous));
 }
-LastWindow FocusWatch::currentTarget() const { return last(desktop().wm?desktop().wm->activeWindow():nullptr); }
+LastWindow FocusWatch::currentTarget() const { return last(activeWindow()); }
 
 struct Access::Impl {
     std::vector<Ref> refs;

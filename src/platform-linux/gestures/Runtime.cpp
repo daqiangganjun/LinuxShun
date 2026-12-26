@@ -2,7 +2,6 @@
 #include <linux/input-event-codes.h>
 
 using namespace Qt::StringLiterals;
-using namespace KWayland::Client;
 using gestures::Builtin;
 Runtime* state=nullptr;
 InputContext sharedContext;
@@ -168,9 +167,8 @@ void onActivated(HWND target,std::function<void()> fn)
 {
     if (!IsWindow(target)) return error(u"目标窗口已关闭或不可用，请回到目标应用重试。"_s);
     if (target==shellSurface || target==GetForegroundWindow()) return fn();
-    auto w=state->handles.value(target);
-    if (!w || !w->isValid()) return;
-    w->requestActivate();
+    const auto w=state->handles.value(target);
+    if (w.isEmpty() || !state->windows.request(w,ws::desktop::WindowList::Action::Activate)) return;
     auto timer=new QTimer(state);
     auto until=GetTickCount64()+450;
     auto start=GetForegroundWindow();
@@ -191,11 +189,11 @@ void requestMove(HWND target,MoveRequest request)
 {
     postUi([target,request] {
         if (!IsWindow(target)) return;
-        auto w=state->handles.value(target);
-        if (!w || !w->isMovable()) return error(u"KWin 不允许移动此窗口，请试用普通窗口。"_s);
+        const auto w=state->windows.window(state->handles.value(target));
+        if (!w || !(w->flags & ws::desktop::WindowInfo::Movable)) return error(u"KWin 不允许移动此窗口，请试用普通窗口。"_s);
         auto initial=Move::Queued;
         if (!request->compare_exchange_strong(initial,Move::Submitted)) return;
-        w->requestMove();
+        state->windows.request(w->id,ws::desktop::WindowList::Action::StartMove);
 #ifdef GESTURE_FIXTURE
         qInfo("Window move requested");
 #endif
@@ -203,23 +201,24 @@ void requestMove(HWND target,MoveRequest request)
 }
 void window(HWND root,Builtin action)
 {
-    if (!state || !state->windows) return error(u"无法连接 KWin 窗口管理接口，请检查插件桌面条目。"_s);
+    if (!state || !state->windows.support()) return error(u"无法连接 KWin 窗口管理接口，请检查插件桌面条目。"_s);
     if (action==Builtin::Desktop) {
-        state->windows->setShowingDesktop(!state->windows->isShowingDesktop());
+        state->windows.showDesktop(!state->windows.showingDesktop());
         return;
     }
     if (action==Builtin::TaskView || action==Builtin::LastWindow) {
         switchWindow(action==Builtin::TaskView?u"Overview"_s:u"Walk Through Windows"_s);
         return;
     }
-    auto w=state->handles.value(root);
-    if (!IsWindow(root) || !w || !w->isValid() || w->skipTaskbar())
+    const auto w=state->windows.window(state->handles.value(root));
+    if (!IsWindow(root) || !w || (w->flags & ws::desktop::WindowInfo::SkipTaskbar))
         return error(u"未命中应用窗口，请在目标窗口内起笔。"_s);
+    using Action=ws::desktop::WindowList::Action;
     switch(action) {
-    case Builtin::Close: w->requestClose();break;
-    case Builtin::Minimize: w->requestToggleMinimized();break;
-    case Builtin::Maximize: w->requestToggleMaximized();break;
-    case Builtin::Topmost: w->requestToggleKeepAbove();break;
+    case Builtin::Close: state->windows.request(w->id,Action::Close);break;
+    case Builtin::Minimize: state->windows.request(w->id,Action::ToggleMinimize);break;
+    case Builtin::Maximize: state->windows.request(w->id,Action::ToggleMaximize);break;
+    case Builtin::Topmost: state->windows.request(w->id,Action::ToggleKeepAbove);break;
     default: break;
     }
 }

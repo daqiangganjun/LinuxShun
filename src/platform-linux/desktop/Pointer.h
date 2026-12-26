@@ -25,6 +25,7 @@ public:
     virtual Sample last() const = 0; // 任意线程
 signals:
     void moved(const ws::desktop::Pointer::Sample& sample);
+    void moving(const QByteArray& window, bool active); // 窗口开始、结束交互式移动
 };
 
 }

@@ -77,11 +77,11 @@ class Reminder final : public QObject {
         request.setAutoStartService(false);
         QDBusReply<QDBusVariant> reply = QDBusConnection::sessionBus().call(request,QDBus::Block,100);
         inhibited = reply.isValid() && reply.value().variant().toBool();
-        return desktop().fullScreen() || inhibited;
+        return fullScreen() || inhibited;
     }
-    int notificationState() { return desktop().fullScreen(); }
+    int notificationState() { return fullScreen(); }
     int focusAssist() { return inhibited; }
-    bool displayKeptOn() { return desktop().fullScreen(); }
+    bool displayKeptOn() { return fullScreen(); }
     std::vector<float> widths(const Buttons& buttons, int font) const
     {
         QFontMetrics fm(fontOf(font));
@@ -93,8 +93,8 @@ class Reminder final : public QObject {
     void showPill()
     {
 #include "breakNotice.inc"
-        auto* w = desktop().wm ? desktop().wm->activeWindow() : nullptr;
-        auto* s = w ? qGuiApp->screenAt(w->geometry().center()) : nullptr;
+        const auto w = activeWindow();
+        auto* s = w ? qGuiApp->screenAt(w->frame.center()) : nullptr;
         if (!s) s = qGuiApp->primaryScreen();
         if (!pill || pill->screen() != s) {
             pill = std::make_unique<Screen>(s,false);
@@ -199,7 +199,7 @@ private slots:
 public:
     explicit Reminder(Core& c) : m_core(c)
     {
-        desktop();
+        windows();
         auto& session = ws::desktop::get<ws::desktop::Session>();
         m_locked = session.locked();
         connect(&session,&ws::desktop::Session::lockedChanged,this,&Reminder::locked);

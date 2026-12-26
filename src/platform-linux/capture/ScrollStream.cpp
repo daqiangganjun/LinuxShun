@@ -102,7 +102,8 @@ struct Continuous : Grabber::Stream {
             return false;
         options.node = cast->node();
         try {
-            source = std::make_unique<recording::Source>(options, [this](const QImage& frame) { push(frame); });
+            source = std::make_unique<recording::Source>(options, [this](const QImage& frame) { push(frame); },
+                cast->remote(), cast->crop());
         } catch (const recording::Failure& failure) {
             error = failure.stage;
             return false;
