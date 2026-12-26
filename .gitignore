@@ -12,3 +12,4 @@ CMakeUserPresets.json
 __pycache__/
 /tools/screenshots/work/
 /WinShun-diagnostics*.zip
+/.signing/
