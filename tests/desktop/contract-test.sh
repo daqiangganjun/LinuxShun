@@ -6,6 +6,8 @@ test=$1
 port=$2
 base=$(realpath "$port/../../build")
 work=$(mktemp -d "$base/contract.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 # 按可执行文件给测试授权受限接口。
 apps="$work/home/.local/share/applications"
 mkdir -p "$apps" "$work/home/.config/menus"

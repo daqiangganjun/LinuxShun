@@ -21,6 +21,7 @@
 #include "PopupWindow.h"
 
 #ifdef __linux__
+#include "i18n/NativeWords.h"
 #include "WindowAccess.h"
 #include "Unsupported.h"
 #endif
@@ -252,8 +253,8 @@ protected:
 
 #ifdef __linux__
         if (!target.root) {
-            Item why("unavailable", chinese() ? "找不到可定位的窗口，请检查 Plasma 窗口权限" :
-                "No eligible window. Check Plasma window management permissions");
+            Item why("unavailable", chinese() ? (ws::linuxtexts::native("windows") ? "找不到可定位的窗口，请检查 Plasma 窗口权限" : "找不到可定位的窗口，当前桌面可能没有提供窗口列表") :
+                (ws::linuxtexts::native("windows") ? "No eligible window. Check Plasma window management permissions" : "No eligible window. This desktop may not provide a window list"));
             why.valid = false;
             items.insert(items.begin(),why);
         }

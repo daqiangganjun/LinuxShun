@@ -3,9 +3,11 @@
 set -euo pipefail
 test=$(realpath "$1")
 work=$(mktemp -d "$(cd "$(dirname "$0")/../../../build" && pwd -P)/tr.XXXXXX")
+source "$(dirname "$0")/../test-session.sh"
 finish() {
+    local status=$?
     chmod -R u+rwX "$work"
-    [[ -n ${KEEP:-} ]] || rm -rf --one-file-system "$work"
+    finish_test_session "$status" "$work"
 }
 trap finish EXIT
 mkdir -p "$work/disk" "$work/readonly" "$work/holder/mounted" "$work/home/run"

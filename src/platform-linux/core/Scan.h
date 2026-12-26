@@ -3,6 +3,8 @@
 #include "FileAttributes.h"
 #include "PosixPath.h"
 #include "BoundedIo.h"
+#include <set>
+#include <functional>
 #include <map>
 #include <shared_mutex>
 #include <sys/resource.h>
@@ -31,6 +33,10 @@ struct Tree {
     void select(const std::vector<std::wstring>& paths);
     void watchExisting(const FileIndex& index, std::stop_token stop);
     std::wstring target(std::wstring_view path) const;
+    // 刚确认有内容的网络目录。读到时却一个条目都没有，是连接恰好断开，不能当作文件都删了。
+    std::set<std::wstring> filledMounts;
+    std::function<void()> mountEmptied; // 重新确认一遍网络目录
+    bool emptiedMount(const std::wstring& path) const;
 };
 bool list(const Crawler& crawler, const Crawler::Root& root, DirListing& out, std::stop_token stop = {});
 PathProbe probe(const Crawler& crawler, const std::wstring& path);

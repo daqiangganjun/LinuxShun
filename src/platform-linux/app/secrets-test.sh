@@ -5,7 +5,8 @@ test=$(realpath "$1")
 root=$(cd "$(dirname "$0")/../../.." && pwd -P)
 export WORK
 WORK=$(mktemp -d "$root/build/sv.XXXXXX")
-trap 'rm -rf --one-file-system "$WORK"' EXIT
+source "$root/src/platform-linux/test-session.sh"
+own_test_session "$WORK"
 mkdir -p -m 700 "$WORK/run" "$WORK/home"
 sed "s@unix:tmpdir=/tmp@unix:path=$WORK/run/bus@;/<standard_session_servicedirs/d" /usr/share/dbus-1/session.conf >"$WORK/dbus.conf"
 unset DISPLAY WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME LD_LIBRARY_PATH

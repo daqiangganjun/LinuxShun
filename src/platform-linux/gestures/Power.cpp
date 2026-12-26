@@ -1,6 +1,7 @@
 // 电源动作与熄屏。
 #include "RuntimeState.h"
 #include "desktop/ShellControls.h"
+#include "i18n/NativeWords.h"
 
 using namespace Qt::StringLiterals;
 using gestures::Builtin;
@@ -37,14 +38,14 @@ void powerCall(QString method)
         bool login=method==u"Suspend" || method==u"PowerOff" || method==u"Reboot";
         bool logout=method==u"Logout";
 #ifdef GESTURE_FIXTURE
-        const auto refused=u"电源或锁屏请求被拒绝，请检查登录会话和 KDE 电源管理权限。"_s;
+        const auto refused=(ws::linuxtexts::native("windows") ? u"电源或锁屏请求被拒绝，请检查登录会话和 KDE 电源管理权限。"_s : u"电源或锁屏请求被拒绝，请检查登录会话和电源管理权限。"_s);
         qInfo()<<GetTickCount64()<<"power request"<<method;
         if (qEnvironmentVariable("LINUXSHUN_NESTED")!=u"1") return;
         auto bus=QDBusConnection::sessionBus();
         auto call=QDBusMessage::createMethodCall(u"org.linuxshun.TestPower"_s,u"/Power"_s,u"org.linuxshun.TestPower"_s,method);
 #else
         if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return;
-        const auto refused=u"电源或锁屏请求被拒绝，请检查登录会话和 KDE 电源管理权限。"_s;
+        const auto refused=(ws::linuxtexts::native("windows") ? u"电源或锁屏请求被拒绝，请检查登录会话和 KDE 电源管理权限。"_s : u"电源或锁屏请求被拒绝，请检查登录会话和电源管理权限。"_s);
         if (logout) {
             if (!ws::desktop::get<ws::desktop::ShellControls>().run(ws::desktop::ShellControls::Action::LogOut))
                 actionFailed(method,refused);

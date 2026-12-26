@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <thread>
 #include <QThread>
+#include "i18n/NativeWords.h"
 
 using namespace Qt::StringLiterals;
 namespace desktop {
@@ -158,7 +159,7 @@ void switchWindow(QString name)
         :name==u"Switch to Next Desktop"?Action::NextDesktop:Action::NextWindow;
     runAction([action] {
         if (!ws::desktop::get<ws::desktop::ShellControls>().run(action))
-            actionFailed(u"kwin"_s,u"切换失败，请在 KDE 快捷键中确认 KWin 动作存在。"_s);
+            actionFailed(u"kwin"_s,(ws::linuxtexts::native("windows") ? u"切换失败，请在 KDE 快捷键中确认 KWin 动作存在。"_s : u"当前桌面不支持这个切换动作。"_s));
     });
 }
 // 经 PulseAudio 接口调节（PipeWire 同样提供），不绑定桌面；Plasma 另外显示音量提示。

@@ -4,6 +4,8 @@ bin=$1
 port=$2
 mode=${3:-session}
 work=$(mktemp -d "$(realpath "$port/../../build")/session.XXXXXX")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Private session $work"
 prefix=$(dirname "$(dirname "$bin")")
 mkdir -p "$work/home/.local/share/applications" "$work/home/.config/menus" "$work/home/test"

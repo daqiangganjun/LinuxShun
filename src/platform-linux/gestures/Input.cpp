@@ -1,4 +1,5 @@
 #include "Input.h"
+#include "i18n/NativeWords.h"
 #include "desktop/Select.h"
 #include "desktop/Session.h"
 #include "desktop/Pointer.h"
@@ -264,7 +265,7 @@ public:
         }
 #endif
         track();
-        if (!watching) {feedback(u"KWin 指针跟踪启动失败。请检查脚本接口与运行目录权限。"_s);return;}
+        if (!watching) {feedback((ws::linuxtexts::native("windows") ? u"KWin 指针跟踪启动失败。请检查脚本接口与运行目录权限。"_s : u"当前桌面不向程序提供指针位置，无法使用鼠标手势。"_s));return;}
 #ifdef GESTURE_FIXTURE
         helper.start(QCoreApplication::applicationDirPath()+u"/gesture_device"_s,QStringList{});
 #else

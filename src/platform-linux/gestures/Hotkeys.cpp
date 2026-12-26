@@ -2,6 +2,7 @@
 #include "RuntimeState.h"
 #include "desktop/Hotkeys.h"
 #include "desktop/kde/KGlobalAccelBus.h"
+#include "i18n/NativeWords.h"
 
 using namespace Qt::StringLiterals;
 using gestures::Builtin;
@@ -76,10 +77,10 @@ bool RegisterHotKey(HWND window,int id,UINT mods,UINT key)
 #endif
             if (!ok) {
                 state->hotkeys.remove(name);
-                if (id==rescue) desktop::error(u"未接管鼠标。请先在 KDE 快捷键中释放 Ctrl+Alt+Shift+F12。"_s);
+                if (id==rescue) desktop::error((ws::linuxtexts::native("windows") ? u"未接管鼠标。请先在 KDE 快捷键中释放 Ctrl+Alt+Shift+F12。"_s : u"未接管鼠标。请先在系统快捷键设置中释放 Ctrl+Alt+Shift+F12。"_s));
                 else if (name.startsWith(u"rule-")) window->handler(WM_KEYCONFLICT,id,0);
                 else if (name.startsWith(u"power-")) {
-                    desktop::error(u"确认键注册失败，电源动作已取消。请检查 KDE 快捷键冲突。"_s);
+                    desktop::error((ws::linuxtexts::native("windows") ? u"确认键注册失败，电源动作已取消。请检查 KDE 快捷键冲突。"_s : u"确认键注册失败，电源动作已取消。请检查系统快捷键冲突。"_s));
                     window->handler(WM_HOTKEY,1,0);
                 }
             } else if (id==rescue) desktop::inputDevice(state->input,state->chosen);

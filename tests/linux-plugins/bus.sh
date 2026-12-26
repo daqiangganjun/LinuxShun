@@ -3,6 +3,8 @@ set -euo pipefail
 build=$(realpath "$1")
 fixtures=$(dirname "$(realpath "$0")")
 work=$(mktemp -d "$(dirname "$build")/ps.XXXXXX")
+source "$(dirname "$(realpath "$0")")/../../src/platform-linux/test-session.sh"
+own_test_session "$work"
 export HOME=$work XDG_RUNTIME_DIR=$work XDG_DATA_HOME=$work/data XDG_CONFIG_HOME=$work/config TMPDIR=$work
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 mkdir -p "$work/config" "$work/bin"

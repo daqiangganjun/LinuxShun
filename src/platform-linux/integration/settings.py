@@ -2,6 +2,9 @@
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'i18n'))
+import platform_texts
+
 path = Path(sys.argv[1])
 body = path.read_text()
 
@@ -23,8 +26,6 @@ edit('import LinuxShun\n', 'import LinuxShun\nimport LinuxShun.Desktop 1.0\n')
 for title in ('任务栏入口','系统搜索接管','文件管理器整合','对话框联动','任务栏搜索框里的常用应用'):
     anchor = f'title: qsTr("{title}")'
     edit('linuxUnavailable: true\n                    enabled: false\n                    '+anchor,anchor)
-edit('任务栏搜索框可单独使用，也可与 Windows 搜索并存。',
-     '右键 Plasma 面板，选择“添加部件”，搜索“Win顺”。安装不会更改面板。')
 between('id: taskbarButtonRow','id: taskbarStyleRow','''id: taskbarButtonRow
                     property int chosen: -1
                     title: qsTr("把 Win顺 按钮固定到任务栏")
@@ -36,8 +37,6 @@ between('id: taskbarButtonRow','id: taskbarStyleRow','''id: taskbarButtonRow
 edit('shown: taskbarButtonRow.boxes && taskbarButtonRow.boxOn','shown: true')
 edit('shown: taskbarStyleRow.shown && window.editor.searchBoxCanChooseSide','shown: false')
 edit('title: qsTr("隐藏任务栏上的 Windows 搜索")','linuxUnavailable: true\n                    enabled: false\n                    title: qsTr("隐藏任务栏上的 Windows 搜索")')
-edit('用 Win+S 打开 Win顺','用 Meta+S 打开 Win顺')
-edit('切换时文件管理器会重启，打开的文件夹窗口会关闭','使用 KDE 全局快捷键。如果有冲突，请先在系统设置中解除占用。')
 between('                            // Explorer takes the change','                    title: qsTr("在开始菜单里打字，也用 Win顺 搜索")','''                            window.editor.taskbarWinS = on
                         }
                     }
@@ -47,9 +46,6 @@ between('                            // Explorer takes the change','            
                     linuxUnavailable: true
                     enabled: false
 ''')
-edit("需先在“插件”里启用“截图”插件才会显示","使用前请在“插件”里启用“截图”插件")
-edit('文件管理器右键“','Dolphin 右键“')
-edit('右键文件夹、文件夹空白处或磁盘，只在那里面搜；由文件管理器的服务菜单提供','右键文件夹或文件夹空白处，只在那里面搜')
 edit('                SettingRow { // GitHub #358\n                    title: qsTr("linuxshun:// 链接")','''                SettingRow {
                     title: qsTr("Dolphin 右键“识别文字（Win顺）”")
                     enabled: window.editor.screenshotHistory
@@ -64,24 +60,10 @@ edit('                SettingRow { // GitHub #358\n                    title: qs
 
                 SettingRow {
                     title: qsTr("linuxshun:// 链接")''')
-edit('在文件管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容',
-     '在 Dolphin 中右键预览，或启用桌面辅助功能后按 Ctrl+Alt+Space。Wayland 不监听单独的空格键，直接读取选区，剪贴板保持不变。')
-edit('按空格预览文件','Dolphin 预览文件')
-edit('在文件管理器里按空格预览','在 Dolphin 里按 Ctrl+Alt+Space 预览')
-edit('不用打开搜索框：在文件管理器、Directory Opus 或桌面选中文件按空格','在 Dolphin 选中文件后按 Ctrl+Alt+Space，或使用右键菜单')
 edit('destination: qsTr("Linux 版暂不支持此功能。")','destination: window.editor.spacePreview ? qsTr("已开启") : qsTr("去开启")')
 edit('SettingsLinkRow { // GitHub #637\n                    enabled: false','SettingsLinkRow { // GitHub #637')
-edit('已开启 · 用 Win+S 代替 Windows 自带搜索','已开启 · 用 Meta+S 打开 Win顺')
-edit('未开启 · 也可在开始菜单里直接打字搜索','未开启 · 使用 KDE 全局快捷键')
 edit('editor.taskbarWinS ? "Win+S"', 'editor.taskbarWinS ? "Meta+S"')
 edit('window.editor.spacePreview ? qsTr("空格")','window.editor.spacePreview ? "Ctrl+Alt+Space"')
-edit('选中文件夹按空格','选中文件夹按预览快捷键')
-edit('这些扩展名的文件按空格','这些扩展名的文件按预览快捷键')
-edit('Ctrl+G 转到文件管理器的文件夹','Ctrl+G 跳转到文件夹')
-edit('在“打开”“另存为”里按 Ctrl+G，转到文件管理器当前的文件夹',
-     '仅在识别出的 KDE 和 GTK 文件对话框中启用。请开启桌面辅助功能，并在剪贴板设置授权自动粘贴所需的键盘权限。')
-edit('在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去',
-     '在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去；GTK 自带的打开窗口只填好路径，回车由你按。需要上面的辅助功能开关和键盘授权。')
 for name in ('arkePreviewRow','explorerTypingRow','explorerTypingFrameRow','desktopTypingRow','opusTypingRow',
              'oneCommanderTypingRow','arkeTypingRow','opusScopeRow','folderTypingRow','dialogTypingRow','dialogRulesRow'):
     edit('id: '+name+'\n','id: '+name+'\n                    enabled: false\n                    linuxUnavailable: true\n')
@@ -95,12 +77,12 @@ between('id: dialogBarSuggestionSourcesRow','                    ScopeTabs {',''
                     description: qsTr("搜索框没打字时和 Ctrl+G 列出 Dolphin 打开着的文件夹、收藏夹和 Win顺 最近使用的位置。")
 
 ''')
-edit('qsTr("已打开文件夹"), qsTr("剪贴板"), qsTr("收藏夹")','qsTr("已打开文件夹"), qsTr("收藏夹")')
 edit('if (window.editor.dialogBarSuggestClipboard) list.push(1)','')
 edit('else if (index === 1) window.editor.dialogBarSuggestClipboard = on','')
 for key, index in (('Favorites',2),('Recent',3)):
     edit(f'dialogBarSuggest{key}) list.push({index})',f'dialogBarSuggest{key}) list.push({index-1})')
     edit(f'index === {index}) window.editor.dialogBarSuggest{key}',f'index === {index-1}) window.editor.dialogBarSuggest{key}')
+body = platform_texts.apply('settings', body)
 permission = '''                SettingRow {
                     title: qsTr("允许读取 Dolphin 选中项和文件对话框")
                     description: DesktopOptions.accessProblem || qsTr("打开后会启用 KDE 的辅助功能，部分程序可能略微变慢。关闭时会保留原本已开启的辅助功能。")
@@ -188,4 +170,4 @@ for match in reversed(list(re.finditer('linuxUnavailable: true',body))):
         body=body[:match.end()]+rest
         continue
     body=body[:match.end()]+'\n                    linuxReason: qsTr("'+reasons[title]+'")'+body[match.end():]
-path.write_text(body)
+path.write_text(platform_texts.gate(body))

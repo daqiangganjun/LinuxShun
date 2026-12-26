@@ -24,6 +24,7 @@ smb_start() {
 smb_pids() { local p; for p in $(pgrep -f -- "-s $work/smb/smb.conf"); do pgrep -s "$p" || echo "$p"; done; }
 smb_signal() { local list; list=$(smb_pids | sort -u); [[ -z $list ]] || kill "-$1" $list 2>/dev/null || true; }
 smb_stop() { kill -TERM "$smb" 2>/dev/null || true; smb_signal TERM; wait "$smb" 2>/dev/null || true; smb_signal KILL; }
+source "$here/../test-session.sh"
 finish() {
     set +e
     smb_signal CONT; smb_stop
@@ -60,8 +61,8 @@ cat "$work/test.log"
 if grep -rIlF "$NET_PASSWORD" "$work/test.log" "$HOME"; then echo "Password leaked" >&2; status=1; fi
 if ((status == 0)); then
     finish; trap - EXIT
-    [[ $work == */build/nt.* ]] && rm -rf -- "$work"
+    finish_test_session 0 "$work"
 else
-    echo "Kept $work" >&2
+    finish_test_session "$status" "$work"
 fi
 exit "$status"

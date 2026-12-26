@@ -6,7 +6,7 @@ LinuxShun fork 自 [WinShun](https://github.com/LingCore/WinShun)（作者 LingC
 
 <a id="english"></a>
 
-**English** · LinuxShun is an unofficial Linux fork of [WinShun](https://github.com/LingCore/WinShun) by LingCore (MIT License), maintained by daqiangganjun. Thanks to the original author. Press Ctrl twice to search files, text inside files, apps, settings and clipboard history. The target is Ubuntu / Kubuntu 26.04 with KDE Plasma on Wayland. Mouse gestures ask for administrator permission once per login, or only once if you turn on "Remember authorization" (off by default; other programs running as you can then read that mouse too). No release has been published yet.
+**English** · LinuxShun is an unofficial Linux fork of [WinShun](https://github.com/LingCore/WinShun) by LingCore (MIT License), maintained by daqiangganjun. Thanks to the original author. Press Ctrl twice to search files, text inside files, apps, settings and clipboard history. The target is Ubuntu / Kubuntu 26.04 with KDE Plasma on Wayland. Mouse gestures ask for administrator permission once per login, or only once if you turn on "Remember authorization" (off by default; other programs running as you can then read that mouse too). Help with other desktops is welcome: see the [desktop backend guide](docs/desktop-backends.md). No release has been published yet.
 
 项目主页与问题反馈：<https://github.com/daqiangganjun/LinuxShun>。LinuxShun 不接收捐赠。
 
@@ -18,7 +18,7 @@ LinuxShun fork 自 [WinShun](https://github.com/LingCore/WinShun)（作者 LingC
 | 桌面 | KDE Plasma 6.6，Wayland 会话 |
 | Qt | 6.10（随系统） |
 
-别的桌面和 X11 会话没有支持。系统能力都走接口，欢迎为 GNOME、Xfce 补充实现。第一个版本正在真机试用，还没有正式发布，进度见[复刻进度](复刻进度.md)。
+别的桌面和 X11 会话没有支持。系统能力都走接口，欢迎为 GNOME、Xfce 补充实现，做法见[桌面后端贡献指南](docs/desktop-backends.md)。第一个版本正在真机试用，还没有正式发布，进度见[复刻进度](复刻进度.md)。
 
 <a id="下载安装"></a>
 

@@ -25,6 +25,20 @@ private slots:
         ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"zh"_s);
         QCOMPARE(text("语言"), u"语言"_s);
     }
+    void otherDesktops()
+    {
+        QTranslator catalog;
+        const auto text = [] { return QCoreApplication::translate("SettingsWindow", "要找的可能是 KDE 的设置："); };
+        ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"zh"_s);
+        QCOMPARE(text(), u"要找的可能是 KDE 的设置："_s); // 没装判断钩子时不变
+        ws::linuxtexts::nativeWords = [](const char*) { return true; };
+        QCOMPARE(text(), u"要找的可能是 KDE 的设置："_s);
+        ws::linuxtexts::nativeWords = [](const char*) { return false; };
+        QCOMPARE(text(), u"要找的可能是系统设置："_s);
+        ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"en"_s);
+        QCOMPARE(text(), u"You may be looking for a system setting:"_s);
+        ws::linuxtexts::nativeWords = nullptr;
+    }
 };
 
 QTEST_GUILESS_MAIN(BrandTest)

@@ -6,54 +6,47 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈！提交前请先搜索 [已有 Issues](https://github.com/LingCore/WinShun/issues)，有相同问题时可直接补充信息。
-        使用方法等问题请到 [使用问答 / Q&A](https://github.com/LingCore/WinShun/discussions/categories/q-a)。
-        别人写的插件由作者维护，出问题请找作者：设置 → 插件 → 插件卡片的“…” → 向作者反馈问题。这里只收 Win顺 本身和官方插件的问题。
+        感谢反馈！提交前请先搜索 [已有 Issues](https://github.com/daqiangganjun/LinuxShun/issues)。
+        这里只收 LinuxShun（非官方 Linux 移植）和随包插件的问题，请不要把这里的问题转给原项目作者。
+        第三方插件出问题请找插件作者。
 
-        Please search existing issues first and add details to a matching report when possible. For usage questions, visit Q&A.
-        Plugins by others are maintained by their authors: use Settings → Plugins → the card's "…" → Report a problem to the author. This tracker is for WinShun and its official plugins.
+        Please search existing issues first. This tracker is for LinuxShun, the unofficial Linux port, and its bundled plugins. Please do not forward these reports to the upstream author.
   - type: input
     id: version
     attributes:
-      label: Win顺版本 / WinShun version
-      description: 请填写实际版本号，不要只写“最新版”。 / Enter the exact version, rather than “latest”.
-      placeholder: 例如 / e.g. 0.17.0
+      label: LinuxShun 版本 / Version
+      description: 请填写实际版本号。 / Enter the exact version.
+      placeholder: 例如 / e.g. 0.99.16.2
+    validations:
+      required: true
+  - type: textarea
+    id: desktop
+    attributes:
+      label: 桌面报告 / Desktop report
+      description: |
+        在终端运行 `linuxshun --desktop-report`，把全部输出贴在这里。输出不含文件名、窗口标题和剪贴板内容。
+        Run `linuxshun --desktop-report` and paste the whole output. It contains no file names, window titles or clipboard contents.
+      render: text
     validations:
       required: true
   - type: input
-    id: windows
+    id: system
     attributes:
-      label: Windows 版本 / Windows version
-      description: 可按 Win+R 输入 winver 查看。 / Press Win+R and run winver to check.
-      placeholder: 例如 / e.g. Windows 11 25H2 (26200.x)
+      label: 发行版与安装方式 / Distribution and installation
+      placeholder: 例如 / e.g. Kubuntu 26.04, deb
     validations:
       required: true
-  - type: input
-    id: plugin
-    attributes:
-      label: 相关插件及版本（如有） / Plugin and version, if applicable
-      description: 官方插件的问题请填写插件名称和版本；与插件无关可留空。 / For official plugin issues, include its name and version.
-    validations:
-      required: false
   - type: textarea
     id: steps
     attributes:
       label: 复现步骤 / Steps to reproduce
-      description: 写明在哪个窗口、如何操作，以及问题每次出现还是偶尔出现。 / Include the window, actions and how often it happens.
-      placeholder: |
-        1. 打开…… / Open …
-        2. 点击或按下…… / Click or press …
-        3. 出现问题 / The problem occurs
+      description: 写明在哪个窗口、如何操作，以及每次出现还是偶尔出现。 / Include the window, actions and how often it happens.
     validations:
       required: true
   - type: textarea
     id: behavior
     attributes:
       label: 实际与预期表现 / Actual and expected behavior
-      placeholder: |
-        实际表现 / Actual:
-
-        期望表现 / Expected:
     validations:
       required: true
   - type: textarea
@@ -61,9 +54,7 @@ body:
     attributes:
       label: 截图、日志及补充信息（选填） / Screenshots, logs and context (optional)
       description: |
-        可拖入截图、录屏或诊断包。诊断包可在「设置 › 常规 › 诊断日志」中导出。
-        如涉及显示或兼容性，请补充缩放比例、显示器、输入法、相关软件，以及是否以管理员身份运行。
-        Attach screenshots, recordings or diagnostic logs exported from Settings › General › Diagnostic logs.
-        For display or compatibility issues, include scaling, monitors, input method, related apps and whether WinShun runs as administrator.
+        诊断包可在「设置 › 常规 › 诊断日志」中导出。显示问题请补充缩放比例和显示器。
+        Export the diagnostics archive from Settings › General. For display problems include scaling and monitors.
     validations:
       required: false

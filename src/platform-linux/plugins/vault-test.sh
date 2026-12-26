@@ -15,7 +15,8 @@ if [[ ${1:-} != --inside ]]; then
     cp "$0" "$work/tools/vault-test.sh"
     printf '[Desktop Entry]\nType=Application\nName=Private input tool\nExec=%s/tools/nested_input\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$work" >"$apps/nested_input.desktop"
     if NESTED_KWIN_ARGS="--width 1100 --height 760" bash "$port/nested-session.sh" "$work" bash "$work/tools/vault-test.sh" --inside; then
-        [[ -n ${KEEP:-} ]] || rm -rf --one-file-system "$work"
+        source "$port/test-session.sh"
+        finish_test_session 0 "$work"
         exit 0
     fi
     exit 1

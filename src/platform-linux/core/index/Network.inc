@@ -41,6 +41,7 @@ std::vector<std::wstring> IndexService::checkNetworkFolders(const Scope& scope, 
     std::set<std::wstring> roots;
     std::map<std::wstring, NetworkFolders::Away> away;
     std::vector<std::wstring> back, places, awayPlaces;
+    std::set<std::wstring> filledMounts;
     for (const auto& root : scope.all()) {
         if (stop.stop_requested()) return {};
         const auto disk = m_local->tree->real(root);
@@ -59,15 +60,17 @@ std::vector<std::wstring> IndexService::checkNetworkFolders(const Scope& scope, 
         places.push_back(root);
         if (disk != root) places.push_back(disk);
         std::optional<Why> why;
+        bool seen = false;
         const auto known = awayBefore.find(root);
         if (!here) why = Why::Unmounted;
         else if (const auto look = lookAt(disk, stop); stop.stop_requested()) return {};
-        else if (look == FolderLook::Silent) why = Why::Silent;
+        else if (seen = look == FolderLook::Filled; look == FolderLook::Silent) why = Why::Silent;
         else if (look != FolderLook::Filled && filled
             && (known == awayBefore.end() || known->second.why != Why::Empty
                 || std::chrono::steady_clock::now() - known->second.since < kEmptyBelieved))
             why = Why::Empty;
         if (!why) {
+            if (seen && filled) filledMounts.insert(root);
             if (known != awayBefore.end()) back.push_back(root);
             continue;
         }
@@ -82,6 +85,11 @@ std::vector<std::wstring> IndexService::checkNetworkFolders(const Scope& scope, 
         std::lock_guard lock(network.mutex);
         network.roots = std::move(roots);
         network.away = std::move(away);
+    }
+    {
+        std::unique_lock lock(m_local->tree->mutex);
+        m_local->tree->filledMounts = std::move(filledMounts);
+        m_local->tree->mountEmptied = [this] { QMetaObject::invokeMethod(this, [this] { refreshVolumes(); }, Qt::QueuedConnection); };
     }
     mounted::setRoots(std::move(places));
     mounted::setAway(std::move(awayPlaces));

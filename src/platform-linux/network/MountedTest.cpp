@@ -164,6 +164,22 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(status().state, State::Ready, 5000);
     }
 
+    // 恰好在确认之后、读取之前断开：不能把记录当作都删了。反复切换来撞这个空当。
+    void emptiedBetweenLookAndRead()
+    {
+        for (int i = 0; i < 25; ++i) {
+            service->verifyFolder(mnt.toStdWString());
+            QTest::qWait(i % 7);
+            control("empty", true);
+            QTest::qWait(30);
+            QVERIFY2(has(mnt + u"/目录 39/远端 39.txt"_s), QByteArray::number(i).constData());
+            control("empty", false);
+            QTest::qWait(10);
+        }
+        service->verifyFolder(mnt.toStdWString());
+        QTRY_COMPARE_WITH_TIMEOUT(status().state, State::Ready, 5000);
+    }
+
     // 卸载后挂载点是一个空目录。重启后仍要认得出来。
     void unmountedAndBack()
     {

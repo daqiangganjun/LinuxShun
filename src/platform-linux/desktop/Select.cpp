@@ -1,4 +1,9 @@
 #include "Select.h"
+#include "i18n/NativeWords.h"
+
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QStandardPaths>
 
 #include <QCoreApplication>
 #include <QMap>
@@ -44,6 +49,21 @@ void adopt(QObject* backend)
     auto* app = QCoreApplication::instance();
     if (app && backend->thread() != app->thread()) backend->moveToThread(app->thread());
 }
+}
+
+namespace {
+bool kdeWords(const char* capability)
+{
+    if (qgetenv("LINUXSHUN_DESKTOP") == "none") return false;
+    if (qstrcmp(capability, "files") == 0) return !QStandardPaths::findExecutable(QStringLiteral("dolphin")).isEmpty();
+    static const bool kwin = [] {
+        const auto bus = QDBusConnection::sessionBus();
+        // 没有会话总线时无从判断，保持原来的说法。
+        return !bus.isConnected() || bus.interface()->isServiceRegistered(QStringLiteral("org.kde.KWin"));
+    }();
+    return kwin;
+}
+[[maybe_unused]] const bool installed = (ws::linuxtexts::nativeWords = &kdeWords, true);
 }
 
 namespace ws::desktop {

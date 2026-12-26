@@ -1,6 +1,10 @@
 #include "Bridge.h"
 #include "ServiceMenus.h"
 #include "desktop/FileManager.h"
+#include "desktop/Hotkeys.h"
+#include "desktop/ModifierKeys.h"
+#include "desktop/ClipboardControl.h"
+#include "i18n/NativeWords.h"
 #include "desktop/Select.h"
 #include "Accessibility.h"
 #include "Probe.h"
@@ -67,6 +71,15 @@ class Options : public QObject {
     Q_PROPERTY(QString accessProblem READ accessProblem NOTIFY changed)
 public:
     Options() { connect(&accessibility(),&Accessibility::changed,this,&Options::changed); }
+    Q_INVOKABLE bool supports(const QString& capability) const
+    {
+        using namespace ws::desktop;
+        if (capability == u"modifiers") return bool(get<ModifierKeys>().support());
+        if (capability == u"hotkeys") return bool(get<Hotkeys>().support());
+        if (capability == u"clipboard") return bool(get<ClipboardControl>().support());
+        if (capability == u"files") return bool(get<FileManager>().support());
+        return ws::linuxtexts::native("windows"); // plasma：面板部件
+    }
     bool access() const { return accessibility().enabled(); }
     QString accessProblem() const { return accessibility().problem(); }
     void allowAccess(bool on) { accessibility().setEnabled(on); }

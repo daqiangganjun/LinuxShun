@@ -146,3 +146,4 @@ inja -t query cmake_object_order_depends_target_<目标> 看有没有排上。(#
 
 - **Mica 取色、亚克力验证与提权背板置顶**：Mica 仅取桌面壁纸色（纯色背景也验不出亚克力模糊）；提权进程非前台时对新建窗口调 `SetWindowPos(HWND_TOPMOST)` 返回成功却不置顶 → 拍 Mica 前用 `scene --wallpaper` 临时换壁纸（`SPI_SETDESKWALLPAPER` 仅带 `SPIF_SENDCHANGE`）拍完 `restore`，验亚克力后垫彩色竖条纹窗；抠图黑白背板创建即带 `WS_EX_TOPMOST`，把目标窗重排其上并校验无遮挡窗，三拍（黑/白/黑）双黑有差即重拍。
 - **剪贴板捕获、演示配置防污染与去阴影合成**：剪贴板窗不抢焦点默认拍前台会拍到记事本；演示期复制内容和当前 Explorer 目录会污染演示态；抠图带出的 DWM 阴影会被 64 px 边缘切断，且去阴影时窗口本体与后方探出 logo 的遮挡关系相反 → 拍剪贴板用 `shoot --winshun`；启动前按 `made-for-screenshots.txt` 守卫清空演示剪贴板，中文经剪贴板进记事本再复制，拍对话框前先用 Explorer 打开演示目录；合成前 `lifted` 去原阴影再在大画布生成三层柔和阴影，窗口按阴影在下（`C = l·L/a`）、logo 区域按阴影在上（`C = (1−s)·l·L/a`）分开解算，且排除边距取 2 px（非 3 px）以免对话框与 6 px 缝隙搜索条间留暗线。
+- 现象：工作树放在 `.cache` 之类默认排除的目录下时，几十个搜索、索引测试找不到会话里的文件。做法：默认排除名按整条路径生效，跑完整 CTest 时把源码放到路径里没有 `.cache` 的目录。

@@ -206,6 +206,7 @@ PathProbe metadata(int dir, const char* name)
 struct Listing {
     DirListing out;
     int error = 0;
+    std::size_t seen = 0; // 目录里实际有几个条目，包括被规则排除的
 };
 
 Listing enumerate(const Crawler& crawler, const Crawler::Root& root, const std::wstring& disk, std::stop_token stop)
@@ -226,6 +227,7 @@ Listing enumerate(const Crawler& crawler, const Crawler::Root& root, const std::
         if (!ent) { result.error = errno; break; }
         std::string_view rawName(ent->d_name);
         if (rawName == "." || rawName == "..") continue;
+        ++result.seen;
         if (tree && (ent->d_type == DT_DIR || ent->d_type == DT_UNKNOWN)) {
             const auto name = text(rawName).toStdWString();
             const auto child = join(root.path, name);
@@ -296,9 +298,22 @@ bool list(const Crawler& crawler, const Crawler::Root& root, DirListing& out, st
             if (auto watcher = tree->watcher.load().lock()) watcher->failed(root.path, result ? result->error : ETIMEDOUT);
         return false;
     }
+    if (tree && !result->seen && tree->emptiedMount(root.path)) return false;
     out = std::move(result->out);
     if (tree && !out.unreadable.empty() && !mounted::network(disk))
         if (auto watcher = tree->watcher.load().lock()) watcher->failed(root.path, EACCES);
+    return true;
+}
+
+bool Tree::emptiedMount(const std::wstring& path) const
+{
+    std::function<void()> tell;
+    {
+        std::shared_lock lock(mutex);
+        if (!filledMounts.contains(path)) return false;
+        tell = mountEmptied;
+    }
+    if (tell) tell();
     return true;
 }
 

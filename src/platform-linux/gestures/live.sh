@@ -4,6 +4,8 @@ port=$(cd "$(dirname "$0")/.." && pwd -P)
 out=$1
 work=$(mktemp -d "$port/../../build/g.XXXXXX")
 work=$(realpath "$work")
+source "$port/test-session.sh"
+own_test_session "$work"
 echo "Gesture test: $work"
 apps=$work/home/.local/share/applications
 mkdir -p "$apps" "$work/home/.config/menus" "$work/screens" "$work/profile/linuxshun" "$work/owned"
