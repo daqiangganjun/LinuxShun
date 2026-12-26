@@ -1,14 +1,11 @@
 #include "Mouse.h"
 #include "Devices.h"
+#include "Grant.h"
 #include <linux/uinput.h>
-#include <linux/filter.h>
-#include <linux/seccomp.h>
-#include <linux/audit.h>
 #include <systemd/sd-login.h>
 #include <systemd/sd-bus.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <signal.h>
 #include <grp.h>
@@ -64,29 +61,6 @@ public:
         return locked<0 || sleep<0 ? -1 : !locked && !sleep;
     }
 };
-
-bool limitWorker()
-{
-    // 设备打开后不再允许打开路径、执行程序或重新配置虚拟设备。
-    sock_filter filter[]={
-        BPF_STMT(BPF_LD+BPF_W+BPF_ABS,offsetof(seccomp_data,arch)),
-        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,AUDIT_ARCH_X86_64,1,0),
-        BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_KILL_PROCESS),
-        BPF_STMT(BPF_LD+BPF_W+BPF_ABS,offsetof(seccomp_data,nr)),
-#define ALLOW(n) BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,SYS_##n,0,1), BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_ALLOW)
-        ALLOW(read),ALLOW(write),ALLOW(close),ALLOW(poll),ALLOW(sendto),ALLOW(clock_gettime),
-        ALLOW(exit),ALLOW(exit_group),ALLOW(rt_sigreturn),ALLOW(futex),ALLOW(brk),ALLOW(munmap),
-#undef ALLOW
-        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,SYS_ioctl,0,4),
-        BPF_STMT(BPF_LD+BPF_W+BPF_ABS,offsetof(seccomp_data,args[1])),
-        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,EVIOCGRAB,1,0),
-        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,EVIOCGKEY(sizeof(std::bitset<KEY_CNT>)),0,1),
-        BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_ALLOW),
-        BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_ERRNO|EPERM)
-    };
-    sock_fprog program{uint16_t(std::size(filter)),filter};
-    return prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0 && prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&program)==0;
-}
 
 int worker(const mouse::Choice& chosen,int monitor,pid_t supervisor)
 {
@@ -148,14 +122,29 @@ int worker(const mouse::Choice& chosen,int monitor,pid_t supervisor)
             }
             return Handoff::Wait;
         }};
-    if (!limitWorker()) return 38;
+    if (!mouse::limitWorker()) return 38;
     return mouse::forward(d);
 }
 }
 
 int main(int argc,char** argv)
 {
-    if (argc!=2 || geteuid()!=0 || !getenv("PKEXEC_UID")) return 40;
+    // 参数只有五种形式：<设备标识>、--grant <摘要>、--remembered <摘要>、--forget、--refresh。
+    const std::string command=argc>1?argv[1]:"";
+    // 只给安装脚本用：规则不放行，经 pkexec 或普通用户执行一律拒绝。
+    if (argc==2 && command=="--refresh") {
+        struct stat st{};
+        if (stat(("/proc/"+std::to_string(getppid())).c_str(),&st) ||
+            !mouse::grant::refreshAllowed(geteuid(),getenv("PKEXEC_UID"),st.st_uid)) return 40;
+        umask(022);
+        for (const auto uid:mouse::grant::refresh({},mouse::grant::fileDigest("/proc/self/exe")))
+            fprintf(stderr,"LinuxShun: removed the remembered mouse authorization of uid %u because it did not match its record. "
+                "Turn it on again in the gesture settings.\n",unsigned(uid));
+        return 0;
+    }
+    const bool granting=argc==3 && command=="--grant",remembered=argc==3 && command=="--remembered",
+        forgetting=argc==2 && command=="--forget",plain=argc==2 && !command.starts_with('-');
+    if (!(granting || remembered || forgetting || plain) || geteuid()!=0 || !getenv("PKEXEC_UID")) return 40;
     const char* caller=getenv("PKEXEC_UID");
     uid_t uid=0;
     auto parsed=std::from_chars(caller,caller+strlen(caller),uid);
@@ -164,11 +153,24 @@ int main(int argc,char** argv)
     if (!uid || parsed.ec!=std::errc() || *parsed.ptr || parent<=1 ||
         stat(("/proc/"+std::to_string(parent)).c_str(),&st) || st.st_uid!=uid) return 41;
     signal(SIGPIPE,SIG_IGN);
+    umask(022);
+    const mouse::grant::Store store;
+    if (forgetting) return mouse::grant::forget(store,uid)?0:mouse::grant::WriteFailed;
+    const std::string wanted=granting || remembered?argv[2]:"";
+    const auto user=mouse::grant::userName(uid);
     auto list=mouse::enumerate();
-    std::erase_if(list,[&](auto& device){return device.id!=argv[1];});
-    if (list.size()!=1) return 42;
+    std::string self;
+    if (plain) std::erase_if(list,[&](auto& device){return device.id!=command;});
+    else {
+        if (!mouse::grant::validToken(wanted) || user.empty()) return 40;
+        if (remembered && !mouse::grant::granted(store,uid,user,wanted)) return mouse::grant::Invalid;
+        self=mouse::grant::fileDigest("/proc/self/exe");
+        std::erase_if(list,[&](auto& device){return mouse::grant::token(uid,self,device.id)!=wanted;});
+    }
+    if (list.size()!=1) return plain?42:mouse::grant::Changed;
     Session session;
     if (!session.bind(uid,parent,list.front().seat)) return 43;
+    if (granting) return mouse::grant::write(store,uid,user,{self,list.front().id})?0:mouse::grant::WriteFailed;
     int ends[2];
     if (socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,ends)) return 44;
     auto supervisor=getpid();
@@ -181,7 +183,17 @@ int main(int argc,char** argv)
         _exit(worker(list.front(),3,supervisor));
     }
     close(ends[1]);
-    int code=mouse::supervise(child,ends[0],[&]{return getppid()==parent?int(session.state()==1):-1;});
+    bool revoked=false;
+    auto checked=mouse::now();
+    int code=mouse::supervise(child,ends[0],[&]{
+        // 免密启动的助手在授权撤销后要跟着退出。
+        if (remembered && mouse::now()-checked>=500) {
+            checked=mouse::now();
+            revoked=!mouse::grant::granted(store,uid,user,wanted);
+        }
+        return revoked?-1:getppid()==parent?int(session.state()==1):-1;
+    });
+    if (revoked) return mouse::grant::Revoked;
     if (code) fprintf(stderr,"Mouse forwarding stopped at stage %d\n",code);
     return code;
 }

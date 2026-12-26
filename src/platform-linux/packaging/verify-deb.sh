@@ -34,7 +34,7 @@ EOF
     unset LD_LIBRARY_PATH LD_PRELOAD WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
     exec bwrap --clearenv --setenv PATH /system/bin --setenv WORK "$work" --die-with-parent --unshare-all --uid 0 --gid 0 \
         --ro-bind /usr /system --ro-bind "$work/apt-test" /system/bin/apt-get \
-        --ro-bind /etc /etc --tmpfs /etc/xdg --tmpfs /usr --cap-add CAP_SYS_CHROOT \
+        --ro-bind /etc /etc --tmpfs /etc/xdg --tmpfs /etc/polkit-1 --tmpfs /usr --cap-add CAP_SYS_CHROOT \
         --ro-bind /var/lib/dpkg /system-dpkg --tmpfs /var/lib/dpkg --dir /var/log --dir /var/cache --dir /run \
         --dir /usr/bin --dir /usr/share --dir /usr/lib --overlay-src /usr/lib/x86_64-linux-gnu --tmp-overlay /usr/lib/x86_64-linux-gnu \
         --tmpfs /usr/lib/x86_64-linux-gnu/qt6/qml/QtQuick --tmpfs /usr/lib/x86_64-linux-gnu/qt6/plugins/imageformats \
@@ -45,7 +45,7 @@ EOF
         --bind "$work" "$work" --chdir "$work" -- /system/bin/bash /probe/verify-deb.sh --setup
 fi
 [[ $EUID == 0 && $here == /probe && -f /input/new.deb && $PWD == "$WORK" ]]
-for dir in /usr /etc/xdg /var/lib/dpkg; do
+for dir in /usr /etc/xdg /etc/polkit-1 /var/lib/dpkg; do
     [[ $(findmnt --noheadings -o FSTYPE --mountpoint "$dir") == tmpfs ]]
 done
 if [[ $1 == --setup ]]; then
@@ -179,6 +179,11 @@ print('No plugin or helper survived:',len(pids),'tracked PIDs plus resident tool
 CHECK
     echo "Resident plugin exited during $1"
 }
+# 模拟“记住授权”留下的规则和状态。对不上记录的在升级时撤销，卸载全部删除，别人的规则不动。
+rules=/etc/polkit-1/rules.d
+grants=/var/lib/linuxshun/mouse-grant
+mkdir -p "$rules" "$grants"
+touch "$rules/49-linuxshun-mouse-1000.rules" "$rules/49-other.rules" "$grants/1000"
 install_deb /input/old.deb
 refresh
 [[ $(version) == "$old" && -L $entry && -z $(pid) ]]
@@ -272,6 +277,9 @@ for _ in {1..100}; do [[ $(shortcut) != "$bound" ]] || break; sleep .05; done
 [[ $(shortcut) == "$bound" && $(original) == "$released" && -f profile/meta-v.json ]]
 grep -Fzxq "$WORK/profile" "/proc/$second/cmdline"
 echo 'Upgrade restored the running profile and saved its snapshot'
+[[ ! -e $rules/49-linuxshun-mouse-1000.rules && ! -e $grants/1000 && -f $rules/49-other.rules ]]
+mkdir -p "$grants"
+touch "$rules/49-linuxshun-mouse-1000.rules" "$grants/1000"
 umask 022
 mkdir -p broken/DEBIAN
 printf 'Package: linuxshun\nVersion: %s.1\nArchitecture: amd64\nMaintainer: Test <test@example.org>\nDescription: failing preinst\n' "$new" >broken/DEBIAN/control
@@ -317,6 +325,8 @@ while IFS= read -r file; do
     [[ ! -e $file && ! -L $file ]] || { echo "Leftover package file: $file" >&2; exit 1; }
 done <installed.paths
 [[ ! -e /usr/lib/linuxshun && ! -e /usr/share/linuxshun ]]
+[[ ! -e $rules/49-linuxshun-mouse-1000.rules && -f $rules/49-other.rules && ! -e /var/lib/linuxshun ]]
+echo 'Removal deleted the remembered mouse authorization'
 python3 -I - <<'PYTHON'
 from pathlib import Path
 import os

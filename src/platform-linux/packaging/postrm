@@ -7,6 +7,11 @@ case "$1" in
             rm -f "$entry"
         fi
         rm -f /run/linuxshun.pending
+        # 鼠标手势“记住授权”由 root 助手写下的规则和状态，不属于 dpkg 的文件清单。升级保留。
+        rm -f /etc/polkit-1/rules.d/49-linuxshun-mouse-*.rules /var/lib/linuxshun/mouse-grant/*
+        for dir in /var/lib/linuxshun/mouse-grant /var/lib/linuxshun; do
+            rmdir "$dir" 2>/dev/null || true
+        done
         echo 'LinuxShun: user data retained in $XDG_CONFIG_HOME/linuxshun and $XDG_DATA_HOME/linuxshun (defaults: ~/.config/linuxshun and ~/.local/share/linuxshun).' >&2
         ;;
 esac
