@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <sys/resource.h>
+#include <malloc.h>
 
 using namespace Qt::StringLiterals;
 using namespace ws;
@@ -134,16 +135,142 @@ static int stress(QByteArrayView mode, const QString& root, const QString& cache
     return compactions >= 200000 / 65536 && service.folderStatuses().front().overflows == 0 ? 0 : 32;
 }
 
+namespace {
+void spin(std::chrono::milliseconds time)
+{
+    QEventLoop loop;
+    QTimer::singleShot(time, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+double cpuSeconds()
+{
+    rusage u {};
+    getrusage(RUSAGE_SELF, &u);
+    return u.ru_utime.tv_sec + u.ru_stime.tv_sec + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
+}
+
+qlonglong procKiB(const char* file, QByteArrayView key)
+{
+    QFile f(QString::fromLatin1(file));
+    if (!f.open(QIODevice::ReadOnly)) return -1;
+    for (const auto& line : f.readAll().split('\n'))
+        if (line.startsWith(key)) return line.mid(key.size()).simplified().split(' ').front().toLongLong();
+    return -1;
+}
+
+void report(const char* stage, const IndexService& service)
+{
+    if (const auto to = qEnvironmentVariable("BENCH_SMAPS"); !to.isEmpty()) {
+        QFile in(u"/proc/self/smaps"_s), out(to + u'.' + QLatin1StringView(stage));
+        if (in.open(QIODevice::ReadOnly) && out.open(QIODevice::WriteOnly)) out.write(in.readAll());
+    }
+    FileIndex::MemoryUse use;
+    std::size_t live = 0, total = 0;
+    {
+        const auto index = service.index();
+        const auto lock = index->readLock();
+        use = index->memoryUse();
+        live = index->liveCount();
+        total = index->slotCount();
+    }
+    const auto heap = mallinfo2();
+    qInfo("[%s] RSS %lld MiB, PSS %lld MiB, heap used %zu MiB, heap free %zu MiB, live %zu, dead %zu, threads %lld", stage,
+        procKiB("/proc/self/smaps_rollup", "Rss:") >> 10, procKiB("/proc/self/smaps_rollup", "Pss:") >> 10,
+        (heap.uordblks + heap.hblkhd) >> 20, heap.fordblks >> 20, live, total - live, procKiB("/proc/self/status", "Threads:"));
+    qInfo("[%s] index KiB: entries %zu, times %zu, sizes %zu, names %zu, childTables %zu, mappedFiles %zu", stage,
+        use.entries >> 10, use.times >> 10, use.sizes >> 10, use.names >> 10, use.childTables >> 10, use.mappedFiles);
+}
+
+// Memory of the index over a tree made beforehand: scanned, idle, then churned
+// (files created and removed again in batches) and idle once more.
+int memory(const QString& tree, const QString& cache, int churn)
+{
+    IndexService::Options options;
+    options.folders = std::vector {tree.toStdWString()};
+    options.content.enabled = false;
+    QElapsedTimer clock;
+    clock.start();
+    IndexService service(cache, options);
+    service.start();
+    while (service.isRefreshing() || service.state() != IndexService::State::Ready) spin(20ms);
+    qInfo("Scan %lld ms, CPU %.2f s, watching %d", clock.elapsed(), cpuSeconds(),
+        int(service.folderStatuses().front().watching));
+    report("scanned", service);
+    spin(25s);
+    report("idle", service);
+    if (!churn) return 0;
+    const auto base = service.itemCount();
+    const auto verified = service.folderStatuses().front().lastVerified;
+    const auto began = cpuSeconds();
+    clock.restart();
+    const auto dirs = QDir(tree).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    std::vector<QByteArray> names;
+    for (int i = 0; i < churn; ++i)
+        names.push_back(QFile::encodeName(tree + u'/' + dirs[i / 200 % dirs.size()] + u"/build-output-object-%1.tmp"_s.arg(i)));
+    for (std::size_t at = 0; at < names.size(); at += 20000) {
+        const auto end = std::min(names.size(), at + 20000);
+        for (auto i = at; i < end; ++i)
+            if (const int fd = open(names[i], O_CREAT | O_EXCL | O_WRONLY, 0600); fd >= 0) close(fd);
+            else return 2;
+        spin(200ms);
+    }
+    while (service.itemCount() != base + names.size()) spin(100ms);
+    report("added", service);
+    for (std::size_t at = 0; at < names.size(); at += 20000) {
+        const auto end = std::min(names.size(), at + 20000);
+        for (auto i = at; i < end; ++i)
+            if (unlink(names[i])) return 3;
+        spin(200ms);
+    }
+    while (service.itemCount() != base) spin(100ms);
+    qInfo("Churn %d files: %lld ms, process CPU %.2f s", churn, clock.elapsed(), cpuSeconds() - began);
+    names = {};
+    const auto status = service.folderStatuses().front();
+    qInfo("Kernel queue overflows %llu, rewalked %d", static_cast<unsigned long long>(status.overflows), int(status.lastVerified != verified));
+    report("churned", service);
+    spin(25s);
+    report("idle after churn", service);
+    // Temporary files that are gone as soon as they are made, as a compiler's:
+    // ~10k a second for 20 s. CPU of this process without the generator's.
+    const auto threadCpu = [] {
+        rusage u {};
+        getrusage(RUSAGE_THREAD, &u);
+        return u.ru_utime.tv_sec + u.ru_stime.tv_sec + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
+    };
+    const auto overflowed = service.folderStatuses().front().overflows;
+    const auto flicker = cpuSeconds();
+    double generator = 0;
+    clock.restart();
+    for (int round = 0; round < 400; ++round) {
+        const auto before = threadCpu();
+        for (int i = 0; i < 500; ++i) {
+            const auto& name = QFile::encodeName(tree + u'/' + dirs[(round + i / 50) % dirs.size()] + u"/cc%1-%2.s"_s.arg(round).arg(i));
+            if (const int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, 0600); fd >= 0) close(fd);
+            unlink(name);
+        }
+        generator += threadCpu() - before;
+        spin(std::chrono::milliseconds(std::max<qint64>(0, (round + 1) * 50 - clock.elapsed())));
+    }
+    spin(8s);
+    qInfo("Flicker 200000 files in %lld ms: CPU %.2f s, overflows %llu", clock.elapsed(), cpuSeconds() - flicker - generator,
+        static_cast<unsigned long long>(service.folderStatuses().front().overflows - overflowed));
+    return 0;
+}
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    if ((argc == 4 || argc == 5) && QByteArrayView(argv[1]) == "--memory")
+        return memory(QFile::decodeName(argv[2]), QFile::decodeName(argv[3]), argc == 5 ? atoi(argv[4]) : 0);
     const auto mode = argc == 2 ? QByteArrayView(argv[1]) : QByteArrayView{};
     if (mode != "--generate-500k" && mode != "--churn" && mode != "--idle" && mode != "--text") {
         qWarning("Usage: index_bench --generate-500k | --churn | --idle | --text");
         return 1;
     }
-    const auto base = QFileInfo(QStringLiteral(INDEX_BENCH_DIR)).canonicalFilePath();
-    if (!base.endsWith(u"/build/native-port")) return 2;
+    const auto base = QFileInfo(qEnvironmentVariable("BENCH_DIR", QStringLiteral(INDEX_BENCH_DIR))).canonicalFilePath();
+    if (!base.contains(u"/build/")) return 2;
     QTemporaryDir temp(base + u"/bench-XXXXXX"_s);
     temp.setAutoRemove(false);
     if (!temp.isValid() || !temp.path().startsWith(base + u"/bench-"_s)) return 3;
