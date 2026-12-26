@@ -16,7 +16,8 @@
 #include <QPaintEvent>
 #include <QRasterWindow>
 #include "../platform-linux/decor/WindowDecor.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 using ULONGLONG=uint64_t;
 #endif
 
@@ -1142,7 +1143,6 @@ private:
     std::thread m_thread;
     HWND m_window = nullptr;
 #else
-        using Layer=LayerShellQt::Window;
         auto screen=cfg.monitor==MonitorMode::Active ? QGuiApplication::screenAt(QCursor::pos()):nullptr;
         if (!screen) screen=QGuiApplication::primaryScreen();
         if (!screen) return;
@@ -1156,15 +1156,16 @@ private:
         pill->bitmap=image;
         pill->opacity=alpha;
         pill->resize(image.deviceIndependentSize().toSize());
-        auto* layer=Layer::get(pill);
-        if (!pill->isVisible()) {
-            layer->setScope(QStringLiteral("linuxshun-mic"));
-            layer->setLayer(Layer::LayerOverlay);
-            layer->setAnchors(Layer::AnchorBottom);
-            layer->setExclusiveZone(0);
-            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
-        }
-        layer->setMargins({0,0,0,std::clamp(cfg.bottomMargin,4,120)});
+        ws::desktop::get<ws::desktop::Overlays>().change(pill,[&](ws::desktop::Role& role){
+            if (!pill->isVisible()) {
+                role.scope=QStringLiteral("linuxshun-mic");
+                role.level=ws::desktop::Role::Overlay;
+                role.anchors=Qt::BottomEdge;
+                role.reserve=0;
+                role.keys=ws::desktop::Role::None;
+            }
+            role.offset={0,std::clamp(cfg.bottomMargin,4,120)};
+        });
         pill->show();
         pill->update();
     }

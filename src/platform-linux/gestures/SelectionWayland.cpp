@@ -1,6 +1,6 @@
 #include "Input.h"
 #include "../app/clipboard/GestureTransfer.h"
-#include "capture/control.h"
+#include "desktop/common/DataControl.h"
 #include <QDeadlineTimer>
 #include <QScopeGuard>
 #include <QLocalServer>
@@ -18,19 +18,11 @@
 using namespace Qt::StringLiterals;
 namespace desktop {
 namespace {
-using Offer=ext_data_control_offer_v1;
+using ws::control::Formats;
 struct Primary {
-    wl_display* display=nullptr;
-    wl_registry* registry=nullptr;
-    wl_seat* seat=nullptr;
-    ext_data_control_manager_v1* manager=nullptr;
-    ext_data_control_device_v1* device=nullptr;
-    Offer* current=nullptr;
-    QMap<Offer*,QList<QByteArray>> offers;
-    ext_data_control_source_v1* source=nullptr;
-    using Formats=QMap<QByteArray,QByteArray>;
+    ws::control::Device device;
     Formats payload;
-    Offer* clipboard=nullptr;
+    bool owning=false; // 发布的来源仍是选区
     unsigned changes=0;
     std::function<void()> consumed,cancelled;
     uintptr_t owner=0;
@@ -39,19 +31,20 @@ struct Primary {
     POINT from{};
     uint64_t until=0;
     bool dragged=false;
+    bool current() const { return device.transfer && device.transfer->offered(true); }
     void updated()
     {
         ++revision;
 #ifdef GESTURE_FIXTURE
-        qInfo()<<GetTickCount64()<<"primary change"<<revision<<bool(current);
+        qInfo()<<GetTickCount64()<<"primary change"<<revision<<current();
 #endif
         owner=0;
         dismissBar();
-        if (current && dragged && candidate==GetForegroundWindow() && GetTickCount64()<=until) trust();
+        if (current() && dragged && candidate==GetForegroundWindow() && GetTickCount64()<=until) trust();
     }
     void trust()
     {
-        if (candidate && candidate==GetForegroundWindow() && current && revision!=started) {
+        if (candidate && candidate==GetForegroundWindow() && current() && revision!=started) {
             owner=reinterpret_cast<uintptr_t>(candidate);
             candidate=nullptr;
         }
@@ -60,60 +53,19 @@ struct Primary {
     {
         auto w=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
         if (!w) return;
-        display=w->display();
-        registry=wl_display_get_registry(display);
-        static const wl_registry_listener listener{
-            [](void* p,wl_registry* reg,uint32_t id,const char* name,uint32_t){
-                auto self=static_cast<Primary*>(p);
-                if (!self->seat && !strcmp(name,"wl_seat"))
-                    self->seat=static_cast<wl_seat*>(wl_registry_bind(reg,id,&wl_seat_interface,1));
-                if (!strcmp(name,"ext_data_control_manager_v1"))
-                    self->manager=static_cast<ext_data_control_manager_v1*>(wl_registry_bind(reg,id,&ext_data_control_manager_v1_interface,1));
-            },[](void*,wl_registry*,uint32_t){}};
-        wl_registry_add_listener(registry,&listener,this);
-        if (wl_display_roundtrip(display)<0 || !seat || !manager) return;
-        static const ext_data_control_offer_v1_listener names{
-            [](void* p,Offer* o,const char* type){
-                auto& list=static_cast<Primary*>(p)->offers[o];
-                if (list.size()<=512) list.append(type);
-            }};
-        static const ext_data_control_device_v1_listener events{
-            [](void* p,auto*,Offer* o){ext_data_control_offer_v1_add_listener(o,&names,p);},
-            [](void* p,auto*,Offer* o){
-                auto self=static_cast<Primary*>(p);
-                self->drop(std::exchange(self->clipboard,o));
-                ++self->changes;
+        device.onSelection=[this] {
+            ++changes;
 #ifdef GESTURE_FIXTURE
-                qInfo()<<GetTickCount64()<<"Clipboard version"<<self->changes;
+            qInfo()<<GetTickCount64()<<"Clipboard version"<<changes;
 #endif
-            },
-            [](void* p,auto*){auto self=static_cast<Primary*>(p);self->drop(std::exchange(self->current,nullptr));},
-            [](void* p,auto*,Offer* o){
-                auto self=static_cast<Primary*>(p);
-                self->drop(std::exchange(self->current,o));
-                self->updated();
-            }};
-        device=ext_data_control_manager_v1_get_data_device(manager,seat);
-        ext_data_control_device_v1_add_listener(device,&events,this);
-        wl_display_roundtrip(display);
-    }
-    void drop(Offer* o)
-    {
-        if (o) {offers.remove(o);ext_data_control_offer_v1_destroy(o);}
-    }
-    ~Primary()
-    {
-        for (auto o:offers.keys()) drop(o);
-        if (source) ext_data_control_source_v1_destroy(source);
-        if (device) ext_data_control_device_v1_destroy(device);
-        if (manager) ext_data_control_manager_v1_destroy(manager);
-        if (seat) wl_seat_destroy(seat);
-        if (registry) wl_registry_destroy(registry);
+        };
+        device.onPrimary=[this] { updated(); };
+        device.open(w->display());
     }
     QByteArray format() const
     {
-        if (!current || !owner || owner!=reinterpret_cast<uintptr_t>(GetForegroundWindow())) return {};
-        auto types=offers.value(current);
+        if (!current() || !owner || owner!=reinterpret_cast<uintptr_t>(GetForegroundWindow())) return {};
+        const auto types=device.transfer->primaryTypes;
         if (types.size()>512) return {};
         QByteArray choice;
         for (const auto& t:types) {
@@ -183,9 +135,9 @@ gestures::Selected selection(HWND window,bool)
         if (!IsWindow(window) || !hasSelection() || pipe2(fds,O_CLOEXEC)) {opened->set_value(false);return;}
         read->fd=fds[0];
         read->revision=primary->revision;
-        ext_data_control_offer_v1_receive(primary->current,primary->format().constData(),fds[1]);
+        primary->device.transfer->receivePrimary(primary->format(),fds[1]);
         close(fds[1]);
-        wl_display_flush(primary->display);
+        wl_display_flush(primary->device.display);
         opened->set_value(true);
     });
     using namespace std::chrono_literals;
@@ -212,46 +164,39 @@ gestures::Selected selection(HWND window,bool)
     }
     return {{},false};
 }
-bool publish(const Primary::Formats& formats)
+bool publish(const Formats& formats)
 {
-    if (!primary || !primary->device) return false;
+    if (!primary || !primary->device.transfer) return false;
+    auto& device=primary->device;
     if (formats.isEmpty()) {
-        ext_data_control_device_v1_set_selection(primary->device,nullptr);
-        return wl_display_flush(primary->display)>=0;
+        device.transfer->clear();
+        return wl_display_flush(device.display)>=0;
     }
-    static const ext_data_control_source_v1_listener sends{
-        [](void* p,auto* source,const char* type,int fd){
-            auto self=static_cast<Primary*>(p);
-            if (self->source!=source || !self->payload.contains(type) || fcntl(fd,F_SETFL,O_NONBLOCK)) {close(fd);return;}
-            auto* notify=new QSocketNotifier(fd,QSocketNotifier::Write,qGuiApp);
-            QObject::connect(notify,&QObject::destroyed,[fd]{close(fd);});
-            QTimer::singleShot(1500,notify,&QObject::deleteLater);
-            auto finished=QByteArray(type).startsWith("text/plain")?self->consumed:std::function<void()>{};
-            QObject::connect(notify,&QSocketNotifier::activated,notify,[fd,notify,data=self->payload.value(type),finished]() mutable {
-                auto n=write(fd,data.data(),data.size());
-                if (n>0) data.remove(0,n);
-                if (data.isEmpty() || (n<0 && errno!=EAGAIN)) {
-                    notify->setEnabled(false);
-                    notify->deleteLater();
-                    if (data.isEmpty() && finished) finished();
-                }
-            });
-        },
-        [](void* p,auto* source){
-            auto self=static_cast<Primary*>(p);
-            if (self->source==source) {
-                self->source=nullptr;
-                self->payload.clear();
-                if (self->cancelled) self->cancelled();
+    device.onSend=[self=primary.get()](const QByteArray& type,const Formats&,int fd,bool current){
+        if (!current || !self->payload.contains(type) || fcntl(fd,F_SETFL,O_NONBLOCK)) {close(fd);return;}
+        auto* notify=new QSocketNotifier(fd,QSocketNotifier::Write,qGuiApp);
+        QObject::connect(notify,&QObject::destroyed,[fd]{close(fd);});
+        QTimer::singleShot(1500,notify,&QObject::deleteLater);
+        auto finished=type.startsWith("text/plain")?self->consumed:std::function<void()>{};
+        QObject::connect(notify,&QSocketNotifier::activated,notify,[fd,notify,data=self->payload.value(type),finished]() mutable {
+            auto n=write(fd,data.data(),data.size());
+            if (n>0) data.remove(0,n);
+            if (data.isEmpty() || (n<0 && errno!=EAGAIN)) {
+                notify->setEnabled(false);
+                notify->deleteLater();
+                if (data.isEmpty() && finished) finished();
             }
-            ext_data_control_source_v1_destroy(source);
-        }};
+        });
+    };
+    device.onCancelled=[self=primary.get()]{
+        self->owning=false;
+        self->payload.clear();
+        if (self->cancelled) self->cancelled();
+    };
     primary->payload=formats;
-    auto source=primary->source=ext_data_control_manager_v1_create_data_source(primary->manager);
-    ext_data_control_source_v1_add_listener(source,&sends,primary.get());
-    for (const auto& mime:formats.keys()) ext_data_control_source_v1_offer(source,mime.constData());
-    ext_data_control_device_v1_set_selection(primary->device,source);
-    return wl_display_flush(primary->display)>=0;
+    primary->owning=true;
+    device.transfer->publish(formats);
+    return wl_display_flush(device.display)>=0;
 }
 bool publishCode(const QImage& image)
 {
@@ -291,11 +236,12 @@ bool safeFormats(const QList<QByteArray>& types)
     return true;
 }
 // 仅在独立的持有进程内读取。所有格式合用一个上限和截止时间。
-bool snapshot(Primary::Formats& saved)
+bool snapshot(Formats& saved)
 {
-    if (!primary->device) return false;
-    if (!primary->clipboard) return true;
-    auto types=primary->offers.value(primary->clipboard);
+    auto* transfer=primary->device.transfer.get();
+    if (!transfer) return false;
+    if (!transfer->offered(false)) return true;
+    const auto types=transfer->types;
     if (types.isEmpty() || !safeFormats(types)) return false;
     int remaining=32<<20;
     QDeadlineTimer limit(900);
@@ -303,10 +249,10 @@ bool snapshot(Primary::Formats& saved)
         if (saved.contains(type) || ws::gestureTransfer::matches(type,ws::gestureTransfer::restored)) continue;
         int fds[2];
         if (pipe2(fds,O_CLOEXEC)) return false;
-        ext_data_control_offer_v1_receive(primary->clipboard,type.constData(),fds[1]);
+        transfer->receive(type,fds[1]);
         close(fds[1]);
         auto closeRead=qScopeGuard([&]{close(fds[0]);});
-        if (wl_display_flush(primary->display)<0) return false;
+        if (wl_display_flush(primary->device.display)<0) return false;
         auto& bytes=saved[type];
         pollfd wait{fds[0],POLLIN,0};
         for (;;) {
@@ -337,7 +283,7 @@ void pasteText(const QString& text,HWND target)
     auto bytes=text.toUtf8();
     if (bytes.isEmpty() || bytes.size()>maxPaste)
         return error(u"输入内容为空或超过 1 MiB，请缩短文字。"_s);
-    if (!primary || !primary->device || !safeFormats(primary->offers.value(primary->clipboard)))
+    if (!primary || !primary->device.transfer || !safeFormats(primary->device.transfer->types))
         return error(u"为保护原剪贴板，已取消输入。请先复制普通文本，再重试。"_s);
     const auto generation=primary->changes,version=epoch();
 #ifdef GESTURE_FIXTURE
@@ -372,7 +318,7 @@ void pasteText(const QString& text,HWND target)
         postUi([=]{
             QTimer::singleShot(25,qGuiApp,[=]{
                 if (!primary || primary->changes!=generation+1 || epoch()!=version || target!=GetForegroundWindow() ||
-                    !unchanged(target) || !primary->offers.value(primary->clipboard).contains(marker(token)))
+                    !unchanged(target) || !primary->device.transfer->types.contains(marker(token)))
                     return error(u"原窗口或剪贴板已改变，未发送粘贴键。"_s);
 #ifdef GESTURE_FIXTURE
                 qInfo()<<GetTickCount64()<<"Sending paste key";
@@ -394,14 +340,14 @@ int holdPaste(const QString& token)
     watchSelection(true);
     auto cleanup=qScopeGuard([]{watchSelection(false);});
     const auto before=primary->changes;
-    Primary::Formats saved;
+    Formats saved;
     if (!snapshot(saved) || !writeTo(channel,"R")) return 4;
     while (!channel.canReadLine()) if (channel.bytesAvailable()>10 || !channel.waitForReadyRead(900)) return 5;
     int n=channel.readLine(12).trimmed().toInt();
     if (n<=0 || n>maxPaste) return 6;
     while (channel.bytesAvailable()<n) if (!channel.waitForReadyRead(900)) return 7;
     auto text=channel.read(n);
-    if (wl_display_roundtrip(primary->display)<0 || primary->changes!=before) return 8;
+    if (wl_display_roundtrip(primary->device.display)<0 || primary->changes!=before) return 8;
     auto tag=marker(token);
     QTimer restore;
     restore.setSingleShot(true);
@@ -410,7 +356,7 @@ int holdPaste(const QString& token)
         if (restore.isActive() && restore.remainingTime()>320) restore.start(320);
     };
     QObject::connect(&restore,&QTimer::timeout,[&]{
-        if (!primary->source || !primary->offers.value(primary->clipboard).contains(tag)) {
+        if (!primary->owning || !primary->device.transfer->types.contains(tag)) {
             QCoreApplication::quit();
             return;
         }
@@ -421,7 +367,7 @@ int holdPaste(const QString& token)
     if (!publish({{tag,"1"},{"text/plain;charset=utf-8",text},{"text/plain",text},{"x-kde-passwordManagerHint","secret"}}))
         return 9;
     restore.start(1800);
-    if (wl_display_roundtrip(primary->display)<0 || !primary->offers.value(primary->clipboard).contains(tag)) return 10;
+    if (wl_display_roundtrip(primary->device.display)<0 || !primary->device.transfer->types.contains(tag)) return 10;
     writeTo(channel,"S");
     channel.disconnectFromServer();
     return QCoreApplication::exec();

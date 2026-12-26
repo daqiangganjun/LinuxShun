@@ -1,4 +1,5 @@
 #include "WaylandOverlay.h"
+#include "desktop/Overlays.h"
 #include "desktop/Select.h"
 #include "desktop/Session.h"
 #include "WindowDecor.h"
@@ -10,7 +11,6 @@
 #include "CaptureOcr.h"
 #include "RoundedCorners.h"
 #include "DiagnosticLog.h"
-#include <LayerShellQt/Window>
 #include <QApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -23,7 +23,6 @@
 
 using namespace Qt::StringLiterals;
 namespace ws::capture {
-using Layer = LayerShellQt::Window;
 using Action = CaptureSession::Action;
 
 WaylandOverlay::WaylandOverlay(Capture& owner) : c(owner)
@@ -104,7 +103,7 @@ bool WaylandOverlay::grab()
 {
     if (locked() || QGuiApplication::platformName() != u"wayland") {
         if (c.m_callbacks.cannotShow)
-            c.m_callbacks.cannotShow(locked() ? u"Session locked"_s : u"KWin Wayland required"_s);
+            c.m_callbacks.cannotShow(locked() ? u"Session locked"_s : tr("当前会话不支持屏幕截图，请在 Wayland 桌面会话中使用。"));
         return false;
     }
     c.m_session.setOcrAvailable(CaptureOcr::available());
@@ -146,23 +145,25 @@ static void finishWarm(QQuickWindow* window)
     if (!window->property("warmingLayer").toBool()) return;
     window->setProperty("warmingLayer",false);
     window->hide();
-    auto* layer = Layer::get(window);
-    layer->setMargins({});
-    layer->setAnchors(Layer::Anchors(Layer::AnchorLeft) | Layer::AnchorRight | Layer::AnchorTop | Layer::AnchorBottom);
-    layer->setLayer(Layer::LayerOverlay);
-    layer->setActivateOnShow(true);
+    desktop::get<desktop::Overlays>().change(window, [](desktop::Role& role) {
+        role.offset = {};
+        role.anchors = Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge;
+        role.level = desktop::Role::Overlay;
+        role.activate = true;
+    });
 }
 
 void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* model, bool warm)
 {
     w->resize(screen->size());
-    auto* layer = Layer::get(w);
-    layer->setScreen(screen);
-    layer->setScope(u"linuxshun-capture"_s);
-    layer->setLayer(Layer::LayerOverlay);
-    layer->setAnchors(Layer::Anchors(Layer::AnchorLeft) | Layer::AnchorRight | Layer::AnchorTop | Layer::AnchorBottom);
-    layer->setExclusiveZone(-1);
-    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+    auto& overlays = desktop::get<desktop::Overlays>();
+    overlays.change(w, [](desktop::Role& role) {
+        role.scope = u"linuxshun-capture"_s;
+        role.level = desktop::Role::Overlay;
+        role.anchors = Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge;
+        role.reserve = -1;
+        role.keys = desktop::Role::None;
+    }, screen);
     w->installEventFilter(this);
     if (auto* box = w->findChild<QQuickItem*>(u"captureSizeBox"_s))
         connect(box, SIGNAL(measuredChanged()), this, SLOT(refreshSize()));
@@ -179,10 +180,12 @@ void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* mo
     stub.fill(Qt::transparent);
     model->setImage(stub);
     w->setProperty("warmingLayer",true);
-    layer->setActivateOnShow(false);
-    layer->setLayer(Layer::LayerBackground);
-    layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
-    layer->setMargins(QMargins(0,-w->height()-4096,0,0));
+    overlays.change(w, [w](desktop::Role& role) {
+        role.activate = false;
+        role.level = desktop::Role::Background;
+        role.anchors = Qt::TopEdge | Qt::LeftEdge;
+        role.offset = {0, -w->height() - 4096};
+    });
     connect(w, &QQuickWindow::frameSwapped, w, [w,model] {
         if (!w->property("warmingLayer").toBool()) return;
         finishWarm(w);
@@ -260,8 +263,9 @@ void WaylandOverlay::focus(int index)
     current = index;
     for (const auto& o : c.m_overlays) {
         if (o.window)
-            Layer::get(o.window)->setKeyboardInteractivity(o.model->index() == index ?
-                Layer::KeyboardInteractivityExclusive : Layer::KeyboardInteractivityNone);
+            desktop::get<desktop::Overlays>().change(o.window, [&](desktop::Role& role) {
+                role.keys = o.model->index() == index ? desktop::Role::Exclusive : desktop::Role::None;
+            });
     }
 }
 

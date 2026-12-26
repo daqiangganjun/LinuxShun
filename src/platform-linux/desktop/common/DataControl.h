@@ -1,10 +1,13 @@
 #pragma once
-#include "app/ext-data.h"
-#include "app/wlr-data.h"
+// ext-data-control 与 wlr-data-control 的唯一一份协议代码。
+#include "ext-data.h"
+#include "wlr-data.h"
 #include <QDeadlineTimer>
 #include <QMap>
 #include <QByteArray>
 #include <QList>
+#include <functional>
+#include <memory>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -76,9 +79,11 @@ inline bool transmit(int fd, const QByteArray& bytes,bool confirm=false)
 struct Transfer {
     virtual ~Transfer() = default;
     virtual void receive(const QByteArray&, int) = 0;
-    virtual void publish(Formats) = 0;
+    // order 为对外声明类型的顺序，有些应用取第一个认识的；空为按名称。
+    virtual void publish(Formats,const QList<QByteArray>& order={}) = 0;
     virtual void clear() = 0;
     virtual void receivePrimary(const QByteArray&,int) = 0;
+    virtual bool offered(bool primary) const = 0; // 当前有没有选区
     QList<QByteArray> primaryTypes;
     quint64 primaryNumber=0;
     QList<QByteArray> types;
@@ -92,7 +97,7 @@ template<class P,class State> struct Control final : Transfer {
     Device* device;
     Offer* current = nullptr;
     Offer* primary = nullptr;
-    QMap<Offer*,QList<QByteArray>> offered;
+    QMap<Offer*,QList<QByteArray>> formats;
     QMap<Source*,Formats> sources;
     Source* active = nullptr;
 
@@ -105,7 +110,7 @@ template<class P,class State> struct Control final : Transfer {
                 auto* self = static_cast<Control*>(ptr);
                 static const typename P::OfferListener names {
                     [](void* ptr, Offer* o, const char* name) {
-                        auto& list = static_cast<Control*>(ptr)->offered[o];
+                        auto& list = static_cast<Control*>(ptr)->formats[o];
                         if (list.size() <= 512) list.append(name);
                         auto* self = static_cast<Control*>(ptr);
                         if (self->primary == o) self->primaryTypes=list;
@@ -114,14 +119,14 @@ template<class P,class State> struct Control final : Transfer {
                             self->owner->lateFormat();
                         }
                     }};
-                self->offered.insert(offer, {});
+                self->formats.insert(offer, {});
                 P::offers(offer, &names, self);
             },
             [](void* ptr, Device*, Offer* offer) {
                 auto* self = static_cast<Control*>(ptr);
                 self->discard(self->current);
                 self->current = offer;
-                self->types = self->offered.value(offer);
+                self->types = self->formats.value(offer);
                 self->owner->selection();
             },
             [](void* ptr, Device*) {
@@ -132,18 +137,19 @@ template<class P,class State> struct Control final : Transfer {
                 auto* self=static_cast<Control*>(ptr);
                 self->discard(self->primary);
                 self->primary=offer;
-                self->primaryTypes=self->offered.value(offer);
+                self->primaryTypes=self->formats.value(offer);
                 ++self->primaryNumber;
+                if constexpr (requires { self->owner->primarySelection(); }) self->owner->primarySelection();
             }};
         P::listen(device, &listener, this);
     }
     void discard(Offer* offer)
     {
-        if (offer) { offered.remove(offer); P::drop(offer); }
+        if (offer) { formats.remove(offer); P::drop(offer); }
     }
     ~Control() override
     {
-        for (auto* offer : offered.keys()) P::drop(offer);
+        for (auto* offer : formats.keys()) P::drop(offer);
         for (auto* source : sources.keys()) P::cancel(source);
         P::stop(device);
         P::release(manager);
@@ -153,21 +159,19 @@ template<class P,class State> struct Control final : Transfer {
         if (current) P::receive(current, type.constData(), fd);
     }
     void clear() override { P::select(device,nullptr); }
+    bool offered(bool wantPrimary) const override { return wantPrimary ? primary!=nullptr : current!=nullptr; }
     void receivePrimary(const QByteArray& type,int fd) override
     {
         if (primary) P::receive(primary,type.constData(),fd);
     }
-    void publish(Formats data) override
+    void publish(Formats data,const QList<QByteArray>& order) override
     {
         auto* source = P::source(manager);
         static const typename P::SourceListener listener {
             [](void* ptr, Source* source, const char* name, int fd) {
                 auto* self = static_cast<Control*>(ptr);
-                const auto& data=self->sources.value(source);
                 const QByteArray type(name);
-                const bool content=type.startsWith("text/") || type.startsWith("image/") || type=="UTF8_STRING"
-                    || type=="application/rtf" || type=="x-special/gnome-copied-files";
-                self->owner->send(data.value(type),fd,self->active==source && content);
+                self->owner->send(type,self->sources.value(source),fd,self->active==source);
             },
             [](void* ptr, Source* source) {
                 auto* self = static_cast<Control*>(ptr);
@@ -181,9 +185,61 @@ template<class P,class State> struct Control final : Transfer {
         active=source;
         sources.insert(source, data);
         P::sends(source, &listener, this);
-        for (const auto& type : data.keys()) P::advertise(source, type.constData());
+        for (const auto& type : order.isEmpty() ? data.keys() : order) P::advertise(source, type.constData());
         P::select(device, source);
     }
 };
 
+// 注册表里与剪贴板有关的全局对象。自带注册表监听的使用者在回调里调 add。
+struct Globals {
+    uint32_t ext=0, wlr=0, version=1;
+    void add(uint32_t id,const char* name,uint32_t v)
+    {
+        if (!qstrcmp(name,Ext::interface->name)) ext=id;
+        if (!qstrcmp(name,Wlr::interface->name)) {wlr=id; version=qMin(v,2u);}
+    }
+};
+// 优先 ext，没有再用 wlr。State 提供 registry 和 seat。
+template<class State> std::unique_ptr<Transfer> attach(State* state,const Globals& globals)
+{
+    if (!state->seat) return {};
+    if (globals.ext) return std::make_unique<Control<Ext,State>>(state,globals.ext,1);
+    if (globals.wlr) return std::make_unique<Control<Wlr,State>>(state,globals.wlr,globals.version);
+    return {};
+}
+
+// 现成的使用者：自己的注册表和设备。回调在派发该连接的线程上。
+class Device {
+public:
+    std::function<void()> onSelection, onPrimary, onCancelled;
+    // current：请求来自仍是选区的那个来源。
+    std::function<void(const QByteArray& type,const Formats& data,int fd,bool current)> onSend;
+    wl_display* display=nullptr;
+    wl_registry* registry=nullptr;
+    wl_seat* seat=nullptr;
+    Globals globals;
+    std::unique_ptr<Transfer> transfer;
+    bool ended=false; // 合成器收回了设备
+
+    Device() = default;
+    Device(const Device&) = delete;
+    ~Device();
+    // external 为空时另开一条连接，避免和 Qt 的事件队列互等。
+    bool open(wl_display* external=nullptr,bool wlrOnly=false);
+    bool sync();
+    bool dispatch();
+
+    void finished() { ended=true; }
+    void cancelled() { if (onCancelled) onCancelled(); }
+    void selection() { if (onSelection) onSelection(); }
+    void primarySelection() { if (onPrimary) onPrimary(); }
+    void lateFormat() {}
+    void send(const QByteArray& type,const Formats& data,int fd,bool current)
+    {
+        if (onSend) onSend(type,data,fd,current);
+        else ::close(fd);
+    }
+private:
+    bool m_owned=false;
+};
 }

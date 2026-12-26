@@ -29,7 +29,6 @@
 #include <QFileInfo>
 #include <QCursor>
 #include <QStorageInfo>
-#include <LayerShellQt/Window>
 #endif
 
 #include <algorithm>

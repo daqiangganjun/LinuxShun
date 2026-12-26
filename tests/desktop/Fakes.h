@@ -66,6 +66,7 @@ struct FakePointer : Fake<none::Pointer> {
 
 struct FakeOverlays : Fake<none::Overlays> {
     void apply(QWindow* window, QScreen*, const Role& role) override { roles.insert(window, role); }
+    Role role(QWindow* window) const override { return roles.value(window); }
     QPoint offset(QWindow* window) const override { return roles.value(window).offset; }
     void takeFocus(QQuickWindow*, const QString&, std::function<void(bool)> done) override { done(focusable); }
     QHash<QWindow*, Role> roles;

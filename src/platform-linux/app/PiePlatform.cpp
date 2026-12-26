@@ -1,5 +1,7 @@
 #include "PiePlatform.h"
 #include "Desktop.h"
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include "DropPie.h"
 #include <QDirIterator>
 #include <QCursor>
@@ -12,19 +14,23 @@ namespace pieplatform {
 QScreen* screen() { return activeOutput(); }
 void setup(QQuickWindow* window)
 {
-    using Layer=LayerShellQt::Window;
-    auto* layer=Layer::get(window);
-    layer->setScope(u"linuxshun-pie"_s);
-    layer->setLayer(Layer::LayerOverlay);
-    layer->setExclusiveZone(-1);
-    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
-    QObject::connect(window,&QWindow::activeChanged,window,[layer,window] {
+    auto& overlays=desktop::get<desktop::Overlays>();
+    auto role=overlays.role(window);
+    role.scope=u"linuxshun-pie"_s;
+    role.level=desktop::Role::Overlay;
+    role.reserve=-1;
+    role.keys=desktop::Role::Exclusive;
+    role.activate=true;
+    overlays.apply(window,nullptr,role);
+    QObject::connect(window,&QWindow::activeChanged,window,[window] {
         if (window->isActive()) {
-            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+            auto& overlays=desktop::get<desktop::Overlays>();
+            auto role=overlays.role(window);
+            role.keys=desktop::Role::OnDemand;
+            overlays.apply(window,nullptr,role);
             window->update();
         }
     });
-    layer->setActivateOnShow(true);
 }
 QString volume(const QString& name)
 {
@@ -83,8 +89,10 @@ void App::showDropPie()
         auto* window=m_dropPieWindow.data();
         auto* screen=activeOutput();
         if (!screen) return showDesktopError(tr("无法取得当前屏幕。"));
-        LayerShellQt::Window::get(window)->setScreen(screen);
-        LayerShellQt::Window::get(window)->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+        auto& overlays=desktop::get<desktop::Overlays>();
+        auto role=overlays.role(window);
+        role.keys=desktop::Role::Exclusive;
+        overlays.apply(window,screen,role);
         window->setScreen(screen);
         auto pt=QCursor::pos(screen);
         if (pt.isNull() || !screen->availableGeometry().contains(pt)) pt=screen->availableGeometry().center();

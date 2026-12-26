@@ -81,6 +81,8 @@
 #include "Desktop.h"
 #ifdef __linux__
 #include "integration/DialogWin.h"
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #endif
 #endif
 using namespace Qt::StringLiterals;
@@ -1086,13 +1088,21 @@ void App::prewarmLauncher()
 #ifdef _WIN32
     win::setCloaked(m_window, true);
 #else
+    auto& overlays = desktop::get<desktop::Overlays>();
+    // 不能自己定位的桌面上没法在屏幕外预热，显示出来只会闪一下。
+    if (QGuiApplication::platformName() == u"wayland" && !(overlays.features() & desktop::Overlays::Position)) {
+        m_prewarming = false;
+        m_window->setProperty("prewarmed", true);
+        return;
+    }
     m_window->setProperty("arriving",true);
     m_placement->placeOn(activeOutput());
-    auto* layer = LayerShellQt::Window::get(m_window);
-    layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-    layer->setActivateOnShow(false);
-    layer->setLayer(LayerShellQt::Window::LayerBackground);
-    layer->setMargins(QMargins(0, -m_window->height() - 2000, 0, 0));
+    auto role = overlays.role(m_window);
+    role.keys = desktop::Role::None;
+    role.activate = false;
+    role.level = desktop::Role::Background;
+    role.offset = {0, -m_window->height() - 2000};
+    overlays.apply(m_window, nullptr, role);
 #endif
     m_window->setProperty("_q_showWithoutActivating", true);
     m_window->show();

@@ -24,8 +24,8 @@ class LineSurface final : public capture::LayerImage {
 public:
     explicit LineSurface(LineWindow* owner) : LayerImage(true), line(owner)
     {
-        if (layer)
-            layer->setKeyboardInteractivity(capture::Layer::KeyboardInteractivityNone);
+        if (layered)
+            desktop::get<desktop::Overlays>().change(this, [](desktop::Role& role) { role.keys = desktop::Role::None; });
     }
     bool event(QEvent* e) override
     {

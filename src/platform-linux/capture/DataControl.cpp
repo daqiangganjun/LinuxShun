@@ -3,9 +3,8 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <atomic>
-#include "control.h"
+#include "desktop/common/DataControl.h"
 #include <QCoreApplication>
-#include <QHash>
 #include <QScopeGuard>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -19,88 +18,15 @@ namespace ws::capture {
 namespace {
 // 使用独立连接，避免和 Qt 的 Wayland 事件队列互等。
 std::atomic<quint32> serial{1};
-struct Control {
-    wl_display* display = wl_display_connect(nullptr);
-    wl_registry* registry = nullptr;
-    wl_seat* seat = nullptr;
-    ext_data_control_manager_v1* manager = nullptr;
-    ext_data_control_device_v1* device = nullptr;
-    ext_data_control_source_v1* source = nullptr;
-    ext_data_control_offer_v1* current = nullptr;
-    QHash<ext_data_control_offer_v1*, QList<QByteArray>> offers;
+// 独立连接上的数据设备，加上持有选区时要发的内容。
+struct Control : ws::control::Device {
     QByteArray payload;
     QByteArray origin;
     QByteArray rich;
     QByteArray bmp;
-    bool monitor = false;
-    bool primary = false;
     int sending = 0;
     bool finished = false;
-
-    ~Control()
-    {
-        for (auto* offer : offers.keys())
-            ext_data_control_offer_v1_destroy(offer);
-        if (source) ext_data_control_source_v1_destroy(source);
-        if (device) ext_data_control_device_v1_destroy(device);
-        if (seat) wl_seat_destroy(seat);
-        if (manager) ext_data_control_manager_v1_destroy(manager);
-        if (registry) wl_registry_destroy(registry);
-        if (display) wl_display_disconnect(display);
-    }
-
-    void discard(ext_data_control_offer_v1* offer)
-    {
-        if (offer && offers.remove(offer))
-            ext_data_control_offer_v1_destroy(offer);
-    }
-
-    bool connect()
-    {
-        if (!display)
-            return false;
-        static const wl_registry_listener globals{
-            [](void* data, wl_registry* r, uint32_t name, const char* type, uint32_t) {
-                auto& self = *static_cast<Control*>(data);
-                if (!strcmp(type, "wl_seat") && !self.seat)
-                    self.seat = static_cast<wl_seat*>(wl_registry_bind(r, name, &wl_seat_interface, 1));
-                if (!strcmp(type, "ext_data_control_manager_v1"))
-                    self.manager = static_cast<ext_data_control_manager_v1*>(
-                        wl_registry_bind(r, name, &ext_data_control_manager_v1_interface, 1));
-            },
-            [](void*, wl_registry*, uint32_t) {}
-        };
-        registry = wl_display_get_registry(display);
-        wl_registry_add_listener(registry, &globals, this);
-        if (wl_display_roundtrip(display) < 0 || !seat || !manager)
-            return false;
-        static const ext_data_control_offer_v1_listener formats{
-            [](void* data, ext_data_control_offer_v1* offer, const char* type) {
-                static_cast<Control*>(data)->offers[offer].append(type);
-            }
-        };
-        static const ext_data_control_device_v1_listener listener{
-            [](void* data, auto*, ext_data_control_offer_v1* offer) {
-                static_cast<Control*>(data)->offers.insert(offer, {});
-                ext_data_control_offer_v1_add_listener(offer, &formats, data);
-            },
-            [](void* data, auto*, ext_data_control_offer_v1* offer) {
-                auto& self = *static_cast<Control*>(data);
-                if (self.primary) return self.discard(offer);
-                self.discard(std::exchange(self.current, offer));
-                if (self.monitor)
-                    ++serial;
-            },
-            [](void* data, auto*) { static_cast<Control*>(data)->finished = true; },
-            [](void* data, auto*, ext_data_control_offer_v1* offer) {
-                auto& self = *static_cast<Control*>(data);
-                self.discard(self.primary ? std::exchange(self.current,offer) : offer);
-            }
-        };
-        device = ext_data_control_manager_v1_get_data_device(manager, seat);
-        ext_data_control_device_v1_add_listener(device, &listener, this);
-        return wl_display_roundtrip(display) >= 0 && !finished;
-    }
+    bool connect() { return open(); }
 };
 
 void serve(Control& control, int fd, const char* type)
@@ -149,13 +75,14 @@ void serve(Control& control, int fd, const char* type)
     });
 }
 
-QByteArray receive(Control& control, const QByteArray& type, qsizetype limit, const std::function<void(qsizetype)>& progress = {})
+QByteArray receive(Control& control, const QByteArray& type, qsizetype limit, const std::function<void(qsizetype)>& progress = {}, bool primary = false)
 {
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) != 0)
         return {};
     auto closeRead = qScopeGuard([&] { ::close(fds[0]); });
-    ext_data_control_offer_v1_receive(control.current, type.constData(), fds[1]);
+    if (primary) control.transfer->receivePrimary(type, fds[1]);
+    else control.transfer->receive(type, fds[1]);
     ::close(fds[1]);
     if (wl_display_flush(control.display) < 0)
         return {};
@@ -188,13 +115,11 @@ void observeClipboard()
         qWarning("Wayland clipboard observation unavailable");
         return;
     }
-    connection->monitor = true;
+    connection->onSelection = [] { ++serial; }; // 连接时已有的内容不算一次变化
     auto* input = new QSocketNotifier(wl_display_get_fd(connection->display), QSocketNotifier::Read, qApp);
     QObject::connect(input, &QSocketNotifier::activated, input, [connection, input] {
-        if (wl_display_dispatch(connection->display) < 0 || connection->finished)
+        if (!connection->dispatch())
             input->deleteLater();
-        else
-            wl_display_flush(connection->display);
     });
 }
 quint32 clipboardSequence() { return serial.load(); }
@@ -204,24 +129,18 @@ int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::fu
     Control control;
     if (!control.connect())
         return 4;
-    static const ext_data_control_source_v1_listener listener{
-        [](void* data, auto*, const char* type, int fd) { serve(*static_cast<Control*>(data), fd, type); },
-        [](void* data, auto*) { static_cast<Control*>(data)->finished = true; }
-    };
+    // 只登记类型名，内容在对方请求时由 serve 生成。
+    QList<QByteArray> offered {mime};
     control.payload = bytes;
-    control.source = ext_data_control_manager_v1_create_data_source(control.manager);
-    ext_data_control_source_v1_add_listener(control.source, &listener, &control);
-    ext_data_control_source_v1_offer(control.source, mime.constData());
-    if (mime == "image/png") {
-        ext_data_control_source_v1_offer(control.source, "image/bmp");
-    }
+    if (mime == "image/png")
+        offered.append("image/bmp");
     if (origin==u"sync:secret") {
-        ext_data_control_source_v1_offer(control.source,"application/x-kde-passwordManagerHint");
-        ext_data_control_source_v1_offer(control.source,"x-kde-passwordManagerHint");
+        offered.append("application/x-kde-passwordManagerHint");
+        offered.append("x-kde-passwordManagerHint");
     }
     if (!origin.isEmpty()) {
         control.origin = origin.toUtf8();
-        ext_data_control_source_v1_offer(control.source, kImageOriginMime);
+        offered.append(kImageOriginMime);
     }
     if (mime == "text/html" || mime == "application/mathml+xml") {
         const auto split = bytes.indexOf('\0');
@@ -229,18 +148,24 @@ int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::fu
             return 4;
         control.payload = bytes.first(split);
         control.rich = bytes.sliced(split + 1);
-        ext_data_control_source_v1_offer(control.source, "text/plain");
+        offered.append("text/plain");
     }
     if (mime == "text/plain" || mime == "text/html" || mime == "application/mathml+xml")
-        ext_data_control_source_v1_offer(control.source, "text/plain;charset=utf-8");
-    ext_data_control_device_v1_set_selection(control.device, control.source);
+        offered.append("text/plain;charset=utf-8");
+    control.onSend = [&control](const QByteArray& type, const ws::control::Formats&, int fd, bool) {
+        serve(control, fd, type.constData());
+    };
+    control.onCancelled = [&control] { control.finished = true; };
+    ws::control::Formats names;
+    for (const auto& type : offered) names.insert(type, {});
+    control.transfer->publish(std::move(names), offered);
     if (wl_display_roundtrip(control.display) < 0 || (control.finished && !control.sending))
         return 4;
     if (!control.finished)
         ready();
     QSocketNotifier input(wl_display_get_fd(control.display), QSocketNotifier::Read);
     QObject::connect(&input, &QSocketNotifier::activated, [&] {
-        if (wl_display_dispatch(control.display) < 0 || control.finished) {
+        if (wl_display_dispatch(control.display) < 0 || control.finished || control.ended) {
             control.finished = true;
             input.setEnabled(false);
             if (!control.sending)
@@ -254,12 +179,11 @@ int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::fu
 QString selectedWords()
 {
     Control control;
-    control.primary=true;
-    if (!control.connect() || !control.current) return {};
-    const auto formats=control.offers.value(control.current);
+    if (!control.connect() || !control.transfer->offered(true)) return {};
+    const auto formats=control.transfer->primaryTypes;
     for (const auto type: {"text/plain;charset=utf-8","text/plain"}) {
         if (formats.contains(type))
-            return QString::fromUtf8(receive(control,type,64*1024)).trimmed();
+            return QString::fromUtf8(receive(control,type,64*1024,{},true)).trimmed();
     }
     return {};
 }
@@ -269,7 +193,7 @@ Selection readSelection(const QByteArray& requested, const std::function<void(qs
     Control control;
     if (!control.connect())
         return {.error = u"Wayland ext-data-control-v1 unavailable"_s};
-    const auto formats = control.offers.value(control.current);
+    const auto formats = control.transfer->types;
     if (skipSecret && (formats.contains("application/x-kde-passwordManagerHint") || formats.contains("x-kde-passwordManagerHint"))) return {};
     QByteArray type;
     for (const char* candidate : {"image/png", "image/jpeg", "image/webp", "image/bmp", "text/uri-list",

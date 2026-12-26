@@ -73,8 +73,6 @@ add_executable(LinuxShunSync ${sync}/main.cpp ${dp}/SyncClipboard.cpp ${dp}/Sync
 target_link_libraries(LinuxShunSync PRIVATE sync_engine capture_ui)
 add_executable(tst_syncclipboard "${renamed}/tests/tst_syncclipboard.cpp" "${dp}/SyncClipboard.cpp")
 target_link_libraries(tst_syncclipboard PRIVATE sync_engine capture_ui Qt6::Test)
-set_property(SOURCE "${dp}/SyncClipboard.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
-set_property(SOURCE "${dp}/SyncClipboard.cpp" APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/control.h")
 add_test(NAME tst_syncclipboard COMMAND bash "${dp}/nested-test.sh" "$<TARGET_FILE:tst_syncclipboard>")
 set_tests_properties(tst_syncclipboard PROPERTIES TIMEOUT 30)
 add_executable(sync_fixture ${sync}/main.cpp ${dp}/SyncClipboard.cpp ${dp}/SyncWallet.cpp)

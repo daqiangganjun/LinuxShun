@@ -1,14 +1,13 @@
 #pragma once
 #include "Desktop.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QGuiApplication>
 #include <QPainter>
 #include <QRasterWindow>
 #include <cmath>
 
 namespace ws::capture {
-using Layer = LayerShellQt::Window;
-
 class LayerImage : public QRasterWindow {
 public:
     explicit LayerImage(bool interactive = false)
@@ -19,12 +18,16 @@ public:
         setFormat(f);
         if (!interactive)
             setFlag(Qt::WindowTransparentForInput);
-        if (QGuiApplication::platformName() == QStringLiteral("wayland")) {
-            layer = Layer::get(this);
-            layer->setScope(QStringLiteral("linuxshun-pin"));
-            layer->setExclusiveZone(-1);
-            layer->setAnchors(Layer::Anchors(Layer::AnchorLeft) | Layer::AnchorTop);
-            layer->setKeyboardInteractivity(interactive ? Layer::KeyboardInteractivityOnDemand : Layer::KeyboardInteractivityNone);
+        auto& overlays = desktop::get<desktop::Overlays>();
+        layered = QGuiApplication::platformName() == QStringLiteral("wayland")
+            && overlays.features() & desktop::Overlays::Position;
+        if (layered) {
+            overlays.change(this, [interactive](desktop::Role& role) {
+                role.scope = QStringLiteral("linuxshun-pin");
+                role.reserve = -1;
+                role.anchors = Qt::LeftEdge | Qt::TopEdge;
+                role.keys = interactive ? desktop::Role::OnDemand : desktop::Role::None;
+            });
         }
     }
 
@@ -34,17 +37,19 @@ public:
         scale = out.scale;
         // 向上取整，窗口容得下整幅图，绘制时才能一个像素对一个像素。
         const QSize size = QSize(qCeil(image.width() / scale - 1e-6), qCeil(image.height() / scale - 1e-6)).expandedTo(QSize(1, 1));
-        if (layer) {
-            if (layer->screen() != out.screen) {
+        if (layered) {
+            // 映射后换不了输出，先解除映射。
+            const bool moved = screen() != out.screen;
+            if (moved) {
                 if (isVisible())
                     hide();
                 setScreen(out.screen);
-                layer->setScreen(out.screen);
             }
-            layer->setLayer(top ? Layer::LayerTop : Layer::LayerBottom);
-            layer->setDesiredSize(size);
-            const QPoint offset = (origin - out.pixels.topLeft()) / scale;
-            layer->setMargins({offset.x(), offset.y(), 0, 0});
+            desktop::get<desktop::Overlays>().change(this, [&](desktop::Role& role) {
+                role.level = top ? desktop::Role::Top : desktop::Role::Below;
+                role.size = size;
+                role.offset = (origin - out.pixels.topLeft()) / scale;
+            }, out.screen);
         } else {
             setPosition(origin);
         }
@@ -56,7 +61,7 @@ public:
     QImage image;
     double alpha = 1;
     qreal scale = 1;
-    Layer* layer = nullptr;
+    bool layered = false;
 protected:
     void paintEvent(QPaintEvent*) override
     {

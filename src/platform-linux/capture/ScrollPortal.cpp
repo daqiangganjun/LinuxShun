@@ -1,6 +1,7 @@
 #include "ScrollPortal.h"
 #include "PointerWatch.h"
 #include "ScrollInput.h"
+#include "desktop/portal/RemoteDesktop.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -24,35 +25,12 @@ using pointerwatch::current;
 using pointerwatch::updated;
 QString target;
 QString session;
+QString token; // 授权凭据，恢复时门户不再询问
 
 class Grant final : public QObject {
-    Q_OBJECT
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    QString path;
-    QString request;
+    ws::portal::RemoteDesktop grant{this, portal, token, ws::portal::RemoteDesktop::Pointer, 3000};
     std::function<void(bool)> done;
-    int stage = 0;
     std::function<void(bool)> revoked;
-    void step(const QString& method, QVariantList args, QVariantMap options)
-    {
-        const auto id = portalToken();
-        options.insert(u"handle_token"_s, id);
-        args.append(options);
-        auto call = QDBusMessage::createMethodCall(portal, desktop, remote, method);
-        call.setArguments(args);
-        request = desktop + u"/request/"_s + bus.baseService().mid(1).replace(u'.', u'_') + u'/' + id;
-        if (!bus.connect(portal, request, u"org.freedesktop.portal.Request"_s, u"Response"_s,
-                this, SLOT(response(uint,QVariantMap)))) {
-            finish(false);
-            return;
-        }
-        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call, 3000), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](auto* reply) {
-            if (reply->isError())
-                finish(false);
-            reply->deleteLater();
-        });
-    }
     void finish(bool granted)
     {
         if (!done)
@@ -61,27 +39,11 @@ class Grant final : public QObject {
             deleteLater();
         if (granted) {
             const std::lock_guard lock(state);
-            session = path;
+            session = grant.session();
             revoked = done;
         }
         std::exchange(done, {})(granted);
     }
-public:
-    explicit Grant(QObject* owner) : QObject(owner) {}
-    void start(std::function<void(bool)> callback)
-    {
-        done = std::move(callback);
-        QTimer::singleShot(60000, this, [this] { finish(false); });
-        step(u"CreateSession"_s, {}, {{u"session_handle_token"_s, portalToken()}});
-    }
-    ~Grant() override
-    {
-        if (!request.isEmpty())
-            bus.send(QDBusMessage::createMethodCall(portal, request, u"org.freedesktop.portal.Request"_s, u"Close"_s));
-        if (!path.isEmpty())
-            bus.send(QDBusMessage::createMethodCall(portal, path, u"org.freedesktop.portal.Session"_s, u"Close"_s));
-    }
-private slots:
     void closed()
     {
         {
@@ -89,7 +51,7 @@ private slots:
             session.clear();
             updated.notify_all();
         }
-        path.clear();
+        grant.close();
         pointerwatch::unwatchRegion();
         if (revoked)
             revoked(false);
@@ -97,22 +59,18 @@ private slots:
             finish(false);
         deleteLater();
     }
-    void response(uint code, const QVariantMap& result)
+public:
+    explicit Grant(QObject* owner) : QObject(owner)
     {
-        request.clear();
-        if (code || !done)
-            return finish(false);
-        if (stage++ == 0) {
-            path = result.value(u"session_handle"_s).toString();
-            if (!path.startsWith(desktop + u"/session/"_s))
-                return finish(false);
-            bus.connect(portal, path, u"org.freedesktop.portal.Session"_s, u"Closed"_s, this, SLOT(closed()));
-            step(u"SelectDevices"_s, {QVariant::fromValue(QDBusObjectPath(path))}, {{u"types"_s, 2u}});
-        } else if (stage == 2) {
-            step(u"Start"_s, {QVariant::fromValue(QDBusObjectPath(path)), QString()}, {});
-        } else {
-            finish((result.value(u"devices"_s).toUInt() & 2u) != 0);
-        }
+        connect(&grant, &ws::portal::RemoteDesktop::granted, this, [this] { finish(true); });
+        connect(&grant, &ws::portal::RemoteDesktop::failed, this, [this] { finish(false); });
+        connect(&grant, &ws::portal::RemoteDesktop::closed, this, &Grant::closed);
+    }
+    void start(std::function<void(bool)> callback)
+    {
+        done = std::move(callback);
+        QTimer::singleShot(60000, this, [this] { finish(false); });
+        grant.start();
     }
 };
 QPointer<Grant> grant;
@@ -121,6 +79,7 @@ QPointer<Grant> grant;
 namespace scrollportal {
 void initialize(const QString& folder)
 {
+    token = folder + u"/scroll-input-token"_s;
     pointerwatch::initialize(folder);
 }
 void pause()
@@ -204,4 +163,3 @@ ScrollCode ScrollInput::parkCursor(int) { return ScrollCursorOutside; }
 bool ScrollInput::userMovedCursor() const { return !cursorInRegion(); }
 void ScrollInput::releaseParkedCursor(bool) { m_cursorParked = false; }
 }
-#include "ScrollPortal.moc"

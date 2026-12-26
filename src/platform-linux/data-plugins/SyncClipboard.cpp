@@ -3,7 +3,7 @@
 #include <QBuffer>
 #include <QImage>
 #include <QUrl>
-#include "control.h"
+#include "desktop/common/DataControl.h"
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -13,58 +13,17 @@ namespace shunsync {
 namespace {
 // 独立连接只订阅变更。实际取数仍使用截图插件的 MIME 与密码过滤。
 class Monitor {
-    wl_display* display=wl_display_connect(nullptr);
-    wl_registry* registry=nullptr;
-    wl_seat* seat=nullptr;
-    ext_data_control_manager_v1* manager=nullptr;
-    ext_data_control_device_v1* device=nullptr;
-    bool finished=false;
+    ws::control::Device device;
 public:
     unsigned revision=0;
-    ~Monitor()
-    {
-        if (device) ext_data_control_device_v1_destroy(device);
-        if (manager) ext_data_control_manager_v1_destroy(manager);
-        if (seat) wl_seat_destroy(seat);
-        if (registry) wl_registry_destroy(registry);
-        if (display) wl_display_disconnect(display);
-    }
-    int fd() const { return wl_display_get_fd(display); }
+    int fd() const { return wl_display_get_fd(device.display); }
     bool attach()
     {
-        if (!display) return false;
-        static const wl_registry_listener globals{
-            [](void* data,wl_registry* r,uint32_t name,const char* type,uint32_t) {
-                auto& self=*static_cast<Monitor*>(data);
-                if (!self.seat && !std::strcmp(type,"wl_seat"))
-                    self.seat=static_cast<wl_seat*>(wl_registry_bind(r,name,&wl_seat_interface,1));
-                if (!self.manager && !std::strcmp(type,"ext_data_control_manager_v1"))
-                    self.manager=static_cast<ext_data_control_manager_v1*>(wl_registry_bind(r,name,&ext_data_control_manager_v1_interface,1));
-            },
-            [](void*,wl_registry*,uint32_t){}
-        };
-        registry=wl_display_get_registry(display);
-        wl_registry_add_listener(registry,&globals,this);
-        if (wl_display_roundtrip(display)<0 || !seat || !manager) return false;
-        static const ext_data_control_device_v1_listener listener{
-            [](void*,auto*,ext_data_control_offer_v1*){},
-            [](void* data,auto*,ext_data_control_offer_v1* offer){
-                ++static_cast<Monitor*>(data)->revision;
-                if (offer) ext_data_control_offer_v1_destroy(offer);
-            },
-            [](void* data,auto*){static_cast<Monitor*>(data)->finished=true;},
-            [](void*,auto*,ext_data_control_offer_v1* offer){if (offer) ext_data_control_offer_v1_destroy(offer);}
-        };
-        device=ext_data_control_manager_v1_get_data_device(manager,seat);
-        ext_data_control_device_v1_add_listener(device,&listener,this);
-        return sync();
+        device.onSelection=[this] { ++revision; };
+        return device.open();
     }
-    bool sync() { return wl_display_roundtrip(display)>=0 && !finished; }
-    bool dispatch()
-    {
-        if (wl_display_dispatch(display)<0 || finished) return false;
-        return wl_display_flush(display)>=0 || errno==EAGAIN;
-    }
+    bool sync() { return device.sync(); }
+    bool dispatch() { return device.dispatch(); }
 };
 
 std::optional<Copied> selection(bool local)
