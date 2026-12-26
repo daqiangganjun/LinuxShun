@@ -57,13 +57,12 @@ sha256sum "$file" > SHA256SUMS
 cat > RELEASE.md <<NOTES
 # LinuxShun v$version
 
-适用于 Ubuntu / Kubuntu 26.04 amd64，首选 KDE Plasma Wayland。
+[WinShun](https://github.com/LingCore/WinShun) 的非官方 Linux 移植，基于上游 ${version%.*}。
 
-- 原生文件与正文检索、应用启动和截图。
-- 安装包支持保留数据升级。安装前请核对签名和 SHA-256。
-- 本地前缀安装和未配置发布公钥的版本保留手动下载入口。
-
-安装文件为 \`$file\`。使用系统软件包管理器打开。
+- 系统：Ubuntu / Kubuntu 26.04，amd64。首选 KDE Plasma 6.6 Wayland，GNOME 50 为基础支持。
+- 安装：\`sudo apt install ./$file\`
+- 核对：\`sha256sum -c SHA256SUMS\`。程序内更新会自动核对发布签名。
+- 功能状态和已知问题见[复刻进度](https://github.com/daqiangganjun/LinuxShun/blob/linux-native/复刻进度.md)。
 NOTES
 case $1 in
     --test-sign)

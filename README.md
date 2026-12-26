@@ -20,17 +20,19 @@ LinuxShun fork 自 [WinShun](https://github.com/LingCore/WinShun)（作者 LingC
 
 GNOME 50（Wayland）是基础支持：搜索、打开应用和文件、设置、截图与标注、录屏、深浅色、Nautilus 右键“脚本”菜单可用。呼出用系统快捷键（首次启动会引导确认，或在系统键盘设置里新建，命令 `linuxshun --toggle`）；双击 Ctrl、后台剪贴板历史、窗口列表与置顶、鼠标手势做不到，界面里灰显。原版 GNOME 没有托盘扩展时，从应用图标的右键菜单进设置。
 
-其他桌面和 X11 会话没有支持。系统能力都走接口，欢迎为 Xfce 等补充实现，做法见[桌面后端贡献指南](docs/desktop-backends.md)。第一个版本正在真机试用，还没有正式发布，进度见[复刻进度](复刻进度.md)。
+其他桌面和 X11 会话没有支持。系统能力都走接口，欢迎为 Xfce 等补充实现，做法见[桌面后端贡献指南](docs/desktop-backends.md)。目前是初版，自动测试和虚拟机验证已通过，真机使用时间还不长，已知问题见[复刻进度](复刻进度.md)。
 
 <a id="下载安装"></a>
 
 ## 安装和卸载
 
-目前需要自己制包（见[编译](#编译)），得到 `dist/linuxshun_<版本>_amd64.deb`：
+从 [Releases](https://github.com/daqiangganjun/LinuxShun/releases) 下载 `linuxshun_<版本>_amd64.deb`，在下载目录里执行：
 
 ```bash
-sudo apt install ./dist/linuxshun_<版本>_amd64.deb
+sudo apt install ./linuxshun_<版本>_amd64.deb
 ```
+
+以后可以在 **设置 › 常规** 里检查并一键更新，安装前会核对发布签名。也可以自己制包，见[编译](#编译)。
 
 装好后在应用启动器里打开 LinuxShun，它常驻托盘。连按两下 `Ctrl` 打开搜索框，也可以在设置里改用别的快捷键。
 

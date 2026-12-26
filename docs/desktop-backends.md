@@ -108,7 +108,7 @@ python3 tools/check_repo.py
 | 指针位置 `pointer` | KWin 脚本 | 需 Shell 扩展 | XQueryPointer | 无公开协议 |
 | 浮动窗口 `overlays` | layer-shell | 普通窗口（已有退路） | EWMH 置顶 | layer-shell（通用） |
 | 静态取屏 `grab` | ScreenShot2 | 门户 Screenshot（已完成） | XGetImage、XShm | `wlr-screencopy` |
-| 录屏取流 `cast` | `zkde_screencast` | 门户 ScreenCast（已完成，录屏未充分测试） | 门户或 XShm | 门户 ScreenCast |
+| 录屏取流 `cast` | `zkde_screencast` | 门户 ScreenCast（已完成） | 门户或 XShm | 门户 ScreenCast |
 | 剪贴板 `clipboard` | `ext-data-control`（通用） | 截图复制、贴剪贴板借用焦点（已有退路）；剪贴板历史需 Shell 扩展 | XFixes 选区 | `wlr-data-control`（通用） |
 | 按键注入 `input` | 门户 RemoteDesktop | 门户 RemoteDesktop | XTest | `virtual-keyboard`、`virtual-pointer` |
 | 锁屏与空闲 `session` | 通用（freedesktop、logind） | 通用（已核对） | 通用 | 通用 |
