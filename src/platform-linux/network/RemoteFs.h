@@ -74,6 +74,8 @@ std::pair<std::wstring, std::uint16_t> smbAddress(std::wstring_view host); // "n
 std::wstring fromSmbUrl(std::wstring_view text);
 bool hasPassword(std::wstring_view url); // 地址里写了密码
 QUrl urlOf(std::wstring_view path); // 交给系统打开的 smb:// 或 http(s):// 地址
+// “复制路径”给用户的文字：服务器路径换成 urlOf 的地址，其余原样。
+QString addressOf(const QString& path);
 
 // 当前连接是否按流量计费。由网络状态的实现提供，没有时为否。
 void setMeteredProbe(std::function<bool()> probe);

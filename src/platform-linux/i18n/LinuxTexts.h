@@ -17,14 +17,19 @@ public:
     QString translate(const char* context, const char* source, const char* disambiguation, int n) const override
     {
         const bool chinese = m_language == QLatin1StringView("zh");
-        if (const auto* fixed = brand::overrideFor(source))
-            return QString::fromUtf8(chinese ? fixed->zh : fixed->en);
+        const bool russian = m_language == QLatin1StringView("ru");
+        if (const auto* fixed = brand::overrideFor(source)) {
+            const char* own = russian ? russianText(source) : nullptr;
+            return QString::fromUtf8(own ? own : chinese ? fixed->zh : fixed->en);
+        }
         auto spoken = m_language;
         QString text = m_catalog ? m_catalog->translate(context, source, disambiguation, n) : QString();
         if (!chinese && text.isNull()) {
-            // 上游目录里没有的文案问到这里。俄语界面也用英文，不回落到中文。
-            if (const char* added = linuxText(source)) {
+            // 上游目录里没有的文案问到这里。俄语缺条目时用英文，不回落到中文。
+            if (const char* added = russian ? russianText(source) : nullptr) {
                 text = QString::fromUtf8(added);
+            } else if (const char* english = linuxText(source)) {
+                text = QString::fromUtf8(english);
                 spoken = QLatin1StringView("en");
             }
         }
@@ -38,17 +43,28 @@ public:
         return *cached == base ? text : *cached;
     }
 private:
+    struct Entry { const char *source, *text; };
+    template<size_t N> static QHash<QByteArray, const char*> index(const Entry (&entries)[N])
+    {
+        QHash<QByteArray, const char*> found;
+        for (const auto& entry : entries) found.insert(entry.source, entry.text);
+        return found;
+    }
     static const char* linuxText(const char* source)
     {
-        static constexpr struct { const char *source, *text; } entries[] {
+        static constexpr Entry entries[] {
 #include "Texts.inc"
         };
-        static const auto table=[] {
-            QHash<QByteArray,const char*> found;
-            for (const auto& entry : entries) found.insert(entry.source,entry.text);
-            return found;
-        }();
-        return table.value(QByteArray::fromRawData(source,qstrlen(source)));
+        static const auto table = index(entries);
+        return table.value(QByteArray::fromRawData(source, qstrlen(source)));
+    }
+    static const char* russianText(const char* source)
+    {
+        static constexpr Entry entries[] {
+#include "TextsRu.inc"
+        };
+        static const auto table = index(entries);
+        return table.value(QByteArray::fromRawData(source, qstrlen(source)));
     }
     QPointer<const QTranslator> m_catalog;
     QLatin1StringView m_language;

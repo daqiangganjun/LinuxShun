@@ -1051,7 +1051,7 @@ void LongCapture::engine(Run& r)
         if (input->prefersSendWheel())
             log(u"target prefers SendInput wheel (WinUI/InputSite)"_s);
 #else
-        log(u"frames: KWin ScreenShot2"_s);
+        log(u"frames: KWin screencast, else ScreenShot2"_s);
 #endif
 
         const auto makeStitcher = [&](bool turned) {

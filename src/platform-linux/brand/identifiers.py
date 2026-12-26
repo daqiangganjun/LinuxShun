@@ -41,7 +41,7 @@ KEEP = [
     (r'\bWinShun-ocr-ppocr[\w.-]*', 'release asset of the original project'),
     (r'\{u"winshun"_s, u"WinShun"_s, (?=u"https://github\.com/LingCore/)', 'web shortcut to the original project'),
     (r'"WINSHUN github"', 'test search for the original project link'),
-    (r'原项目 WinShun|fork 自 WinShun|fork of WinShun|forked from WinShun|Original project: WinShun|\[WinShun\](?=\(https://github\.com/LingCore)', 'attribution'),
+    (r'原项目 WinShun|fork 自 WinShun|fork of WinShun|forked from WinShun|Original project: WinShun|форк WinShun|Оригинальный проект: WinShun|\[WinShun\](?=\(https://github\.com/LingCore)', 'attribution'),
 ]
 
 # 程序名、设置目录、缓存和套接字用全小写；其余按原来的大小写换。顺序执行。

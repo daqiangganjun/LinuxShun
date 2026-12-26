@@ -70,6 +70,9 @@ def catalog_texts(build):
         source, text = ast.literal_eval(source), ast.literal_eval(text)
         yield 'Texts.inc (zh)', shown(source, source, 'zh')
         yield 'Texts.inc (en)', shown(source, text, 'en')
+    for source, text in re.findall(r'^\{' + STRING + r',\s*' + STRING + r'\},$',
+                                   (PORT / 'i18n/TextsRu.inc').read_text(encoding='utf-8'), re.M):
+        yield 'TextsRu.inc (ru)', shown(ast.literal_eval(source), ast.literal_eval(text), 'ru')
 
 
 def manifest_texts(build):

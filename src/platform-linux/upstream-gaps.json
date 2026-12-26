@@ -2715,87 +2715,95 @@
         10
       ],
       [
-        28,
-        32
+        31,
+        35
       ],
       [
-        43,
-        43
+        46,
+        46
       ],
       [
-        96,
-        96
+        99,
+        99
       ],
       [
-        112,
-        120
+        115,
+        123
       ],
       [
-        135,
-        142
+        138,
+        145
       ],
       [
-        170,
-        170
+        173,
+        173
       ],
       [
-        175,
-        180
+        178,
+        183
       ],
       [
-        192,
-        192
+        195,
+        195
       ],
       [
-        211,
-        211
+        214,
+        214
       ],
       [
-        227,
-        227
+        230,
+        230
       ],
       [
-        252,
-        291
+        255,
+        294
       ],
       [
-        321,
-        321
+        324,
+        324
       ],
       [
-        336,
-        354
+        339,
+        357
       ],
       [
-        365,
-        377
+        368,
+        380
       ],
       [
-        647,
-        650
+        650,
+        653
       ],
       [
-        674,
-        686
+        677,
+        689
       ],
       [
-        748,
-        811
+        751,
+        814
       ],
       [
-        2041,
-        2041
+        1809,
+        1809
       ],
       [
-        2049,
-        2049
+        1989,
+        1989
       ],
       [
-        2103,
-        2103
+        2052,
+        2052
+      ],
+      [
+        2060,
+        2060
+      ],
+      [
+        2114,
+        2114
       ]
     ],
-    "sha256": "610e000a828be1ffa216d695c184c4320b485ece8ef005809eccaf2064b0d4cb",
+    "sha256": "0cfaafd3268caa32bad80ae802cd05a60b0ed57e8d8aace6b5c5dd2242406e61",
     "lines": [
       "356AHNJs0jIhEu501r0L4qvVCR9KgIOEWWDuTfWfz+55+b84pvsI/Z/onxTROBIlHSZNw1aMlIRIk/QOt9sES0Eso0WIIBsKaV/C8H4m3HAUCRePQeAFbVUtJXC2vVYx",
       "Rw5tE08UCsrDsraslnTmnjfSNOCV1tM37X3MlUiT9A7rQ/zH60P8x+tD/McGh33yQ0iGYKb7CP2YRCENalY2V0Eso0UBukcZk/7jHKb7CP39TF00fMP6P2FyrjhBLKNF",
@@ -2804,7 +2812,8 @@
       "cjewo3SIvtM9pjj64BfVPWnVeUwxwazfbOD32qG4Q9a9MM9/4BfVPeKly3SVPDDazZoqw7zbViEQUrTJSJP0Dkas+wSQuDOWgqUsbTuGT8IrDySH8uBA31+Kz1dhpBsS",
       "DGiMYd8KhxFeBh/3ArQFulr1yOXAXJZMArQFuvHGSzPVvN6UArQFukRzKkxGiET1SaYXAWed+vy25TJ0/BDYdeawRJHh8LQJ9sFONDZaKaio7P4WArQFukiT9A7eGmcb",
       "8a7TOOHqrpLoUoBXArQFun/AqZPk1QGxgAgl5AK0Bbp1/k9/WmWf0QK0BboPVtzb6cvja0I4BmtM5o4aUetfQLn30bb5xiDGuzMO19xb9bRMT4yncFAA74oYkWLSrkLi",
-      "JGtrOInUnNV91z6UN4QnI1a0CcElStxfN4QnI04zi88OOGWPSJP0Di5RoDUCtAW6zXu8HuUgR3DoXuVMgT5I9/MWu6US7JAqcRvjuW9gelYlZMVSPG6YOSaqL2u8Udx2"
+      "JGtrOInUnNV91z6UN4QnI1a0CcElStxfN4QnI04zi88OOGWPSJP0Di5RoDUCtAW6zXu8HuUgR3DoXuVMgT5I9/MWu6US7JAqcRvjuW9gelYlZMVS+2q/DZhgMD08bpg5",
+      "Jqova7xR3HY="
     ]
   },
   "src/app/DropPie.cpp": {
@@ -3585,54 +3594,62 @@
   "src/app/LauncherActions.cpp": {
     "ranges": [
       [
-        89,
-        92
+        92,
+        95
       ],
       [
-        104,
-        108
+        107,
+        111
       ],
       [
-        188,
-        189
+        191,
+        192
       ],
       [
-        694,
-        694
+        697,
+        697
       ],
       [
-        904,
-        905
+        740,
+        740
       ],
       [
-        932,
-        935
+        843,
+        843
       ],
       [
-        1214,
-        1214
+        915,
+        916
       ],
       [
-        1238,
-        1238
+        943,
+        946
       ],
       [
-        1251,
-        1251
+        1225,
+        1225
       ],
       [
-        1323,
-        1323
+        1249,
+        1249
       ],
       [
-        1659,
-        1661
+        1262,
+        1262
+      ],
+      [
+        1334,
+        1334
+      ],
+      [
+        1674,
+        1676
       ]
     ],
-    "sha256": "84582b46d6292754e581a4966cf1d37f7c9d752c287125c3e267b9783bc4df04",
+    "sha256": "59f1c7d8ed931397085ae0c4a7815c2e3cf214f39017ce5ca1db08a1abb96bba",
     "lines": [
-      "djZ0ggvbvEJ1u69K4BfVPVB6e9Xx86pzhomxrXY2dIJg6gPC5rqGiqL8QW8bKzu/qenm7Mp9gBIJ2NIYPRd52eUszPFORivYzE8S8cjV3bvU/ysQqRMMgmhdwN/tzmdO",
-      "vXP4Tw=="
+      "djZ0ggvbvEJ1u69K4BfVPVB6e9Xx86pzhomxrXY2dIJg6gPC5rqGiqL8QW8bKzu/2rHJoIt4sIqp6ebsyn2AEgnY0hg9F3nZ5SzM8U5GK9jMTxLxyNXdu9T/KxCpEwyC",
+      "aF3A3+3OZ069c/hP"
     ]
   },
   "src/app/LauncherHints.cpp": {
@@ -3650,21 +3667,25 @@
   "src/app/LauncherPlugins.cpp": {
     "ranges": [
       [
-        363,
-        363
+        366,
+        366
       ],
       [
-        849,
-        852
+        808,
+        808
       ],
       [
-        1026,
-        1029
+        856,
+        859
+      ],
+      [
+        1033,
+        1036
       ]
     ],
-    "sha256": "d996f2bf617ab4ec1bc7c50a1f768f38f9f0028e29047bf9152ffbde4a6062b6",
+    "sha256": "461f8c1a181bd11d6f8d99ef678eabc3e0830f4aea52a801845974e481d0a90d",
     "lines": [
-      "+j1ypNx0hgJm3t39M/E/0c6qNs5iUNcxHfdDpY2AayOIww0b"
+      "+j1ypM7ppAfcdIYCZt7d/TPxP9HOqjbOYlDXMR33Q6WNgGsjiMMNGw=="
     ]
   },
   "src/app/LauncherRows.cpp": {

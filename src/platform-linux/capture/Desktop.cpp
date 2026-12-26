@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "ScrollStream.h"
 #include "WindowDecor.h"
 #include "Grabber.h"
 #include <mutex>
@@ -149,6 +150,8 @@ std::unique_ptr<Grabber::Stream> Grabber::stream(const QRect& region)
     auto stream = std::make_unique<MonitorStream>();
     stream->output = nearest(m_worker->outputs, region.center());
     stream->crop = region.translated(-stream->output.pixels.topLeft());
-    return stream;
+    const auto output = stream->output;
+    const auto crop = stream->crop;
+    return continuousStream(output, crop, std::move(stream));
 }
 }

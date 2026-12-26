@@ -45,7 +45,7 @@ CONFIG
 echo "Isolated media test in $work"
 export NESTED_RESTART=1
 export NESTED_KWIN_ARGS="--width 1920 --height 1080"
-[[ $test != realPixels ]] || export NESTED_KWIN_ARGS="--output-count 2 --width 3840 --height 2160"
+[[ $test != realPixels && $test != scrollStream ]] || export NESTED_KWIN_ARGS="--output-count 2 --width 3840 --height 2160"
 bash src/platform-linux/nested-session.sh "$work" bash -euc '
     umask 077
     export LANG="$3" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic
@@ -86,7 +86,7 @@ bash src/platform-linux/nested-session.sh "$work" bash -euc '
     kill -USR1 "$NESTED_CONTROLLER"
     for _ in {1..100}; do [[ ! -e $WORK/compositor-ready ]] || break; sleep .05; done
     sleep .5
-    if [[ "$2" == realPixels ]]; then
+    if [[ "$2" == realPixels || "$2" == scrollStream ]]; then
         kscreen-doctor output.Virtual-1.addCustomMode.1920.1200.60000.full >/dev/null
         sleep .3
         kscreen-doctor output.Virtual-1.mode.1920x1200@60 >/dev/null

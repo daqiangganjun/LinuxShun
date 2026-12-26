@@ -3,6 +3,7 @@
 #include "RecordingPointer.h"
 #include <QFile>
 #include <chrono>
+#include <functional>
 #include <thread>
 
 namespace ws::capture::recording {
@@ -69,7 +70,9 @@ class Source {
     struct Impl;
     std::unique_ptr<Impl> d;
 public:
-    explicit Source(const Options&);
+    // 给了 sink 时每帧在 PipeWire 线程交给它（画面只在回调期间有效），不再用 next()。
+    explicit Source(const Options&, std::function<void(const QImage&)> sink = {});
+    bool lost() const;
     ~Source();
     QImage* next();
 };

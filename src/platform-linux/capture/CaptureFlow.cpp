@@ -475,6 +475,132 @@ private slots:
         QVERIFY(ctrl.platform->longFallback.first.isNull());
     }
 
+    // 两块屏按真机布局（media-session.sh）：流里的画面与单帧截图逐像素相同，且不含自己的窗口和指针。
+    void scrollStream()
+    {
+        const QString input = qEnvironmentVariable("WORK") + u"/stream-page.png"_s;
+        QVERIFY(SamplePage::make().save(input));
+        const auto nodes = [] {
+            QProcess list;
+            list.start(u"pw-cli"_s, {u"ls"_s, u"Node"_s});
+            list.waitForFinished(2000);
+            return list.readAllStandardOutput().count("PipeWire:Interface:Node");
+        };
+        const auto idle = nodes();
+        Grabber grabber;
+        const auto outputs = currentOutputs();
+        QCOMPARE(outputs.size(), 2u);
+        for (const auto& out : outputs) {
+            qInfo() << "Stream on" << out.name << out.scale << out.logical << out.pixels;
+            const QPoint origin = out.pixels.topLeft() + QPoint(151, 121);
+            QProcess page;
+            page.setProcessChannelMode(QProcess::ForwardedChannels);
+            page.start(QCoreApplication::applicationFilePath(), {u"--page"_s, input,
+                QString::number(origin.x()), QString::number(origin.y())});
+            QVERIFY(page.waitForStarted());
+            const auto stop = qScopeGuard([&] { page.terminate(); page.waitForFinished(2000); });
+            const QRect region(out.pixels.topLeft() + QPoint(233, 171), QSize(611, 447));
+            LayerImage own;
+            own.image = QImage(90, 70, QImage::Format_ARGB32_Premultiplied);
+            own.image.fill(Qt::red);
+            own.place(region.topLeft() + QPoint(300, 200), true);
+            own.layer->setLayer(LayerShellQt::Window::LayerOverlay);
+            own.show();
+            QTRY_VERIFY(own.isExposed());
+            const QPoint pointer = out.logical.topLeft() + (region.center() - out.pixels.topLeft()) / out.scale;
+            route.move(pointer.x(), pointer.y());
+            const auto expected = [&](bool hide) {
+                std::vector<Output> frames;
+                QString why;
+                if (!freeze(frames, false, why, hide))
+                    return QImage();
+                for (const auto& o : frames) {
+                    if (o.name == out.name)
+                        return o.image.copy(region.translated(-o.pixels.topLeft()));
+                }
+                return QImage();
+            };
+            // 忙时页面映射得晚：等白底页面出现并且不再变化。
+            QImage still;
+            QTRY_VERIFY_WITH_TIMEOUT([&] {
+                const QImage before = std::exchange(still, expected(true));
+                int white = 0;
+                for (int y = 0; y < still.height(); y += 8) {
+                    for (int x = 0; x < still.width(); x += 8)
+                        white += still.pixel(x, y) == qRgb(255, 255, 255);
+                }
+                return white > 2000 && before == still;
+            }(), 6000);
+            QVERIFY(still != expected(false));
+            QTest::ignoreMessage(QtInfoMsg, "Long screenshot: continuous PipeWire frames");
+            auto stream = grabber.stream(region);
+            QVERIFY(nodes() > idle);
+            auto frame = stream->next(0, 2000);
+            QVERIFY(frame.number == 1 && !frame.image.isNull());
+            QVERIFY(frame.image.save(screens.filePath(u"35-stream-"_s + out.name + u".png"_s)));
+            QVERIFY(still.save(screens.filePath(u"35-single-"_s + out.name + u".png"_s)));
+            QCOMPARE(frame.image, still);
+            // 静止时不造帧；页面滚动后给出新画面。
+            QVERIFY(stream->next(frame.number, 300).image.isNull());
+            route.wheel(15);
+            QTRY_VERIFY_WITH_TIMEOUT([&] {
+                const auto next = stream->next(frame.number, 200);
+                if (!next.image.isNull())
+                    frame = next;
+                return next.image.isNull() && frame.image != still && frame.image == expected(true);
+            }(), 6000);
+            stream.reset();
+            QTRY_COMPARE_WITH_TIMEOUT(nodes(), idle, 2000);
+        }
+    }
+
+    void fastScrolling()
+    {
+        const QString work = qEnvironmentVariable("WORK");
+        const QDir data(work + u"/fast"_s);
+        Protocol channel({});
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), data.path());
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        const auto page = SamplePage::make(160);
+        const QString input = data.filePath(u"page.png"_s), done = data.filePath(u"done"_s);
+        QVERIFY(page.save(input));
+        QProcess source;
+        source.setProcessChannelMode(QProcess::ForwardedChannels);
+        source.start(QCoreApplication::applicationFilePath(), {u"--page"_s, input, u"120"_s, u"110"_s, done});
+        QVERIFY(source.waitForStarted());
+        const auto stop = qScopeGuard([&] { source.terminate(); source.waitForFinished(2000); });
+        route.move(370, 300);
+        QTest::qWait(400);
+        auto& ctrl = *app.m_capture;
+        ctrl.triggerLong();
+        QTRY_VERIFY(ctrl.m_reported);
+        route.move(135, 130);
+        route.button(true);
+        route.move(560, 418);
+        route.move(784, 609);
+        QTest::ignoreMessage(QtInfoMsg, "Long screenshot: continuous PipeWire frames");
+        route.button(false);
+        QTRY_VERIFY(ctrl.m_long && ctrl.m_long->running());
+        auto& run = *ctrl.m_long;
+        QTRY_VERIFY_WITH_TIMEOUT(run.hasPreview(), 5000);
+        route.move(391, 320);
+        route.wheel(15);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(done), 8000);
+        QFile took(done);
+        QVERIFY(took.open(QIODevice::ReadOnly));
+        const int elapsed = took.readAll().toInt();
+        qInfo() << "Fast scroll" << SamplePage::kDistance << "px in" << elapsed << "ms";
+        QVERIFY(elapsed > 0 && SamplePage::kDistance * 1000 / elapsed >= 3000);
+        QTRY_VERIFY2_WITH_TIMEOUT(run.pictureHeight() == 480 + SamplePage::kDistance, qPrintable(run.diagnostics()), 5000);
+        run.exportTo(LongCapture::Output::Copy);
+        QTRY_VERIFY(!run.running() && !pendingJobs);
+        const QImage result = clipboardImage().convertToFormat(QImage::Format_RGB32);
+        QVERIFY(result.save(screens.filePath(u"36-fast-result.png"_s)));
+        QCOMPARE(result, page.copy(15, 20, 650, 480 + SamplePage::kDistance));
+    }
+
     void pictures()
     {
         const QDir data(qEnvironmentVariable("WORK") + u"/pictures"_s);
@@ -1595,7 +1721,9 @@ int main(int argc, char** argv)
         return portal.start() ? app.exec() : 4;
     }
     if (app.arguments().value(1) == u"--page") {
-        ws::captureplugin::SamplePage page(app.arguments().value(2));
+        const auto args = app.arguments();
+        const QPoint origin = args.size() > 4 ? QPoint(args.at(3).toInt(), args.at(4).toInt()) : QPoint(120, 110);
+        ws::captureplugin::SamplePage page(args.value(2), origin, args.value(5));
         return app.exec();
     }
     app.setProperty("standaloneCapture", true);
