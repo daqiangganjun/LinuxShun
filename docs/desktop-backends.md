@@ -100,20 +100,20 @@ python3 tools/check_repo.py
 
 “通用”指 `common/` 里已有的实现，多数桌面直接可用。GNOME 一列由 GNOME 后端任务填写实现状态；XFCE、wlroots 待认领。
 
-| 能力（`kId`） | KDE（已完成） | GNOME | XFCE（X11） | wlroots（labwc、sway 等） |
+| 能力（`kId`） | KDE（已完成） | GNOME（基础版） | XFCE（X11） | wlroots（labwc、sway 等） |
 |---|---|---|---|---|
-| 全局快捷键 `hotkeys` | KGlobalAccel D-Bus | 门户 GlobalShortcuts | XGrabKey | 门户 GlobalShortcuts |
+| 全局快捷键 `hotkeys` | KGlobalAccel D-Bus | 门户 GlobalShortcuts（已完成） | XGrabKey | 门户 GlobalShortcuts |
 | 修饰键状态 `modifiers` | `org_kde_kwin_keystate` | 需 Shell 扩展 | XInput2 | 无公开协议 |
 | 窗口列表 `windows` | plasma-window-management | 需 Shell 扩展 | EWMH | `wlr-foreign-toplevel-management` |
 | 指针位置 `pointer` | KWin 脚本 | 需 Shell 扩展 | XQueryPointer | 无公开协议 |
 | 浮动窗口 `overlays` | layer-shell | 普通窗口（已有退路） | EWMH 置顶 | layer-shell（通用） |
-| 静态取屏 `grab` | ScreenShot2 | 门户 Screenshot | XGetImage、XShm | `wlr-screencopy` |
-| 录屏取流 `cast` | `zkde_screencast` | 门户 ScreenCast | 门户或 XShm | 门户 ScreenCast |
-| 剪贴板 `clipboard` | `ext-data-control`（通用） | 需 Shell 扩展 | XFixes 选区 | `wlr-data-control`（通用） |
+| 静态取屏 `grab` | ScreenShot2 | 门户 Screenshot（已完成） | XGetImage、XShm | `wlr-screencopy` |
+| 录屏取流 `cast` | `zkde_screencast` | 门户 ScreenCast（已完成，录屏未充分测试） | 门户或 XShm | 门户 ScreenCast |
+| 剪贴板 `clipboard` | `ext-data-control`（通用） | 截图复制、贴剪贴板借用焦点（已有退路）；剪贴板历史需 Shell 扩展 | XFixes 选区 | `wlr-data-control`（通用） |
 | 按键注入 `input` | 门户 RemoteDesktop | 门户 RemoteDesktop | XTest | `virtual-keyboard`、`virtual-pointer` |
-| 锁屏与空闲 `session` | 通用（freedesktop、logind） | 通用，另需核对空闲通知 | 通用 | 通用 |
+| 锁屏与空闲 `session` | 通用（freedesktop、logind） | 通用（已核对） | 通用 | 通用 |
 | 密钥保存 `secrets` | Secret Service（通用） | 通用 | 通用 | 通用 |
-| 系统动作 `shell` | PlasmaShell | GSettings、GNOME 会话接口 | xfconf、xfce4-session | 按合成器提供 |
-| 文件管理器 `files` | Dolphin | Nautilus | Thunar | 按装了哪个 |
+| 系统动作 `shell` | PlasmaShell | GSettings、GNOME 会话接口（部分完成） | xfconf、xfce4-session | 按合成器提供 |
+| 文件管理器 `files` | Dolphin | Nautilus（已完成） | Thunar | 按装了哪个 |
 
 表里 KDE 以外的接口名来自协议和项目文档，没有逐项实测；实现前先用 `--desktop-report` 和 `wayland-info` 核对。

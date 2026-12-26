@@ -1,5 +1,6 @@
 #include "DataControl.h"
 #include "../ClipboardControl.h"
+#include "../Select.h"
 
 #include <QSocketNotifier>
 #include <cerrno>
@@ -13,7 +14,7 @@ Device::~Device()
     if (registry) wl_registry_destroy(registry);
     if (display && m_owned) wl_display_disconnect(display);
 }
-bool Device::open(wl_display* external,bool wlrOnly)
+bool Device::link(wl_display* external)
 {
     m_owned=!external;
     display=external ? external : wl_display_connect(nullptr);
@@ -28,9 +29,22 @@ bool Device::open(wl_display* external,bool wlrOnly)
         [](void*,wl_registry*,uint32_t) {}};
     registry=wl_display_get_registry(display);
     wl_registry_add_listener(registry,&listener,this);
-    if (wl_display_roundtrip(display)<0) return false;
+    return wl_display_roundtrip(display)>=0;
+}
+// 直接连接的使用者也要认强制停用，否则测不出没有这个协议的桌面。
+static bool disabled() { return desktop::detail::forced(desktop::ClipboardControl::kId)=="none"; }
+bool Device::open(wl_display* external,bool wlrOnly)
+{
+    if (disabled() || !link(external)) return false;
     if (wlrOnly) globals.ext=0;
     transfer=attach(this,globals);
+    return transfer && sync();
+}
+bool Device::openForUse()
+{
+    if (!link(nullptr)) return false;
+    if (!disabled()) transfer=attach(this,globals);
+    if (!transfer && seat) transfer=borrowFocus(*this);
     return transfer && sync();
 }
 bool Device::sync() { return wl_display_roundtrip(display)>=0 && !ended; }

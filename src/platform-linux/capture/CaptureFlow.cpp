@@ -1338,6 +1338,35 @@ private slots:
         QVERIFY2(qmlWarnings.isEmpty(), qPrintable(qmlWarnings.join(u'\n')));
     }
 
+    // GNOME 一类桌面：浮层是普通窗口，也没有后台写剪贴板的接口。
+    void plainDesktop()
+    {
+        route.move(400, 210);
+        QVERIFY(!(desktop::get<desktop::Overlays>().features() & desktop::Overlays::Position));
+        Protocol channel({});
+        const QDir dir(qEnvironmentVariable("WORK") + u"/plain"_s);
+        CaptureApp app(channel, QCoreApplication::applicationDirPath(), dir.path());
+        app.standalone = true;
+        app.start({}, false);
+        capture = &app;
+        auto& ctrl = *app.m_capture;
+        for (int round = 0; round < 3; ++round) {
+            // 普通窗口要不到键盘，不等激活。
+            ctrl.trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(ctrl.m_reported, 3000);
+            overlay = ctrl.m_overlays.front().window;
+            const QPoint to(700 + 40 * round, 410);
+            drag(overlay, {125, 110}, to);
+            const auto want = ctrl.m_session.selectionRect().size();
+            bool copied = false;
+            key(Qt::Key_Return);
+            capture::afterCopy(this, [&](bool ok) { copied = ok; });
+            QTRY_VERIFY_WITH_TIMEOUT(copied, 8000);
+            QCOMPARE(clipboardImage().size(), want);
+        }
+        // 复制成功就不该留下保底的贴图。
+        QVERIFY(!app.m_pins || !app.m_pins->count());
+    }
     void recovery()
     {
         route.move(400, 210);

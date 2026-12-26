@@ -26,7 +26,7 @@ struct Control : ws::control::Device {
     QByteArray bmp;
     int sending = 0;
     bool finished = false;
-    bool connect() { return open(); }
+    bool connect(bool use = false) { return use ? openForUse() : open(); }
 };
 
 void serve(Control& control, int fd, const char* type)
@@ -127,7 +127,7 @@ quint32 clipboardSequence() { return serial.load(); }
 int holdSelection(const QByteArray& mime, const QByteArray& bytes, const std::function<void()>& ready, const QString& origin)
 {
     Control control;
-    if (!control.connect())
+    if (!control.connect(true))
         return 4;
     // 只登记类型名，内容在对方请求时由 serve 生成。
     QList<QByteArray> offered {mime};
@@ -191,8 +191,9 @@ QString selectedWords()
 Selection readSelection(const QByteArray& requested, const std::function<void(qsizetype)>& progress,bool skipSecret)
 {
     Control control;
-    if (!control.connect())
-        return {.error = u"Wayland ext-data-control-v1 unavailable"_s};
+    // 后台同步（skipSecret）不能打断用户，只在有接口时读。
+    if (!control.connect(!skipSecret))
+        return {.error = u"Clipboard not readable: no ext-data-control-v1 and no keyboard focus"_s};
     const auto formats = control.transfer->types;
     if (skipSecret && (formats.contains("application/x-kde-passwordManagerHint") || formats.contains("x-kde-passwordManagerHint"))) return {};
     QByteArray type;

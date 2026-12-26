@@ -208,6 +208,10 @@ template<class State> std::unique_ptr<Transfer> attach(State* state,const Global
     return {};
 }
 
+class Device;
+// 临时开一个窗口拿焦点来读写。拿不到焦点时返回空。
+std::unique_ptr<Transfer> borrowFocus(Device& device);
+
 // 现成的使用者：自己的注册表和设备。回调在派发该连接的线程上。
 class Device {
 public:
@@ -226,6 +230,8 @@ public:
     ~Device();
     // external 为空时另开一条连接，避免和 Qt 的事件队列互等。
     bool open(wl_display* external=nullptr,bool wlrOnly=false);
+    // 没有 data-control 时改用临时窗口。只用于用户发起的一次读写，观察变化不能用。
+    bool openForUse();
     bool sync();
     bool dispatch();
 
@@ -240,6 +246,7 @@ public:
         else ::close(fd);
     }
 private:
+    bool link(wl_display* external);
     bool m_owned=false;
 };
 }

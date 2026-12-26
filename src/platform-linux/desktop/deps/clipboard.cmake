@@ -1,7 +1,9 @@
-desktop_capability(clipboard ClipboardControl "${desktop}/common/DataControl.cpp" "${desktop}/common/DataControl.h")
+desktop_capability(clipboard ClipboardControl "${desktop}/common/DataControl.cpp" "${desktop}/common/DataControl.h"
+    "${desktop}/common/FocusTransfer.cpp")
 set(wayland "${repo}/build/deps/kde/usr")
 set(sources)
 foreach(protocol
+        "xdg-shell ${wayland}/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml"
         "ext-data ${wayland}/share/wayland-protocols/staging/ext-data-control/ext-data-control-v1.xml"
         "wlr-data ${repo}/build/deps/tools/usr/share/qt6/wayland/protocols/wlr-data-control/wlr-data-control-unstable-v1.xml")
     separate_arguments(protocol)

@@ -19,6 +19,7 @@ printf '[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=/usr/bin/fals
 entry=org.linuxshun.capture.desktop
 cp "$out/share/applications/$entry" "$work/home/.local/share/applications/"
 sed '/^X-KDE-Wayland-Interfaces=/s/$/,org_kde_kwin_fake_input/;s@/LinuxShunCapture"@/capture_flow"@' "$out/share/applications/$entry" > "$work/home/.local/share/applications/org.linuxshun.capture.flow.desktop"
+[[ ${2:-} != plainDesktop ]] || export LINUXSHUN_BACKEND=overlays:xdg,clipboard:none
 export NESTED_KWIN_ARGS="--width 1280 --height 900 --output-count 2"
 bash src/platform-linux/nested-session.sh "$work" bash -euc '
     umask 077
