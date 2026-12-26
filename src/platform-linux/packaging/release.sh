@@ -62,7 +62,7 @@ cat > RELEASE.md <<NOTES
 - 系统：Ubuntu / Kubuntu 26.04，amd64。首选 KDE Plasma 6.6 Wayland，GNOME 50 为基础支持。
 - 安装：\`sudo apt install ./$file\`
 - 核对：\`sha256sum -c SHA256SUMS\`。程序内更新会自动核对发布签名。
-- 功能状态和已知问题见[复刻进度](https://github.com/daqiangganjun/LinuxShun/blob/linux-native/复刻进度.md)。
+- 功能状态和已知问题见[复刻进度](https://github.com/daqiangganjun/LinuxShun/blob/main/复刻进度.md)。
 NOTES
 case $1 in
     --test-sign)
