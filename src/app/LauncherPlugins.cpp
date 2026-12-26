@@ -25,6 +25,9 @@
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
 #include "platform/WindowSearch.h"
+#ifdef Q_OS_LINUX
+#include "RemoteFs.h"
+#endif
 
 #include <QDateTime>
 #include <QDir>
@@ -799,7 +802,11 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
         flash(tr("已复制"));
         return;
     case CopyPath:
+#ifdef Q_OS_LINUX
+        copyText(file.isEmpty() ? text : net::addressOf(file));
+#else
         copyText(file.isEmpty() ? text : file);
+#endif
         flash(file.isEmpty() ? tr("已复制") : tr("已复制路径"));
         return;
     case CopyText:

@@ -91,6 +91,12 @@ if [[ $mode == installed-community ]]; then
     printf '# Orbit\n- [ ] old task\n' >owned/vault/Tasks.md
     PATH=$PATH:${LINUXSHUN_NODE:-/usr/bin}
 fi
+if [[ $mode == installed-scroll ]]; then
+    # 长截图走 PipeWire 连续取帧，会话里要有 PipeWire。
+    mkdir -p "$work/home/.config/wireplumber/wireplumber.conf.d"
+    printf 'wireplumber.profiles = { main = { hardware.audio = disabled, hardware.bluetooth = disabled, hardware.video-capture = disabled } }\n' \
+        >"$work/home/.config/wireplumber/wireplumber.conf.d/capture.conf"
+fi
 status=0
 NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --height 900" "$port/nested-session.sh" "$work" bash -euc '
     export LANG="$1" LC_ALL="$1" QT_QPA_PLATFORMTHEME=generic QT_QUICK_CONTROLS_STYLE=Basic LP_NUM_THREADS=2
@@ -109,10 +115,18 @@ NESTED_DATA_DIRS="$prefix/share:/usr/share" NESTED_KWIN_ARGS="--width 1440 --hei
         sed -i "s@^MimeType=.*@MimeType=text/plain;inode/directory;@" "$XDG_DATA_HOME/applications/opener.desktop"
         sed -i "/^exec kdialog/d" "$WORK/tools/open"
     fi
+    if [[ $2 == installed-scroll ]]; then
+        export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
+        pipewire >"$WORK/pipewire.log" 2>&1 &
+        pw=$!
+        for i in {1..100}; do [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]] && break; sleep .05; done
+        wireplumber >"$WORK/wireplumber.log" 2>&1 &
+        wp=$!
+    fi
     if [[ $2 != installed ]]; then
         "$WORK/tools/clipboard_fixture" >"$WORK/fixture.log" 2>&1 &
         peer=$!
-        trap "kill $peer 2>/dev/null || true; wait $peer 2>/dev/null || true" EXIT
+        trap "kill $peer ${wp:-} ${pw:-} 2>/dev/null || true; wait $peer ${wp:-} ${pw:-} 2>/dev/null || true" EXIT
         for i in {1..100}; do [[ ! -f "$WORK/ready" ]] || break; sleep .05; done
         [[ -f "$WORK/ready" ]]
         if [[ $2 == installed-commands ]]; then

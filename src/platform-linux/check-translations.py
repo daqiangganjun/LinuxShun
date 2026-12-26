@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""列出 Linux 版里没有英文的界面文案，以及对照表里已经用不到的条目。"""
+"""列出 Linux 版里缺英文或俄语的界面文案、占位符不一致和已经用不到的条目。"""
 
 import argparse
 import ast
@@ -13,13 +13,14 @@ import xml.etree.ElementTree as ET
 PORT = Path(__file__).resolve().parent
 ROOT = PORT.parents[1]
 TABLE = PORT / 'i18n/Texts.inc'
+RUSSIAN = PORT / 'i18n/TextsRu.inc'
 LUPDATE = ROOT / 'build/deps/tools/usr/lib/qt6/bin/lupdate'
 CHINESE = re.compile('[\u4e00-\u9fff]')
 PLACE = re.compile(r'%L?n|%L?\d')
 
 
-def table():
-    pairs = re.findall(r'^\{("(?:[^"\\]|\\.)*"),\n ("(?:[^"\\]|\\.)*")\},$', TABLE.read_text(encoding='utf-8'), re.M)
+def table(path=TABLE):
+    pairs = re.findall(r'^\{("(?:[^"\\]|\\.)*"),\n ("(?:[^"\\]|\\.)*")\},$', path.read_text(encoding='utf-8'), re.M)
     return {ast.literal_eval(source): ast.literal_eval(text) for source, text in pairs}
 
 
@@ -49,7 +50,7 @@ def sources(build):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Check that every Linux text has an English translation.')
+    parser = argparse.ArgumentParser(description='Check that every Linux text has English and Russian translations.')
     parser.add_argument('--build-dir', type=Path, required=True)
     build = parser.parse_args().build_dir.resolve()
     known = {}
@@ -83,7 +84,16 @@ def main():
             problems.append(f'{TABLE}: unused entry {source!r}')
         if CHINESE.search(text) or sorted(PLACE.findall(source)) != sorted(PLACE.findall(text)):
             problems.append(f'{TABLE}: check the English of {source!r}')
-    print('\n'.join(problems) or f'{len(texts)} Linux texts have English')
+    russian = table(RUSSIAN)
+    for source in texts.keys() | fixed:
+        if source not in russian:
+            problems.append(f'{RUSSIAN}: no Russian for {source!r}')
+    for source, text in russian.items():
+        if source not in texts and source not in fixed:
+            problems.append(f'{RUSSIAN}: unused entry {source!r}')
+        if CHINESE.search(text) or sorted(PLACE.findall(source)) != sorted(PLACE.findall(text)):
+            problems.append(f'{RUSSIAN}: check the Russian of {source!r}')
+    print('\n'.join(problems) or f'{len(texts)} Linux texts have English and Russian')
     return bool(problems)
 
 

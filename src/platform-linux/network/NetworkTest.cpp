@@ -129,6 +129,9 @@ private slots:
         QCOMPARE(QString::fromStdWString(net::fromSmbUrl(L"smb://nas")), u"\\\\nas"_s);
         QVERIFY(net::fromSmbUrl(L"https://nas/docs").empty() && net::fromSmbUrl(L"smb://").empty());
         QVERIFY(net::hasPassword(L"smb://me:secret@nas/docs") && !net::hasPassword(L"smb://me@nas/docs"));
+        // “复制路径”各入口都经它：共享给地址，本机路径原样。
+        QCOMPARE(net::addressOf(u"\\\\nas\\docs\\a b.txt"_s), u"smb://nas/docs/a b.txt"_s);
+        QCOMPARE(net::addressOf(u"/home/me/a b.txt"_s), u"/home/me/a b.txt"_s);
         QCOMPARE(net::urlOf(L"\\\\nas:1445\\docs\\a b#1.txt").toEncoded(QUrl::FullyEncoded), "smb://nas:1445/docs/a%20b%231.txt"_ba);
         QCOMPARE(net::urlOf(L"\\\\nas@SSL@5006\\dav\\资料").toEncoded(QUrl::FullyEncoded), "https://nas:5006/dav/%E8%B5%84%E6%96%99"_ba);
         QVERIFY(unc::isServer(wide(smb)) && !unc::canonicalRoot(wide(smb)).empty());

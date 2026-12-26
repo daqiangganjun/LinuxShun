@@ -501,9 +501,9 @@ void CaptureFlow::scrollReview()
     }
     if(issue==11) {
         noFrames=true;
-        QTest::qWait(500);
+        // 单次取帧偶尔要几百毫秒，等到提示出现再放行。
+        QTRY_VERIFY(run.hint().contains(u"重试") || run.hint().contains(u"中断"));
         noFrames=false;
-        QVERIFY(run.hint().contains(u"重试") || run.hint().contains(u"中断"));
         route.wheel(15);
         QTRY_VERIFY(run.pictureHeight()>480);
         run.cancel();

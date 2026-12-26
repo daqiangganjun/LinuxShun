@@ -385,7 +385,7 @@ add_custom_command(OUTPUT cast.c cast.h
 target_sources(wscapture PRIVATE ${cap}/Recording.cpp ${cap}/RecordingWorker.cpp ${cap}/RecordingAudio.cpp
     ${cap}/RecordingPointer.cpp ${cap}/GifExport.cpp ${cap}/KeyStream.cpp ${cap}/Keycaps.cpp ${cap}/KeycapRender.cpp
     ${cap}/CursorTrail.cpp ${cap}/LaserTrail.cpp ${cap}/LaserTrailItem.cpp ${cap}/Presenter.cpp
-    Media.cpp Cast.cpp PipeStream.cpp "${CMAKE_CURRENT_BINARY_DIR}/cast.c")
+    Media.cpp Cast.cpp PipeStream.cpp ScrollStream.cpp "${CMAKE_CURRENT_BINARY_DIR}/cast.c")
 target_include_directories(wscapture SYSTEM PRIVATE ${kde}/usr/include/x86_64-linux-gnu
     ${kde}/usr/include/pipewire-0.3 ${kde}/usr/include/spa-0.2)
 target_link_libraries(wscapture PRIVATE -l:libavcodec.so.62 -l:libavformat.so.62 -l:libavutil.so.60
@@ -404,6 +404,15 @@ target_link_libraries(tst_recording PRIVATE wscapture Qt6::Test)
 target_include_directories(tst_recording PRIVATE "${generated}")
 capture_unit(recording)
 set_tests_properties(tst_recording PROPERTIES RUN_SERIAL TRUE)
+# fastScrolling（约 3400 像素/秒）受合成器丢帧影响，十次里约三次接不上，只作压力测试：ctest -C stress -R fastScrolling
+foreach(part scrollStream fastScrolling automatic)
+    set(when "")
+    if(part STREQUAL "fastScrolling")
+        set(when CONFIGURATIONS stress)
+    endif()
+    add_test(NAME capture_long_${part} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/media-session.sh" "${generated}" ${part} ${when})
+    set_tests_properties(capture_long_${part} PROPERTIES TIMEOUT 30)
+endforeach()
 add_test(NAME capture_real_pixels COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/media-session.sh" "${generated}" realPixels)
 set_tests_properties(capture_real_pixels PROPERTIES TIMEOUT 30)
 foreach(method Recording Presenter Gif Window Performance Crash)

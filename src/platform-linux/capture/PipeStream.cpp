@@ -87,6 +87,7 @@ struct Source::Impl : Feed {
     QSize wanted;
     QString ink;
     bool metadata=false;
+    std::function<void(const QImage&)> sink;
     explicit Impl(const Options& o) : wanted(o.region.size()), ink(o.overlayFile), metadata(o.cursor && o.cursorTrail) {}
     ~Impl() override { close(); }
     void open(const Options& o)
@@ -116,7 +117,7 @@ struct Source::Impl : Feed {
         spa_pod_builder b=SPA_POD_BUILDER_INIT(storage,sizeof storage);
         const spa_pod* params[] {
             static_cast<spa_pod*>(spa_pod_builder_add_object(&b,SPA_TYPE_OBJECT_ParamBuffers,SPA_PARAM_Buffers,
-                SPA_PARAM_BUFFERS_buffers,SPA_POD_CHOICE_RANGE_Int(4,2,12),
+                SPA_PARAM_BUFFERS_buffers,SPA_POD_CHOICE_RANGE_Int(sink ? 8 : 4,2,12),
                 SPA_PARAM_BUFFERS_dataType,SPA_POD_CHOICE_FLAGS_Int(1<<SPA_DATA_MemFd))),
             static_cast<spa_pod*>(spa_pod_builder_add_object(&b,SPA_TYPE_OBJECT_ParamMeta,SPA_PARAM_Meta,
                 SPA_PARAM_META_type,SPA_POD_Id(SPA_META_Cursor),
@@ -155,11 +156,21 @@ struct Source::Impl : Feed {
         }
         QImage image(static_cast<const uchar*>(source.data)+chunk->offset,width,height,chunk->stride,QImage::Format_RGB32);
         const bool rgb=info.format==SPA_VIDEO_FORMAT_RGBx || info.format==SPA_VIDEO_FORMAT_RGBA;
+        if (sink) {
+            if (rgb) sink(image.rgbSwapped());
+            else sink(image);
+            return;
+        }
         latest=rgb ? image.rgbSwapped() : image.copy();
     }
 };
-Source::Source(const Options& o) : d(std::make_unique<Impl>(o)) { d->open(o); }
+Source::Source(const Options& o, std::function<void(const QImage&)> sink) : d(std::make_unique<Impl>(o))
+{
+    d->sink=std::move(sink);
+    d->open(o);
+}
 Source::~Source() = default;
+bool Source::lost() const { return d->failed; }
 QImage* Source::next()
 {
     if (d->failed) throw Failure{u"PipeWire stream lost"_s,-EPIPE};

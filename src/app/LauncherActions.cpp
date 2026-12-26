@@ -43,6 +43,9 @@
 #include "platform/Shell.h"
 #include "platform/ShellContextMenu.h"
 #include "platform/WindowSearch.h"
+#ifdef Q_OS_LINUX
+#include "RemoteFs.h"
+#endif
 
 #include <QDateTime>
 #include <QFileInfo>
@@ -731,7 +734,11 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         emit dismissRequested();
         break;
     case CopyPath:
+#ifdef Q_OS_LINUX
+        copyText(net::addressOf(r.path));
+#else
         copyText(r.path);
+#endif
         flash(tr("已复制路径"));
         break;
     case CopyName:
@@ -830,7 +837,11 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
         }
         [[fallthrough]]; // nothing to paste: copy where it is instead
     case CopyPath:
+#ifdef Q_OS_LINUX
+        copyText(net::addressOf(app.target.isEmpty() ? app.path : app.target));
+#else
         copyText(app.target.isEmpty() ? app.path : app.target);
+#endif
         flash(tr("已复制路径"));
         break;
     case CopyName:
@@ -1492,6 +1503,10 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
             else
                 paths.append(r.isApp() && !r.target.isEmpty() ? r.target : r.path);
         }
+#ifdef Q_OS_LINUX
+        for (QString& path : paths)
+            path = net::addressOf(path);
+#endif
         copyText(paths.join(u'\n'));
         flash(tr("已复制 %Ln 个路径", nullptr, static_cast<int>(paths.size())));
         break;

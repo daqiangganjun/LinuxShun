@@ -10,6 +10,9 @@
 #include "platform/DialogOwner.h"
 #endif
 #include "platform/WindowEffects.h"
+#ifdef Q_OS_LINUX
+#include "RemoteFs.h"
+#endif
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -1800,7 +1803,11 @@ void DialogBar::copyPathFallback(HWND dialog, const QString& path)
     // and the foreground of whatever the user went on to are left alone.
     if (!m_inFront || dialog != m_dialog || !dialog || !::IsWindow(dialog))
         return;
+#ifdef Q_OS_LINUX
+    QGuiApplication::clipboard()->setText(net::addressOf(QDir::toNativeSeparators(path)));
+#else
     QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path));
+#endif
     m_pathCopied = true;
     emit copyStateChanged();
     setQuery({});
@@ -1976,7 +1983,11 @@ void DialogBar::trigger(int row, int action)
         break;
     case CopyPath:
         if (const SearchResult* r = m_results.at(row); r && !r->isApp())
+#ifdef Q_OS_LINUX
+            QGuiApplication::clipboard()->setText(net::addressOf(r->path));
+#else
             QGuiApplication::clipboard()->setText(r->path);
+#endif
         break;
     case Pin:
     case Unpin:

@@ -192,6 +192,13 @@ QUrl urlOf(std::wstring_view path)
     return url;
 }
 
+QString addressOf(const QString& path)
+{
+    if (!isRemote(path)) return path;
+    const QUrl url = urlOf(path.toStdWString());
+    return url.isEmpty() ? path : url.toString();
+}
+
 namespace {
 std::atomic<std::shared_ptr<std::function<bool()>>> meteredProbe;
 }

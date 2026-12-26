@@ -15,6 +15,9 @@
 #include "platform/Power.h"
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
+#ifdef Q_OS_LINUX
+#include "RemoteFs.h"
+#endif
 
 #include <QDateTime>
 #include <QDebug>
@@ -1261,7 +1264,11 @@ void FolderMenu::trigger(int index, bool asAdministrator)
         break;
     }
     case Kind::CopyPath:
+#ifdef Q_OS_LINUX
+        if (const QString text = net::addressOf(QDir::toNativeSeparators(entry.path)); m_clipboardWriter)
+#else
         if (const QString text = QDir::toNativeSeparators(entry.path); m_clipboardWriter)
+#endif
             m_clipboardWriter(text);
         else
             QGuiApplication::clipboard()->setText(text);
