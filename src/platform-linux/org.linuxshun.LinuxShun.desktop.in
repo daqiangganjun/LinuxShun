@@ -9,5 +9,17 @@ Icon=org.linuxshun.LinuxShun
 Terminal=false
 Categories=Utility;KDE;
 StartupNotify=false
+# 没有托盘的桌面从应用图标的右键菜单进设置。
+Actions=settings;toggle;
 X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
 X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+
+[Desktop Action settings]
+Name=Settings
+Name[zh_CN]=设置
+Exec="@executable@" --settings
+
+[Desktop Action toggle]
+Name=Open Search
+Name[zh_CN]=打开搜索框
+Exec="@executable@" --toggle

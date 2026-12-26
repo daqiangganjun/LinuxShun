@@ -42,6 +42,8 @@ struct Options {
     QString windowId;
     QString overlayFile;
     quint32 node = 0;
+    int remote = -1; // 门户给的 PipeWire 描述符，-1 用默认连接
+    QRectF crop;     // 投放画面里要保留的部分（0 到 1），空为整幅
 #endif
     QRect region; // physical pixels, virtual desktop; wholly on one display
     QString path; // a new MP4 file; never overwrite an existing file

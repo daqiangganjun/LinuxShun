@@ -29,6 +29,7 @@ python3 at-spi2-core apt hicolor-icon-theme desktop-file-utils shared-mime-info'
 # 缺了仍能用，对应功能在界面里说明装什么。
 # pulseaudio-utils 提供 pactl 和 paplay：音量开关、截图提示音。libsmbclient0：搜索 SMB 共享。
 RECOMMENDS = 'pulseaudio-utils, libsmbclient0'
+# KDE 和 GNOME 的组件都只能是建议项，不能让另一个桌面的用户装进整套环境。
 # plasma-workspace：深浅色开关、面板部件；libkf6config-bin：Dolphin 标签页；
 # 密钥服务任选一种，桌面通常已经带了，不替用户决定。
 SUGGESTS = ('kwallet6 | gnome-keyring | keepassxc, plasma-workspace, dolphin, libkf6config-bin, '
@@ -87,7 +88,7 @@ def documentation(prefix, version):
     licenses.parent.rmdir()
     date = datetime.fromtimestamp(int(os.environ.get('SOURCE_DATE_EPOCH', datetime.now().timestamp())), timezone.utc)
     change = (f'linuxshun ({version}) resolute; urgency=medium\n\n'
-              '  * Native desktop search, clipboard and capture for Plasma Wayland.\n\n'
+              '  * Native search and capture for Plasma and GNOME Wayland.\n\n'
               f' -- {MAINTAINER}  {format_datetime(date)}\n')
     (doc/'changelog.gz').write_bytes(gzip.compress(change.encode(), mtime=0))
     man = prefix/'share/man/man1'
@@ -206,7 +207,7 @@ Installed-Size: {size}
 Depends: {depends}
 Recommends: {RECOMMENDS}
 Suggests: {SUGGESTS}
-Description: Desktop search and screen capture for Plasma Wayland
+Description: Desktop search and screen capture for Wayland
  LinuxShun indexes file names and document contents, launches applications
  and provides a clipboard history and a native screen capture tool.
 ''')

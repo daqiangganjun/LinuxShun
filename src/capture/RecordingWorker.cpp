@@ -24,6 +24,7 @@
 #include <windows.h>
 #else
 #include "Cast.h"
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
@@ -146,6 +147,11 @@ Result supervise(const WorkerProgram& program, QJsonObject request, const Option
 #else
     environment.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
     process.setProcessEnvironment(environment);
+#ifdef __linux__
+    // 门户的 PipeWire 描述符只交给这个子进程继承。
+    if (const int fd = request.value(u"remote"_s).toInt(-1); fd >= 0)
+        process.setChildProcessModifier([fd] { fcntl(fd, F_SETFD, 0); });
+#endif
 #endif
     process.start();
     const auto cleanup = qScopeGuard([&] {
@@ -299,6 +305,9 @@ Result recordIsolated(const WorkerProgram& program, const Options& options, Cont
     if (syntheticMs < 0) {
         if (!cast.open(options, control, result.error)) return result;
         request.insert(u"node"_s, qint64(cast.node()));
+        if (cast.remote() >= 0) request.insert(u"remote"_s, cast.remote());
+        if (const auto c = cast.crop(); !c.isEmpty())
+            request.insert(u"crop"_s, QJsonArray {c.x(), c.y(), c.width(), c.height()});
         request.insert(u"overlay"_s, options.overlayFile);
     }
 #endif
@@ -373,6 +382,9 @@ static int runWorker()
     Options options;
 #ifdef Q_OS_LINUX
     options.node = quint32(request.value(u"node"_s).toInteger());
+    options.remote = request.value(u"remote"_s).toInt(-1);
+    if (const auto c = request.value(u"crop"_s).toArray(); c.size() == 4)
+        options.crop = QRectF(c[0].toDouble(), c[1].toDouble(), c[2].toDouble(), c[3].toDouble());
     options.overlayFile = request.value(u"overlay"_s).toString();
 #endif
     if (r.size() == 4) options.region = QRect(r[0].toInt(), r[1].toInt(), r[2].toInt(), r[3].toInt());

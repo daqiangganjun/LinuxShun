@@ -1,6 +1,10 @@
 #include "LinuxStartup.h"
 #include "clipboard/WinV.h"
 #include "Desktop.h"
+#include "DesktopHints.h"
+#include "desktop/ModifierKeys.h"
+#include "desktop/Select.h"
+#include "desktop/Hotkeys.h"
 #include "../integration/ServiceMenus.h"
 #include "BundledPlugins.h"
 #include "FilePreview.h"
@@ -169,7 +173,10 @@ std::optional<int> Instance::acquire(QString profile, bool quit, bool toggle, bo
         const auto action=qApp->property("desktopCommand").toString();
         const QString command = quit ? u"quit"_s : !action.isEmpty()?action : capture ? u"capture"_s : settings ? u"settings:"_s + at : toggle ? u"toggle"_s
             : !query.isEmpty() ? u"query:"_s + query : background ? u"background"_s : u"show"_s;
-        socket.write(command.toUtf8().toBase64() + '\n');
+        // 启动器（系统自定义快捷键等）给的激活令牌交给主实例，否则合成器不让它拿键盘。
+        const auto token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
+        const auto sent = token.isEmpty() || token.contains(u' ') ? command : u"token:"_s + token + u' ' + command;
+        socket.write(sent.toUtf8().toBase64() + '\n');
         return socket.waitForReadyRead(5000) && socket.readAll() == "OK" ? 0 : 3;
     }
     if (quit) return winv::giveBack(nullptr) ? 0 : 3;
@@ -234,6 +241,25 @@ void installSession(App* app)
         return false;
     };
     watchTermination(prepare);
+    // 不能双击呼出的桌面，首次启动说明别的办法。隔离测试里不弹。
+    const auto guide = Settings::dataDir() + u"/shortcut-guide"_s;
+    if (!desktop::get<desktop::ModifierKeys>().support() && !qEnvironmentVariableIsSet("LINUXSHUN_NESTED")
+        && !QFileInfo::exists(guide)) {
+        QTimer::singleShot(1500, app, [app, guide] {
+            QFile marker(guide);
+            if (!marker.open(QIODevice::WriteOnly)) return;
+            const auto suggested = u"Alt+Shift+Space"_s;
+            std::function<void()> bind;
+            if (!qstrcmp(desktop::get<desktop::Hotkeys>().name(), "portal") && app->m_settings.hotkey.isEmpty())
+                bind = [app, suggested] {
+                    app->m_settings.hotkey = suggested;
+                    app->m_settings.save();
+                    app->applyHotkey();
+                    if (app->m_settingsEditor) app->m_settingsEditor->setSettings(app->m_settings);
+                };
+            DesktopHints::instance()->showShortcutGuide(suggested, std::move(bind));
+        });
+    }
     QObject::connect(qApp,&QCoreApplication::aboutToQuit,app,[prepare]{if (!prepare()) qWarning("Meta+V restoration pending at shutdown");},Qt::DirectConnection);
     QObject::connect(listener, &QLocalServer::newConnection, app, [app] {
         while (auto* socket = listener->nextPendingConnection()) {
@@ -248,7 +274,12 @@ void installSession(App* app)
             QTimer::singleShot(6000, socket, &QObject::deleteLater);
             QObject::connect(socket, &QLocalSocket::readyRead, app, [socket, app] {
                 if (!socket->canReadLine()) return;
-                const auto cmd = QString::fromUtf8(QByteArray::fromBase64(socket->readLine()));
+                auto cmd = QString::fromUtf8(QByteArray::fromBase64(socket->readLine()));
+                if (cmd.startsWith(u"token:")) {
+                    const auto space = cmd.indexOf(u' ');
+                    qputenv("XDG_ACTIVATION_TOKEN", cmd.mid(6, space - 6).toUtf8());
+                    cmd = cmd.mid(space + 1);
+                }
                 if (cmd==u"quit") {
                     if (!app->prepareToQuit()) {
                         qWarning("Meta+V still pending, refusing quit");

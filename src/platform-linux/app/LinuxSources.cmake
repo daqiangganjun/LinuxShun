@@ -265,6 +265,42 @@ adapt([=[                            FlatButton {
                                     const path = window.editor.pickFolder(qsTr("选择要搜索的网络或 WSL 文件夹"))]=])
 adapt([=[统一限制所有网络与 WSL 位置的自动扫描时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各位置也可单独覆盖]=] [=[统一限制所有网络位置和本机文件夹的自动核对时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各网络位置也可单独覆盖]=])
 adapt([=[服务器离线或 WSL 停止时，收录过的照样能搜到；恢复后自动更新。]=] [=[读取内容需要下载文件。服务器离线时，收录过的照样能搜到；恢复后自动更新。]=])
+# 别的桌面做不到的能力灰显并写明原因，给出替代办法。
+adapt("readonly property bool anyDoubleTap: editor.doubleCtrl || editor.clipboardTapInForce.length > 0"
+    "readonly property bool linuxTaps: typeof linuxDesktop === \"undefined\" || linuxDesktop.tapReason.length === 0\n    readonly property bool anyDoubleTap: linuxTaps && (editor.doubleCtrl || editor.clipboardTapInForce.length > 0)")
+adapt("sub: true\n                    shown: window.editor.doubleCtrl\n" "sub: true\n                    shown: window.linuxTaps && window.editor.doubleCtrl\n")
+adapt([=[                SettingRow {
+                    title: qsTr("双击 Ctrl、Alt 或 Shift 打开")
+]=] [=[                SettingRow {
+                    objectName: "systemShortcutRow"
+                    shown: typeof linuxDesktop !== "undefined" && linuxDesktop.tapReason.length > 0
+                    title: qsTr("用系统快捷键呼出")
+                    description: qsTr("在系统键盘设置里新建自定义快捷键，命令填 linuxshun --toggle。也可以在下面的“打开搜索框”里录一个组合键")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("复制命令")
+                        onClicked: linuxDesktop.copyToggleCommand()
+                    }
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("打开键盘设置")
+                        onClicked: linuxDesktop.openKeyboardSettings()
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("双击 Ctrl、Alt 或 Shift 打开")
+                    linuxReason: typeof linuxDesktop === "undefined" ? "" : linuxDesktop.tapReason
+                    linuxUnavailable: linuxReason.length > 0
+                    enabled: !linuxUnavailable
+]=])
+adapt([=[                    title: qsTr("记录剪贴板历史")
+]=] [=[                    title: qsTr("记录剪贴板历史")
+                    linuxReason: typeof linuxDesktop === "undefined" ? "" : linuxDesktop.clipboardReason
+                    linuxUnavailable: linuxReason.length > 0
+                    enabled: !linuxUnavailable
+]=])
 save_qml()
 foreach(section AiAccessSection AiCommandLineSection AiClientsSection)
     copy_source(qml/${section}.qml)

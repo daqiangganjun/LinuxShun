@@ -31,12 +31,12 @@ QStringList types(const QStringList& extensions, const QString& kind)
 
 bool archiveFile(const QString& path) { return archives.contains(QFileInfo(path).suffix().toLower()); }
 
-bool updatePluginMenus(plugin::Host* host)
+bool updatePluginMenus(plugin::Host* host, QList<desktop::MenuEntry> extra)
 {
     auto& manager=desktop::get<desktop::FileManager>();
     if (!manager.support()) return true;
     const auto program=QCoreApplication::applicationFilePath();
-    QList<desktop::MenuEntry> wanted;
+    QList<desktop::MenuEntry> wanted=std::move(extra);
     auto add=[&](const QString& id,const QString& cmd,const QString& name,const QString& english,
                  const QStringList& mime,int limit) {
         static const QRegularExpression valid(u"^[A-Za-z0-9_.-]+$"_s);

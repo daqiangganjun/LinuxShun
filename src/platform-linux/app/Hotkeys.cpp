@@ -5,6 +5,7 @@
 #include "clipboard/WinV.h"
 #include "desktop/Select.h"
 #include "desktop/kde/KGlobalAccelBus.h"
+#include "desktop/ModifierKeys.h"
 
 using namespace Qt::StringLiterals;
 namespace ws {
@@ -69,7 +70,9 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
     const auto title = id == 5 || id == 6 ? u"剪贴板历史"_s : id == 7 ? u"粘贴为纯文本"_s : id >= 400 ? u"插件快捷键 %1"_s.arg(id-399) : id >= 200 ? u"剪贴板条目"_s : id >= 100 ? u"收藏 %1"_s.arg(id-99) : id == 4 ? u"双击修饰键"_s
         : id == 3 ? u"设置"_s : id == 2 ? u"搜索面板"_s : u"打开 LinuxShun"_s;
     auto& service = shortcutService();
-    if (service.bind(name, title, key) != ws::desktop::Hotkeys::Bound::Yes) {
+    // Pending：门户等用户在系统对话框里确认，先按已登记处理。
+    const auto bound = service.bind(name, title, key);
+    if (bound != ws::desktop::Hotkeys::Bound::Yes && bound != ws::desktop::Hotkeys::Bound::Pending) {
         if (isolatedTest()) qInfo("Shortcut conflict on action %d", id);
         return false;
     }
@@ -78,8 +81,12 @@ bool Desktop::bind(int id, const QString& value, std::function<void()> callback)
         action->setObjectName(name);
         action->setText(title);
         QObject::connect(action, &QAction::triggered, action, std::move(callback));
-        QObject::connect(&service, &ws::desktop::Hotkeys::activated, action, [action, name](const QString& pressed) {
-            if (pressed == name) action->trigger();
+        QObject::connect(&service, &ws::desktop::Hotkeys::activated, action,
+                         [action, name](const QString& pressed, const QString& token) {
+            if (pressed != name) return;
+            // 门户给的激活令牌：没有它，合成器不让新窗口拿键盘。
+            if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
+            action->trigger();
         });
     }
     action->setData(key);
@@ -129,11 +136,15 @@ void App::initHotkeys()
     auto& desktop = *m_desktop;
     // 查询不到快捷键服务时不能说成“已被占用”。
     const auto bindProblem = [this](const QString& key) {
-        if (shortcutService().support()) return hotkeyTakenMessage(key);
+        const auto support = shortcutService().support();
+        if (support) return hotkeyTakenMessage(key);
+        if (!qstrcmp(shortcutService().name(), "portal")) return support.reason;
         return QCoreApplication::translate("ws::Launcher", "无法访问全局快捷键服务，请确认当前桌面提供全局快捷键。");
     };
     const auto bare = m_settings.doubleTapKey == u"alt" ? u"Alt"_s : m_settings.doubleTapKey == u"shift" ? u"Shift"_s : u"Control"_s;
-    auto key = m_settings.doubleCtrl ? bare : QString();
+    // 读不到修饰键状态的桌面做不了双击，设置页里灰显并写明原因，这里不再报错。
+    const bool taps = bool(ws::desktop::get<ws::desktop::ModifierKeys>().support());
+    auto key = m_settings.doubleCtrl && taps ? bare : QString();
     const auto listen = [&] {
         if (key.isEmpty() || (desktop.taps && desktop.taps->matches(key))) return;
         desktop.taps = std::make_unique<ModifierInput>(key, [this](quint64 first, quint64 released) {
@@ -172,7 +183,7 @@ void App::initHotkeys()
     desktop.errors[10]=pieError;
     const auto clipTap=m_settings.clipboardTapKey();
     const auto family=tapkey::family(clipTap);
-    const auto clipKey=family==u"ctrl" ? u"Control"_s : family==u"alt" ? u"Alt"_s : family==u"shift" ? u"Shift"_s : QString();
+    const auto clipKey=!taps ? QString() : family==u"ctrl" ? u"Control"_s : family==u"alt" ? u"Alt"_s : family==u"shift" ? u"Shift"_s : QString();
     if (desktop.bind(8,m_settings.clipboard && !recordingHotkey() ? clipKey : QString(),[this]{
         if (m_desktop->clipTaps) m_desktop->clipTaps->action();
     })) {

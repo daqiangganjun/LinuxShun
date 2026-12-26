@@ -126,6 +126,9 @@
 #include <QQmlContext>
 #include "AiSettings.h"
 #include "McpTools.h"
+#ifdef __linux__
+#include "DesktopHints.h"
+#endif
 #endif
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
@@ -360,6 +363,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         m_settingsQml->rootContext()->setContextProperty(u"linuxPaste"_s, paste::settings());
         m_settingsQml->rootContext()->setContextProperty(u"linuxClips"_s, m_clipboard.get());
         m_settingsQml->rootContext()->setContextProperty(u"linuxSecrets"_s, credentials::Monitor::instance());
+        m_settingsQml->rootContext()->setContextProperty(u"linuxDesktop"_s, DesktopHints::instance());
 #endif
         auto* editor = new SettingsEditor(m_settings, m_renderer);
         editor->useOcrPackage(m_ocrPackage.get());

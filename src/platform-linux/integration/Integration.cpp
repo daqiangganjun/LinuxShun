@@ -190,9 +190,23 @@ public:
         if (desktop->stopping) return;
         const auto& s = *panel->settings;
         if (!s.unread && QFileInfo::exists(root()+u"/share/kio/servicemenus/linuxshun-search-in.desktop"_s)) {
+            const bool scripts=!qstrcmp(desktop::get<desktop::FileManager>().name(),"nautilus");
             bool ok = menu(u"search-in"_s,s.explorerMenu);
             const bool pictures=captureEnabled();
-            ok &= updatePluginMenus(menuHost);
+            QList<desktop::MenuEntry> builtin;
+            if (scripts) {
+                // Nautilus 没有随包安装的服务菜单，内置项和插件项一起写进脚本目录。
+                const auto add=[&](bool on,const QString& command,const QString& title,const QString& english,
+                                   const QString& mime,int limit) {
+                    if (on) builtin.append({command,title,{},{QCoreApplication::applicationFilePath(),u"--"_s+command},
+                                            {mime},english,limit});
+                };
+                add(s.explorerMenu,u"search-in"_s,u"用 LinuxShun 搜索此处"_s,u"Search here with LinuxShun"_s,u"inode/directory"_s,1);
+                add(pictures && s.explorerPinPicture,u"pin"_s,u"贴到屏幕（LinuxShun）"_s,u"Pin to screen (LinuxShun)"_s,u"image/*"_s,100);
+                add(pictures && ocrEnabled(),u"read-text"_s,u"识别文字（LinuxShun）"_s,u"Read text (LinuxShun)"_s,u"image/*"_s,1);
+                add(previewMenuEnabled(),u"show-preview"_s,u"预览（LinuxShun）"_s,u"Preview (LinuxShun)"_s,u"application/octet-stream"_s,1);
+            }
+            ok &= updatePluginMenus(menuHost,std::move(builtin));
             ok &= menu(u"pin"_s,pictures && s.explorerPinPicture);
             ok &= menu(u"hang"_s,pictures && s.explorerHangPicture);
             ok &= menu(u"read-text"_s,pictures && ocrEnabled());

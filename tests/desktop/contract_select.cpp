@@ -56,7 +56,7 @@ private slots:
             inject<InputInjector>(nullptr); inject<Session>(nullptr); inject<SecretStore>(nullptr); inject<ShellControls>(nullptr);
             inject<FileManager>(nullptr);
         };
-        qputenv("LINUXSHUN_BACKEND", "session:freedesktop,secrets:none,hotkeys:portal");
+        qputenv("LINUXSHUN_BACKEND", "session:freedesktop,secrets:none,hotkeys:bogus");
         fresh();
         QCOMPARE(row("session")[u"backend"_s].toString(), u"freedesktop"_s); // 不可用也不回退
         QCOMPARE(row("secrets")[u"code"_s].toString(), u"disabled"_s);

@@ -3,6 +3,7 @@
 #include "Fakes.h"
 
 #include <QDir>
+#include <QProcess>
 #include <QFile>
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -12,6 +13,7 @@ using namespace ws::desktop;
 
 namespace ws::desktop {
 std::unique_ptr<FileManager> makeDolphin();
+std::unique_ptr<FileManager> makeNautilus();
 }
 
 class FilesContract : public QObject {
@@ -77,6 +79,39 @@ private slots:
         clash.id = u"mine"_s;
         QVERIFY(!files->syncMenus({clash}));
         QCOMPARE(read(foreign.fileName()), QByteArray("[Desktop Entry]\n"));
+    }
+    void nautilusScripts()
+    {
+        const auto files = makeNautilus();
+        const auto dir = m_home.path() + u"/data/nautilus/scripts/"_s;
+        QVERIFY(QDir().mkpath(dir));
+        QFile foreign(dir + u"Mine"_s);
+        QVERIFY(foreign.open(QIODevice::WriteOnly));
+        foreign.write("#!/bin/sh\n");
+        foreign.close();
+        // 脚本真正跑一遍：带空格和引号的选中项原样传给程序。
+        const auto seen = m_home.path() + u"/seen"_s;
+        const auto program = m_home.path() + u"/it's here"_s;
+        QFile tool(program);
+        QVERIFY(tool.open(QIODevice::WriteOnly));
+        tool.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >\"" + seen.toUtf8() + "\"\n");
+        tool.close();
+        QVERIFY(tool.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const MenuEntry entry{u"run"_s, u"Run/it"_s, {}, {program, u"--plugin-files"_s}, {u"text/plain"_s}, u"Run/it"_s, 2};
+        QVERIFY(files->syncMenus({entry}));
+        QProcess script;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"_s, u"/a b/*\n/c\n"_s);
+        script.setProcessEnvironment(env);
+        script.start(dir + u"Run／it"_s, QStringList());
+        QVERIFY(script.waitForFinished(5000));
+        QCOMPARE(read(seen), QByteArray("--plugin-files\n/a b/*\n/c\n"));
+        QVERIFY(files->syncMenus({}));
+        QVERIFY(!QFile::exists(dir + u"Run／it"_s));
+        QVERIFY(foreign.exists());
+        auto clash = entry;
+        clash.english = clash.title = u"Mine"_s;
+        QVERIFY(!files->syncMenus({clash}));
     }
     void missingFileManager()
     {

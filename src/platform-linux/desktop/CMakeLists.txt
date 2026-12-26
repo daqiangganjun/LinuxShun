@@ -5,6 +5,11 @@ add_library(desktop_base STATIC Backend.h Select.h Select.cpp)
 target_include_directories(desktop_base PUBLIC "${port}")
 target_link_libraries(desktop_base PUBLIC Qt6::Core Qt6::Gui Qt6::DBus)
 
+# 门户后端的公共部分。
+add_library(desktop_portal STATIC "${desktop}/portal/Portal.cpp" "${desktop}/portal/Portal.h" "${desktop}/portal/Portals.h"
+    "${desktop}/portal/RemoteDesktop.cpp" "${desktop}/portal/RemoteDesktop.h")
+target_link_libraries(desktop_portal PUBLIC desktop_base)
+
 # desktop_capability(<能力名> <接口头文件名> [后端源文件...])
 function(desktop_capability id interface)
     add_library(desktop_${id} STATIC "${desktop}/${interface}.h" "${desktop}/candidates/${interface}.cpp" ${ARGN})
@@ -58,3 +63,8 @@ add_executable(contract_select "${tests}/contract_select.cpp" "${tests}/Contract
 target_link_libraries(contract_select PRIVATE desktop_report Qt6::Test)
 add_test(NAME contract_select COMMAND contract_select)
 set_tests_properties(contract_select PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WAYLAND_DISPLAY=linuxshun-none;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent;DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent")
+
+add_executable(contract_portal "${tests}/contract_portal.cpp" "${tests}/Contract.h")
+target_link_libraries(contract_portal PRIVATE desktop_hotkeys desktop_grab Qt6::Test)
+add_test(NAME contract_portal COMMAND dbus-run-session -- "$<TARGET_FILE:contract_portal>")
+set_tests_properties(contract_portal PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WAYLAND_DISPLAY=none")

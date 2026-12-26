@@ -167,7 +167,8 @@ void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* mo
     w->installEventFilter(this);
     if (auto* box = w->findChild<QQuickItem*>(u"captureSizeBox"_s))
         connect(box, SIGNAL(measuredChanged()), this, SLOT(refreshSize()));
-    if (!warm) return;
+    // 不能定位的桌面做不了屏外预热，窗口会直接露出来。
+    if (!warm || !(overlays.features() & desktop::Overlays::Position)) return;
     if (qApp->property("standaloneCapture").toBool()) {
         model->setGeometry(QRect({},screen->size()*decor::screenScale(screen)),decor::screenScale(screen),screen->size());
         w->contentItem()->polish();
@@ -296,8 +297,10 @@ void WaylandOverlay::check()
             return o.screen && o.window && o.window->isVisible() && o.window->isExposed()
                 && o.window->size() == o.screen->size() && qAbs(o.window->devicePixelRatio() - o.model->dpr()) < 0.02;
         });
-    const bool focused = QGuiApplication::applicationState() == Qt::ApplicationActive
-        && std::ranges::any_of(c.m_overlays, [](const auto& o) { return o.window && o.window->isActive(); });
+    // 抢不到键盘的桌面（GNOME 可能不给焦点）不按失焦撤掉浮层，点一下即可获得焦点。
+    const bool focused = !(desktop::get<desktop::Overlays>().features() & desktop::Overlays::TakeKeys)
+        || (QGuiApplication::applicationState() == Qt::ApplicationActive
+            && std::ranges::any_of(c.m_overlays, [](const auto& o) { return o.window && o.window->isActive(); }));
     if (valid && focused && c.m_reported) {
         lost.invalidate();
         return;
@@ -306,6 +309,10 @@ void WaylandOverlay::check()
         lost.start();
     if (lost.elapsed() > (c.m_reported ? 450 : 1800)) {
         qWarning() << "Capture watchdog cancelled overlay" << valid << focused << c.m_reported;
+        for (const auto& o : c.m_overlays)
+            if (o.window && o.screen)
+                qWarning() << "Overlay state" << o.window->isExposed() << o.window->size() << o.screen->size()
+                           << o.window->devicePixelRatio() << o.model->dpr();
         abort();
     }
 }

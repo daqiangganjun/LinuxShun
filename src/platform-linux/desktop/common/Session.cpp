@@ -16,6 +16,7 @@
 #include <wayland-client.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <atomic>
 #include <cstring>
 
@@ -23,6 +24,10 @@ using namespace Qt::StringLiterals;
 namespace ws::desktop {
 namespace {
 const auto saver = u"org.freedesktop.ScreenSaver"_s;
+// GNOME：锁屏状态在自己的服务名下，且没有 ext-idle-notify，空闲用 Mutter 的监视器。
+const auto gnomeSaver = u"org.gnome.ScreenSaver"_s;
+const auto mutter = u"org.gnome.Mutter.IdleMonitor"_s;
+const auto mutterPath = u"/org/gnome/Mutter/IdleMonitor/Core"_s;
 const auto login = u"org.freedesktop.login1"_s;
 const auto loginPath = u"/org/freedesktop/login1"_s;
 const auto manager = u"org.freedesktop.login1.Manager"_s;
@@ -44,6 +49,8 @@ public:
         // KDE 在两个路径上都发信号。
         for (const auto& path : {u"/ScreenSaver"_s, u"/org/freedesktop/ScreenSaver"_s})
             bus.connect(saver, path, saver, u"ActiveChanged"_s, this, SLOT(setLocked(bool)));
+        bus.connect(gnomeSaver, u"/org/gnome/ScreenSaver"_s, gnomeSaver, u"ActiveChanged"_s, this, SLOT(setLocked(bool)));
+        if (qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME")) watchMutter();
         m_support = {State::Ready, "ok", {}};
         m_features = Lock | (m_sleep ? Sleep : 0);
         auto* query = new QDBusPendingCallWatcher(
@@ -53,6 +60,8 @@ public:
             query->deleteLater();
             if (!reply.isError()) {
                 setLocked(reply.value());
+            } else if (m_gnome) {
+                queryGnomeLock();
             } else if (!m_sleep && !m_notifier) {
                 m_support = {State::Failed, "no-service", u"没有找到锁屏、休眠或空闲通知服务。"_s};
                 m_features = 0;
@@ -64,7 +73,7 @@ public:
 
     const char* name() const override { return "freedesktop"; }
     Support support() const override { return m_support; }
-    quint32 features() const override { return m_features | (idleReady() ? Idle : 0); }
+    quint32 features() const override { return m_features | (idleReady() || m_mutter ? Idle : 0); }
     bool locked() const override { return m_locked; }
 
     void watchIdle(QObject* owner, int ms, std::function<void(bool)> changed, bool inputOnly) override
@@ -72,10 +81,13 @@ public:
         auto watch = std::make_unique<Watch>(Watch {owner, ms, inputOnly, std::move(changed)});
         auto* const raw = watch.get();
         m_watches.push_back(std::move(watch));
+        if (m_mutter) mutterAdd(raw, true);
         connect(owner, &QObject::destroyed, this, [this, raw] {
             const auto it = std::ranges::find(m_watches, raw, &std::unique_ptr<Watch>::get);
             if (it == m_watches.end()) return;
             drop(**it);
+            mutterRemove((*it)->idleId);
+            mutterRemove((*it)->activeId);
             m_watches.erase(it);
             if (m_display) wl_display_flush(m_display);
         });
@@ -87,12 +99,13 @@ public:
     {
         if (screen) {
             auto bus = QDBusConnection::sessionBus();
-            auto call = QDBusMessage::createMethodCall(saver, u"/ScreenSaver"_s, saver, u"Inhibit"_s);
+            const auto path = m_gnome ? u"/org/freedesktop/ScreenSaver"_s : u"/ScreenSaver"_s;
+            auto call = QDBusMessage::createMethodCall(saver, path, saver, u"Inhibit"_s);
             call << u"LinuxShun"_s << u"Keep awake"_s;
             const QDBusReply<uint> cookie = bus.call(call, QDBus::Block, 1000);
             if (!cookie.isValid()) return false;
-            connect(owner, &QObject::destroyed, this, [value = cookie.value()] {
-                auto release = QDBusMessage::createMethodCall(saver, u"/ScreenSaver"_s, saver, u"UnInhibit"_s);
+            connect(owner, &QObject::destroyed, this, [path, value = cookie.value()] {
+                auto release = QDBusMessage::createMethodCall(saver, path, saver, u"UnInhibit"_s);
                 release << value;
                 QDBusConnection::sessionBus().send(release);
             });
@@ -115,6 +128,21 @@ private slots:
     void lockRequested() { emit deactivated(); }
     void prepareForSleep(bool active) { emit sleeping(active); }
     void prepareForShutdown(bool active) { if (active) emit shuttingDown(); }
+    void watchFired(uint id)
+    {
+        for (const auto& watch : m_watches) {
+            if (watch->idleId == id) {
+                if (std::exchange(watch->idle, true)) return;
+                mutterAdd(watch.get(), false);
+                return report(*watch, true);
+            }
+            if (watch->activeId == id) {
+                watch->activeId = 0;
+                watch->idle = false;
+                return report(*watch, false);
+            }
+        }
+    }
     void sessionChanged(const QString& interface, const QVariantMap& changes, const QStringList& invalid)
     {
         if (interface == u"org.freedesktop.login1.Session" &&
@@ -130,7 +158,59 @@ private:
         std::function<void(bool)> changed;
         ext_idle_notification_v1* notification = nullptr;
         bool idle = false;
+        uint idleId = 0, activeId = 0; // Mutter 的监视编号
     };
+
+    void watchMutter()
+    {
+        m_gnome = true;
+        auto bus = QDBusConnection::sessionBus();
+        bus.connect(mutter, mutterPath, mutter, u"WatchFired"_s, this, SLOT(watchFired(uint)));
+        auto message = QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s,
+                                                      u"org.freedesktop.DBus"_s, u"NameHasOwner"_s);
+        message << mutter;
+        auto* query = new QDBusPendingCallWatcher(bus.asyncCall(message, 2000), this);
+        connect(query, &QDBusPendingCallWatcher::finished, this, [this, query] {
+            const QDBusPendingReply<bool> reply = *query;
+            query->deleteLater();
+            if (reply.isError() || !reply.value()) return;
+            m_mutter = true;
+            for (const auto& watch : m_watches) mutterAdd(watch.get(), true);
+            emit supportChanged();
+        });
+    }
+    void mutterAdd(Watch* watch, bool idle)
+    {
+        auto message = QDBusMessage::createMethodCall(mutter, mutterPath, mutter,
+                                                      idle ? u"AddIdleWatch"_s : u"AddUserActiveWatch"_s);
+        if (idle) message << qulonglong(watch->ms);
+        auto* query = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 2000), this);
+        connect(query, &QDBusPendingCallWatcher::finished, this, [this, query, watch, owner = watch->owner, idle] {
+            const QDBusPendingReply<uint> reply = *query;
+            query->deleteLater();
+            if (reply.isError()) return;
+            const bool alive = owner && std::ranges::find(m_watches, watch, &std::unique_ptr<Watch>::get) != m_watches.end();
+            if (!alive) return mutterRemove(reply.value());
+            (idle ? watch->idleId : watch->activeId) = reply.value();
+        });
+    }
+    static void mutterRemove(uint id)
+    {
+        if (!id) return;
+        auto message = QDBusMessage::createMethodCall(mutter, mutterPath, mutter, u"RemoveWatch"_s);
+        message << id;
+        QDBusConnection::sessionBus().send(message);
+    }
+    void queryGnomeLock()
+    {
+        auto message = QDBusMessage::createMethodCall(gnomeSaver, u"/org/gnome/ScreenSaver"_s, gnomeSaver, u"GetActive"_s);
+        auto* query = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 2000), this);
+        connect(query, &QDBusPendingCallWatcher::finished, this, [this, query] {
+            const QDBusPendingReply<bool> reply = *query;
+            query->deleteLater();
+            if (!reply.isError()) setLocked(reply.value());
+        });
+    }
 
     void watchLogind(const SessionOptions& options)
     {
@@ -264,6 +344,7 @@ private:
     quint32 m_features = 0;
     std::atomic<bool> m_locked {false};
     bool m_sleep = false;
+    bool m_gnome = false, m_mutter = false;
     wl_display* m_display = nullptr;
     wl_registry* m_registry = nullptr;
     wl_seat* m_seat = nullptr;
