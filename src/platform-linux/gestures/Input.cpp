@@ -1,6 +1,7 @@
 #include "Input.h"
 #include "Mouse.h"
 #include "Devices.h"
+#include "Grant.h"
 #include <QDBusContext>
 #include <QDBusPendingReply>
 #include <QDBusReply>
@@ -59,7 +60,10 @@ public:
     QByteArray wire;
     std::array<uint32_t,KEY_CNT> down{};
     QMap<UINT_PTR,QTimer*> timers;
-    QString script,kwin,device;
+    QString script,kwin,device,current;
+    bool remembered=false,reconnecting=false;
+    std::deque<int64_t> attempts;
+    QTimer again;
     bool ready=false,tracking=false,accepted=false,closing=false,reported=false;
     uint64_t verified=0,waitingSince=0,lastSample=0;
     MoveRequest drag;
@@ -99,13 +103,15 @@ public:
         } else pulse=-1;
         beat.setInterval(55);
         connect(&beat,&QTimer::timeout,this,[this]{ping();verify();});
+        again.setSingleShot(true);
+        connect(&again,&QTimer::timeout,this,[this]{reconnect();});
         tail.setSingleShot(true);
         tail.setTimerType(Qt::PreciseTimer);
         connect(&tail,&QTimer::timeout,this,[this]{finishTail();});
         connect(&helper,&QProcess::readyReadStandardOutput,this,[this]{wire+=helper.readAllStandardOutput();receive();});
         connect(&helper,&QProcess::readyReadStandardError,this,[this]{helper.readAllStandardError();});
         connect(&helper,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){if (e==QProcess::FailedToStart) stopped(127);});
-        connect(&helper,&QProcess::finished,this,[this](int status){stopped(status);});
+        connect(&helper,&QProcess::finished,this,[this](int status,QProcess::ExitStatus how){stopped(status,how==QProcess::CrashExit);});
     }
     ~Hook() override
     {
@@ -127,15 +133,68 @@ public:
         hooks.reset();
         cancel();
     }
-    void stopped(int status)
+    // 记录仍与所选鼠标和已装助手吻合时返回免密启动要带的摘要。
+    std::string grantToken(const std::string& id) const
+    {
+        const auto record=mouse::grant::recorded({},getuid());
+        if (!record || record->device!=id || record->helper!=mouse::grant::fileDigest(mouse::grant::helperPath)) return {};
+        return mouse::grant::token(getuid(),record->helper,id);
+    }
+    // 本地会话在前台且未锁屏。切走时启动 pkexec 可能匹配不到规则而弹密码框。
+    bool sessionReady() const
+    {
+        QDBusInterface session(u"org.freedesktop.login1"_s,u"/org/freedesktop/login1/session/auto"_s,
+            u"org.freedesktop.login1.Session"_s,QDBusConnection::systemBus());
+        return !shared->locked && session.property("Active").toBool() && !session.property("LockedHint").toBool();
+    }
+    bool scheduleReconnect(int status)
+    {
+        const int delay=mouse::grant::reconnectDelay(attempts,int64_t(GetTickCount64()));
+        if (delay<0) {
+            feedback(u"鼠标转发多次中断（%1），已停止自动重连。请在常规页点击重新连接。"_s.arg(status));
+            return false;
+        }
+        qInfo("Reconnecting the mouse helper in %d ms",delay);
+        again.start(delay);
+        return true;
+    }
+    void reconnect()
+    {
+        if (shared->emergency || current.isEmpty() || helper.state()!=QProcess::NotRunning) return;
+        if (!sessionReady()) {again.start(3000);return;}
+        const auto id=current.toStdString();
+        const auto devices=mouse::enumerate();
+        if (std::ranges::count_if(devices,[&](auto& d){return d.id==id;})!=1) return;
+        // 自动重连只走免密路径，绝不弹密码框。
+        if (grantToken(id).empty()) {
+            feedback(u"记住的授权已失效，没有自动重连。请在常规页点击重新连接。"_s);
+            return;
+        }
+        select(current,true,true);
+    }
+    void stopped(int status,bool crashed=false)
     {
         beat.stop();
         clear();
         untrack();
         if (!closing && !shared->emergency) {
             qWarning("Mouse helper stopped, code %d",status);
-            if (status==9 || status==42)
-                feedback(u"鼠标已离线。插回原鼠标后，请在常规页点击重新连接并重新授权。"_s);
+            if (remembered && (mouse::grant::transient(status,crashed) || (reconnecting && status==43)))
+                scheduleReconnect(status);
+            else if (reconnecting)
+                feedback(u"自动重连鼠标失败（%1）。请在常规页点击重新连接。"_s.arg(status));
+            else if (remembered && (status==mouse::grant::Invalid || status==mouse::grant::Changed || status==127)) {
+                // 免密启动没走通，回到输密码的原方式，只回退这一次。
+                QTimer::singleShot(0,this,[this,id=current]{
+                    if (current!=id || shared->emergency || helper.state()!=QProcess::NotRunning) return;
+                    select(id,false);
+                    if (helper.state()!=QProcess::NotRunning)
+                        feedback(u"记住的授权没有生效，请输入密码授权。可在常规页关闭再打开“记住授权”。"_s);
+                });
+            } else if (status==mouse::grant::Revoked)
+                feedback(u"记住的授权已撤销，鼠标已放开。需要继续使用手势时，请点击重新连接并授权。"_s);
+            else if (status==9 || status==42)
+                feedback(u"鼠标已离线。插回原鼠标后，请在常规页点击重新连接。"_s);
             else if (status==126 || status==127)
                 feedback(u"鼠标助手未获得授权。请确认已安装 pkexec 和 KDE 授权代理，再点击重新连接。"_s);
             else feedback(u"启动或转发鼠标失败（%1）。请检查设备能力、uinput 和当前登录会话，再点击重新连接。"_s.arg(status));
@@ -143,6 +202,7 @@ public:
     }
     void end()
     {
+        again.stop();
         closing=true;
         beat.stop();
         if (helper.state()!=QProcess::NotRunning) {
@@ -155,9 +215,14 @@ public:
         wire.clear();
         closing=false;
     }
-    void select(QString id)
+    void select(QString id,bool useGrant=true,bool automatic=false)
     {
         end();
+        current=id;
+        remembered=false;
+        reconnecting=automatic;
+        // 用户主动发起的连接重新计次。
+        if (!automatic) attempts.clear();
         shared->emergency=false;
         if (id.isEmpty()) {feedback({});return;}
 #ifdef GESTURE_FIXTURE
@@ -194,7 +259,14 @@ public:
 #ifdef GESTURE_FIXTURE
         helper.start(QCoreApplication::applicationDirPath()+u"/gesture_device"_s,QStringList{});
 #else
-        helper.start(u"/usr/bin/pkexec"_s,{u"--disable-internal-agent"_s,assistant,id});
+        QStringList args{u"--disable-internal-agent"_s,assistant,id};
+        if (useGrant && mouse::grant::recorded({},getuid())) {
+            if (const auto token=grantToken(id.toStdString());!token.empty()) {
+                remembered=true;
+                args={u"--disable-internal-agent"_s,assistant,u"--remembered"_s,QString::fromStdString(token)};
+            } else feedback(u"记住的授权不适用于当前鼠标或助手版本，请输入密码授权。需要免密时，请在常规页重新打开“记住授权”。"_s);
+        }
+        helper.start(u"/usr/bin/pkexec"_s,args);
 #endif
         beat.start();
     }

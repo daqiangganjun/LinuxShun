@@ -1,6 +1,7 @@
 set(PROJECT_SOURCE_DIR "${renamed}")
 file(GLOB own CONFIGURE_DEPENDS "${editor}/qml/*.qml")
-list(APPEND own "${src}/capture-plugin/qml/SettingsSearch.qml" "${CMAKE_CURRENT_SOURCE_DIR}/VolumeStepRow.qml")
+list(APPEND own "${src}/capture-plugin/qml/SettingsSearch.qml" "${CMAKE_CURRENT_SOURCE_DIR}/VolumeStepRow.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/RememberRow.qml")
 # 只在生成副本中补平台选项。
 foreach(name GeneralPage ActionPicker ProgramPicker)
     set(original "${editor}/qml/${name}.qml")
@@ -52,6 +53,7 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
                 }
             }
         }
+        RememberRow { editor: page.editor }
         SettingRow {
             title: qsTr("允许手势按键")
             description: qsTr("Wayland 不让程序直接按键，要系统授权。KDE 的授权窗口叫“远程控制”，这里只在本机按键，别人连不进来。不授权时，按键类动作不执行。")
@@ -101,7 +103,7 @@ qt_add_executable(LinuxShunGesturesEditor ${editor}/EditorMain.cpp ${editor}/Edi
     "${renamed}/src/app/HotkeyRule.h")
 qt_add_qml_module(LinuxShunGesturesEditor URI LinuxShun VERSION 1.0 NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/LinuxShun" QML_FILES ${qml} RESOURCES ${images})
-target_link_libraries(LinuxShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop -l:libudev.so.1)
+target_link_libraries(LinuxShunGesturesEditor PRIVATE gesture_rules wscapture plugin_desktop gesture_grant -l:libudev.so.1)
 winshun_phosphor(LinuxShunGesturesEditor)
 winshun_recorder_keys(LinuxShunGesturesEditor)
 brand_logo(LinuxShunGesturesEditor gestureBrand)
@@ -119,7 +121,7 @@ qt_add_executable(gesture_editor_check EditorCheck.cpp ${edit_sources} "${rename
 # 同一目录里只有一个目标能生成预编译规则。
 qt_add_qml_module(gesture_editor_check URI LinuxShun VERSION 1.0 NO_IMPORT_SCAN NO_CACHEGEN NO_GENERATE_EXTRA_QMLDIRS
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/check/LinuxShun" QML_FILES ${qml} RESOURCES ${images})
-target_link_libraries(gesture_editor_check PRIVATE gesture_rules wscapture plugin_desktop Qt6::Test -l:libudev.so.1)
+target_link_libraries(gesture_editor_check PRIVATE gesture_rules wscapture plugin_desktop gesture_grant Qt6::Test -l:libudev.so.1)
 winshun_phosphor(gesture_editor_check)
 add_test(NAME gesture_editor_load COMMAND gesture_editor_check)
 set_tests_properties(gesture_editor_load PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")

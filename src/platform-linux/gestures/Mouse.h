@@ -59,6 +59,8 @@ public:
 };
 int64_t now();
 bool writeAll(int fd,const void* data,size_t length);
+// 转发进程打开设备之后套上的系统调用白名单。
+bool limitWorker();
 enum class Handoff { Clear, Wait, Offline, Failure };
 struct Endpoint {
     int input,output,commands,reports,monitor;

@@ -31,6 +31,11 @@ class GestureEditor : public QObject {
     Q_PROPERTY(bool pointer READ pointer NOTIFY deviceChanged)
     Q_PROPERTY(bool keyboard READ keyboard NOTIFY deviceChanged)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY deviceChanged)
+    Q_PROPERTY(bool remembered READ remembered NOTIFY deviceChanged)
+    Q_PROPERTY(bool canRemember READ canRemember NOTIFY deviceChanged)
+    Q_PROPERTY(bool rememberStale READ rememberStale NOTIFY deviceChanged)
+    Q_PROPERTY(bool rememberBusy READ rememberBusy NOTIFY deviceChanged)
+    Q_PROPERTY(QString rememberNote READ rememberNote NOTIFY deviceChanged)
 #endif
     Q_PROPERTY(bool chinese READ chinese NOTIFY chineseChanged)
     // Counts every change of the rules: a binding that reads it reads them again.
@@ -75,7 +80,16 @@ public:
     Q_INVOKABLE void enablePointer(bool enabled);
     Q_SIGNAL void retryMouse();
     Q_SIGNAL void deviceChanged();
+    bool remembered() const;
+    bool canRemember() const;
+    bool rememberStale() const;
+    bool rememberBusy() const {return m_rememberBusy;}
+    QString rememberNote() const {return m_rememberNote;}
+    Q_INVOKABLE void setRemember(bool on);
 private:
+    QString rememberToken() const;
+    QString m_rememberNote;
+    bool m_rememberBusy=false;
     QString m_mouse;
     bool m_keyboard=false,m_pointer=false;
 public:

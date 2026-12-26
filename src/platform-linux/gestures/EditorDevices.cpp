@@ -1,5 +1,6 @@
 #include "EditorDevices.h"
 #include "Devices.h"
+#include "Grant.h"
 #include "GestureEditor.h"
 #include <QFileDialog>
 #include <QDir>
@@ -61,8 +62,55 @@ QVariantList GestureEditor::devices() const
             QString::fromStdString(mouse.name+" ("+mouse.node+")")}});
     return result;
 }
+// 当前所选鼠标对应的授权摘要。鼠标不在或助手未安装时为空。
+QString GestureEditor::rememberToken() const
+{
+    if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return {};
+    const auto id=m_mouse.toStdString();
+    const auto list=mouse::enumerate();
+    if (std::ranges::count_if(list,[&](auto& d){return d.id==id;})!=1) return {};
+    return QString::fromStdString(mouse::grant::token(getuid(),mouse::grant::fileDigest(mouse::grant::helperPath),id));
+}
+bool GestureEditor::remembered() const
+{
+    const auto record=mouse::grant::recorded({},getuid());
+    return record && record->device==m_mouse.toStdString() && canRemember()
+        && record->helper==mouse::grant::fileDigest(mouse::grant::helperPath);
+}
+bool GestureEditor::canRemember() const {return !rememberToken().isEmpty();}
+bool GestureEditor::rememberStale() const
+{
+    return mouse::grant::recorded({},getuid()) && !remembered();
+}
+void GestureEditor::setRemember(bool on)
+{
+    if (m_rememberBusy) return;
+    QStringList args{u"--disable-internal-agent"_s,QString::fromLatin1(mouse::grant::helperPath)};
+    if (on) {
+        const auto token=rememberToken();
+        if (token.isEmpty()) return;
+        args<<u"--grant"_s<<token;
+    } else args<<u"--forget"_s;
+    m_rememberNote.clear();
+    m_rememberBusy=true;
+    emit deviceChanged();
+    auto* job=new QProcess(this);
+    auto finish=[this,job,on](int code) {
+        job->deleteLater();
+        m_rememberBusy=false;
+        if (code==126 || code==127) m_rememberNote=on
+            ?tr("没有获得管理员授权，授权没有记住。请确认 KDE 授权代理正在运行后重试。")
+            :tr("没能撤销记住的授权（系统拒绝）。请重试并在弹窗中授权。");
+        else if (code) m_rememberNote=tr("记住授权的操作失败（%1）。请确认所选鼠标在线，且当前是本机的 Wayland 会话。").arg(code);
+        emit deviceChanged();
+    };
+    connect(job,&QProcess::finished,this,[finish](int code,QProcess::ExitStatus status){finish(status==QProcess::NormalExit?code:-1);});
+    connect(job,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError e){if (e==QProcess::FailedToStart) finish(127);});
+    job->start(u"/usr/bin/pkexec"_s,args);
+}
 void GestureEditor::chooseMouse(const QString& id)
 {
+    m_rememberNote.clear();
     m_mouse=id;
     emit deviceChanged();
     emit saveRequested({{u"mouse"_s,id}});

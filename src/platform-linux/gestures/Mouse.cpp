@@ -3,6 +3,11 @@
 #include <time.h>
 #include <poll.h>
 #include <cerrno>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <linux/audit.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -27,6 +32,30 @@ bool writeAll(int fd,const void* data,size_t n)
         p+=r;
     }
     return true;
+}
+bool limitWorker()
+{
+    // 设备打开后不再允许打开路径、执行程序或重新配置虚拟设备。
+    sock_filter filter[]={
+        BPF_STMT(BPF_LD+BPF_W+BPF_ABS,offsetof(seccomp_data,arch)),
+        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,AUDIT_ARCH_X86_64,1,0),
+        BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD+BPF_W+BPF_ABS,offsetof(seccomp_data,nr)),
+#define ALLOW(n) BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,SYS_##n,0,1), BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_ALLOW)
+        ALLOW(read),ALLOW(write),ALLOW(close),ALLOW(poll),ALLOW(sendto),ALLOW(clock_gettime),
+        // 休眠唤醒、冻结解冻后内核用它续上被打断的 poll，缺了助手会以码 4 退出。
+        ALLOW(restart_syscall),
+        ALLOW(exit),ALLOW(exit_group),ALLOW(rt_sigreturn),ALLOW(futex),ALLOW(brk),ALLOW(munmap),
+#undef ALLOW
+        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,SYS_ioctl,0,4),
+        BPF_STMT(BPF_LD+BPF_W+BPF_ABS,offsetof(seccomp_data,args[1])),
+        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,EVIOCGRAB,1,0),
+        BPF_JUMP(BPF_JMP+BPF_JEQ+BPF_K,EVIOCGKEY(sizeof(std::bitset<KEY_CNT>)),0,1),
+        BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET+BPF_K,SECCOMP_RET_ERRNO|EPERM)
+    };
+    sock_fprog program{uint16_t(std::size(filter)),filter};
+    return prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0 && prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&program)==0;
 }
 bool Forwarder::emitButton(int code,int value)
 {

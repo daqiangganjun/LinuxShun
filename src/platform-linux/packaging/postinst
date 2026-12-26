@@ -14,5 +14,12 @@ case "$1" in
             ln -s /usr/share/linuxshun/login.desktop "$entry"
         fi
         rm -f /run/linuxshun.pending
+        # 记住的鼠标授权绑定助手摘要，装了新版要跟着换。应用内更新经 pkexec 安装，这个变量要去掉。
+        # 这一步失败只意味着要重新开启授权，不能让安装失败。
+        helper=/usr/lib/linuxshun/LinuxShunMouse
+        if [ "$1" = configure ] && [ -x "$helper" ]; then
+            env -u PKEXEC_UID "$helper" --refresh ||
+                echo 'LinuxShun: could not refresh the remembered mouse authorization. Turn it on again in the gesture settings.' >&2
+        fi
         ;;
 esac

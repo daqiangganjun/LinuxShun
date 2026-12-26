@@ -319,6 +319,26 @@ void roundtrip(int mode)
     CHECK(waitpid(child,&status,0)==child && WIFEXITED(status));
 }
 }
+// 进程在 poll 里被停住再继续（休眠唤醒、会话冻结同此路径），白名单内不应报错。
+void resumedPoll()
+{
+    int pipes[2];
+    CHECK(!pipe(pipes));
+    auto pid=fork();
+    CHECK(pid>=0);
+    if (!pid) {
+        pollfd p{pipes[0],POLLIN,0};
+        if (!limitWorker()) _exit(2);
+        _exit(poll(&p,1,600)==0?0:1);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    int status=0;
+    CHECK(!kill(pid,SIGSTOP) && waitpid(pid,&status,WUNTRACED)==pid && WIFSTOPPED(status));
+    CHECK(!kill(pid,SIGCONT) && waitpid(pid,&status,0)==pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status)==0);
+    close(pipes[0]);
+    close(pipes[1]);
+}
 int main()
 {
     signal(SIGPIPE,SIG_IGN);
@@ -339,6 +359,7 @@ int main()
     CHECK(supervise(pid,pair[0],[]{return 1;},[=]{return now()+(now()>=jump?7200000:0);})==0);
     close(pair[0]);
     rules();
+    resumedPoll();
     for (int scenario=0;scenario<=14;++scenario) roundtrip(scenario);
     puts("Mouse forwarding, watchdog, disconnect, seat loss, dropped frames and heartbeat tests passed");
 }
