@@ -33,7 +33,8 @@
 #include "SystemTheme.h"
 #include "UiFont.h"
 #include "Unsupported.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QApplication>
 #include <QJsonDocument>
 #include <QMouseEvent>
@@ -43,7 +44,7 @@
 using namespace Qt::StringLiterals;
 namespace ws::captureplugin {
 using namespace capture;
-using Layer = LayerShellQt::Window;
+static desktop::Overlays& overlays() { return desktop::get<desktop::Overlays>(); }
 
 void registerCaptureTypes()
 {
@@ -149,18 +150,19 @@ void configureWindowHooks(CaptureEditor::Hooks& hooks)
         if (!pin && !w->property("pinLayer").toBool())
             return;
         w->setProperty("pinLayer", true);
-        auto* layer = Layer::get(w);
-        layer->setLayer(pin ? Layer::LayerOverlay : Layer::LayerTop);
-        layer->setAnchors(pin ? Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft : Layer::Anchors());
-        layer->setExclusiveZone(-1);
-        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
-        layer->setScope(u"linuxshun-editor"_s);
-        if (!pin)
-            layer->setMargins({});
+        overlays().change(w, [pin](desktop::Role& role) {
+            role.level = pin ? desktop::Role::Overlay : desktop::Role::Top;
+            role.anchors = pin ? Qt::TopEdge | Qt::LeftEdge : Qt::Edges();
+            role.reserve = -1;
+            role.keys = desktop::Role::OnDemand;
+            role.scope = u"linuxshun-editor"_s;
+            if (!pin)
+                role.offset = {};
+        });
     };
     hooks.window.show = [](QQuickWindow* w) {
         if (w->property("pinLayer").toBool())
-            Layer::get(w)->setScreen(w->screen());
+            overlays().change(w, [](desktop::Role&) {}, w->screen());
         w->show();
     };
     hooks.window.nativeRect = [](QQuickWindow* w) {
@@ -168,8 +170,7 @@ void configureWindowHooks(CaptureEditor::Hooks& hooks)
             if (o.screen == w->screen()) {
                 QPoint p = o.pixels.topLeft();
                 if (w->property("pinLayer").toBool()) {
-                    const auto margins = Layer::get(w)->margins();
-                    p += QPoint(margins.left(), margins.top()) * o.scale;
+                    p += overlays().offset(w) * o.scale;
                 }
                 return QRect(p, w->size() * o.scale);
             }
@@ -179,7 +180,7 @@ void configureWindowHooks(CaptureEditor::Hooks& hooks)
     hooks.window.moveTo = [](QQuickWindow* w, QPoint at) {
         const auto out = nearest(currentOutputs(), at);
         const auto pos = (at - out.pixels.topLeft()) / out.scale;
-        Layer::get(w)->setMargins({pos.x(), pos.y(), 0, 0});
+        overlays().change(w, [pos](desktop::Role& role) { role.offset = pos; });
     };
 }
 

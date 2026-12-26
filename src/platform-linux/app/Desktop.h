@@ -53,7 +53,6 @@ namespace ws { bool localSendNeedsUpdate(const plugin::Catalog&); }
 #include <QScreen>
 #include <QThreadPool>
 #include <KStatusNotifierItem>
-#include <LayerShellQt/Window>
 #include <chrono>
 
 namespace ws {

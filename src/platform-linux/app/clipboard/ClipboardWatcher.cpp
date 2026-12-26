@@ -1,7 +1,7 @@
 #include "platform/ClipboardWatcher.h"
 #include "platform/Paster.h"
 #include "Unsupported.h"
-#include "Control.h"
+#include "desktop/common/DataControl.h"
 #include "app/inhibit.h"
 #include <qpa/qplatformwindow_p.h>
 #include "GestureTransfer.h"
@@ -145,7 +145,7 @@ struct ClipboardWatcher::State : QObject {
     zwp_keyboard_shortcuts_inhibit_manager_v1* inhibit=nullptr;
     zwp_keyboard_shortcuts_inhibitor_v1* hold=nullptr;
     org_kde_kwin_keystate* keys = nullptr;
-    uint32_t ext = 0, wlr = 0, version = 1;
+    Globals globals;
     std::unique_ptr<Transfer> transfer;
     QThreadPool readers, writers, encoder;
     QByteArray marker;
@@ -199,17 +199,13 @@ struct ClipboardWatcher::State : QObject {
                 if (!strcmp(name,zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name))
                     self->inhibit=static_cast<zwp_keyboard_shortcuts_inhibit_manager_v1*>(
                         wl_registry_bind(r,id,&zwp_keyboard_shortcuts_inhibit_manager_v1_interface,1));
-                if (!strcmp(name, Ext::interface->name)) self->ext = id;
-                if (!strcmp(name, Wlr::interface->name)) { self->wlr = id; self->version = qMin(v, 2u); }
+                self->globals.add(id,name,v);
                 if (!strcmp(name, wl_seat_interface.name) && !self->seat)
                     self->seat = static_cast<wl_seat*>(wl_registry_bind(r,id,&wl_seat_interface,1));
                 bindHeldKeys(self->keys,r,id,name,v);
             }, [](void*, wl_registry*, uint32_t) {}};
         wl_registry_add_listener(registry, &listener, this);
-        if (wl_display_roundtrip(display) >= 0 && seat) {
-            if (ext) transfer = std::make_unique<Control<Ext,State>>(this, ext, 1);
-            else if (wlr) transfer = std::make_unique<Control<Wlr,State>>(this, wlr, version);
-        }
+        if (wl_display_roundtrip(display) >= 0) transfer = attach(this, globals);
         if (!transfer) { unsupported("ClipboardWatcher: data-control"); return; }
         watcher.m_running = true;
         watcher.m_listening = options.record;
@@ -257,8 +253,11 @@ struct ClipboardWatcher::State : QObject {
         restoreTimer.stop();
         if (ack.isActive()) complete(false);
     }
-    void send(QByteArray data,int fd,bool active)
+    void send(const QByteArray& type,const Formats& formats,int fd,bool current)
     {
+        const auto data=formats.value(type);
+        const bool active=current && (type.startsWith("text/") || type.startsWith("image/") || type=="UTF8_STRING"
+            || type=="application/rtf" || type=="x-special/gnome-copied-files");
         const DWORD requested=active && owns(restoring) && !expires.hasExpired() && paste::isForeground(destination)
             ? serial : 0;
         if (data.isEmpty() || !writers.tryStart([this,data,fd,requested] {
@@ -494,7 +493,7 @@ void ClipboardWatcher::recordHeldNow()
 DWORD ClipboardWatcher::sequence() const { return m_state->serial; }
 QJsonObject ClipboardWatcher::diagnosticStatus() const
 {
-    return {{u"running"_s,running()},{u"listening"_s,listening()},{u"ext"_s,m_state->ext != 0}};
+    return {{u"running"_s,running()},{u"listening"_s,listening()},{u"ext"_s,m_state->globals.ext != 0}};
 }
 void ClipboardWatcher::write(ClipWrite data,std::function<void(std::optional<DWORD>)> done)
 {

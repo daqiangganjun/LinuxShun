@@ -504,7 +504,7 @@ private slots:
             own.image = QImage(90, 70, QImage::Format_ARGB32_Premultiplied);
             own.image.fill(Qt::red);
             own.place(region.topLeft() + QPoint(300, 200), true);
-            own.layer->setLayer(LayerShellQt::Window::LayerOverlay);
+            desktop::get<desktop::Overlays>().change(&own,[](desktop::Role& role) { role.level = desktop::Role::Overlay; });
             own.show();
             QTRY_VERIFY(own.isExposed());
             const QPoint pointer = out.logical.topLeft() + (region.center() - out.pixels.topLeft()) / out.scale;

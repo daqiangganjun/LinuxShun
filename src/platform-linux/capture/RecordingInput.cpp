@@ -3,7 +3,8 @@
 #include "Recorder.h"
 #include "Jobs.h"
 #include "Panels.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
@@ -15,7 +16,7 @@
 
 using namespace Qt::StringLiterals;
 namespace ws::capture::recording {
-using Layer = LayerShellQt::Window;
+static desktop::Overlays& overlays() { return desktop::get<desktop::Overlays>(); }
 QPoint physical(QWindow* window,QPointF at)
 {
     for (const auto& out : currentOutputs()) {
@@ -44,12 +45,12 @@ public:
 };
 void layer(QQuickWindow* w,const QString& scope)
 {
-    auto* l=Layer::get(w);
-    l->setScope(scope);
-    l->setLayer(Layer::LayerOverlay);
-    l->setExclusiveZone(-1);
-    l->setAnchors(Layer::Anchors(Layer::AnchorTop)|Layer::AnchorLeft);
-    l->setScreen(w->screen());
+    overlays().change(w,[&](desktop::Role& role){
+        role.scope=scope;
+        role.level=desktop::Role::Overlay;
+        role.reserve=-1;
+        role.anchors=Qt::TopEdge|Qt::LeftEdge;
+    },w->screen());
 }
 }
 bool watchClicks(QObject* owner,std::shared_ptr<ClickStream> queue)
@@ -95,31 +96,28 @@ void prepareBar(QQuickWindow* w)
     new BarMotion(w);
     layer(w,u"linuxshun-bar"_s);
     w->setProperty("captureBar",true);
-    Layer::get(w)->setKeyboardInteractivity(w->property("recorder").isValid() ?
-        Layer::KeyboardInteractivityOnDemand : Layer::KeyboardInteractivityNone);
+    overlays().change(w,[w](desktop::Role& role){
+        role.keys=w->property("recorder").isValid() ? desktop::Role::OnDemand : desktop::Role::None;
+    });
 }
 void clampBar(QQuickWindow* w)
 {
-    auto* l=Layer::get(w);
-    auto pos=l->margins();
+    auto pos=overlays().offset(w);
     const QSize screen=w->screen()->size();
-    pos.setLeft(qBound(0,pos.left(),qMax(0,screen.width()-w->width())));
-    pos.setTop(qBound(0,pos.top(),qMax(0,screen.height()-w->height())));
-    l->setMargins(pos);
+    pos.setX(qBound(0,pos.x(),qMax(0,screen.width()-w->width())));
+    pos.setY(qBound(0,pos.y(),qMax(0,screen.height()-w->height())));
+    overlays().change(w,[pos](desktop::Role& role){ role.offset=pos; });
 }
 void positionBar(QQuickWindow* w,QScreen* screen,QPoint at)
 {
     w->setScreen(screen);
-    auto* l=Layer::get(w);
-    l->setScreen(screen);
     at-=screen->geometry().topLeft();
-    l->setMargins({at.x(),at.y(),0,0});
+    overlays().change(w,[at](desktop::Role& role){ role.offset=at; },screen);
     clampBar(w);
 }
 QPoint barPosition(QQuickWindow* w)
 {
-    const auto margins=Layer::get(w)->margins();
-    return w->screen()->geometry().topLeft()+QPoint(margins.left(),margins.top());
+    return w->screen()->geometry().topLeft()+overlays().offset(w);
 }
 void prepareInk(QQuickWindow* w)
 {
@@ -129,7 +127,10 @@ void prepareInk(QQuickWindow* w)
 void setPassThrough(QQuickWindow* w,bool pass)
 {
     w->setFlag(Qt::WindowTransparentForInput,pass);
-    Layer::get(w)->setKeyboardInteractivity(pass ? Layer::KeyboardInteractivityNone : Layer::KeyboardInteractivityOnDemand);
+    overlays().change(w,[pass](desktop::Role& role){
+        role.passThrough=pass;
+        role.keys=pass ? desktop::Role::None : desktop::Role::OnDemand;
+    });
     if (w->isVisible()) w->update();
 }
 

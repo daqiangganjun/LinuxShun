@@ -1,5 +1,6 @@
 #include <KGlobalAccel>
 #include "Desktop.h"
+#include <LayerShellQt/Window> // 测试直接核对合成器收到的角色
 #include "desktop/Report.h"
 #include "WebDav.h"
 #include "FileIndex.h"

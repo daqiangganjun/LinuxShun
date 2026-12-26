@@ -282,12 +282,9 @@ foreach(phase load unload)
 endforeach()
 set_tests_properties(capture_memory_load PROPERTIES FIXTURES_SETUP captureReaders)
 set_tests_properties(capture_memory_unload PROPERTIES FIXTURES_REQUIRED captureReaders)
-set(xml "${kde}/usr/share/wayland-protocols/staging/ext-data-control/ext-data-control-v1.xml")
 set(scanner "${kde}/usr/bin/wayland-scanner")
-add_custom_command(OUTPUT control.c control.h
-    COMMAND "${scanner}" client-header "${xml}" control.h
-    COMMAND "${scanner}" private-code "${xml}" control.c DEPENDS "${xml}" "${scanner}" VERBATIM)
-target_sources(wscapture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/control.c" "${CMAKE_CURRENT_BINARY_DIR}/control.h" DataControl.cpp)
+target_sources(wscapture PRIVATE DataControl.cpp)
+target_link_libraries(wscapture PUBLIC desktop_clipboard)
 target_include_directories(wscapture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 # 这两个测试文件的其余部分依赖 Windows 剪贴板和服务命名管道。
@@ -356,6 +353,7 @@ add_library(capture_translation STATIC TranslationService.cpp)
 target_link_libraries(capture_translation PRIVATE translation wscapture)
 target_link_libraries(capture_ui PRIVATE capture_translation)
 target_sources(capture_ui PRIVATE Translation.cpp ScrollPortal.cpp PointerWatch.cpp)
+target_link_libraries(capture_ui PRIVATE desktop_input)
 configure_file(TestFonts.conf.in test-fonts.conf @ONLY)
 set_source_files_properties(${cap}/ScrollStitcher.cpp ${app}/platform/PaddleOcr.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 

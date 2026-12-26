@@ -4,7 +4,8 @@
 #include <QMouseEvent>
 #include <QSurfaceFormat>
 #include "../plugins/Desktop.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QLoggingCategory>
 #include <qpa/qplatformwindow_p.h>
 #include <QtGui/qguiapplication_platform.h>
@@ -78,7 +79,8 @@ public:
     {
         // KWin 给新映射的普通 layer surface 播放缩放入场动画，整屏的轨迹层会因此偏离指针。
         // 屏幕提示类型不参与这些动画。
-        if (!target->interactive) LayerShellQt::Window::get(this)->setScope(u"on-screen-display"_s);
+        if (!target->interactive)
+            ws::desktop::get<ws::desktop::Overlays>().change(this,[](ws::desktop::Role& role){ role.scope=u"on-screen-display"_s; });
         draw=[this](QPainter& painter){painter.drawPicture(offset,picture);};
     }
     ~Layer() override {settle();}

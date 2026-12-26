@@ -14,8 +14,6 @@ function(client_protocol target name xml)
 endfunction()
 
 target_sources(linuxshun PRIVATE ModifierInput.cpp)
-target_sources(linuxshun PRIVATE LayerDrag.cpp)
-client_protocol(linuxshun relative-pointer "${kde}/share/wayland-protocols/unstable/relative-pointer/relative-pointer-unstable-v1.xml")
 winshun_recorder_keys(linuxshun)
 client_protocol(linuxshun keystate "${protocols}/keystate.xml")
 target_link_libraries(linuxshun PRIVATE -l:libwayland-client.so.0)

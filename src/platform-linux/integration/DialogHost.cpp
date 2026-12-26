@@ -8,7 +8,8 @@
 #include "LayerFocus.h"
 #include "SearchEngine.h"
 #include "WorkArea.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <private/qhighdpiscaling_p.h>
@@ -19,13 +20,7 @@ using namespace Qt::StringLiterals;
 namespace ws::integration {
 namespace {
 QPointer<DialogHost> current;
-using Layer = LayerShellQt::Window;
-
-void commit(QWindow* window)
-{
-    auto* native=window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-    if (native && native->surface()) wl_surface_commit(native->surface());
-}
+desktop::Overlays& overlays() { return desktop::get<desktop::Overlays>(); }
 }
 
 QRect workAreaOf(QScreen* screen) { return workarea::relative(screen); }
@@ -37,16 +32,17 @@ void placeDialogBar(QQuickWindow* window,QScreen* screen,const QRect& rect)
         const bool visible=window->isVisible();
         if (visible) window->hide();
         window->setProperty("outputName",screen->name());
-        Layer::get(window)->setScreen(screen);
+        overlays().change(window,[](desktop::Role&){},screen);
         window->setScreen(screen);
         if (visible) window->show();
     }
-    auto* layer=Layer::get(window);
     const auto offset=QHighDpi::toNativeLocalPosition(rect.topLeft()-screen->geometry().topLeft(),window);
-    layer->setMargins({offset.x(),offset.y(),0,0});
     if (window->size()!=rect.size()) window->resize(rect.size());
-    layer->setDesiredSize(QHighDpi::toNativePixels(rect.size(),window));
-    commit(window);
+    overlays().change(window,[&](desktop::Role& role){
+        role.offset=offset;
+        role.size=QHighDpi::toNativePixels(rect.size(),window);
+    });
+    overlays().commit(window);
     window->requestUpdate();
 }
 
@@ -153,10 +149,8 @@ bool DialogHost::createWindow()
     m_window=window;
     window->setProperty("outputName",window->screen()->name());
     applyLayer(window,false);
-    auto* layer=Layer::get(window);
     // 平时不接键盘，映射和换屏都不会抢走对话框的焦点；点到它或双击 Ctrl 时才取。
-    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
-    layer->setActivateOnShow(false);
+    overlays().change(window,[](desktop::Role& role){ role.keys=desktop::Role::None; role.activate=false; });
     window->installEventFilter(this);
     connect(window,&QWindow::activeChanged,this,[this] {
         if (!m_window) return;
@@ -187,11 +181,9 @@ void DialogHost::release()
     m_acquiring.stop();
     if (!m_window) return;
     layerfocus::yield(m_window);
-    auto* layer=Layer::get(m_window);
-    layer->setActivateOnShow(false);
-    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+    overlays().change(m_window,[](desktop::Role& role){ role.activate=false; role.keys=desktop::Role::None; });
     m_window->setProperty("receivedFocus",false);
-    commit(m_window);
+    overlays().commit(m_window);
     m_window->requestUpdate();
 }
 

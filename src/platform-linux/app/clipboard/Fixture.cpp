@@ -22,7 +22,7 @@
 #include <QTimer>
 #include <KGlobalAccel>
 #include "../../RemoteInputFixture.h"
-#include "capture/control.h"
+#include "ext-data.h"
 #include <unistd.h>
 #include <signal.h>
 

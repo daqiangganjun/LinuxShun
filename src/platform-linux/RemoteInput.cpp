@@ -1,5 +1,6 @@
 #include "RemoteInput.h"
 #include "desktop/Select.h"
+#include "desktop/portal/RemoteDesktop.h"
 #include "desktop/Session.h"
 #include <QDBusMessage>
 #include <QDBusPendingReply>
@@ -9,6 +10,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QSocketNotifier>
+#include <QStandardPaths>
 #include <QUuid>
 #include <libei.h>
 #include <xkbcommon/xkbcommon.h>
@@ -19,23 +21,14 @@
 using namespace Qt::StringLiterals;
 namespace ws {
 namespace {
-bool safeFile(const QString& path)
-{
-    struct stat st{};
-    if (lstat(QFile::encodeName(path),&st)) return errno==ENOENT;
-    return S_ISREG(st.st_mode) && st.st_nlink==1 && st.st_uid==getuid() && !(st.st_mode&0077);
-}
 const QString service = u"org.freedesktop.portal.Desktop"_s;
-const QString portal = u"/org/freedesktop/portal/desktop"_s;
+const QString portalPath = u"/org/freedesktop/portal/desktop"_s;
 const QString remote = u"org.freedesktop.portal.RemoteDesktop"_s;
-const QString request = u"org.freedesktop.portal.Request"_s;
-const QString sessionInterface = u"org.freedesktop.portal.Session"_s;
-QString handle() { return u"linuxshun_"_s + QUuid::createUuid().toString(QUuid::Id128); }
-
 }
 RemoteInput::RemoteInput(QObject* parent,QString path,Capability capability,std::function<QString(bool)> problem)
-    : QObject(parent),tokenPath(std::move(path)),pointer(capability==Capability::Pointer),problemText(std::move(problem))
+    : InputInjector(parent),tokenPath(std::move(path)),pointer(capability==Capability::Pointer),problemText(std::move(problem))
 {
+    connect(this,&RemoteInput::failure,this,&desktop::InputInjector::failed);
     timeout.setSingleShot(true);
     connect(&timeout, &QTimer::timeout, this, [this] { failed("timeout"); });
     auto& desktopSession=desktop::get<desktop::Session>();
@@ -44,6 +37,24 @@ RemoteInput::RemoteInput(QObject* parent,QString path,Capability capability,std:
 }
 
 RemoteInput::~RemoteInput() { reset(); }
+desktop::Support RemoteInput::support() const
+{
+    using desktop::State;
+    if (device) return {State::Ready,"ok",{}};
+    static const bool portalPresent=[] {
+        auto call=QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s,u"/org/freedesktop/DBus"_s,
+            u"org.freedesktop.DBus"_s,u"NameHasOwner"_s);
+        call << service;
+        const auto bus=QDBusConnection::sessionBus();
+        if (bus.call(call,QDBus::Block,60).arguments().value(0).toBool()) return true;
+        call=QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s,u"/org/freedesktop/DBus"_s,
+            u"org.freedesktop.DBus"_s,u"ListActivatableNames"_s);
+        return bus.call(call,QDBus::Block,40).arguments().value(0).toStringList().contains(service);
+    }();
+    if (!portalPresent) return {State::Unsupported,"no-portal",u"没有找到远程控制门户，无法模拟按键。"_s};
+    if (!message.isEmpty()) return {State::Failed,"input-failed",message};
+    return {State::NeedsConsent,"consent",u"需要在系统对话框中授权模拟输入。"_s};
+}
 bool RemoteInput::available() const { return device != nullptr; }
 bool RemoteInput::busy() const { return timeout.isActive(); }
 QString RemoteInput::problem() const { return message; }
@@ -61,14 +72,25 @@ void RemoteInput::start(bool on)
     if (on && locked) {reconnect=true;return;}
     message.clear();
     if (!on) {
-        if (QFile::exists(tokenPath) && (!safeFile(tokenPath) || !QFile::remove(tokenPath)))
+        if (QFile::exists(tokenPath) && (!portal::safeToken(tokenPath) || !QFile::remove(tokenPath)))
             message = tr("未能清除输入授权记录，请检查数据目录权限。");
         emit changed();
         return;
     }
     timeout.start(60000);
     emit changed();
-    ask(u"CreateSession"_s, {{u"session_handle_token"_s,handle()}});
+    grant=new portal::RemoteDesktop(this,service,tokenPath,
+        pointer?portal::RemoteDesktop::Pointer:portal::RemoteDesktop::Keyboard);
+    connect(grant,&portal::RemoteDesktop::failed,this,[this](const QString& stage){failed(qPrintable(stage));});
+    connect(grant,&portal::RemoteDesktop::closed,this,[this]{failed("session closed");});
+    connect(grant,&portal::RemoteDesktop::granted,this,[this](bool saved){
+        if (!saved) {
+            message = tr("授权仅在本次运行有效，无法保存凭据。");
+            qWarning("Cannot persist keyboard restore token");
+        }
+        connectEis();
+    });
+    grant->start();
 }
 
 bool RemoteInput::isTerminal(const QString& name)
@@ -189,15 +211,13 @@ void RemoteInput::reset(bool keepSession)
     if (buttons) buttons=ei_device_unref(buttons);
     if (scroll) scroll=ei_device_unref(scroll);
     timeout.stop();
-    if (!path.isEmpty()) {
-        bus.disconnect(service,path,request,u"Response"_s,this,SLOT(response(uint,QVariantMap)));
-        bus.send(QDBusMessage::createMethodCall(service,path,request,u"Close"_s));
-        path.clear();
-    }
-    if (!session.isEmpty() && !keepSession) {
-        bus.disconnect(service,session,sessionInterface,u"Closed"_s,this,SLOT(closed()));
-        bus.send(QDBusMessage::createMethodCall(service,session,sessionInterface,u"Close"_s));
-        session.clear();
+    // keepSession：放弃请求，但会话留着接收撤销通知。撤销授权对象可能正在发信号，延后销毁。
+    if (grant && keepSession) grant->cancelRequest();
+    else if (grant) {
+        grant->disconnect(this);
+        grant->close();
+        grant->deleteLater();
+        grant=nullptr;
     }
     if (notifier) { notifier->setEnabled(false); notifier->deleteLater(); notifier = nullptr; }
     if (device) device = ei_device_unref(device);
@@ -207,11 +227,11 @@ void RemoteInput::reset(bool keepSession)
 void RemoteInput::failed(const char* stage,bool transient)
 {
     qWarning("RemoteDesktop input unavailable at %s", stage);
-    const bool again=transient && retries<2 && safeFile(tokenPath) && QFileInfo::exists(tokenPath);
+    const bool again=transient && retries<2 && portal::safeToken(tokenPath) && QFileInfo::exists(tokenPath);
     // 撤销时 libei 的断线可能比门户 Closed 先到，重连前继续接收撤销通知。
     reset(again);
     reconnect=again;
-    if (!transient && safeFile(tokenPath)) QFile::remove(tokenPath);
+    if (!transient) portal::forgetToken(tokenPath);
     message=problemText(again);
     emit changed();
     emit failure(QString::fromLatin1(stage),message,again);
@@ -223,33 +243,11 @@ void RemoteInput::failed(const char* stage,bool transient)
     }
 }
 
-void RemoteInput::ask(QString step, QVariantMap options)
-{
-    method = step;
-    const auto id = handle();
-    options.insert(u"handle_token"_s,id);
-    path = portal + u"/request/"_s + bus.baseService().mid(1).replace(u'.',u'_') + u'/' + id;
-    if (!bus.connect(service,path,request,u"Response"_s,this,SLOT(response(uint,QVariantMap)))) {
-        failed("subscribe");
-        return;
-    }
-    auto call = QDBusMessage::createMethodCall(service,portal,remote,step);
-    if (!session.isEmpty()) call << QVariant::fromValue(QDBusObjectPath(session));
-    if (step == u"Start") call << QString();
-    call << options;
-    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call),this);
-    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,expected=path] {
-        QDBusPendingReply<QDBusObjectPath> reply = *watcher;
-        watcher->deleteLater();
-        if (path == expected && (reply.isError() || reply.value().path() != expected))
-            failed(qPrintable(method));
-    });
-}
-
 void RemoteInput::connectEis()
 {
-    auto call = QDBusMessage::createMethodCall(service,portal,remote,u"ConnectToEIS"_s);
-    call << QVariant::fromValue(QDBusObjectPath(session)) << QVariantMap{};
+    if (!grant) return;
+    auto call = QDBusMessage::createMethodCall(service,portalPath,remote,u"ConnectToEIS"_s);
+    call << QVariant::fromValue(QDBusObjectPath(grant->session())) << QVariantMap{};
     auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call),this);
     connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,epoch=generation] {
         QDBusPendingReply<QDBusUnixFileDescriptor> reply = *watcher;
@@ -326,36 +324,14 @@ void RemoteInput::lockChanged(bool on)
     emit changed();
     if (!on && reconnect) start(true);
 }
+}
 
-void RemoteInput::closed() { if (!session.isEmpty()) failed("session closed"); }
-void RemoteInput::response(uint status, const QVariantMap& values)
+namespace ws::desktop {
+using namespace Qt::StringLiterals;
+std::unique_ptr<InputInjector> makePortalInput()
 {
-    bus.disconnect(service,path,request,u"Response"_s,this,SLOT(response(uint,QVariantMap)));
-    path.clear();
-    if (status) { failed(qPrintable(method)); return; }
-    if (method == u"CreateSession") {
-        session = values.value(u"session_handle"_s).toString();
-        if (!session.startsWith(portal + u"/session/"_s)) { session.clear(); failed("session handle"); return; }
-        bus.connect(service,session,sessionInterface,u"Closed"_s,this,SLOT(closed()));
-        QVariantMap opts{{u"types"_s,pointer?2u:1u},{u"persist_mode"_s,2u}};
-        QFile token(tokenPath);
-        if (safeFile(tokenPath) && token.open(QIODevice::ReadOnly) && token.size() <= 4096)
-            opts.insert(u"restore_token"_s,QString::fromUtf8(token.readAll()));
-        ask(u"SelectDevices"_s,opts);
-    } else if (method == u"SelectDevices") ask(u"Start"_s,{});
-    else {
-        if (!(values.value(u"devices"_s).toUInt() & (pointer?2u:1u))) { failed("keyboard denied"); return; }
-        const auto bytes = values.value(u"restore_token"_s).toString().toUtf8();
-        if (!bytes.isEmpty() && bytes.size() <= 4096) {
-            QSaveFile token(tokenPath);
-            if (!safeFile(tokenPath) || !token.open(QIODevice::WriteOnly)
-                || !token.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
-                || token.write(bytes) != bytes.size() || !token.commit()) {
-                message = tr("授权仅在本次运行有效，无法保存凭据。");
-                qWarning("Cannot persist keyboard restore token");
-            }
-        } else if (safeFile(tokenPath)) QFile::remove(tokenPath);
-        connectEis();
-    }
+    const auto token=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+u"/input-token"_s;
+    return std::make_unique<ws::RemoteInput>(nullptr,token,ws::RemoteInput::Capability::Keyboard,
+        [](bool) { return u"键盘授权不可用，请重新授权。"_s; });
 }
 }

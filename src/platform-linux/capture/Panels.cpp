@@ -9,7 +9,8 @@
 #include "CaptureFormula.h"
 #include "LineHost.h"
 #include "platform/OcrPackage.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QQuickItem>
 #include <QFileDialog>
 #include <QKeyEvent>
@@ -18,7 +19,7 @@
 
 namespace ws::captureplugin {
 using namespace Qt::StringLiterals;
-using Layer = LayerShellQt::Window;
+static desktop::Overlays& overlays() { return desktop::get<desktop::Overlays>(); }
 
 static void positionPanel(QQuickWindow* window, QPoint origin)
 {
@@ -30,33 +31,29 @@ static void positionPanel(QQuickWindow* window, QPoint origin)
         origin = work.topLeft() + QPoint((work.width()-window->width())/2, (work.height()-window->height())/2);
     origin.setX(qBound(work.left(), origin.x(), qMax(work.left(), work.right()+1-window->width())));
     origin.setY(qBound(work.top(), origin.y(), qMax(work.top(), work.bottom()+1-window->height())));
-    auto* layer = Layer::get(window);
-    layer->setMargins({origin.x(),origin.y(),0,0});
+    overlays().change(window,[origin](desktop::Role& role){ role.offset=origin; });
 }
 
 static void showPanelAt(QQuickWindow* window, QScreen* screen, QPoint origin, bool passive, bool center)
 {
-    auto* layer = Layer::get(window);
     if (!window->property("capturePanel").toBool()) {
-        const auto keepVisible = [window, layer] {
-            const auto margins = layer->margins();
-            positionPanel(window, {margins.left(),margins.top()});
-        };
+        const auto keepVisible = [window] { positionPanel(window, overlays().offset(window)); };
         QObject::connect(window, &QWindow::widthChanged, window, keepVisible);
         QObject::connect(window, &QWindow::heightChanged, window, keepVisible);
     }
-    const bool remap = window->isVisible() && layer->screen() != screen;
+    const bool remap = window->isVisible() && window->screen() != screen;
     if (remap) window->hide();
     window->setProperty("capturePanel", true);
     window->setProperty("fileOcr", center);
     window->setProperty("centerFileOcr", center);
-    layer->setScreen(screen);
     window->setScreen(screen);
-    layer->setScope(u"linuxshun-panel"_s);
-    layer->setExclusiveZone(center ? 0 : -1);
-    layer->setLayer(Layer::LayerOverlay);
-    layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
-    layer->setKeyboardInteractivity(passive ? Layer::KeyboardInteractivityNone : Layer::KeyboardInteractivityOnDemand);
+    overlays().change(window,[&](desktop::Role& role){
+        role.scope = u"linuxshun-panel"_s;
+        role.reserve = center ? 0 : -1;
+        role.level = desktop::Role::Overlay;
+        role.anchors = Qt::TopEdge | Qt::LeftEdge;
+        role.keys = passive ? desktop::Role::None : desktop::Role::OnDemand;
+    },screen);
     positionPanel(window,origin);
     if (remap) window->show();
 }
@@ -65,8 +62,8 @@ void placeFileOcr(QQuickWindow* window)
 {
     // 文件没有屏幕选区，采用上游 placeBeside 无可用侧边时的居中规则。
     if (auto* screen = kwinActiveOutput()) {
-        workarea::observe(screen);
-        workarea::settle();
+        overlays().watchWorkArea(screen);
+        overlays().settle();
         showPanelAt(window,screen,{},false,true);
     }
 }
@@ -80,15 +77,14 @@ QRect panelRect(QQuickWindow* window)
 {
     for (const auto& output : capture::currentOutputs()) {
         if (window->screen() == output.screen) {
-            auto margins = Layer::get(window)->margins();
-            return output.fromLogical({output.logical.topLeft() + QPoint(margins.left(), margins.top()), window->size()});
+            return output.fromLogical({output.logical.topLeft() + overlays().offset(window), window->size()});
         }
     }
     return {};
 }
 
-void lowerPanel(QQuickWindow* w) { Layer::get(w)->setLayer(Layer::LayerBottom); }
-void raisePanel(QQuickWindow* w) { Layer::get(w)->setLayer(Layer::LayerOverlay); }
+void lowerPanel(QQuickWindow* w) { overlays().change(w,[](desktop::Role& role){ role.level=desktop::Role::Below; }); }
+void raisePanel(QQuickWindow* w) { overlays().change(w,[](desktop::Role& role){ role.level=desktop::Role::Overlay; }); }
 
 void watchBubble(QQuickWindow* window, std::function<void()> close)
 {

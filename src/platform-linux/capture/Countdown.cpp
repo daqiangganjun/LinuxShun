@@ -9,8 +9,11 @@ class Countdown : public LayerImage {
 public:
     explicit Countdown(std::function<void()> cancel) : LayerImage(true), cancel(std::move(cancel))
     {
-        layer->setScope(QStringLiteral("linuxshun-countdown"));
-        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+        if (layered)
+            desktop::get<desktop::Overlays>().change(this, [](desktop::Role& role) {
+                role.scope = QStringLiteral("linuxshun-countdown");
+                role.keys = desktop::Role::OnDemand;
+            });
     }
     void mousePressEvent(QMouseEvent*) override { cancel(); }
     void keyPressEvent(QKeyEvent* event) override { if (event->key() == Qt::Key_Escape) cancel(); }

@@ -23,6 +23,8 @@
  "could not"},
 {"请从 Win顺 主程序搜索",
  "Search from the main LinuxShun app"},
+{"当前会话不支持屏幕截图，请在 Wayland 桌面会话中使用。",
+ "This session does not support screen capture. Use a Wayland desktop session."},
 {"截图合成失败，请从草稿或历史恢复",
  "Cannot compose the capture. Restore it from drafts or history."},
 {"输出失败，已保留贴图。按 E 继续编辑或另存为。",

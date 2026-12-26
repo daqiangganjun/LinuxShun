@@ -16,7 +16,8 @@
 #include "PinImage.h"
 #include "Phosphor.h"
 #include "SystemTheme.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QApplication>
 #include <QFileDialog>
 #include <QImageReader>
@@ -70,7 +71,6 @@ int popupMenu(HWND owner, const std::vector<MenuItem>& items, POINT at, std::fun
 {
     QMenu menu;
     populate(menu, items);
-    using Layer = LayerShellQt::Window;
     menu.setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     menu.winId();
     const QPoint point(int(at.x), int(at.y));
@@ -79,14 +79,14 @@ int popupMenu(HWND owner, const std::vector<MenuItem>& items, POINT at, std::fun
     auto offset = (point - output.pixels.topLeft()) / output.scale;
     offset.setX(qBound(0, offset.x(), output.logical.width() - size.width()));
     offset.setY(qBound(0, offset.y(), output.logical.height() - size.height()));
-    auto* layer = Layer::get(menu.windowHandle());
-    layer->setScope(u"linuxshun-pin-menu"_s);
-    layer->setScreen(output.screen);
-    layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
-    layer->setMargins({offset.x(), offset.y(), 0, 0});
-    layer->setLayer(Layer::LayerOverlay);
-    layer->setExclusiveZone(-1);
-    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+    desktop::get<desktop::Overlays>().change(menu.windowHandle(), [&](desktop::Role& role) {
+        role.scope = u"linuxshun-pin-menu"_s;
+        role.anchors = Qt::TopEdge | Qt::LeftEdge;
+        role.offset = offset;
+        role.level = desktop::Role::Overlay;
+        role.reserve = -1;
+        role.keys = desktop::Role::OnDemand;
+    }, output.screen);
     if (shown)
         QObject::connect(&menu, &QMenu::aboutToShow, std::move(shown));
     QObject::connect(reinterpret_cast<QWindow*>(owner), &QWindow::visibleChanged, &menu,

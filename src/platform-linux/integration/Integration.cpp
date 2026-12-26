@@ -7,6 +7,8 @@
 #include "DialogHost.h"
 #include "IndexService.h"
 #include "FocusShortcut.h"
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include "Desktop.h"
 #include "DesktopSearch.h"
 #include "DialogBarSuggestions.h"
@@ -578,7 +580,8 @@ public:
     {
         menu->setFlag(Qt::WindowDoesNotAcceptFocus,false);
         applyLayer(menu,true);
-        LayerShellQt::Window::get(menu)->setAnchors({});
+        // 不锚定任何边即居中。
+        desktop::get<desktop::Overlays>().change(menu,[](desktop::Role& role){ role.anchors={}; });
         menu->show();
     }
     Q_INVOKABLE void hideColumn(QQuickWindow* menu) { menu->hide(); }

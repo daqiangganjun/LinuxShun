@@ -4,7 +4,8 @@
 #include "FontFile.h"
 #include "../BundledFont.h"
 #include "platform/WindowEffects.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QQuickWindow>
@@ -33,17 +34,17 @@ bool WindowFrame::eventFilter(QObject* watched, QEvent* event)
         emit pointerChanged();
     }
     if (m_window && m_window->property("capturePanel").toBool()) {
-        auto* layer = LayerShellQt::Window::get(m_window);
+        auto& overlays = desktop::get<desktop::Overlays>();
         if (event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::UngrabMouse)
             m_window->setProperty("movingPanel", false);
         if (event->type() == QEvent::MouseMove && m_window->property("movingPanel").toBool()) {
             auto delta = static_cast<QMouseEvent*>(event)->position().toPoint() - m_window->property("panelStart").toPoint();
             const auto area = m_window->screen()->geometry();
             m_window->setProperty("centerFileOcr", false);
-            auto pos = layer->margins();
-            pos.setLeft(std::clamp(pos.left() + delta.x(), 0, std::max(0, area.width() - m_window->width())));
-            pos.setTop(std::clamp(pos.top() + delta.y(), 0, std::max(0, area.height() - m_window->height())));
-            layer->setMargins(pos);
+            auto pos = overlays.offset(m_window);
+            pos.setX(std::clamp(pos.x() + delta.x(), 0, std::max(0, area.width() - m_window->width())));
+            pos.setY(std::clamp(pos.y() + delta.y(), 0, std::max(0, area.height() - m_window->height())));
+            overlays.change(m_window, [pos](desktop::Role& role) { role.offset = pos; });
             return true;
         }
     }

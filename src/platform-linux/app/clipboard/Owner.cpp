@@ -1,4 +1,4 @@
-#include "Control.h"
+#include "desktop/common/DataControl.h"
 #include "ExportLease.h"
 #include <QCoreApplication>
 #include <QDataStream>
@@ -14,7 +14,7 @@ struct Owner {
     wl_display* display=nullptr;
     wl_registry* registry=nullptr;
     wl_seat* seat=nullptr;
-    uint32_t ext=0,wlr=0,version=1;
+    Globals known;
     std::unique_ptr<Transfer> transfer;
     QThreadPool pool;
     bool done=false;
@@ -22,8 +22,9 @@ struct Owner {
     void cancelled() { done=true; }
     void selection() {}
     void lateFormat() {}
-    void send(QByteArray bytes,int fd,bool)
+    void send(const QByteArray& type,const Formats& data,int fd,bool)
     {
+        const auto bytes=data.value(type);
         if (bytes.isEmpty() || !pool.tryStart([fd,bytes]{transmit(fd,bytes);})) ::close(fd);
     }
     bool start(const QByteArray& marker,Formats data)
@@ -35,15 +36,13 @@ struct Owner {
         static const wl_registry_listener globals {
             [](void* ptr,wl_registry* r,uint32_t id,const char* name,uint32_t v) {
                 auto& self=*static_cast<Owner*>(ptr);
-                if (!strcmp(name,Ext::interface->name)) self.ext=id;
-                if (!strcmp(name,Wlr::interface->name)) {self.wlr=id;self.version=qMin(v,2u);}
+                self.known.add(id,name,v);
                 if (!strcmp(name,wl_seat_interface.name) && !self.seat)
                     self.seat=static_cast<wl_seat*>(wl_registry_bind(r,id,&wl_seat_interface,1));
             },[](void*,wl_registry*,uint32_t) {}};
         wl_registry_add_listener(registry,&globals,this);
-        if (wl_display_roundtrip(display)<0 || !seat) return false;
-        if (ext) transfer=std::make_unique<Control<Ext,Owner>>(this,ext,1);
-        else if (wlr) transfer=std::make_unique<Control<Wlr,Owner>>(this,wlr,version);
+        if (wl_display_roundtrip(display)<0) return false;
+        transfer=attach(this,known);
         if (!transfer || wl_display_roundtrip(display)<0 || !transfer->types.contains(marker)) return false;
         const auto token="application/x-linuxshun-"+QUuid::createUuid().toByteArray(QUuid::Id128);
         data.insert(token,"1");

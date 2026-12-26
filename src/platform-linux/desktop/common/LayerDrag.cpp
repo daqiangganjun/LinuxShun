@@ -1,5 +1,5 @@
 #include "LayerDrag.h"
-#include "app/relative-pointer.h"
+#include "relative-pointer.h"
 #include <QGuiApplication>
 #include <QPointer>
 #include <QScreen>
@@ -120,7 +120,7 @@ zwp_relative_pointer_manager_v1* bindManager(wl_display* display)
 }
 }
 
-void prepare()
+static void prepare()
 {
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
     // 启动时 seat 上可能还没有指针设备，拔插鼠标后旧对象也失效，所以每次按 Qt 当前的指针核对。
@@ -139,7 +139,8 @@ void prepare()
     zwp_relative_pointer_v1_add_listener(state.relative, &relativeListener, nullptr);
 }
 
-void follow(QWindow* window, QPointF press, std::function<void()> step)
+static bool following(const QWindow* window);
+static void follow(QWindow* window, QPointF press, std::function<void()> step)
 {
     if (!state.relative || !window || !window->screen() || following(window)) return;
     const auto margins = LayerShellQt::Window::get(window)->margins();
@@ -150,12 +151,29 @@ void follow(QWindow* window, QPointF press, std::function<void()> step)
     state.step = std::move(step);
     if (state.moved) report();
 }
-bool following(const QWindow* window) { return state.step && state.window == window; }
-std::optional<QPointF> travel()
+static bool following(const QWindow* window) { return state.step && state.window == window; }
+static std::optional<QPointF> travel()
 {
     if (!state.moved || !state.window) return std::nullopt;
     return state.at - state.start;
 }
-QPointF pointer() { return state.at; }
-void stop() { state.step = {}; state.window = nullptr; }
+static QPointF pointer() { return state.at; }
+static void stop() { state.step = {}; state.window = nullptr; }
+
+desktop::DragTracking& tracking()
+{
+    struct Tracking final : desktop::DragTracking {
+        void prepare() override { layerdrag::prepare(); }
+        void follow(QWindow* window, QPointF press, std::function<void()> step) override
+        {
+            layerdrag::follow(window, press, std::move(step));
+        }
+        bool following(const QWindow* window) const override { return layerdrag::following(window); }
+        std::optional<QPointF> travel() const override { return layerdrag::travel(); }
+        QPointF pointer() const override { return layerdrag::pointer(); }
+        void stop() override { layerdrag::stop(); }
+    };
+    static Tracking instance;
+    return instance;
+}
 }

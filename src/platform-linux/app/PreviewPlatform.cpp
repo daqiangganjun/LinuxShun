@@ -4,7 +4,8 @@
 #include "platform/FileTypeName.h"
 #include "DocExtractor.h"
 #include "ThumbnailHost.h"
-#include <LayerShellQt/Window>
+#include "desktop/Overlays.h"
+#include "desktop/Select.h"
 #include <private/qhighdpiscaling_p.h>
 #include <QImageReader>
 #include <QMimeDatabase>
@@ -66,8 +67,7 @@ QRect linuxLauncherArea(QWindow* window)
 {
     if (!window || !window->isVisible()) return {};
     if (!window->property("layerWindow").toBool()) return window->geometry();
-    const auto m=LayerShellQt::Window::get(window)->margins();
-    const auto offset=QHighDpi::fromNativeLocalPosition(QPoint(m.left(),m.top()),window);
+    const auto offset=QHighDpi::fromNativeLocalPosition(desktop::get<desktop::Overlays>().offset(window),window);
     return {window->screen()->geometry().topLeft()+offset,window->size()};
 }
 void placeLinuxPreview(QWindow* window,QWindow* owner,QRect area,bool standalone)
@@ -75,21 +75,23 @@ void placeLinuxPreview(QWindow* window,QWindow* owner,QRect area,bool standalone
     if (!area.isValid()) return;
     if (window->property("dragPoint").isValid()) return;
     window->setProperty("userResize",false);
-    if (standalone || QGuiApplication::platformName()!=u"wayland") {window->setGeometry(area);return;}
-    using Layer=LayerShellQt::Window;
+    auto& overlays=desktop::get<desktop::Overlays>();
+    if (standalone || QGuiApplication::platformName()!=u"wayland" || !(overlays.features() & desktop::Overlays::Position)) {
+        window->setGeometry(area);
+        return;
+    }
     auto* screen=owner ? owner->screen() : window->screen();
-    auto* layer=Layer::get(window);
     window->setProperty("previewLayer",true);
-    layer->setScope(u"linuxshun-preview"_s);
-    layer->setLayer(Layer::LayerOverlay);
-    layer->setActivateOnShow(false);
-    layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
-    layer->setAnchors(Layer::Anchors(Layer::AnchorTop)|Layer::AnchorLeft);
-    layer->setExclusiveZone(owner && owner->property("layerWindow").toBool() ? Layer::get(owner)->exclusionZone() : -1);
-    layer->setScreen(screen);
-    const auto point=QHighDpi::toNativeLocalPosition(area.topLeft()-screen->geometry().topLeft(),window);
-    layer->setMargins(QMargins(point.x(),point.y(),0,0));
-    layer->setDesiredSize(QHighDpi::toNativePixels(area.size(),window));
+    auto role=overlays.role(window);
+    role.scope=u"linuxshun-preview"_s;
+    role.level=desktop::Role::Overlay;
+    role.activate=false;
+    role.keys=desktop::Role::None;
+    role.anchors=Qt::TopEdge|Qt::LeftEdge;
+    role.reserve=owner && owner->property("layerWindow").toBool() ? overlays.role(owner).reserve : -1;
+    role.offset=QHighDpi::toNativeLocalPosition(area.topLeft()-screen->geometry().topLeft(),window);
+    role.size=QHighDpi::toNativePixels(area.size(),window);
+    overlays.apply(window,screen,role);
     window->resize(area.size());
     window->requestUpdate();
 }
