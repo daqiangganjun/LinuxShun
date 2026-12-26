@@ -321,6 +321,10 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
 
     gallery::Fetched firstValidList;
     signing::Verdict lastVerdict {false, {}, u"no signature file"_s};
+#ifdef __linux__
+    bool signatureUnreachable = false;
+    const QString unanswered = lastVerdict.why;
+#endif
     for (qsizetype i = 0; i < listUrls.size(); ++i) {
         QElapsedTimer timer;
         timer.start();
@@ -335,7 +339,15 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
         }
         if (firstValidList.body.isEmpty())
             firstValidList = list;
+#ifdef __linux__
+        // The list came but its signature did not: most likely the network, so ask once more.
+        gallery::Fetched sig = web(sigUrls[i], signing::kMaxSignatureBytes + 1, {});
+        if (sig.status != 200 && sig.status != 404)
+            sig = web(sigUrls[i], signing::kMaxSignatureBytes + 1, {});
+        signatureUnreachable = signatureUnreachable || (sig.status != 200 && sig.status != 404);
+#else
         const gallery::Fetched sig = web(sigUrls[i], signing::kMaxSignatureBytes + 1, {});
+#endif
         if (!fetchedOk(sig, signing::kMaxSignatureBytes) || !isSignature(sig.body)) {
             noteFailure(sigUrls[i], u"signature missing or invalid (status %1, error %2)"_s.arg(sig.status).arg(sig.error),
                 sig.body.size(), timer.elapsed());
@@ -356,6 +368,11 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
         noteFailure(listUrls[i], u"signature mismatch"_s, list.body.size(), timer.elapsed());
     }
     record(-1, 0, 0);
+#ifdef __linux__
+    // No signature was wrong, one just never arrived: a network problem, not a bad list.
+    if (signatureUnreachable && lastVerdict.why == unanswered)
+        firstValidList.body.clear();
+#endif
     if (firstValidList.body.isEmpty()) {
         out.why = u"the list could not be fetched"_s;
         return out;

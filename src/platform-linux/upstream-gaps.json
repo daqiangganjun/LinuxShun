@@ -14779,6 +14779,18 @@
       "4fljTw=="
     ]
   },
+  "src/plugin/Updates.cpp": {
+    "ranges": [
+      [
+        349,
+        349
+      ]
+    ],
+    "sha256": "3a292825b883974b8a3913624afeda996495f4916c9f9d5a54931a7c25439a5f",
+    "lines": [
+      "Jrfe6Q=="
+    ]
+  },
   "src/plugin/ZeroCode.cpp": {
     "ranges": [
       [

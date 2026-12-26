@@ -223,6 +223,35 @@ private slots:
         QVERIFY(scanned().official);
     }
 
+    // 列表到了而签名没到是网络问题：重试一次，仍不行就不交出列表，界面才会说网络而不是签名不对。
+    void lostSignatureIsANetworkProblem()
+    {
+        const QByteArray list = R"({"schema":1,"generated":"2026-01-01T00:00:00Z","plugins":[]})";
+        const auto source = u"https://example.invalid/index.json"_s;
+        int asked = 0, lost = 0;
+        long status = 0;
+        const gallery::Fetcher web = [&](const QString& url, qint64, const gallery::Progress&) {
+            gallery::Fetched got;
+            if (!url.endsWith(u".sig")) { got.status = 200; got.body = list; return got; }
+            ++asked;
+            if (lost-- > 0) { got.error = 12002; return got; }
+            got.status = status;
+            if (status == 200) got.body = R"({"schema":1,"file":"index.json","signatures":[{"key":"nobody","algorithm":"ecdsa-p256-sha256","signature":"AAAA"}]})";
+            return got;
+        };
+        lost = 9;
+        auto result = updates::fetchSigned(source, web, signing::indexKeys());
+        QVERIFY(!result.trusted && result.list.body.isEmpty());
+        QCOMPARE(asked, 2);
+        status = 404;
+        lost = 0;
+        result = updates::fetchSigned(source, web, signing::indexKeys());
+        QVERIFY(!result.trusted && result.list.body == list); // 真的没有签名
+        status = 200;
+        lost = 1;
+        result = updates::fetchSigned(source, web, signing::indexKeys());
+        QVERIFY(!result.trusted && result.list.body == list); // 重试拿到了，但签名不对
+    }
     void uninstall()
     {
         QVERIFY(QFileInfo::exists(entryFile()));
