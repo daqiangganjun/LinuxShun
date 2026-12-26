@@ -2,14 +2,14 @@
 #include "Ui.h"
 #include "Layout.h"
 #include "Unsupported.h"
-#include "break-idle.h"
+#include "desktop/Select.h"
+#include "desktop/Session.h"
 #include <QDBusConnection>
 #include <QDBusReply>
 #include <QRadialGradient>
 #include <map>
 #include <QMouseEvent>
 #include <QTimer>
-#include <wayland-client.h>
 
 using namespace Qt::StringLiterals;
 using namespace ws::plugins;
@@ -31,44 +31,6 @@ QFont fontOf(int size)
     font.setPixelSize(qMax(1,size));
     return font;
 }
-class Idle {
-    wl_registry* registry = nullptr;
-    wl_seat* seat = nullptr;
-    ext_idle_notifier_v1* notifier = nullptr;
-    ext_idle_notification_v1* observer = nullptr;
-    qint64 since = 0;
-public:
-    Idle()
-    {
-        auto* app = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-        if (!app) return;
-        registry = wl_display_get_registry(app->display());
-        static const wl_registry_listener globals {
-            [](void* p, wl_registry* reg, uint32_t id, const char* name, uint32_t v) {
-                auto& s = *static_cast<Idle*>(p);
-                if (!strcmp(name,"wl_seat") && !s.seat)
-                    s.seat = static_cast<wl_seat*>(wl_registry_bind(reg,id,&wl_seat_interface,1));
-                if (!strcmp(name,"ext_idle_notifier_v1"))
-                    s.notifier = static_cast<ext_idle_notifier_v1*>(wl_registry_bind(reg,id,&ext_idle_notifier_v1_interface,qMin(v,2u)));
-            }, [](void*,wl_registry*,uint32_t){}};
-        wl_registry_add_listener(registry,&globals,this);
-        wl_display_roundtrip(app->display());
-        if (!seat || !notifier) { unsupported("Wayland idle notifications"); return; }
-        static constexpr ext_idle_notification_v1_listener events {
-            [](void* p,auto*) { static_cast<Idle*>(p)->since = Core::now()-1000; },
-            [](void* p,auto*) { static_cast<Idle*>(p)->since = 0; }};
-        observer = ext_idle_notifier_v1_get_idle_notification(notifier,1000,seat);
-        ext_idle_notification_v1_add_listener(observer,&events,this);
-    }
-    qint64 elapsed() const { return since ? Core::now()-since : 0; }
-    ~Idle()
-    {
-        if (observer) ext_idle_notification_v1_destroy(observer);
-        if (notifier) ext_idle_notifier_v1_destroy(notifier);
-        if (seat) wl_seat_destroy(seat);
-        if (registry) wl_registry_destroy(registry);
-    }
-};
 using Buttons = std::vector<std::pair<int,std::wstring>>;
 class Screen : public Layer {
 public:
@@ -101,12 +63,12 @@ class Reminder final : public QObject {
     bool m_zh = true, m_light = true, m_locked = false, m_quiet = false, m_escDown = false;
     qint64 m_quietAt = -1000, m_tickedAt = 0, m_escSince = 0, lockedAt = 0;
     Look m_look;
-    Idle idle;
+    qint64 idleSince = 0;
     QTimer timer;
     std::unique_ptr<Screen> pill;
     std::map<QScreen*,std::unique_ptr<Screen>> screens;
     bool inhibited = false;
-    qint64 idleMs() const { return idle.elapsed(); }
+    qint64 idleMs() const { return idleSince ? Core::now()-idleSince : 0; }
     bool quietTime()
     {
         auto request = QDBusMessage::createMethodCall(u"org.freedesktop.Notifications"_s,u"/org/freedesktop/Notifications"_s,
@@ -238,12 +200,10 @@ public:
     explicit Reminder(Core& c) : m_core(c)
     {
         desktop();
-        auto bus = QDBusConnection::sessionBus();
-        const auto saver = u"org.freedesktop.ScreenSaver"_s;
-        bus.connect(saver,u"/ScreenSaver"_s,saver,u"ActiveChanged"_s,this,SLOT(locked(bool)));
-        auto msg = QDBusMessage::createMethodCall(saver,u"/ScreenSaver"_s,saver,u"GetActive"_s);
-        QDBusReply<bool> active = bus.call(msg,QDBus::Block,300);
-        m_locked = active.value();
+        auto& session = ws::desktop::get<ws::desktop::Session>();
+        m_locked = session.locked();
+        connect(&session,&ws::desktop::Session::lockedChanged,this,&Reminder::locked);
+        session.watchIdle(this,1000,[this](bool idle) { idleSince = idle ? Core::now()-1000 : 0; });
         connect(qGuiApp,&QGuiApplication::screenRemoved,this,[this](QScreen* s){ screens.erase(s); pill.reset(); });
         connect(&timer,&QTimer::timeout,this,&Reminder::tick);
         timer.start(250);

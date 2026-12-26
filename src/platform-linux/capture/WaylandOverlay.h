@@ -33,7 +33,7 @@ public:
     void decode(const QImage&, QRect);
     QPair<QImage, QPoint> longFallback;
     QString explicitPath;
-    bool interrupted() const { return locked || cancelled; }
+    bool interrupted() const { return locked() || cancelled; }
     bool copyAsFile = false;
     bool freezing = false;
     bool waitingPointer = false;
@@ -44,8 +44,6 @@ public:
 private slots:
     void refreshSize();
     void lockChanged(bool);
-    void deactivate();
-    void sessionChanged(QString, QVariantMap, QStringList);
 private:
     void focus(int);
     void check();
@@ -57,7 +55,7 @@ private:
     quint64 generation = 0;
     bool cancelled = false;
     bool displayed = false;
-    bool locked = false;
+    bool locked() const;
     QRect active;
     int current = -1;
     double grabbed = 0;

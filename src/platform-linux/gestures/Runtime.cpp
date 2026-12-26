@@ -1,225 +1,17 @@
-#include "Input.h"
-#include "Mouse.h"
-#include "gestures/gesture_keys.h"
-#include "gestures/idle.h"
-#include "gestures/dpms.h"
-#include "../plugins/Desktop.h"
-#include "../RemoteInput.h"
-#include <KWayland/Client/plasmawindowmanagement.h>
-#include <KGlobalAccel>
-#include <QAction>
-#include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingReply>
-#include <QStyleHints>
-#include <QThread>
-#include <QPointer>
-#include <QUuid>
+#include "RuntimeState.h"
 #include <linux/input-event-codes.h>
-#include <wayland-client.h>
 
 using namespace Qt::StringLiterals;
 using namespace KWayland::Client;
 using gestures::Builtin;
-namespace {
-using namespace desktop;
-constexpr int buttons[]={0,BTN_RIGHT,BTN_MIDDLE,BTN_SIDE,BTN_EXTRA,BTN_LEFT};
-constexpr int modifiers[]={0,0,0,VK_MENU,VK_CONTROL,VK_SHIFT,VK_LWIN,0xa5};
-constexpr int rescue=9000;
-const auto component=u"org.linuxshun.gestures"_s;
-class Runtime;
 Runtime* state=nullptr;
 InputContext sharedContext;
 QThread actions;
 QObject* jobs=nullptr;
-QMap<QString,QAction*> registered;
 
-class Runtime final : public QObject {
-public:
-    QObject* input=nullptr;
-    std::function<void()> closeBar;
-    Notify tell;
-    std::function<void()> denied,pointerDenied;
-    QPointer<PlasmaWindowManagement> windows;
-    QMap<HWND,QPointer<PlasmaWindow>> handles;
-    QMap<QByteArray,HWND> ids;
-    uintptr_t nextId=0;
-    wl_registry* registry=nullptr;
-    org_kde_kwin_keystate* keyboard=nullptr;
-    ext_idle_notifier_v1* idle=nullptr;
-    ext_idle_notification_v1* events=nullptr;
-    wl_seat* seat=nullptr;
-    org_kde_kwin_dpms_manager* dpms=nullptr;
-    QMap<uint32_t,wl_output*> outputs;
-    QTimer pulse;
-    HWND__ shortcuts;
-    QString chosen;
-    bool stopping=false,keysOn=false,pointerOn=false,configured=false,pointerBusy=false;
-    QMap<QString,unsigned> hotkeys;
-    unsigned shortcutId=0;
-    void refresh()
-    {
-        auto next=std::make_shared<View>();
-        next->doubleDistance=qGuiApp->styleHints()->mouseDoubleClickDistance();
-        next->doubleTime=qGuiApp->styleHints()->mouseDoubleClickInterval();
-        for (auto s:qGuiApp->screens()) next->screens<<s->geometry();
-        next->initialized=windows && keyboard;
-        if (windows) {
-            const auto active=windows->activeWindow();
-            auto& desktop=ws::plugins::desktop();
-            for (auto w:desktop.windows()) {
-                if (!w->isValid() || w->uuid().isEmpty()) continue;
-                auto& handle=ids[w->uuid()];
-                if (!handle) handle=reinterpret_cast<HWND>(++nextId);
-                handles[handle]=w;
-                const bool here=desktop.here(w);
-                auto id=w->appId().toLower();
-                bool usable=here && !w->isMinimized() && !w->skipTaskbar() && !id.isEmpty()
-                    && id!=u"org.kde.plasmashell" && id!=u"plasmashell" && id!=u"org.kde.kscreenlocker" && w->pid();
-                next->windows.insert(handle,{w->uuid(),id,w->pid(),w->geometry(),w->isFullscreen(),usable});
-                if (here && !w->isMinimized()) next->stacking.append(handle);
-                if (w==active && w->isActive() && usable) next->active=handle;
-            }
-            for (auto it=ids.begin();it!=ids.end();) {
-                if (next->windows.contains(it.value())) {++it;continue;}
-                handles.remove(it.value());
-                it=ids.erase(it);
-            }
-        }
-        next->windows.insert(shellSurface,{{},u"org.kde.plasmashell"_s,1,{},false,true});
-        auto previous=sharedContext->view.exchange(next);
-        if (previous && previous->active!=next->active) {
-#ifdef GESTURE_FIXTURE
-            qInfo()<<GetTickCount64()<<"focus"<<quintptr(next->active);
-#endif
-            invalidateSelection();dismissBar();
-        }
-    }
-    Runtime()
-    {
-        auto* wayland=qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-        if (wayland) {
-            auto& desktop=ws::plugins::desktop();
-            windows=desktop.wm;
-            if (windows) {
-                connect(windows,&PlasmaWindowManagement::showingDesktopChanged,this,&Runtime::refresh);
-                connect(windows,&PlasmaWindowManagement::activeWindowChanged,this,&Runtime::refresh);
-                connect(windows,&PlasmaWindowManagement::stackingOrderUuidsChanged,this,&Runtime::refresh);
-                auto watch=[this](PlasmaWindow* w){
-                    connect(w,&PlasmaWindow::fullscreenChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::minimizedChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::geometryChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::appIdChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::skipTaskbarChanged,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::plasmaVirtualDesktopEntered,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::plasmaVirtualDesktopLeft,this,&Runtime::refresh);
-                    connect(w,&PlasmaWindow::unmapped,this,&Runtime::refresh);
-                };
-                for (auto w:windows->windows()) watch(w);
-                connect(windows,&PlasmaWindowManagement::windowCreated,this,[this,watch](PlasmaWindow* w){
-                    watch(w);
-                    refresh();
-                });
-            }
-            if (desktop.desktops) {
-                auto subscribe=[this]{
-                    for (auto entry:ws::plugins::desktop().desktops->desktops()) {
-                        connect(entry,&PlasmaVirtualDesktop::activated,this,&Runtime::refresh,Qt::UniqueConnection);
-                        connect(entry,&PlasmaVirtualDesktop::deactivated,this,&Runtime::refresh,Qt::UniqueConnection);
-                    }
-                    refresh();
-                };
-                connect(desktop.desktops,&PlasmaVirtualDesktopManagement::done,this,subscribe);
-                subscribe();
-            }
-            registry=wl_display_get_registry(wayland->display());
-            static const wl_registry_listener globals{
-                [](void* p,wl_registry* reg,uint32_t id,const char* iface,uint32_t version){
-                    auto self=static_cast<Runtime*>(p);
-                    if (!strcmp(iface,"wl_output")) self->outputs[id]=static_cast<wl_output*>(wl_registry_bind(reg,id,&wl_output_interface,1));
-                    if (!strcmp(iface,"wl_seat") && !self->seat) self->seat=static_cast<wl_seat*>(wl_registry_bind(reg,id,&wl_seat_interface,1));
-                    if (!strcmp(iface,"ext_idle_notifier_v1")) self->idle=static_cast<ext_idle_notifier_v1*>(
-                        wl_registry_bind(reg,id,&ext_idle_notifier_v1_interface,std::min(2u,version)));
-                    if (!strcmp(iface,"org_kde_kwin_dpms_manager")) self->dpms=static_cast<org_kde_kwin_dpms_manager*>(
-                        wl_registry_bind(reg,id,&org_kde_kwin_dpms_manager_interface,1));
-                    if (strcmp(iface,org_kde_kwin_keystate_interface.name) || version<5) return;
-                    self->keyboard=static_cast<org_kde_kwin_keystate*>(wl_registry_bind(reg,id,&org_kde_kwin_keystate_interface,5));
-                    static const org_kde_kwin_keystate_listener states{
-                        [](void*,org_kde_kwin_keystate*,uint32_t code,uint32_t value){
-                            if (code<3 || code>=8) return;
-                            const bool down=value==ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED;
-                            sharedContext->keys[modifiers[code]]=down;
-                            if (down) dismissBar();
-                        }};
-                    org_kde_kwin_keystate_add_listener(self->keyboard,&states,p);
-                    org_kde_kwin_keystate_fetchStates(self->keyboard);
-                },[](void* p,wl_registry*,uint32_t id){
-                    auto& outputs=static_cast<Runtime*>(p)->outputs;
-                    if (auto output=outputs.take(id)) wl_output_destroy(output);
-                }};
-            wl_registry_add_listener(registry,&globals,this);
-        }
-        refresh();
-        pulse.setInterval(70);
-        connect(&pulse,&QTimer::timeout,this,[this]{
-            sharedContext->guiBeat=GetTickCount64();
-            if (sharedContext->view.load()->initialized!=bool(windows && keyboard)) refresh();
-        });
-        connect(qGuiApp,&QGuiApplication::screenAdded,this,&Runtime::refresh);
-        connect(qGuiApp,&QGuiApplication::screenRemoved,this,&Runtime::refresh);
-        for (auto screen:qGuiApp->screens()) connect(screen,&QScreen::geometryChanged,this,&Runtime::refresh);
-        pulse.start();
-        shortcuts.shortcutGroup=u"emergency"_s;
-        shortcuts.handler=[this](UINT,WPARAM,LPARAM){
-            sharedContext->emergency=true;
-            emergencyStop(input);
-            tell(L"已紧急停用手势。请在常规页点重新连接以恢复。");
-        };
-    }
-    ~Runtime() override
-    {
-        if (events) ext_idle_notification_v1_destroy(events);
-        if (idle) ext_idle_notifier_v1_destroy(idle);
-        if (seat) wl_seat_destroy(seat);
-        if (keyboard) org_kde_kwin_keystate_destroy(keyboard);
-        for (auto output:outputs) wl_output_destroy(output);
-        if (dpms) org_kde_kwin_dpms_manager_destroy(dpms);
-        if (registry) wl_registry_destroy(registry);
-    }
-    void bar(bool visible)
-    {
-        if (events) ext_idle_notification_v1_destroy(std::exchange(events,nullptr));
-        if (!visible || !idle || !seat) return;
-        // Wayland 不向后台提供键盘内容。只观察空闲/活动边沿，排除指针活动。
-        events=ext_idle_notifier_v1_get_version(idle)>=2 ?
-            ext_idle_notifier_v1_get_input_idle_notification(idle,0,seat):ext_idle_notifier_v1_get_idle_notification(idle,0,seat);
-        static const ext_idle_notification_v1_listener activity{
-            [](void*,auto*){},[](void* p,auto* event) {
-                auto self=static_cast<Runtime*>(p);
-                auto stamp=GetTickCount64();
-                QTimer::singleShot(65,self,[self,event,stamp]{
-                    if (self->events==event && sharedContext->lastPointer.load()+75<stamp) dismissBar();
-                });
-            }};
-        ext_idle_notification_v1_add_listener(events,&activity,this);
-    }
-};
-
-QString actionName(HWND w,int id)
-{
-    if (id==rescue) return u"gesture9000"_s;
-    if (id==0x4753 || id==0x4754) return u"drawing-cancel-%1"_s.arg(id);
-    return w->shortcutGroup+u"-"_s+QString::number(id);
-}
-void removeKey(const QString& name)
-{
-    if (auto action=registered.take(name)) {
-        auto service=KGlobalAccel::self();
-        if (service->globalShortcut(component,name)==QList<QKeySequence>{action->data().value<QKeySequence>()})
-            service->removeAllShortcuts(action);
-        action->deleteLater();
-    }
-}
+namespace {
+using namespace desktop;
+constexpr int buttons[]={0,BTN_RIGHT,BTN_MIDDLE,BTN_SIDE,BTN_EXTRA,BTN_LEFT};
 }
 namespace desktop {
 std::shared_ptr<const View> view(){return sharedContext?sharedContext->view.load():nullptr;}
@@ -283,7 +75,7 @@ void beginStop()
     state->pulse.stop();
     stopInput(state->input);
     QMetaObject::invokeMethod(jobs,[]{
-        for (auto name:registered.keys()) removeKey(name);
+        for (auto name:registeredKeys()) removeKey(name);
 #ifdef GESTURE_FIXTURE
         qInfo()<<GetTickCount64()<<"Actions closed";
 #endif
@@ -468,8 +260,6 @@ void GetCursorPos(POINT* at)
 }
 int GetAsyncKeyState(int key){return key>=0 && key<256 && sharedContext->keys[key]?0x8000:0;}
 
-namespace {
-struct Key {int qt=0; unsigned code=0;};
 Key nativeKey(int vk)
 {
     static const unsigned letters[]={KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,KEY_K,KEY_L,KEY_M,
@@ -498,72 +288,6 @@ Key nativeKey(int vk)
         {VK_OEM_MINUS,{'-',KEY_MINUS}},{VK_OEM_PLUS,{'=',KEY_EQUAL}}};
     return keys.value(vk);
 }
-}
-bool RegisterHotKey(HWND window,int id,UINT mods,UINT key)
-{
-    if (!state || state->stopping || !window || !nativeKey(key).qt) return false;
-    int chord=nativeKey(key).qt;
-    if (mods&MOD_CONTROL) chord|=Qt::CTRL;
-    if (mods&MOD_ALT) chord|=Qt::ALT;
-    if (mods&MOD_SHIFT) chord|=Qt::SHIFT;
-    if (mods&MOD_WIN) chord|=Qt::META;
-    const QKeySequence seq(chord);
-    const auto name=actionName(window,id);
-    if (state->hotkeys.contains(name)) return true;
-    const auto token=++state->shortcutId;
-    state->hotkeys.insert(name,token);
-#ifdef GESTURE_FIXTURE
-    if (name.startsWith(u"power-")) qInfo()<<GetTickCount64()<<"Register shortcut"<<name;
-#endif
-    desktop::runAction([window,name,seq,token,id]{
-        auto service=KGlobalAccel::self();
-        auto saved=service->globalShortcut(component,name);
-        bool ok=false;
-        if ((saved.isEmpty() && KGlobalAccel::isGlobalShortcutAvailable(seq)) || saved==QList<QKeySequence>{seq}) {
-            auto* action=new QAction(jobs);
-            action->setProperty("componentName",component);
-            action->setProperty("componentDisplayName",u"LinuxShun 鼠标手势"_s);
-            action->setObjectName(name);
-            action->setText(id==rescue?u"紧急停用鼠标手势"_s:u"鼠标手势 %1"_s.arg(id));
-            action->setData(seq);
-            QObject::connect(action,&QAction::triggered,jobs,[=]{
-                desktop::postUi([=]{
-                    if (state->hotkeys.value(name)==token && !sharedContext->locked && (!sharedContext->emergency || id==rescue))
-                        window->handler(WM_HOTKEY,id,0);
-                });
-            });
-            ok=service->setShortcut(action,{seq},KGlobalAccel::NoAutoloading) && service->shortcut(action)==QList<QKeySequence>{seq};
-            if (ok) registered.insert(name,action);
-            else {
-                if (saved.isEmpty()) service->removeAllShortcuts(action);
-                delete action;
-            }
-        }
-        desktop::postUi([=]{
-            if (state->hotkeys.value(name)!=token) return;
-#ifdef GESTURE_FIXTURE
-            if (ok) qInfo().noquote()<<GetTickCount64()<<"Shortcut ready"<<name;
-#endif
-            if (!ok) {
-                state->hotkeys.remove(name);
-                if (id==rescue) desktop::error(u"未接管鼠标。请先在 KDE 快捷键中释放 Ctrl+Alt+Shift+F12。"_s);
-                else if (name.startsWith(u"rule-")) window->handler(WM_KEYCONFLICT,id,0);
-                else if (name.startsWith(u"power-")) {
-                    desktop::error(u"确认键注册失败，电源动作已取消。请检查 KDE 快捷键冲突。"_s);
-                    window->handler(WM_HOTKEY,1,0);
-                }
-            } else if (id==rescue) desktop::inputDevice(state->input,state->chosen);
-        });
-    });
-    return true;
-}
-void UnregisterHotKey(HWND window,int id)
-{
-    if (!state || state->stopping || !window) return;
-    auto name=actionName(window,id);
-    if (state->hotkeys.remove(name)) desktop::runAction([name]{removeKey(name);});
-}
-
 namespace desktop {
 void send(HWND target,const std::vector<uint16_t>& keys)
 {
@@ -597,42 +321,6 @@ void type(HWND target,const std::wstring& words)
         if (!canPaste()) return error(u"输入文字需要键盘权限。请在常规页开启手势按键并确认授权。"_s);
         pasteText(text,target);
     });
-}
-void power(Builtin action)
-{
-    if (!state || !unchanged(nullptr)) return;
-    if (action==Builtin::ScreenOff) {
-#ifndef GESTURE_FIXTURE
-        if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return;
-#endif
-        QTimer::singleShot(500,state,[token=epoch()]{
-            if (epoch()!=token || !unchanged(nullptr)) return;
-#ifdef GESTURE_FIXTURE
-            powerCall(u"ScreenOff"_s);
-#else
-            if (!state->dpms || state->outputs.isEmpty()) return error(u"KWin 没有提供 DPMS 接口，请检查显示器节能设置。"_s);
-            struct Device {bool supported=false;};
-            static const org_kde_kwin_dpms_listener listener{
-                [](void* p,auto*,uint32_t on){static_cast<Device*>(p)->supported=on;},
-                [](void*,auto*,uint32_t){},
-                [](void* p,org_kde_kwin_dpms* dpms){
-                    std::unique_ptr<Device> device(static_cast<Device*>(p));
-                    if (device->supported) org_kde_kwin_dpms_set(dpms,ORG_KDE_KWIN_DPMS_MODE_OFF);
-                    else error(u"显示器不支持 DPMS 关闭，请检查显示器设置。"_s);
-                    org_kde_kwin_dpms_release(dpms);
-                }};
-            for (auto output:state->outputs) {
-                auto dpms=org_kde_kwin_dpms_manager_get(state->dpms,output);
-                org_kde_kwin_dpms_add_listener(dpms,&listener,new Device);
-            }
-#endif
-        });
-        return;
-    }
-    if (action==Builtin::Sleep) powerCall(u"Suspend"_s);
-    if (action==Builtin::Shutdown) powerCall(u"PowerOff"_s);
-    if (action==Builtin::Restart) powerCall(u"Reboot"_s);
-    if (action==Builtin::SignOut) powerCall(u"Logout"_s);
 }
 void pointerAction(Builtin action,POINT origin,HWND target)
 {
@@ -701,31 +389,4 @@ void pointerAction(Builtin action,POINT origin,HWND target)
     timer->setTimerType(Qt::PreciseTimer);
     timer->start(40);
 }
-}
-
-void desktop::powerCall(QString method)
-{
-    runAction([method,version=epoch()]{
-        if (version!=epoch() || !unchanged(nullptr)) return;
-        bool login=method==u"Suspend" || method==u"PowerOff" || method==u"Reboot";
-        bool logout=method==u"Logout";
-#ifdef GESTURE_FIXTURE
-        qInfo()<<GetTickCount64()<<"power request"<<method;
-        if (qEnvironmentVariable("LINUXSHUN_NESTED")!=u"1") return;
-        auto bus=QDBusConnection::sessionBus();
-        auto call=QDBusMessage::createMethodCall(u"org.linuxshun.TestPower"_s,u"/Power"_s,u"org.linuxshun.TestPower"_s,method);
-#else
-        if (qEnvironmentVariableIsSet("LINUXSHUN_NESTED")) return;
-        auto bus=login?QDBusConnection::systemBus():QDBusConnection::sessionBus();
-        auto call=login?QDBusMessage::createMethodCall(u"org.freedesktop.login1"_s,u"/org/freedesktop/login1"_s,
-                                                     u"org.freedesktop.login1.Manager"_s,method)
-                  :logout?QDBusMessage::createMethodCall(u"org.kde.Shutdown"_s,u"/Shutdown"_s,u"org.kde.Shutdown"_s,u"logout"_s)
-                  :QDBusMessage::createMethodCall(u"org.freedesktop.ScreenSaver"_s,u"/ScreenSaver"_s,
-                                                u"org.freedesktop.ScreenSaver"_s,u"Lock"_s);
-#endif
-        if (login) call<<false;
-        auto result=bus.call(call,QDBus::Block,1200);
-        if (result.type()==QDBusMessage::ErrorMessage)
-            actionFailed(method+u" "_s+result.errorName(),u"电源或锁屏请求被拒绝，请检查登录会话和 KDE 电源管理权限。"_s);
-    });
 }

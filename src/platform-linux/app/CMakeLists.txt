@@ -51,7 +51,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(linuxshun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
-    IndexDesktop.cpp ShareLogin.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp DesktopTest.cpp
+    IndexDesktop.cpp ShareLogin.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp Tray.cpp Hotkeys.cpp DesktopTest.cpp
     PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp PluginAccess.cpp)
 target_sources(linuxshun PRIVATE ${app}/platform/TextRecognizer.cpp)
 add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp FileTransfer.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp
@@ -65,8 +65,8 @@ target_link_libraries(desktop_links PUBLIC desktop_open Qt6::Gui)
 add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
-target_link_libraries(linuxshun PRIVATE linux_actions plugin_services capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
-    -l:libKF6GlobalAccel.so.6 -l:libKF6StatusNotifierItem.so.6 -l:libLayerShellQtInterface.so.6 -l:libcrypto.so.3)
+target_link_libraries(linuxshun PRIVATE desktop_session desktop_report linux_actions plugin_services capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
+    desktop_dep_hotkeys desktop_dep_tray desktop_dep_overlays -l:libcrypto.so.3)
 target_include_directories(linux_actions PRIVATE "${port}/plugins")
 qt_add_resources(linuxshun plugins_sdk PREFIX /sdk BASE "${src}/plugins-sdk"
     FILES "${src}/plugins-sdk/winshun.py" "${src}/plugins-sdk/DEVELOPMENT.md")
@@ -231,6 +231,8 @@ include(clipboard/Tests.cmake)
 add_test(NAME desktop_focus COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:linuxshun>" "${port}" 1 focus)
 set_tests_properties(desktop_focus PROPERTIES TIMEOUT 30)
 add_test(NAME desktop_search COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:linuxshun>" "${port}" 1 search)
+add_test(NAME desktop_bare COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/bare-test.sh" "$<TARGET_FILE:linuxshun>" "${port}")
+set_tests_properties(desktop_bare PROPERTIES TIMEOUT 60)
 add_test(NAME desktop_search_drag COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/search-drag-test.sh" "$<TARGET_FILE:linuxshun>" "${port}")
 set_tests_properties(desktop_search desktop_search_drag PROPERTIES TIMEOUT 40)
 add_custom_target(focus_stress COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh"

@@ -4782,68 +4782,68 @@
         61
       ],
       [
-        72,
-        275
+        73,
+        276
       ],
       [
-        280,
-        389
+        281,
+        390
       ],
       [
-        400,
-        403
+        403,
+        406
       ],
       [
-        410,
-        411
+        413,
+        414
       ],
       [
-        421,
-        426
+        424,
+        429
       ],
       [
-        443,
-        453
+        446,
+        456
       ],
       [
-        461,
-        474
+        464,
+        477
       ],
       [
-        482,
-        602
+        485,
+        605
       ],
       [
-        616,
-        619
+        619,
+        622
       ],
       [
-        623,
-        626
+        626,
+        629
       ],
       [
-        636,
-        636
+        639,
+        639
       ],
       [
-        642,
-        642
+        645,
+        645
       ],
       [
-        646,
-        646
+        649,
+        649
       ],
       [
-        653,
-        673
+        656,
+        676
       ],
       [
-        677,
-        681
+        680,
+        684
       ],
       [
-        686,
-        693
+        689,
+        696
       ]
     ],
     "sha256": "46cff6d6df45602cde255f8352f63863c0554087894fdfcc0fca4669407b3e14",
@@ -14475,37 +14475,6 @@
       "b/IL/Fa0CcGnjXbOgcIfos1Tjty2PnEIQ+sOTq7H86Ei7kDeoJXs+Uls9+/cybkISJP0Dvj2cYts5JdTho3x92GwHTJBLKNFQSyjRQG6Rxk+W5PUAbpHGdwn8QFUiV49",
       "pvsI/ZAD6cKEPEveQSyjRU10C8Cm+wj9lRpy+iFj6Q2VmczKZQDFCTGUsU8XB6H/SJP0Du5Y9E6EHIa8/xZVJ/6OfmgYVLSzQSyjRXEtKeSm+wj93RnxuUEso0U5wItk",
       "pvsI/d0PjwhBLKNFEQcCvuhREo6zowqLAbpHGQH+w+tY/JxXpvsI/X694pFBLKNFBT3CUQG6RxmsKP3M"
-    ]
-  },
-  "src/platform-linux/capture/Desktop.cpp": {
-    "ranges": [
-      [
-        1,
-        118
-      ],
-      [
-        129,
-        158
-      ],
-      [
-        257,
-        391
-      ]
-    ],
-    "sha256": "f318ee6ede57f416dda620dc46fa30aa6364a677651a690a5547561e4f6243ac",
-    "lines": [
-      "mSzIHJm7+y57a8Ny3nP2LXHsXioBukcZr4d+e5TZeZgbT1He4H++9KQAuRHF62X8JzL/Y/2a89h/QZ4RREUFQaZi/9+EAmpMr9VGUR90QLtxu4oKAo+Cq2Qrj6lc2wiA",
-      "tSOakwG6Rxmvi8JDPicrJezq6Dmm+wj9cKedCM4+YzNBLKNFAbpHGWBXy7im+wj9jL/tXRZmDzzgF9U9dGjLJp0+Btp+uQ3NQSyjRQG6RxkFb4ciod4msqb7CP0ql713",
-      "10r0ixP2mydU9t/rs36F/W8TYPvhbUhcD96bJZn6X49rJULthRf//UhUtsTS3GKIixETGKVyZnGGGBx3hVR7PvtoWBFOcdo1JSifpclBTaBPHr6LcpTNGo2zOcEMZHnM",
-      "VSLELBcl0uKFSH3YvzLudHJMR18vJ/Yzy4vLVS3iVI+DDtJjy1zUogxkecxVIsQshUh92PLYSEEpLUNrjYBrIwcwUnBVIsQsXHyVqUEBTn7msESRbvDOrF0P7gdIk/QO",
-      "QSyjRQG6RxkNcxynpvsI/fpH5iDVzpxxB93QsJ8rn4+HJPIWSJP0DofC60Xxs2+oQSyjRQG6Rxk0F4sYpvsI/SPeTyiHBw3PXEiK1CLRHK9BLKNFAbpHGV07/D+m+wj9",
-      "MzFTHPXk4rv4AJzqK/HbEYo9Z1WyAwOcbF9A1NARpXYwJUyXuBx7GeAX1T2f4YCazBUyNq+iO4jgF9U9wALGGRyPmVbgF9U9jN5JzTI4XDMBgYFk4BfVPUiT9A4fQNLc",
-      "fXDm6nyfCVRBLKNFAbpHGYSv5Xam+wj9/+YA2z3b+CqGibGtNUZJ1wsxFXb7Fr/T3S4IlVM5klvmsESRSJP0DofC60XfrE5DQSyjRQG6Rxkjbfoo900vPPpH5iCqHRpj",
-      "AbpHGR8TjmZLinGl/fYWi6b7CP1mrlJRMiCLPEEso0UBukcZKqSW76b7CP30sHW/OVXRFqe61opHkyO9KCJif1k/yXjVf8zdctJIzvySDF0Gh+NGUVwrjVUixCw8le/4",
-      "QEGXtVYpq0XmsESRrZ4SVGauUlFoLkIAZ3vIfWDOSjT0I1FbQSyjRQG6RxkfMzp6ykGANntC3BcbqaRoqh0aYwG6RxmG+xkBpvsI/eMWYYK/egr/ArQFurqoIJg3l4Ru",
-      "t5Yzc//MA+Ui0Ryv57ir2xz+3VAi0Ryvktxg8F78KEtBLKNFAbpHGUnSRuCm+wj9DoGMLh+WQccXwQAQXUCgPuqKiXBhObEsx/NZAFcNJq+6+aEd/806DL2+fmVpw1Mp",
-      "CZ/wn+awRJFHheSeSJP0DujGXMpBLKNFAbpHGZKnNxym+wj9MbeD7qFr8Kh3jdDaSs8hlEiT9A6Chj3bi93cJcCqVhkZWVYOJw5SWkiT9A6XQzWdO+7aFXZZ0+TuXQCr",
-      "RXqZgnx2jrYi0RyvILu2YQd17aqytXmhldbTNxZO5c0V6a24AsjzX9LcYoih2QNaHi4BPNtU/4TmsESRSJP0Dt69s2VBLKNFQSyjRQ=="
     ]
   },
   "src/plugin/Catalog.cpp": {

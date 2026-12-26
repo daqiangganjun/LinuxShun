@@ -1,4 +1,6 @@
 #include "RemoteInput.h"
+#include "desktop/Select.h"
+#include "desktop/Session.h"
 #include <QDBusMessage>
 #include <QDBusPendingReply>
 #include <QDBusPendingCallWatcher>
@@ -36,8 +38,9 @@ RemoteInput::RemoteInput(QObject* parent,QString path,Capability capability,std:
 {
     timeout.setSingleShot(true);
     connect(&timeout, &QTimer::timeout, this, [this] { failed("timeout"); });
-    bus.connect(u"org.freedesktop.ScreenSaver"_s,u"/ScreenSaver"_s,u"org.freedesktop.ScreenSaver"_s,
-        u"ActiveChanged"_s,this,SLOT(lockChanged(bool)));
+    auto& desktopSession=desktop::get<desktop::Session>();
+    locked=desktopSession.locked();
+    connect(&desktopSession,&desktop::Session::lockedChanged,this,&RemoteInput::lockChanged);
 }
 
 RemoteInput::~RemoteInput() { reset(); }

@@ -1,0 +1,7 @@
+#include "../none/Stubs.h"
+
+namespace ws::desktop {
+// 第 7 步登记 kde；第 11 步 portal。从专用到通用排列。
+std::vector<Candidate<ScreenCast>> ScreenCast::candidates() { return {}; }
+std::unique_ptr<ScreenCast> ScreenCast::none(Support why) { return std::make_unique<none::ScreenCast>(std::move(why)); }
+}

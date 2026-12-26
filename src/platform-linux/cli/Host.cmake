@@ -20,9 +20,6 @@ upstream_block(aiServices "${app}/App.h" "    std::unique_ptr<SearchEngine> m_mc
 file(READ "${generated}/aiMembers.inc" fields)
 string(REPLACE "HMONITOR monitor" "QPointer<QScreen> monitor" fields "${fields}")
 file(CONFIGURE OUTPUT "${generated}/aiLinuxMembers.inc" CONTENT "${fields}" @ONLY)
-upstream_block(mcpTransfer "${port}/capture/Desktop.cpp" "namespace {\nstruct Transfer {" "QImage Output::allocateRaw")
-upstream_block(mcpReadFrame "${port}/capture/Desktop.cpp" "static bool transferFrames(" "bool freeze(")
-
 # 保持上游翻译文件原样，只给 Linux 构建补充连接提示。
 set(client_ts "${hostdir}/linuxshun_en.ts")
 file(READ "${client_ts}" body)

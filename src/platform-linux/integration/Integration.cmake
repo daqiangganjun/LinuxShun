@@ -43,7 +43,7 @@ file(CONFIGURE OUTPUT "${adapted}/Fixture.cpp" CONTENT "#include \"WindowChecks.
 set_property(TARGET clipboard_fixture PROPERTY SOURCES "${adapted}/Fixture.cpp" "${port}/RemoteInputFixture.h")
 target_include_directories(clipboard_fixture PRIVATE "${port}/app/clipboard" "${integration}/tests"
     "${repo}/build/deps/kde/usr/include/KWayland")
-target_link_libraries(clipboard_fixture PRIVATE -l:libKWaylandClient.so.6)
+target_link_libraries(clipboard_fixture PRIVATE desktop_dep_windows)
 foreach(test IN ITEMS geometry_direct geometry_state geometry_full geometry_mixed geometry_small geometry_reserved geometry_resize search_menu plugin_menus md5_menu sha1_menu send_menu json_menu archive_menu model_menu ocr_menu images_pin images_hang images_ocr images_preview settings consent restart reader ordinary cold guard release dolphin images plasma kde save gtk gtks gtk4 gtk4s portal portals
         bar_folder bar_open bar_save bar_gtkfolder bar_gtk4folder bar_off bar_mixed bar_auto)
     add_test(NAME integration_${test} COMMAND bash "${integration}/tests/live.sh" "${generated}" "${test}")

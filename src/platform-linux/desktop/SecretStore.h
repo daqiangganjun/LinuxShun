@@ -30,6 +30,9 @@ struct SecretStore : Backend {
     Q_OBJECT
 public:
     using Backend::Backend;
+    static constexpr const char* kId = "secrets";
+    static std::vector<Candidate<SecretStore>> candidates();
+    static std::unique_ptr<SecretStore> none(Support why);
     virtual std::optional<QByteArray> read(const QString& key, Support& result) = 0;
     virtual bool write(const QString& key, const QByteArray& value, Support& result) = 0; // 空值为删除
     // 以 prefix 开头的键。有锁着的条目时返回能看到的部分，并把 result 设为 locked。
