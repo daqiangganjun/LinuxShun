@@ -3,6 +3,7 @@
 #include "../sandbox/Sandbox.h"
 #include <QDeadlineTimer>
 #include "../gestures/HostPulse.h"
+#include "desktop/Select.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QVariant>
@@ -96,6 +97,12 @@ std::uint64_t Runner::launch(const Spec& spec)
     } else {
     auto env = QProcessEnvironment::systemEnvironment();
     for (const auto& [key,value] : spec.env) env.insert(key, value);
+    // 用户强制的写在前面，仍然优先。
+    if (const auto chosen = desktop::selection(); !chosen.isEmpty()) {
+        const auto key = u"LINUXSHUN_BACKEND"_s;
+        const auto forced = env.value(key);
+        env.insert(key, forced.isEmpty() ? QString::fromLatin1(chosen) : forced + u',' + QString::fromLatin1(chosen));
+    }
     if (spec.strict) {
         const auto data=env.value(u"WS_DATA_DIR"_s);
         const auto temp=data+u"/tmp"_s;

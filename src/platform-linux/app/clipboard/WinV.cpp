@@ -1,9 +1,8 @@
 #include "WinV.h"
 #include "Desktop.h"
 #include "ProfileSafety.h"
-#include <KGlobalShortcutInfo>
-#include <QDBusConnection>
-#include <QDBusReply>
+#include "desktop/Select.h"
+#include "desktop/kde/KGlobalAccelBus.h"
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QDeadlineTimer>
@@ -14,9 +13,10 @@
 using namespace Qt::StringLiterals;
 namespace ws::winv {
 namespace {
+namespace accel = ws::desktop::accel;
 constexpr int slot = 6;
 const QKeySequence key(Qt::META | Qt::Key_V);
-using Keys = QList<QKeySequence>;
+using Keys = accel::Keys;
 QString journal() { return Settings::dataDir() + u"/meta-v.json"_s; }
 QStringList own() { return {instanceId(), u"open6"_s, u"LinuxShun"_s, u"剪贴板历史"_s}; }
 bool plasma(const QStringList& id)
@@ -24,23 +24,21 @@ bool plasma(const QStringList& id)
     return id.size() == 4 && (id[0] == u"plasmashell" || id[0] == u"klipper") && id[1] == u"show-on-mouse-pos";
 }
 QDeadlineTimer* returning=nullptr;
-QDBusMessage call(const QString& method, QVariantList args)
-{
-    auto msg = QDBusMessage::createMethodCall(u"org.kde.kglobalaccel"_s,u"/kglobalaccel"_s,u"org.kde.KGlobalAccel"_s,method);
-    msg.setArguments(args);
-    if (returning && returning->hasExpired()) return {};
-    return QDBusConnection::sessionBus().call(msg,QDBus::Block,returning ? int(qBound<qint64>(1LL,returning->remainingTime(),500LL)) : 1000);
-}
+int budget() { return returning ? int(qBound<qint64>(1LL,returning->remainingTime(),500LL)) : 1000; }
 std::optional<Keys> read(const QStringList& id)
 {
-    QDBusReply<Keys> reply = call(u"shortcutKeys"_s,{id});
-    if (!reply.isValid()) return {};
-    return reply.value();
+    if (returning && returning->hasExpired()) return {};
+    return accel::keys(id,budget());
 }
 bool assign(const QStringList& id, const Keys& keys)
 {
-    const auto result = call(u"setForeignShortcutKeys"_s,{id,QVariant::fromValue(keys)});
-    return result.type() == QDBusMessage::ReplyMessage && read(id) == keys;
+    if (returning && returning->hasExpired()) return false;
+    return accel::setForeignKeys(id,keys,budget()) && read(id) == keys;
+}
+bool takeOver()
+{
+    auto& hotkeys = ws::desktop::get<ws::desktop::Hotkeys>();
+    return hotkeys.features() & ws::desktop::Hotkeys::TakeOver;
 }
 Keys released(Keys original)
 {
@@ -66,7 +64,10 @@ bool save(const QStringList& id, const Keys& original)
 
 void detach(Desktop& desktop)
 {
-    delete desktop.shortcuts.take(slot);
+    if (auto* action=desktop.shortcuts.take(slot)) {
+        accel::detach(instanceId(),u"open6"_s);
+        delete action;
+    }
     desktop.registered.remove(slot);
 }
 
@@ -86,15 +87,11 @@ bool giveBack(Desktop* desktop)
     for (const auto& k : record.value(u"keys"_s).toArray())
         original.append(QKeySequence::fromString(k.toString(),QKeySequence::PortableText));
     if (!id.isEmpty() && !original.contains(key)) return false;
-    KGlobalAccel::self();
     const auto assigned = read(own());
     if (!assigned) return false;
     if (*assigned==Keys{key}) {
-        if (desktop && desktop->shortcuts.contains(slot)) {
-            auto* action=desktop->shortcuts.take(slot);
-            KGlobalAccel::self()->removeAllShortcuts(action);
-            delete action;
-        } else call(u"unregister"_s,{instanceId(),u"open6"_s});
+        if (desktop) delete desktop->shortcuts.take(slot);
+        accel::unregister(instanceId(),u"open6"_s,budget());
         if (read(own())!=Keys{}) return false;
     } else {
         // KDE 设置中追加的键仍归用户。只释放本程序曾接管的槽。
@@ -102,7 +99,7 @@ bool giveBack(Desktop* desktop)
         if (desktop) detach(*desktop);
     }
     if (!id.isEmpty() && read(id) != original) {
-        if (read(id) != released(original) || !KGlobalAccel::isGlobalShortcutAvailable(key)
+        if (read(id) != released(original) || !accel::available(key).value_or(false)
             || !assign(id,original)) return false;
     }
     return file.remove();
@@ -115,23 +112,19 @@ bool reconcile(Desktop& desktop, bool enabled, std::function<void()> trigger)
     if (enabled && desktop.shortcuts.contains(slot) && read(own()) == Keys{key}) return true;
     if (!giveBack(&desktop)) return false;
     if (!enabled) return true;
-    KGlobalAccel::self();
-    if (read(own()) != Keys{}) return false;
-    const auto actions = KGlobalAccel::globalShortcutsByKey(key);
-    if (actions.size() > 1) return false;
-    for (const auto& action : KGlobalAccel::globalShortcutsByKey(key,KGlobalAccel::Shadowed))
-        for (const auto& sequence : action.keys())
-            if (sequence.count()>1 && sequence[0] == key[0]) return false;
+    if (!takeOver() || read(own()) != Keys{}) return false;
+    const auto holders = accel::holders(key);
+    if (!holders || holders->size() > 1) return false;
     QStringList id;
     Keys original;
-    if (!actions.isEmpty()) {
-        const auto& info = actions.first();
-        id = {info.componentUniqueName(),info.uniqueName(),info.componentFriendlyName(),info.friendlyName()};
-        if (!plasma(id) || (!info.contextUniqueName().isEmpty() && info.contextUniqueName() != u"default")) return false;
+    if (!holders->isEmpty()) {
+        const auto& info = holders->first();
+        id = {info.component,info.unique,info.componentName,info.name};
+        if (!plasma(id) || (!info.context.isEmpty() && info.context != u"default")) return false;
         auto keys = read(id);
         if (!keys || !keys->contains(key)) return false;
         original = *keys;
-    } else if (!KGlobalAccel::isGlobalShortcutAvailable(key)) return false;
+    } else if (!accel::available(key).value_or(false)) return false;
     if (!save(id,original)) return false;
     if ((!id.isEmpty() && (read(id) != original || !assign(id,released(original))))
         || !desktop.bind(slot,u"Meta+V"_s,std::move(trigger)) || read(own()) != Keys{key}) {

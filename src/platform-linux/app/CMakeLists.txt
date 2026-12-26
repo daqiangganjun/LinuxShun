@@ -66,14 +66,17 @@ add_executable(failure_test FailureTest.cpp)
 target_link_libraries(failure_test PRIVATE linux_actions)
 add_test(NAME failure_callbacks COMMAND failure_test)
 target_link_libraries(linuxshun PRIVATE desktop_session desktop_report linux_actions plugin_services capture_translation miniz zstd_full Qt6::Widgets Qt6::DBus
-    desktop_dep_hotkeys desktop_dep_tray desktop_dep_overlays -l:libcrypto.so.3)
+    desktop_hotkeys desktop_files desktop_shell desktop_notify desktop_dep_tray desktop_dep_overlays -l:libcrypto.so.3)
+if(NOT "$ENV{LINUXSHUN_PACKAGE}" STREQUAL "1")
+    target_link_libraries(linuxshun PRIVATE desktop_dep_hotkeys) # 进程内测试以别的程序的身份操作快捷键
+endif()
 target_include_directories(linux_actions PRIVATE "${port}/plugins")
 qt_add_resources(linuxshun plugins_sdk PREFIX /sdk BASE "${src}/plugins-sdk"
     FILES "${src}/plugins-sdk/winshun.py" "${src}/plugins-sdk/DEVELOPMENT.md")
 qt_add_resources(linuxshun switch_words PREFIX /linuxshun BASE "${core}" FILES "${core}/places.txt")
 target_include_directories(linuxshun SYSTEM PRIVATE "${kde}/include" "${kde}/include/KF6/KGlobalAccel"
     "${kde}/include/KF6/KStatusNotifierItem" "${kde}/include/x86_64-linux-gnu")
-target_link_libraries(linux_actions PUBLIC linux_network desktop_links Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
+target_link_libraries(linux_actions PUBLIC desktop_base desktop_shell linux_network desktop_links Qt6::DBus Qt6::Widgets -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
 set_source_files_properties(DesktopShell.cpp FileTransfer.cpp TransferTest.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${kde}/include/glib-2.0;${kde}/include/gio-unix-2.0;${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
 add_test(NAME desktop_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/live-test.sh" "$<TARGET_FILE:linuxshun>" "${port}")

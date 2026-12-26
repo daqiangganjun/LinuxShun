@@ -115,7 +115,7 @@ struct ShellControls : Stub<desktop::ShellControls> {
     bool run(Action) override { return false; }
     std::optional<bool> dark() const override { return {}; }
     bool setDark(bool) override { return false; }
-    bool changeBrightness(int) override { return false; }
+    Support changeBrightness(int) override { return why; }
     void settings(std::vector<PlaceInfo>&, const std::stop_token&) override {}
     QStringList settingsCommand(const QString&) const override { return {}; }
 };

@@ -625,7 +625,7 @@ void App::applyQuickPasteHotkeys()
         if ((own & bit) || !m_messages->registerHotkey(kQuickPasteHotkeyId + n, chord)) {
 #else
         if (suspended) {
-            if (!KGlobalAccel::isGlobalShortcutAvailable(QKeySequence(chord))) unavailable.append(chord);
+            if (m_desktop->taken(chord)) unavailable.append(chord);
             continue;
         }
         if (!m_desktop->bind(kQuickPasteHotkeyId+n, chord, [this,n] {

@@ -2,6 +2,8 @@
 #include "DesktopSearch.h"
 #include "TextUtil.h"
 #include "Wtf8.h"
+#include "desktop/Select.h"
+#include "desktop/ShellControls.h"
 #include <QFile>
 #include <QDateTime>
 #include <QStandardPaths>
@@ -99,35 +101,8 @@ AppList applications(const std::stop_token& stop)
 PlaceList settings(const std::stop_token& stop)
 {
     PlaceList places;
-    QSet<QString> known;
-    const auto locale = QLocale().name().toUtf8();
-    static const QRegularExpression module(u"^kcm_[a-zA-Z0-9_-]+$"_s);
-    for (const auto& dir : directories()) {
-        for (const auto& file : QDir(dir).entryInfoList({u"kcm_*.desktop"_s}, QDir::Files)) {
-            if (stop.stop_requested()) return {};
-            const auto id = file.completeBaseName();
-            if (!module.match(id).hasMatch() || known.contains(id)) continue;
-            std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> config(g_key_file_new(), g_key_file_unref);
-            if (!g_key_file_load_from_file(config.get(), QFile::encodeName(file.absoluteFilePath()),
-                    G_KEY_FILE_KEEP_TRANSLATIONS, nullptr)) continue;
-            const auto value = [&](const char* key) { return takeString(g_key_file_get_string(config.get(), "Desktop Entry", key, nullptr)); };
-            const auto cmd = value("Exec").section(u' ',0,1);
-            if (value("Hidden") == u"true" || (cmd != u"systemsettings "_s + id && cmd != u"kcmshell6 "_s + id)) continue;
-            PlaceInfo p;
-            p.key = u"kde/"_s + id;
-            p.name = takeString(g_key_file_get_locale_string(config.get(), "Desktop Entry", "Name", locale.constData(), nullptr));
-            if (p.name.isEmpty()) continue;
-            p.command = cmd;
-            p.kind = AppKind::Setting;
-            p.page = true;
-            p.icon = value("Icon");
-            p.keywords = {id.mid(4), value("Name"), value("Name[zh_CN]"), value("Name[ru]")};
-            p.keywords.removeAll(QString());
-            p.prepare();
-            places.push_back(std::move(p));
-            known.insert(id);
-        }
-    }
+    ws::desktop::get<ws::desktop::ShellControls>().settings(places,stop);
+    if (stop.stop_requested()) return {};
     const auto add = [&](const QString& key, const QString& name, const QString& icon, const QString& command) {
         PlaceInfo place;
         place.key=key;
@@ -135,11 +110,11 @@ PlaceList settings(const std::stop_token& stop)
         place.icon=icon;
         place.command=command;
         place.kind=AppKind::Tool;
-        place.prepare();
         places.push_back(std::move(place));
     };
     add(u"linuxshun/this-pc"_s, QCoreApplication::translate("ws::FavoritesSettings","此电脑"),u"computer"_s,u"file:///"_s);
     add(u"winshun/recycle-bin"_s, QCoreApplication::translate("ws::FavoritesSettings","回收站"),u"user-trash"_s,u"trash:/"_s);
+    for (auto& place : places) place.prepare();
     return places;
 }
 }

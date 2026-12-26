@@ -7,19 +7,14 @@ namespace ws::monologo {
 } // namespace ws::monologo
 #include "LayerFocus.h"
 #include "TrayAction.h"
-#include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
-#include <QPainter>
+#include "desktop/common/Notify.h"
 
 using namespace Qt::StringLiterals;
 namespace ws {
 void showDesktopError(const QString& message)
 {
     qWarning("Desktop operation failed");
-    if (auto* item = qApp->property("notifier").value<KStatusNotifierItem*>())
-        item->showMessage(QObject::tr("LinuxShun"), message, QString());
+    ws::desktop::notify(nullptr, QObject::tr("LinuxShun"), message);
 }
 namespace {
 QIcon menuIcon(const QString& symbol)
@@ -38,43 +33,10 @@ QIcon menuIcon(const QString& symbol)
 }
 }
 
-class ActionNotification final : public QObject {
-    Q_OBJECT
-public:
-    explicit ActionNotification(QObject* parent, const QString& title, const QString& body, const QString& icon, std::function<void()> action)
-        : QObject(parent), callback(std::move(action))
-    {
-        auto bus = QDBusConnection::sessionBus();
-        const QString service = u"org.freedesktop.Notifications"_s;
-        const QString path = u"/org/freedesktop/Notifications"_s;
-        bus.connect(service, path, service, u"ActionInvoked"_s, this, SLOT(invoked(uint,QString)));
-        bus.connect(service, path, service, u"NotificationClosed"_s, this, SLOT(closed(uint,uint)));
-        auto request = QDBusMessage::createMethodCall(service, path, service, u"Notify"_s);
-        request << QGuiApplication::applicationDisplayName() << 0u << icon << title << body
-            << QStringList{u"default"_s, tr("查看")} << QVariantMap{} << -1;
-        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* call) {
-            QDBusPendingReply<uint> reply = *call;
-            if (reply.isError()) { qWarning("Desktop notification failed"); deleteLater(); }
-            else id = reply.value();
-        });
-    }
-private slots:
-    void invoked(uint entry, const QString& key)
-    {
-        if (id && id == entry && key == u"default") { id = 0; callback(); deleteLater(); }
-    }
-    void closed(uint entry, uint) { if (id == entry) deleteLater(); }
-private:
-    uint id = 0;
-    std::function<void()> callback;
-};
-
 void Desktop::showNotification(const QString& title, const QString& message, std::function<void()> clicked, const QString& icon)
 {
     if (!tray) { qWarning("No tray available for notification"); return; }
-    if (clicked) new ActionNotification(tray.get(), title, message, icon, std::move(clicked));
-    else tray->showMessage(title, message, QString());
+    ws::desktop::notify(tray.get(), title, message, clicked ? icon : QString(), std::move(clicked), QObject::tr("查看"));
 }
 void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem>& rows, std::function<void(int)> selected)
 {
@@ -126,7 +88,6 @@ void App::setupTray()
 {
     auto& d = *m_desktop;
     d.tray = std::make_unique<KStatusNotifierItem>(instanceId());
-    qApp->setProperty("notifier", QVariant::fromValue(d.tray.get()));
     d.tray->setTitle(tr("LinuxShun"));
     d.tray->setStandardActionsEnabled(false);
     d.tray->setStatus(KStatusNotifierItem::Active);
@@ -166,4 +127,3 @@ void App::setupTray()
     });
 }
 }
-#include "Tray.moc"

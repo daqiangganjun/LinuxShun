@@ -1,9 +1,11 @@
 #include "Entry.h"
 #include "Input.h"
 #include "OpenUri.h"
+#include "desktop/Select.h"
+#include "desktop/ShellControls.h"
 #include <QRegularExpression>
-#include <QDBusInterface>
-#include <QDBusReply>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
@@ -28,6 +30,7 @@ int run(int argc,char** argv,std::function<int()> task)
     QGuiApplication app(argc,argv);
     app.setApplicationName(u"LinuxShunGestures"_s);
     app.setDesktopFileName(u"org.linuxshun.gestures"_s);
+    app.setProperty("hotkeyComponentName",u"LinuxShun 鼠标手势"_s);
     app.setQuitOnLastWindowClosed(false);
     if (paste) return holdPaste(QString::fromUtf8(argv[2]));
     std::thread sdk;
@@ -82,6 +85,9 @@ std::wstring expand(const std::wstring& source)
 bool launch(const QString& exe,const QStringList& args)
 {
     QProcess p;
+    auto environment=QProcessEnvironment::systemEnvironment();
+    for (auto* key=ws::opening::privateKeys;*key;++key) environment.remove(QString::fromLatin1(*key));
+    p.setProcessEnvironment(environment);
     p.setProgram(exe);
     p.setArguments(args);
     p.setStandardInputFile(QProcess::nullDevice());
@@ -147,10 +153,11 @@ void open(const std::wstring& target)
 }
 void switchWindow(QString name)
 {
-    runAction([name] {
-        QDBusInterface keys(u"org.kde.kglobalaccel"_s,u"/component/kwin"_s,u"org.kde.kglobalaccel.Component"_s);
-        keys.setTimeout(400);
-        if (keys.call(u"invokeShortcut"_s,name).type()==QDBusMessage::ErrorMessage)
+    using Action=ws::desktop::ShellControls::Action;
+    const auto action=name==u"Overview"?Action::Overview:name==u"Switch to Previous Desktop"?Action::PreviousDesktop
+        :name==u"Switch to Next Desktop"?Action::NextDesktop:Action::NextWindow;
+    runAction([action] {
+        if (!ws::desktop::get<ws::desktop::ShellControls>().run(action))
             actionFailed(u"kwin"_s,u"切换失败，请在 KDE 快捷键中确认 KWin 动作存在。"_s);
     });
 }
@@ -187,15 +194,8 @@ void volume(int delta)
 void brightness(int delta)
 {
     runAction([delta]{
-        QDBusInterface control(u"org.kde.Solid.PowerManagement"_s,u"/org/kde/Solid/PowerManagement/Actions/BrightnessControl"_s,
-                               u"org.kde.Solid.PowerManagement.Actions.BrightnessControl"_s);
-        control.setTimeout(300);
-        QDBusReply<int> level=control.call(u"brightness"_s),max=control.call(u"brightnessMax"_s);
-        if (!level.isValid() || !max.isValid() || max.value()<=0)
-            return actionFailed(u"brightness read"_s,u"读不到亮度，请检查 PowerDevil 和显示器 DDC/CI 设置。"_s);
-        auto n=std::clamp(level.value()+qRound(max.value()*delta/100.),0,max.value());
-        if (control.call(u"setBrightness"_s,n).type()==QDBusMessage::ErrorMessage)
-            actionFailed(u"brightness write"_s,u"亮度设置失败，请检查 KDE 电源管理服务。"_s);
+        const auto result=ws::desktop::get<ws::desktop::ShellControls>().changeBrightness(delta);
+        if (!result) actionFailed(QString::fromLatin1(result.code).replace(u'-',u' '),result.reason);
     });
 }
 void lock(){powerCall(u"Lock"_s);}

@@ -1,11 +1,24 @@
 // 手势的全局快捷键（紧急停用、电源确认键、按键规则）。
 #include "RuntimeState.h"
+#include "desktop/Hotkeys.h"
+#include "desktop/kde/KGlobalAccelBus.h"
 
 using namespace Qt::StringLiterals;
 using gestures::Builtin;
 namespace {
+namespace accel=ws::desktop::accel;
 const auto component=u"org.linuxshun.gestures"_s;
-QMap<QString,QAction*> registered;
+QMap<QString,QKeySequence> registered;
+QMap<QString,QMetaObject::Connection> connections;
+ws::desktop::Hotkeys& hotkeys()
+{
+    return ws::desktop::get<ws::desktop::Hotkeys>();
+}
+std::optional<accel::Keys> saved(const QString& name)
+{
+    if (qstrcmp(hotkeys().name(),"kde")) return accel::Keys{};
+    return accel::keys(accel::actionId(component,name));
+}
 }
 QString actionName(HWND w,int id)
 {
@@ -15,12 +28,12 @@ QString actionName(HWND w,int id)
 }
 void removeKey(const QString& name)
 {
-    if (auto action=registered.take(name)) {
-        auto service=KGlobalAccel::self();
-        if (service->globalShortcut(component,name)==QList<QKeySequence>{action->data().value<QKeySequence>()})
-            service->removeAllShortcuts(action);
-        action->deleteLater();
-    }
+    QObject::disconnect(connections.take(name));
+    if (!registered.contains(name)) return;
+    const auto key=registered.take(name);
+    // 用户在 KDE 设置里改过的键位留着。
+    if (saved(name)==accel::Keys{key}) hotkeys().unbind(name);
+    else accel::detach(component,name);
 }
 QStringList registeredKeys() { return registered.keys(); }
 
@@ -41,28 +54,20 @@ bool RegisterHotKey(HWND window,int id,UINT mods,UINT key)
     if (name.startsWith(u"power-")) qInfo()<<GetTickCount64()<<"Register shortcut"<<name;
 #endif
     desktop::runAction([window,name,seq,token,id]{
-        auto service=KGlobalAccel::self();
-        auto saved=service->globalShortcut(component,name);
-        bool ok=false;
-        if ((saved.isEmpty() && KGlobalAccel::isGlobalShortcutAvailable(seq)) || saved==QList<QKeySequence>{seq}) {
-            auto* action=new QAction(jobs);
-            action->setProperty("componentName",component);
-            action->setProperty("componentDisplayName",u"LinuxShun 鼠标手势"_s);
-            action->setObjectName(name);
-            action->setText(id==rescue?u"紧急停用鼠标手势"_s:u"鼠标手势 %1"_s.arg(id));
-            action->setData(seq);
-            QObject::connect(action,&QAction::triggered,jobs,[=]{
+        const auto current=saved(name);
+        // 用户给这个动作另设了键时不覆盖。
+        bool ok=current && (current->isEmpty() || *current==accel::Keys{seq})
+            && hotkeys().bind(name,id==rescue?u"紧急停用鼠标手势"_s:u"鼠标手势 %1"_s.arg(id),seq)==ws::desktop::Hotkeys::Bound::Yes;
+        if (ok) {
+            registered.insert(name,seq);
+            QObject::disconnect(connections.take(name));
+            connections.insert(name,QObject::connect(&hotkeys(),&ws::desktop::Hotkeys::activated,jobs,[=](const QString& pressed){
+                if (pressed!=name) return;
                 desktop::postUi([=]{
                     if (state->hotkeys.value(name)==token && !sharedContext->locked && (!sharedContext->emergency || id==rescue))
                         window->handler(WM_HOTKEY,id,0);
                 });
-            });
-            ok=service->setShortcut(action,{seq},KGlobalAccel::NoAutoloading) && service->shortcut(action)==QList<QKeySequence>{seq};
-            if (ok) registered.insert(name,action);
-            else {
-                if (saved.isEmpty()) service->removeAllShortcuts(action);
-                delete action;
-            }
+            }));
         }
         desktop::postUi([=]{
             if (state->hotkeys.value(name)!=token) return;

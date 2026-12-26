@@ -69,7 +69,7 @@ set(sw "${src}/switches-plugin")
 add_library(switch_platform STATIC Switches.cpp ${sw}/platform/SwitchKeepAwake.cpp ${sw}/platform/LidOverride.cpp
     ${app}/platform/ComWorker.cpp)
 target_include_directories(switch_platform PUBLIC "${sw}" "${app}" "${core}")
-target_link_libraries(switch_platform PUBLIC plugin_sdk Qt6::DBus)
+target_link_libraries(switch_platform PUBLIC plugin_sdk Qt6::DBus desktop_shell desktop_files)
 official(switches ${sw}/PluginMain.cpp ${sw}/SwitchProtocol.cpp ${sw}/SwitchService.cpp)
 target_link_libraries(LinuxShunSwitches PRIVATE switch_platform)
 set(bm "${src}/bookmarks-plugin")
