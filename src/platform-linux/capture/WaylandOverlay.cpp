@@ -1,4 +1,6 @@
 #include "WaylandOverlay.h"
+#include "desktop/Select.h"
+#include "desktop/Session.h"
 #include "WindowDecor.h"
 #include <QWidget>
 #include <QScopedValueRollback>
@@ -12,7 +14,6 @@
 #include <QApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QDBusPendingReply>
 #include <QMouseEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -40,43 +41,19 @@ WaylandOverlay::WaylandOverlay(Capture& owner) : c(owner)
     };
     watchdog.setInterval(50);
     connect(&watchdog, &QTimer::timeout, this, &WaylandOverlay::check);
-    auto bus = QDBusConnection::sessionBus();
-    bus.connect(u"org.freedesktop.ScreenSaver"_s, u"/ScreenSaver"_s, u"org.freedesktop.ScreenSaver"_s,
-        u"ActiveChanged"_s, this, SLOT(lockChanged(bool)));
-    bus.connect(u"org.freedesktop.ScreenSaver"_s, u"/org/freedesktop/ScreenSaver"_s, u"org.freedesktop.ScreenSaver"_s,
-        u"ActiveChanged"_s, this, SLOT(lockChanged(bool)));
-    auto system = QDBusConnection::systemBus();
-    system.connect(u"org.freedesktop.login1"_s, {}, u"org.freedesktop.login1.Session"_s, u"Lock"_s, this, SLOT(deactivate()));
-    system.connect(u"org.freedesktop.login1"_s, {}, u"org.freedesktop.login1.Manager"_s,
-        u"PrepareForSleep"_s, this, SLOT(deactivate()));
-    auto message = QDBusMessage::createMethodCall(u"org.freedesktop.login1"_s, u"/org/freedesktop/login1"_s,
-        u"org.freedesktop.login1.Manager"_s, u"GetSession"_s);
-    message << qEnvironmentVariable("XDG_SESSION_ID");
-    auto* query = new QDBusPendingCallWatcher(system.asyncCall(message), this);
-    connect(query, &QDBusPendingCallWatcher::finished, this, [this, query, system]() mutable {
-        QDBusPendingReply<QDBusObjectPath> reply = *query;
-        query->deleteLater();
-        if (!reply.isError())
-            system.connect(u"org.freedesktop.login1"_s, reply.value().path(), u"org.freedesktop.DBus.Properties"_s,
-                u"PropertiesChanged"_s, this, SLOT(sessionChanged(QString,QVariantMap,QStringList)));
-    });
+    auto& session = desktop::get<desktop::Session>();
+    connect(&session, &desktop::Session::lockedChanged, this, &WaylandOverlay::lockChanged);
+    connect(&session, &desktop::Session::deactivated, this, &WaylandOverlay::abort);
+    connect(&session, &desktop::Session::sleeping, this, &WaylandOverlay::abort);
 }
 
-void WaylandOverlay::sessionChanged(QString interface, QVariantMap changes, QStringList invalid)
-{
-    if (interface == u"org.freedesktop.login1.Session" &&
-        (!changes.value(u"Active"_s, true).toBool() || invalid.contains(u"Active"_s) || changes.value(u"LockedHint"_s).toBool()))
-        abort();
-}
+bool WaylandOverlay::locked() const { return desktop::get<desktop::Session>().locked(); }
 
 void WaylandOverlay::lockChanged(bool on)
 {
-    locked = on;
     if (on)
         abort();
 }
-
-void WaylandOverlay::deactivate() { abort(); }
 
 void Capture::cancelAll()
 {
@@ -125,9 +102,9 @@ bool WaylandOverlay::deferQuick(Capture::QuickPurpose purpose)
 
 bool WaylandOverlay::grab()
 {
-    if (locked || QGuiApplication::platformName() != u"wayland") {
+    if (locked() || QGuiApplication::platformName() != u"wayland") {
         if (c.m_callbacks.cannotShow)
-            c.m_callbacks.cannotShow(locked ? u"Session locked"_s : u"KWin Wayland required"_s);
+            c.m_callbacks.cannotShow(locked() ? u"Session locked"_s : u"KWin Wayland required"_s);
         return false;
     }
     c.m_session.setOcrAvailable(CaptureOcr::available());
@@ -310,7 +287,7 @@ void WaylandOverlay::check()
 {
     if (!displayed)
         return;
-    const bool valid = !locked && c.m_overlays.size() == outputs.size() &&
+    const bool valid = !locked() && c.m_overlays.size() == outputs.size() &&
         std::ranges::all_of(c.m_overlays, [](const auto& o) {
             return o.screen && o.window && o.window->isVisible() && o.window->isExposed()
                 && o.window->size() == o.screen->size() && qAbs(o.window->devicePixelRatio() - o.model->dpr()) < 0.02;

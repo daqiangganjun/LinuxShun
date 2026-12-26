@@ -24,12 +24,12 @@ set(common Geometry EditView Align Annotation AnnotationCommands AnnotationRende
     CaptureEditor)
 list(TRANSFORM common PREPEND "${cap}/")
 list(TRANSFORM common APPEND ".cpp")
-add_library(wscapture STATIC ${common} ${plugin}/CaptureSettings.cpp Portable.cpp Desktop.cpp)
+add_library(wscapture STATIC ${common} ${plugin}/CaptureSettings.cpp Portable.cpp Desktop.cpp Frames.cpp Windows.cpp)
 target_include_directories(wscapture BEFORE PRIVATE ${generated} ${CMAKE_CURRENT_BINARY_DIR}/zxing)
 target_include_directories(wscapture PUBLIC . ${cap} ${plugin} ${app} ${app}/platform ${repo}/third_party/miniz
     ${kde}/usr/include ${kde}/usr/include/KWayland)
 target_link_libraries(wscapture PUBLIC wscore Qt6::Quick Qt6::Widgets Qt6::DBus Qt6::Svg ZXing::ZXing miniz
-    -l:libKWaylandClient.so.6 -l:libLayerShellQtInterface.so.6 -l:libwayland-client.so.0)
+    desktop_dep_windows desktop_dep_overlays -l:libwayland-client.so.0)
 function(capture_unit name)
     set(target "tst_${name}")
     if(name STREQUAL "ocrpackage")
@@ -129,7 +129,7 @@ target_include_directories(wscapture PUBLIC ${decor})
 add_library(window_frame STATIC ${decor}/RasterFrame.cpp ${decor}/KWinShadows.cpp)
 target_include_directories(window_frame PUBLIC ${decor})
 target_include_directories(window_frame SYSTEM PRIVATE "${windowsystem}/KF6/KWindowSystem" "${windowsystem}/KF6" "${windowsystem}/x86_64-linux-gnu")
-target_link_libraries(window_frame PUBLIC Qt6::Gui PRIVATE -l:libKF6WindowSystem.so.6)
+target_link_libraries(window_frame PUBLIC Qt6::Gui PRIVATE desktop_dep_decor)
 target_link_libraries(wscapture PRIVATE window_frame)
 # 贴靠状态只有 Qt 的 Wayland 私有接口给得出。
 set(qtwayland "${repo}/build/deps/tools/usr/include/x86_64-linux-gnu/qt6/QtWaylandClient")
@@ -222,7 +222,7 @@ function(capture_ui)
     scale_qml(files)
     qt_add_qml_module(capture_ui URI LinuxShun VERSION 1.0 NO_PLUGIN NO_IMPORT_SCAN NO_GENERATE_EXTRA_QMLDIRS
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/LinuxShun" QML_FILES ${files} RESOURCES ${images})
-    target_link_libraries(capture_ui PUBLIC wscapture)
+    target_link_libraries(capture_ui PUBLIC wscapture PRIVATE desktop_session)
     winshun_phosphor(capture_ui)
     brand_logo(capture_ui captureBrand)
 endfunction()
@@ -243,7 +243,7 @@ install(FILES "${repo}/resources/fonts/AlibabaPuHuiTi-3-55-Regular.ttf" DESTINAT
 
 upstream_block(captureQr "${renamed}/tests/tst_capturecodes.cpp" "QImage qrPicture(" "} // namespace")
 qt_add_executable(capture_flow CaptureFlow.cpp TestPortal.h)
-target_link_libraries(capture_flow PRIVATE capture_ui Qt6::Test -l:libKF6GlobalAccel.so.6)
+target_link_libraries(capture_flow PRIVATE capture_ui Qt6::Test desktop_dep_hotkeys)
 target_include_directories(capture_flow PRIVATE "${repo}/build/deps/kde/usr/include/KF6/KGlobalAccel")
 winshun_recorder_keys(capture_flow)
 target_include_directories(capture_flow PRIVATE "${kde}/usr/include")
@@ -355,7 +355,7 @@ target_link_libraries(capture_ui PRIVATE translation desktop_links)
 add_library(capture_translation STATIC TranslationService.cpp)
 target_link_libraries(capture_translation PRIVATE translation wscapture)
 target_link_libraries(capture_ui PRIVATE capture_translation)
-target_sources(capture_ui PRIVATE Translation.cpp ScrollPortal.cpp)
+target_sources(capture_ui PRIVATE Translation.cpp ScrollPortal.cpp PointerWatch.cpp)
 configure_file(TestFonts.conf.in test-fonts.conf @ONLY)
 set_source_files_properties(${cap}/ScrollStitcher.cpp ${app}/platform/PaddleOcr.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
@@ -389,8 +389,8 @@ target_sources(wscapture PRIVATE ${cap}/Recording.cpp ${cap}/RecordingWorker.cpp
 target_include_directories(wscapture SYSTEM PRIVATE ${kde}/usr/include/x86_64-linux-gnu
     ${kde}/usr/include/pipewire-0.3 ${kde}/usr/include/spa-0.2)
 target_link_libraries(wscapture PRIVATE -l:libavcodec.so.62 -l:libavformat.so.62 -l:libavutil.so.60
-    -l:libswscale.so.9 -l:libpipewire-0.3.so.0 -l:libgif.so.7)
-target_sources(capture_ui PRIVATE ${cap}/Recorder.cpp ${plugin}/PresenterHost.cpp RecordingInput.cpp)
+    -l:libswscale.so.9 desktop_dep_cast -l:libgif.so.7)
+target_sources(capture_ui PRIVATE ${cap}/Recorder.cpp ${plugin}/PresenterHost.cpp RecordingInput.cpp KeyInput.cpp)
 
 foreach(test presenter keycaps)
     add_executable(tst_${test} ${renamed}/tests/tst_${test}.cpp)

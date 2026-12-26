@@ -1,4 +1,6 @@
 #include "Input.h"
+#include "desktop/Select.h"
+#include "desktop/Session.h"
 #include "Mouse.h"
 #include "Devices.h"
 #include "Grant.h"
@@ -87,7 +89,9 @@ public:
         auto bus=QDBusConnection::sessionBus();
         bus.connect(inputService,QString::fromLatin1(manager),QString::fromLatin1(iface),u"deviceRemoved"_s,this,SLOT(removed(QString)));
         bus.connect(inputService,QString::fromLatin1(manager),QString::fromLatin1(iface),u"deviceAdded"_s,this,SLOT(added(QString)));
-        bus.connect(u"org.freedesktop.ScreenSaver"_s,u"/ScreenSaver"_s,u"org.freedesktop.ScreenSaver"_s,u"ActiveChanged"_s,this,SLOT(screen(bool)));
+        auto& session=ws::desktop::get<ws::desktop::Session>();
+        shared->locked=session.locked();
+        connect(&session,&ws::desktop::Session::lockedChanged,this,&Hook::screen);
         bool ok=false;
         pulse=qEnvironmentVariableIntValue("WS_GESTURE_PULSE",&ok);
         qunsetenv("WS_GESTURE_PULSE");

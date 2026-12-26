@@ -1,0 +1,3 @@
+desktop_capability(overlays Overlays)
+add_library(desktop_dep_overlays INTERFACE)
+target_link_libraries(desktop_dep_overlays INTERFACE -l:libLayerShellQtInterface.so.6)

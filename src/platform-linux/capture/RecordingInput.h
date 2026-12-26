@@ -5,6 +5,7 @@
 namespace ws::capture {
 class Recorder;
 namespace recording {
+QPoint physical(QWindow*,QPointF); // 窗口内位置换成画面像素
 void prepareBar(QQuickWindow*);
 void positionBar(QQuickWindow*,QScreen*,QPoint);
 void clampBar(QQuickWindow*);

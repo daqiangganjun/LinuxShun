@@ -10,7 +10,7 @@
 #include "Exports.h"
 #include <QSemaphore>
 #include <QElapsedTimer>
-#include "app/keystate.h"
+#include "HeldKeys.h"
 #include <QDeadlineTimer>
 #include <QClipboard>
 #include <QFile>
@@ -31,9 +31,6 @@
 using namespace Qt::StringLiterals;
 namespace ws {
 namespace {
-// 失焦后 Qt 缓存的修饰键可能一直停在打开面板的 Meta 按下。
-std::optional<unsigned> keyState;
-quint64 gesture=0;
 using namespace control;
 using clipmime::textOf;
 constexpr int MiB = 1024 * 1024;
@@ -206,22 +203,7 @@ struct ClipboardWatcher::State : QObject {
                 if (!strcmp(name, Wlr::interface->name)) { self->wlr = id; self->version = qMin(v, 2u); }
                 if (!strcmp(name, wl_seat_interface.name) && !self->seat)
                     self->seat = static_cast<wl_seat*>(wl_registry_bind(r,id,&wl_seat_interface,1));
-                if (!strcmp(name, org_kde_kwin_keystate_interface.name) && v >= 5) {
-                    self->keys = static_cast<org_kde_kwin_keystate*>(wl_registry_bind(r,id,&org_kde_kwin_keystate_interface,5));
-                    keyState = 0;
-                    static const org_kde_kwin_keystate_listener states {
-                        [](void* ptr, org_kde_kwin_keystate*, uint32_t key, uint32_t state) {
-                            if (key < 3 || key >= 8) return;
-                            auto& held = *keyState;
-                            if (state == ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED) {
-                                if (!held) ++gesture;
-                                held |= 1u << key;
-                            }
-                            else held &= ~(1u << key);
-                        }};
-                    org_kde_kwin_keystate_add_listener(self->keys, &states, self);
-                    org_kde_kwin_keystate_fetchStates(self->keys);
-                }
+                bindHeldKeys(self->keys,r,id,name,v);
             }, [](void*, wl_registry*, uint32_t) {}};
         wl_registry_add_listener(registry, &listener, this);
         if (wl_display_roundtrip(display) >= 0 && seat) {
@@ -244,7 +226,7 @@ struct ClipboardWatcher::State : QObject {
         encoder.clear();
         encoder.waitForDone();
         transfer.reset();
-        if (keys) { org_kde_kwin_keystate_destroy(keys); keyState.reset(); }
+        releaseHeldKeys(keys);
         if (hold) zwp_keyboard_shortcuts_inhibitor_v1_destroy(hold);
         if (inhibit) zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(inhibit);
         if (seat) wl_seat_destroy(seat);
@@ -510,21 +492,6 @@ void ClipboardWatcher::recordHeldNow()
     if (m_state->display) wl_display_flush(m_state->display);
 }
 DWORD ClipboardWatcher::sequence() const { return m_state->serial; }
-quint64 clipboardGesture() { return gesture; }
-Qt::KeyboardModifiers heldClipboardKeys()
-{
-    if (!keyState) return QGuiApplication::keyboardModifiers();
-    Qt::KeyboardModifiers mods;
-    if (*keyState & (1u << ORG_KDE_KWIN_KEYSTATE_KEY_ALT)) mods |= Qt::AltModifier;
-    if (*keyState & (1u << ORG_KDE_KWIN_KEYSTATE_KEY_CONTROL)) mods |= Qt::ControlModifier;
-    if (*keyState & (1u << ORG_KDE_KWIN_KEYSTATE_KEY_SHIFT)) mods |= Qt::ShiftModifier;
-    if (*keyState & (1u << ORG_KDE_KWIN_KEYSTATE_KEY_META)) mods |= Qt::MetaModifier;
-    return mods;
-}
-bool paste::modifiersDown()
-{
-    return keyState ? *keyState != 0 : QGuiApplication::keyboardModifiers() != Qt::NoModifier;
-}
 QJsonObject ClipboardWatcher::diagnosticStatus() const
 {
     return {{u"running"_s,running()},{u"listening"_s,listening()},{u"ext"_s,m_state->ext != 0}};

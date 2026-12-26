@@ -22,19 +22,18 @@ set(keys "${kde}/share/plasma-wayland-protocols/keystate.xml")
 add_custom_command(OUTPUT gesture_keys.c gesture_keys.h
     COMMAND "${kde}/bin/wayland-scanner" client-header "${keys}" gesture_keys.h
     COMMAND "${kde}/bin/wayland-scanner" private-code "${keys}" gesture_keys.c DEPENDS "${keys}" VERBATIM)
-set(idle "${kde}/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml")
 set(dpms "${kde}/share/plasma-wayland-protocols/dpms.xml")
-foreach(protocol idle dpms)
+foreach(protocol dpms)
     set(xml "${${protocol}}")
     add_custom_command(OUTPUT ${protocol}.c ${protocol}.h
         COMMAND "${kde}/bin/wayland-scanner" client-header "${xml}" ${protocol}.h
         COMMAND "${kde}/bin/wayland-scanner" private-code "${xml}" ${protocol}.c DEPENDS "${xml}" VERBATIM)
 endforeach()
-add_library(gesture_shared OBJECT ${runtime} gesture_keys.c gesture_keys.h idle.c idle.h dpms.c dpms.h)
-target_link_libraries(gesture_shared PUBLIC Qt6::GuiPrivate gesture_rules wscapture plugin_desktop remote_input desktop_open gesture_grant -l:libKF6GlobalAccel.so.6 -l:libudev.so.1)
+add_library(gesture_shared OBJECT ${runtime} gesture_keys.c gesture_keys.h dpms.c dpms.h)
+target_link_libraries(gesture_shared PUBLIC desktop_session Qt6::GuiPrivate gesture_rules wscapture plugin_desktop remote_input desktop_open desktop_dep_hotkeys gesture_grant -l:libudev.so.1)
 qt_add_resources(gesture_shared gestureIcons PREFIX /gestures BASE "${g}/icons" FILES "${g}/icons/PhosphorGestures.ttf")
 foreach(target IN ITEMS LinuxShunGestures gesture_probe)
-    add_executable(${target} Runtime.cpp Input.cpp SelectionWayland.cpp)
+    add_executable(${target} Runtime.cpp Hotkeys.cpp Power.cpp Input.cpp SelectionWayland.cpp)
     target_link_libraries(${target} PRIVATE gesture_shared)
     add_dependencies(${target} gesture_shared)
 endforeach()

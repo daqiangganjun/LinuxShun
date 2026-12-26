@@ -17,10 +17,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 using namespace Qt::StringLiterals;
-namespace ws::capture {
-#include "mcpTransfer.inc"
-#include "mcpReadFrame.inc"
-}
 void ws::takeConfirmedScreen(QScreen* screen,const QString& label,std::weak_ptr<mcp::ScreenFiles> files,quint64 generation,
                              std::function<void(mcp::ScreenshotTaken)> done)
 {

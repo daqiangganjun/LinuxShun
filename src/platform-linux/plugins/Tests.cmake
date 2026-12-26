@@ -53,7 +53,7 @@ add_dependencies(official_plugins nested_input)
 
 add_executable(plugin_fixture "${fixtures}/Fixture.cpp")
 target_include_directories(plugin_fixture PRIVATE "${kde}/include/KF6/KGlobalAccel")
-target_link_libraries(plugin_fixture PRIVATE plugin_desktop -l:libKF6GlobalAccel.so.6)
+target_link_libraries(plugin_fixture PRIVATE plugin_desktop desktop_dep_hotkeys)
 add_dependencies(official_plugins plugin_fixture)
 add_test(NAME plugins_protocol COMMAND /usr/bin/python3 -B "${fixtures}/protocol.py" "${generated}" protocol)
 add_test(NAME plugins_controls COMMAND bash "${fixtures}/bus.sh" "${generated}" switches)

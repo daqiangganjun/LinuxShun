@@ -1,0 +1,1 @@
+desktop_capability(clipboard ClipboardControl)

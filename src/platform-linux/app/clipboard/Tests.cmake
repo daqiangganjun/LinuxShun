@@ -16,7 +16,7 @@ clipboard_test(tst_clipimport ${app}/ClipImport.cpp ${app}/CopyQFiles.cpp ${app}
 target_compile_definitions(tst_clipimport PRIVATE WINSHUN_TEST_DATA="${renamed}/tests/data")
 add_executable(clipboard_fixture clipboard/Fixture.cpp "${port}/RemoteInputFixture.h")
 target_include_directories(clipboard_fixture SYSTEM PRIVATE "${kde}/include/libei-1.0" "${kde}/include/KF6/KGlobalAccel")
-target_link_libraries(clipboard_fixture PRIVATE wscapture -l:libeis.so.1 -l:libKF6GlobalAccel.so.6)
+target_link_libraries(clipboard_fixture PRIVATE wscapture -l:libeis.so.1 desktop_dep_hotkeys)
 add_dependencies(linuxshun clipboard_fixture)
 add_test(NAME clipboard_wayland COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/clipboard/live.sh"
     "$<TARGET_FILE:linuxshun>" "$<TARGET_FILE:clipboard_fixture>" "${port}")

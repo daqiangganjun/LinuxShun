@@ -18,7 +18,6 @@ target_sources(linuxshun PRIVATE LayerDrag.cpp)
 client_protocol(linuxshun relative-pointer "${kde}/share/wayland-protocols/unstable/relative-pointer/relative-pointer-unstable-v1.xml")
 winshun_recorder_keys(linuxshun)
 client_protocol(linuxshun keystate "${protocols}/keystate.xml")
-client_protocol(linuxshun activity "${kde}/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml")
 target_link_libraries(linuxshun PRIVATE -l:libwayland-client.so.0)
 
 add_executable(nested_input NestedInput.cpp)

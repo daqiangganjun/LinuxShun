@@ -1,9 +1,9 @@
 #include "Desktop.h"
 #include "IndexDesktop.h"
 #include "IdleProbe.h"
-#include "app/activity.h"
+#include "desktop/Select.h"
+#include "desktop/Session.h"
 #include <QSocketNotifier>
-#include <QDBusConnection>
 #include <QFileSystemWatcher>
 #include <QScopedValueRollback>
 #include "../WatchLimits.h"
@@ -16,92 +16,32 @@
 #include <QDateTime>
 #include <unistd.h>
 #include <sys/resource.h>
-#include <wayland-client.h>
 
 using namespace Qt::StringLiterals;
 namespace ws {
-namespace {
-class IdleMonitor final : public QObject {
-    wl_display* display = nullptr;
-    wl_registry* registry = nullptr;
-    wl_seat* seat = nullptr;
-    ext_idle_notifier_v1* service = nullptr;
-    ext_idle_notification_v1* observer = nullptr;
-    uint32_t seatId = 0, serviceId = 0;
-    std::shared_ptr<std::atomic<qint64>> since = std::make_shared<std::atomic<qint64>>(0);
-    static void global(void* data, wl_registry* registry, uint32_t id, const char* name, uint32_t version)
-    {
-        auto& self = *static_cast<IdleMonitor*>(data);
-        if (!strcmp(name,"wl_seat") && !self.seat) {
-            self.seatId = id;
-            self.seat = static_cast<wl_seat*>(wl_registry_bind(registry,id,&wl_seat_interface,1));
-        }
-        if (!strcmp(name,"ext_idle_notifier_v1") && !self.service) {
-            self.serviceId = id;
-            self.service = static_cast<ext_idle_notifier_v1*>(wl_registry_bind(registry,id,&ext_idle_notifier_v1_interface,qMin(2u,version)));
-        }
-        if (!self.seat || !self.service || self.observer) return;
-        static constexpr ext_idle_notification_v1_listener listener {
-            [](void* p, auto*) { *static_cast<IdleMonitor*>(p)->since = qint64(steadyMs()) - 1000; qApp->setProperty("desktopIdleSince",qulonglong(steadyMs()-1000)); },
-            [](void* p, auto*) { *static_cast<IdleMonitor*>(p)->since = 0; qApp->setProperty("desktopIdleSince",{}); }};
-        self.observer = ext_idle_notifier_v1_get_idle_notification(self.service,1000,self.seat);
-        ext_idle_notification_v1_add_listener(self.observer, &listener, &self);
-        qApp->setProperty("idleConnected",true);
-        if (isolatedTest()) qInfo("KWin idle monitor ready");
-        posix::setIdleProbe([since=self.since](std::chrono::milliseconds quiet) {
-            const auto t = since->load();
-            return t && qint64(steadyMs()) - t >= quiet.count();
-        });
-    }
-    void reset()
-    {
-        qApp->setProperty("idleConnected",false);
-        *since = 0;
-        if (observer) ext_idle_notification_v1_destroy(std::exchange(observer,nullptr));
-    }
-public:
-    explicit IdleMonitor(QObject* parent) : QObject(parent)
-    {
-        if (QGuiApplication::platformName() != u"wayland") return;
-        posix::setIdleProbe([](auto) {return false;});
-        if (!(display = wl_display_connect(nullptr))) {
-            qWarning("Cannot connect to the Wayland idle notifier");
-            QTimer::singleShot(1000,parent,[parent]{installIdleProbe(parent);});
-            deleteLater();
-            return;
-        }
-        registry = wl_display_get_registry(display);
-        static constexpr wl_registry_listener globals {global, [](void* ptr, wl_registry*, uint32_t id) {
-            auto& self = *static_cast<IdleMonitor*>(ptr);
-            if (id == self.seatId || id == self.serviceId) self.reset();
-            if (id == self.seatId && self.seat) wl_seat_destroy(std::exchange(self.seat,nullptr));
-            if (id == self.serviceId && self.service) ext_idle_notifier_v1_destroy(std::exchange(self.service,nullptr));
-        }};
-        wl_registry_add_listener(registry,&globals,this);
-        auto* notifier = new QSocketNotifier(wl_display_get_fd(display), QSocketNotifier::Read, this);
-        connect(notifier,&QSocketNotifier::activated,this,[this,notifier] {
-            if (wl_display_dispatch(display)<0) {
-                reset();
-                notifier->setEnabled(false);
-                auto* owner = this->parent();
-                QTimer::singleShot(500,owner,[owner]{ installIdleProbe(owner); });
-                deleteLater();
-            }
-            else wl_display_flush(display);
-        });
-        wl_display_flush(display);
-    }
-    ~IdleMonitor() override
-    {
-        reset();
-        if (seat) wl_seat_destroy(seat);
-        if (service) ext_idle_notifier_v1_destroy(service);
-        if (registry) wl_registry_destroy(registry);
-        if (display) wl_display_disconnect(display);
-    }
-};
+// 索引只在系统空闲时读内容；复制提示音和内存回收看属性 desktopIdleSince。
+void installIdleProbe(QObject* parent)
+{
+    if (QGuiApplication::platformName() != u"wayland") return;
+    auto since = std::make_shared<std::atomic<qint64>>(0);
+    posix::setIdleProbe([since](std::chrono::milliseconds quiet) {
+        const auto t = since->load();
+        return t && qint64(steadyMs()) - t >= quiet.count();
+    });
+    auto& session = desktop::get<desktop::Session>();
+    const auto connected = [&session] {
+        const bool ready = session.features() & desktop::Session::Idle;
+        qApp->setProperty("idleConnected",ready);
+        if (ready && isolatedTest()) qInfo("KWin idle monitor ready");
+    };
+    QObject::connect(&session,&desktop::Backend::supportChanged,parent,connected);
+    session.watchIdle(parent,1000,[since](bool idle) {
+        const auto from = qint64(steadyMs()) - 1000;
+        *since = idle ? from : 0;
+        qApp->setProperty("desktopIdleSince",idle ? QVariant(qulonglong(from)) : QVariant());
+    });
+    connected();
 }
-void installIdleProbe(QObject* parent) { new IdleMonitor(parent); }
 
 namespace {
 QList<LinuxVolume> snapshot;
@@ -162,18 +102,12 @@ public:
             connect(watch,&QFileSystemWatcher::fileChanged,this,[this]{owner->debounce.start();});
             app->setProperty("watchingMounts",!watch->files().empty());
         }
-        auto bus=isolatedTest()?QDBusConnection::sessionBus():QDBusConnection::systemBus();
-        const bool listening=bus.connect(isolatedTest()?QString():u"org.freedesktop.login1"_s,u"/org/freedesktop/login1"_s,
-            u"org.freedesktop.login1.Manager"_s,u"PrepareForSleep"_s,this,SLOT(sleepChanged(bool)));
-        app->setProperty("watchingResume",listening);
-        bus.connect(isolatedTest()?QString():u"org.freedesktop.login1"_s,u"/org/freedesktop/login1"_s,
-            u"org.freedesktop.login1.Manager"_s,u"PrepareForShutdown"_s,this,SLOT(shutdownChanged(bool)));
-    }
-private slots:
-    void shutdownChanged(bool active) { if (active) QCoreApplication::quit(); }
-    void sleepChanged(bool sleeping)
-    {
-        if (!sleeping) { owner->resume=true; owner->debounce.start(); }
+        auto& session=desktop::get<desktop::Session>();
+        app->setProperty("watchingResume",bool(session.features() & desktop::Session::Sleep));
+        connect(&session,&desktop::Session::shuttingDown,this,[]{ QCoreApplication::quit(); });
+        connect(&session,&desktop::Session::sleeping,this,[this](bool active) {
+            if (!active) { owner->resume=true; owner->debounce.start(); }
+        });
     }
 };
 }

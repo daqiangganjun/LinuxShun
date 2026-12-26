@@ -64,6 +64,7 @@
 #include "ContextMenuGuard.h"
 #include "Version.h"
 #include "LinuxStartup.h"
+#include "desktop/Report.h"
 #include <QCommandLineParser>
 using ws::setWindowIcon;
 #endif
@@ -390,6 +391,8 @@ int main(int argc, char* argv[])
 #else
     if (argc >= 2 && QByteArrayView(argv[1]) == "--watch-compositor")
         return ws::watchCompositor(argc, argv);
+    if (argc >= 2 && QByteArrayView(argv[1]) == "--desktop-report")
+        return ws::desktop::printReport(argc, argv);
     if (ws::previewRequested(argc, argv))
         return linuxPreviewMain(argc, argv);
     ws::prepareGraphics(argc, argv);

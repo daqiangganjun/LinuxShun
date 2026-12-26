@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "desktop/Report.h"
 #include "WebDav.h"
 #include "FileIndex.h"
 #include "ClipboardActions.h"
@@ -257,6 +258,7 @@ public:
 #include "../network/ShareFlow.inc"
 #include "FocusFlow.inc"
 #include "SearchFlow.inc"
+#include "BareFlow.inc"
 #include "InstalledMedia.inc"
 #include "../gestures/HostTest.inc"
 #include "InstalledFlow.inc"

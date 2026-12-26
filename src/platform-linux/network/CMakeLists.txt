@@ -12,7 +12,7 @@ set_target_properties(LinuxShunSmb PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${genera
 install(TARGETS LinuxShunSmb RUNTIME DESTINATION bin)
 add_dependencies(linux_network LinuxShunSmb)
 target_include_directories(LinuxShunSmb SYSTEM PRIVATE "${prefix}/libsmbclient-dev/usr/include/samba-4.0")
-target_link_libraries(linux_network PUBLIC wscore desktop_common Qt6::Network Qt6::DBus PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(linux_network PUBLIC wscore desktop_secrets Qt6::Network Qt6::DBus PRIVATE ${CMAKE_DL_LIBS})
 
 execute_process(COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.sh" "${prefix}" server COMMAND_ERROR_IS_FATAL ANY)
 add_executable(network_test NetworkTest.cpp)
