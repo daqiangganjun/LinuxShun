@@ -204,6 +204,33 @@ adapt([=[                            FlatButton {
                                 text: qsTr("选择文件夹…")
                                 onClicked: {
                                     const path = window.editor.pickFolder(qsTr("选择要搜索的网络或 WSL 文件夹"))]=])
+# 没有双击呼出的桌面上给出替代办法。灰显本身由 i18n/platform_texts.py 的 GATES 负责。
+adapt("readonly property bool anyDoubleTap: editor.doubleCtrl || editor.clipboardTapInForce.length > 0"
+    "readonly property bool linuxTaps: typeof linuxDesktop === \"undefined\" || linuxDesktop.tapReason.length === 0\n    readonly property bool anyDoubleTap: linuxTaps && (editor.doubleCtrl || editor.clipboardTapInForce.length > 0)")
+adapt("sub: true\n                    shown: window.editor.doubleCtrl\n" "sub: true\n                    shown: window.linuxTaps && window.editor.doubleCtrl\n")
+adapt([=[                SettingRow {
+                    title: qsTr("双击 Ctrl、Alt 或 Shift 打开")
+]=] [=[                SettingRow {
+                    objectName: "systemShortcutRow"
+                    shown: typeof linuxDesktop !== "undefined" && linuxDesktop.tapReason.length > 0
+                    title: qsTr("用系统快捷键呼出")
+                    description: qsTr("在系统键盘设置里新建自定义快捷键，命令填 linuxshun --toggle。也可以在下面的“打开搜索框”里录一个组合键")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("复制命令")
+                        onClicked: linuxDesktop.copyToggleCommand()
+                    }
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("打开键盘设置")
+                        onClicked: linuxDesktop.openKeyboardSettings()
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("双击 Ctrl、Alt 或 Shift 打开")
+]=])
 save_qml()
 foreach(section AiAccessSection AiCommandLineSection AiClientsSection)
     copy_source(qml/${section}.qml)

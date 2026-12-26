@@ -8,6 +8,8 @@ namespace ws::monologo {
 #include "LayerFocus.h"
 #include "TrayAction.h"
 #include "desktop/common/Notify.h"
+#include "desktop/ModifierKeys.h"
+#include "desktop/Select.h"
 
 using namespace Qt::StringLiterals;
 namespace ws {
@@ -52,7 +54,9 @@ void presentMenu(App* owner, Desktop* desktop, const std::vector<shell::MenuItem
             self(sub, row.children, self);
             continue;
         }
-        auto* action = menu->addAction(menuIcon(row.glyph), row.text);
+        // 做不了双击的桌面，默认项后面不写“双击 Ctrl”。
+        const bool noTaps = row.isDefault && !ws::desktop::get<ws::desktop::ModifierKeys>().support();
+        auto* action = menu->addAction(menuIcon(row.glyph), noTaps ? row.text.section(u'\t', 0, 0) : row.text);
         action->setEnabled(row.enabled);
         if (row.glyph == u"\uE7E8" || row.glyph == u"\uE769" || row.checked) {
             action->setCheckable(true);

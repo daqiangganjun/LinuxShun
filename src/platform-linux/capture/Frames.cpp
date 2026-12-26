@@ -38,7 +38,9 @@ bool transferFrames(std::vector<Output>& outputs, bool cursor, QString& error, b
             result->done = true;
             result->loop.quit();
         });
-    if (!result->done) result->loop.exec(QEventLoop::ExcludeUserInputEvents);
+    // 门户后端第一次会弹授权小窗口，等待时不能挡掉点击。
+    const bool consent = desktop::get<desktop::ScreenGrab>().support().state == desktop::State::NeedsConsent;
+    if (!result->done) result->loop.exec(consent ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents);
     if (!result->done || result->shots.size() != qsizetype(outputs.size())) {
         error = result->support.reason.isEmpty() ? u"ScreenShot2 interrupted"_s : result->support.reason;
         return false;

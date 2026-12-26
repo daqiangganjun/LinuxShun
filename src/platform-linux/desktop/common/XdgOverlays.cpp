@@ -28,16 +28,28 @@ public:
     }
     void apply(QWindow* window, QScreen* screen, const Role& role) override
     {
-        if (!m_roles.contains(window))
+        if (!m_roles.contains(window)) {
             connect(window, &QObject::destroyed, this, [this, window] { m_roles.remove(window); });
+            // 映射前的全屏请求会丢（GNOME 会把屏幕大小的新窗口改成最大化），显示出来后再要一次。
+            connect(window, &QWindow::visibleChanged, this, [this, window](bool on) {
+                if (on && covers(window))
+                    QMetaObject::invokeMethod(window, [window] {
+                        window->setWindowStates(Qt::WindowNoState);
+                        window->setWindowStates(Qt::WindowFullScreen);
+                        window->requestActivate();
+                    }, Qt::QueuedConnection);
+            });
+        }
         m_roles.insert(window, role);
         if (screen) window->setScreen(screen);
         window->setFlag(Qt::WindowStaysOnTopHint, role.level >= Role::Top);
         window->setFlag(Qt::WindowTransparentForInput, role.passThrough);
         auto* shown = window->screen();
-        const auto edges = Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge;
-        if (shown && role.anchors == edges) window->setGeometry(shown->geometry());
-        else {
+        // 合成器不让普通窗口自己摆位置，铺满整屏只能走全屏。穿透的装饰层做不到，保持普通窗口。
+        if (shown && covers(window)) {
+            window->setGeometry(shown->geometry());
+            window->setWindowStates(Qt::WindowFullScreen);
+        } else {
             if (role.size.isValid() && !role.size.isEmpty()) window->resize(role.size);
             if (shown && role.anchors) window->setPosition(shown->geometry().topLeft() + role.offset);
         }
@@ -75,6 +87,12 @@ public:
     QScreen* activeScreen() const override { return QGuiApplication::primaryScreen(); }
     QRect workArea(QScreen* screen) const override { return screen ? screen->availableGeometry() : QRect(); }
 private:
+    bool covers(const QWindow* window) const
+    {
+        const auto known = role(const_cast<QWindow*>(window));
+        return known.anchors == (Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge)
+            && known.level == Role::Overlay && !known.passThrough;
+    }
     const std::optional<Support> m_disabled;
     QHash<const QWindow*, Role> m_roles;
 };

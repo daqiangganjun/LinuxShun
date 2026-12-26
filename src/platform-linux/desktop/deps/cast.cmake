@@ -1,4 +1,5 @@
-desktop_capability(cast ScreenCast "${desktop}/kde/KdeCast.cpp" "${desktop}/kde/KdeCast.h")
+desktop_capability(cast ScreenCast "${desktop}/kde/KdeCast.cpp" "${desktop}/kde/KdeCast.h" "${desktop}/portal/ScreenCast.cpp")
+target_link_libraries(desktop_cast PRIVATE desktop_portal)
 set(xml "${repo}/build/deps/kde/usr/share/plasma-wayland-protocols/zkde-screencast-unstable-v1.xml")
 add_custom_command(OUTPUT cast.h cast.c
     COMMAND "${repo}/build/deps/kde/usr/bin/wayland-scanner" client-header "${xml}" cast.h

@@ -51,7 +51,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
 set(kde "${repo}/build/deps/kde/usr")
 set_source_files_properties("${port}/preview/Preview.cpp" PROPERTIES COMPILE_DEFINITIONS "main=linuxPreviewMain")
 qt_add_executable(linuxshun ${app_files} "${CMAKE_CURRENT_BINARY_DIR}/linux/SettingsEditor.cpp" ${types} ${app}/platform/TextRecognizer.h
-    IndexDesktop.cpp ShareLogin.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp Tray.cpp Hotkeys.cpp DesktopTest.cpp
+    IndexDesktop.cpp ShareLogin.cpp PluginKeys.cpp LinuxUpdater.cpp ProfileSafety.cpp BackupIO.cpp IniWrites.cpp LinuxStartup.cpp SessionWatch.cpp Desktop.cpp Tray.cpp Hotkeys.cpp DesktopHints.cpp DesktopHints.h DesktopTest.cpp
     PiePlatform.cpp ProcessUsage.cpp DiagnosticExport.cpp PreviewPlatform.cpp MediaSound.cpp Backends.cpp SettingsPlatform.cpp Icons.cpp Windows.cpp UnsupportedApp.cpp ClipboardActions.cpp UnavailableActions.cpp PluginAccess.cpp)
 target_sources(linuxshun PRIVATE ${app}/platform/TextRecognizer.cpp)
 add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp FileTransfer.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp

@@ -194,8 +194,9 @@ Source::Source(const Options& o, std::function<void(const QImage&)> sink, int re
     : d(std::make_unique<Impl>(o))
 {
     d->sink=std::move(sink);
-    d->remote=remote;
-    d->crop=crop;
+    // 录屏子进程经 Options 拿到描述符和裁剪，长截图直接传参。
+    d->remote=remote<0 ? o.remote : remote;
+    d->crop=crop.isEmpty() ? o.crop : crop;
     d->open(o);
 }
 Source::~Source() = default;

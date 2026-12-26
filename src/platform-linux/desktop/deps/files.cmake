@@ -1,2 +1,5 @@
-desktop_capability(files FileManager "${desktop}/kde/Dolphin.cpp")
+desktop_capability(files FileManager "${desktop}/kde/Dolphin.cpp" "${desktop}/gnome/Nautilus.cpp")
+set(kde "${repo}/build/deps/kde/usr")
+target_include_directories(desktop_files SYSTEM PRIVATE "${kde}/include/glib-2.0" "${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
+target_link_libraries(desktop_files PRIVATE -l:libgio-2.0.so.0 -l:libgobject-2.0.so.0 -l:libglib-2.0.so.0)
 desktop_contract(files contract_files.cpp)
