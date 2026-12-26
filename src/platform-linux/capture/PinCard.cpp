@@ -6,7 +6,7 @@ namespace ws::capture {
 namespace {
 #include "cardPaint.inc"
 
-PinKeyCard::~PinKeyCard() { delete reinterpret_cast<LayerImage*>(m_hwnd); }
+PinKeyCard::~PinKeyCard() { LayerImage::retire(reinterpret_cast<LayerImage*>(m_hwnd)); }
 
 bool PinKeyCard::show(const std::vector<PinKeyRow>& rows, const QRect& work, const QRect& avoid, double dpr, const Look& look)
 {
@@ -21,7 +21,7 @@ bool PinKeyCard::show(const std::vector<PinKeyRow>& rows, const QRect& work, con
     const int margin = shadowMargin(dpr);
     window->image = picture(rows, dpr, look);
     window->place(m_rect.topLeft() - QPoint(margin, margin), true);
-    window->show();
+    window->showFor(QGuiApplication::focusWindow());
     return true;
 }
 void PinKeyCard::hide()

@@ -144,6 +144,12 @@ private:
             return;
         }
         p.m_moved |= (at - p.m_press).manhattanLength() > qRound(3 * scale);
+        // 自己摆不了位置的桌面由合成器移动窗口。
+        if (!layered && p.m_moved && !(p.m_form == PinForm::Full && p.m_corner != Corner::None)) {
+            p.m_dragging = false;
+            startSystemMove();
+            return;
+        }
         if (p.m_form == PinForm::Full && p.m_corner != Corner::None) {
             const auto resized = resizeFromCorner(p.m_corner, p.m_resizeStart, p.fullSize(), at, p.minZoom(),
                 maxZoom(p.fullSize(), p.kZoomBudget));

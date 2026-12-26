@@ -4,7 +4,9 @@
 #include "desktop/Select.h"
 #include <QGuiApplication>
 #include <QPainter>
+#include <QPointer>
 #include <QRasterWindow>
+#include <QTimer>
 #include <cmath>
 
 namespace ws::capture {
@@ -28,7 +30,36 @@ public:
                 role.anchors = Qt::LeftEdge | Qt::TopEdge;
                 role.keys = interactive ? desktop::Role::OnDemand : desktop::Role::None;
             });
+        } else if (!interactive) {
+            setFlags((flags() & ~Qt::WindowType_Mask) | Qt::ToolTip);
         }
+    }
+
+    // 普通窗口一出现就会抢走焦点，没有分层窗口时提示类窗口挂成 owner 的弹出层。
+    void showFor(QWindow* owner)
+    {
+        if (layered || !owner)
+            return show();
+        setTransientParent(owner);
+        wanted = true;
+        if (owner->isExposed())
+            return show();
+        // 弹出层要等 owner 先上屏。
+        QTimer::singleShot(200, this, [this, owner = QPointer(owner)] {
+            if (wanted && owner && owner->isExposed()) show();
+        });
+    }
+    void hide()
+    {
+        wanted = false;
+        QRasterWindow::hide();
+    }
+    // 销毁可能发生在 Qt 切换焦点的途中，它随后还会用到这个窗口。
+    static void retire(LayerImage* window)
+    {
+        if (!window) return;
+        window->hide();
+        window->deleteLater();
     }
 
     void place(QPoint origin, bool top, bool repaint = true)
@@ -51,7 +82,7 @@ public:
                 role.offset = (origin - out.pixels.topLeft()) / scale;
             }, out.screen);
         } else {
-            setPosition(origin);
+            setPosition(out.logical.topLeft() + ((origin - out.pixels.topLeft()) / scale));
         }
         resize(size);
         if (repaint || !isVisible())
@@ -62,6 +93,7 @@ public:
     double alpha = 1;
     qreal scale = 1;
     bool layered = false;
+    bool wanted = false;
 protected:
     void paintEvent(QPaintEvent*) override
     {

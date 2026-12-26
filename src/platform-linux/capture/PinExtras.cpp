@@ -9,10 +9,10 @@ PinPill::~PinPill() { destroy(); }
 
 void PinPill::destroy()
 {
-    delete reinterpret_cast<LayerImage*>(std::exchange(m_hwnd, nullptr));
+    LayerImage::retire(reinterpret_cast<LayerImage*>(std::exchange(m_hwnd, nullptr)));
 }
 
-void PinPill::show(HWND, bool topmost, const QString& text, const QRect& body, double dpr, const Look& look, int alpha)
+void PinPill::show(HWND owner, bool topmost, const QString& text, const QRect& body, double dpr, const Look& look, int alpha)
 {
     if (!m_hwnd)
         m_hwnd = reinterpret_cast<HWND>(new LayerImage);
@@ -22,7 +22,7 @@ void PinPill::show(HWND, bool topmost, const QString& text, const QRect& body, d
     window->image = picture(text, dpr, look);
     window->place(body.topLeft() - QPoint(margin, margin), topmost);
     setAlpha(alpha);
-    window->show();
+    window->showFor(reinterpret_cast<LayerImage*>(owner));
 }
 
 void PinPill::setAlpha(int alpha)

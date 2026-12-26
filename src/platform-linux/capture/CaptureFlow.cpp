@@ -1366,6 +1366,19 @@ private slots:
         }
         // 复制成功就不该留下保底的贴图。
         QVERIFY(!app.m_pins || !app.m_pins->count());
+        // 提示卡不能抢走贴图的焦点，否则两个窗口来回切换，并在切换途中销毁。
+        for (int round = 0; round < 3; ++round) {
+            auto* pin = app.pins().pin(sample(), {260, 200}, true, {});
+            QVERIFY(pin);
+            auto* surface = reinterpret_cast<LayerImage*>(pin->hwnd());
+            QTRY_VERIFY(surface->isActive() && app.m_pins->keyCardShown());
+            QSignalSpy switched(surface, &QWindow::activeChanged);
+            QTest::qWait(400);
+            QVERIFY(surface->isActive() && app.m_pins->keyCardShown());
+            QCOMPARE(switched.size(), 0);
+            pin->close();
+            QTRY_COMPARE(app.m_pins->count(), 0);
+        }
     }
     void recovery()
     {
