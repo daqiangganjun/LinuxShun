@@ -249,6 +249,9 @@ void App::signInToServer(const QString& path, unsigned long error, const QString
                 signInToServer(path, result, QString::fromStdWString(entered->user)); // wrong: again, saying so
                 return;
             }
+#ifdef __linux__
+            qInfo("Share sign-in finished: error %lu", result);
+#endif
             QString problem;
             if (result != NO_ERROR) {
                 const share::Problem p = share::classify(result, true);
@@ -268,9 +271,16 @@ void App::signInToServer(const QString& path, unsigned long error, const QString
             // Every share on the server is worth trying again now.
             const std::wstring signedIn = path.toStdWString();
             for (const ShareIndexer::Status& s : m_index->shares().statuses()) {
+#ifdef __linux__
+                qInfo("Share after sign-in: state %d, problem %d, error %lu, checking %d", int(s.state), int(s.problem), s.error, int(s.checking));
+#endif
                 if (s.state == ShareIndexer::State::Problem && unc::sameHost(s.path, signedIn))
                     m_index->shares().verifyNow(s.path);
 #ifdef __linux__
+                // A try begun before the sign-in may still be under way, without the password:
+                // when it fails, the next one must not wait for minutes.
+                else if (s.state != ShareIndexer::State::Online && unc::sameHost(s.path, signedIn))
+                    m_index->shares().verifyNow(s.path);
                 // 密钥环刚解锁：别的服务器保存过的密码也能读了。
                 else if (s.state == ShareIndexer::State::Problem && net::loginLocked(unc::host(s.path)))
                     m_index->shares().verifyNow(s.path);

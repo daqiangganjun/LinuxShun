@@ -573,7 +573,12 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::folderVerifyRequested, m_index.get(),
             [service=m_index.get()](const QString& path) { service->verifyFolder(path.toStdWString()); });
 #endif
+#ifdef __linux__
+        // By value: the sign-in window runs an event loop, and the settings the path came from may be replaced meanwhile.
+        connect(editor, &SettingsEditor::signInRequested, this, [this](QString path) { signInToServer(path); });
+#else
         connect(editor, &SettingsEditor::signInRequested, this, [this](const QString& path) { signInToServer(path); });
+#endif
 #ifdef _WIN32
         connect(editor, &SettingsEditor::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s, u"--settings-at"_s, u"indexAccess"_s}, Elevation::Elevated); });

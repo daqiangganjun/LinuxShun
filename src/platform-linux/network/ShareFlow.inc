@@ -31,8 +31,17 @@ if (mode.startsWith("shares")) {
     };
     auto click=[&](const QString& name,const QString& text=QString()){
         if (!until([&]{auto* item=find(name,text);return item && item->isEnabled();},6000)) { qWarning()<<"No control"<<name<<text; return false; }
-        auto* item=find(name,text);
-        const auto at=item->mapToScene(QPointF(item->width()/2,item->height()/2));
+        // 按钮刚显示时还没排版，坐标要到下一帧才对：连续两次相同再点。
+        QPointF at(-1,-1);
+        if (!until([&]{
+            auto* item=find(name,text);
+            if (!item) return false;
+            const auto now=item->mapToScene(QPointF(item->width()/2,item->height()/2));
+            const bool settled=now==at;
+            at=now;
+            if (!settled) waitMs(80);
+            return settled;
+        },3000)) { qWarning()<<"Control keeps moving"<<name<<text; return false; }
         if (!QRectF(QPointF(),QSizeF(win->size())).contains(at)) { qWarning()<<"Control is outside the window"<<name<<text<<at; return false; }
         clickAt(at);
         return true;
@@ -119,7 +128,13 @@ if (mode.startsWith("shares")) {
         steps.start(60);
         const bool ok=until([&]{return card(0).value(u"signIn"_s).toBool();},10000) && click(QString(),u"登录"_s) && until([&]{return online(0);},25000);
         steps.stop();
-        return ok && dialogs && loginStep==secrets.size();
+        const bool done=ok && dialogs && loginStep==secrets.size();
+        if (!done) {
+            qWarning()<<"Sign-in stopped: offered"<<card(0).value(u"signIn"_s)<<"status"<<status(0)<<"steps"<<loginStep<<"filled"<<dialogs
+                <<"dialog"<<bool(find(u"shareLoginUser"_s))<<"wrong password shown"<<says(u"用户名或密码不正确");
+            shot(u"sign-in-stopped"_s);
+        }
+        return done;
     };
     auto* results=launcher->results();
     auto row=[&](const QString& name){

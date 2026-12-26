@@ -24,6 +24,8 @@
 #include <sys/stat.h>
 #include <sys/resource.h>
 #include <csignal>
+#include <malloc.h>
+#include "WatchPaths.h"
 #include <unistd.h>
 
 using namespace ws;
@@ -36,6 +38,18 @@ bool writeFile(const QString& path, const QByteArray& bytes = "sample")
 {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+std::size_t heapUsed()
+{
+    const auto heap = mallinfo2();
+    return heap.uordblks + heap.hblkhd;
+}
+
+std::size_t residentBytes()
+{
+    QFile file(u"/proc/self/statm"_s);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().split(' ').value(1).toULongLong() * sysconf(_SC_PAGESIZE) : 0;
 }
 
 EntryId find(const IndexService& service, const QString& path)
@@ -822,6 +836,86 @@ private slots:
         auto text = filetext::read((root + u"/word.docx"_s).toStdWString(), {service.index(), service.contentIndex()}, 100000, {});
         QVERIFY(text.fromIndex && text.text.contains(u"uniqueEvidence"));
     }
+    void watchPaths()
+    {
+        posix::WatchPaths watches;
+        watches.add(L"/a", 1);
+        watches.add(L"/a/b", 2);
+        watches.add(L"/a/b/c", 3);
+        watches.add(L"/a-b", 4);
+        watches.add(L"/link", 2);
+        QCOMPARE(watches.size(), 5);
+        QCOMPARE(watches.paths(2), (std::vector<std::wstring> {L"/a/b", L"/link"}));
+        std::vector<int> released;
+        watches.erase(L"/a", [&](int wd) { released.push_back(wd); });
+        std::ranges::sort(released);
+        QCOMPARE(released, (std::vector<int> {1, 3})); // 2 还有 /link
+        QCOMPARE(watches.find(L"/a-b"), 4);
+        QCOMPARE(watches.find(L"/a/b"), -1);
+        watches.add(L"/link/in", 2);
+        watches.drop(2);
+        QVERIFY(!watches.has(2));
+        QCOMPARE(watches.size(), 1);
+        watches.add(L"/", 5);
+        QCOMPARE(watches.paths(5), std::vector<std::wstring> {L"/"});
+        watches.erase(L"/", [](int) {});
+        QCOMPARE(watches.size(), 0);
+    }
+    // 监视表按完整路径存、释放后的内存不归还时，这两个上限都会超。
+    void memoryBudget()
+    {
+        // 名为 .cache 的目录里：正在运行的搜索程序不会收录这几万个文件。
+        const auto cache = QDir::tempPath() + u"/.cache"_s;
+        QVERIFY(QDir().mkpath(cache));
+        QTemporaryDir temp(cache + u"/mem-XXXXXX"_s);
+        const auto root = temp.filePath(u"tree"_s);
+        constexpr int folders = 8000, files = 40000, churn = 40000;
+        QVERIFY(QDir().mkdir(root));
+        const auto dir = [&](int i) { return root + u"/a-folder-of-ordinary-length-%1"_s.arg(i); };
+        for (int i = 0; i < folders; ++i)
+            QVERIFY(QDir().mkdir(dir(i)));
+        const auto seed = QFile::encodeName(temp.filePath(u"seed"_s));
+        QVERIFY(writeFile(temp.filePath(u"seed"_s)));
+        for (int i = 0; i < files; ++i)
+            QCOMPARE(::link(seed, QFile::encodeName(dir(i % folders) + u"/some-source-file-%1.txt"_s.arg(i))), 0);
+        malloc_trim(0);
+        const auto before = heapUsed();
+        IndexService::Options options;
+        options.folders = std::vector {root.toStdWString()};
+        options.content.enabled = false;
+        IndexService service(temp.filePath(u"index"_s), options);
+        service.start();
+        QTRY_VERIFY(!service.isRefreshing() && service.state() == IndexService::State::Ready);
+        const auto grown = heapUsed() - before;
+        qInfo("heap grew %zu KiB, watching %d", grown >> 10, int(service.folderStatuses().front().watching));
+        QVERIFY2(grown < 10u << 20, qPrintable(u"heap grew %1 KiB"_s.arg(grown >> 10)));
+        QTest::qWait(1500);
+        const auto idle = residentBytes();
+        const auto count = service.itemCount();
+        QList<QByteArray> names;
+        for (int i = 0; i < churn; ++i) {
+            names.append(QFile::encodeName(dir(i % folders) + u"/temporary-object-%1.o"_s.arg(i)));
+            const int fd = ::open(names.back(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+            QVERIFY(fd >= 0);
+            ::close(fd);
+            if (i % 4000 == 3999) QTest::qWait(150); // 一口气建完会让内核队列溢出，等的就是退避后的重扫了
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(service.itemCount(), count + churn, 20000);
+        for (int i = 0; i < churn; ++i) {
+            QCOMPARE(::unlink(names[i]), 0);
+            if (i % 4000 == 3999) QTest::qWait(150);
+        }
+        names = {};
+        QTRY_COMPARE_WITH_TIMEOUT(service.itemCount(), count, 20000);
+        QTRY_VERIFY2_WITH_TIMEOUT(residentBytes() < idle + idle / 5,
+            qPrintable(u"resident %1 MiB, idle before %2 MiB"_s.arg(residentBytes() >> 20).arg(idle >> 20)), 5000);
+    }
 };
-QTEST_GUILESS_MAIN(IndexTest)
+int main(int argc, char** argv)
+{
+    qputenv("LINUXSHUN_TRIM_MS", "500");
+    QCoreApplication app(argc, argv);
+    IndexTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "IndexTest.moc"

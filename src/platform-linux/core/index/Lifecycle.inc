@@ -17,6 +17,7 @@
             m_contentIndexer->resume();
             m_contentIndexer->volumesChanged();
             if (m_dirty && m_local->lock.fd >= 0) saveSnapshot(false);
+            posix::trimHeapSoon();
         }
         if (!stop.stop_requested()) scheduleNetworkRetry();
         ranOut();

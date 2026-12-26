@@ -168,6 +168,7 @@
 #include "PhosphorGlyph.h"
 #include <QPixmapCache>
 #include <malloc.h>
+#include "HeapTrim.h"
 #include "WebSearchProvider.h"
 #include "SavedWindowSize.h"
 #include "FilePreview.h"
@@ -488,6 +489,9 @@ App::App()
             m_qml->collectGarbage();
         if (m_idleTrim)
             m_idleTrim->poke();
+#ifdef __linux__
+        posix::trimHeapSoon();
+#endif
     });
     if (qGuiApp) {
         connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {

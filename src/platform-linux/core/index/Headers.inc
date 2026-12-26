@@ -2,3 +2,4 @@
 #include "ShareScan.h"
 #include <QTime>
 #include "LinuxIndex.h"
+#include "HeapTrim.h"

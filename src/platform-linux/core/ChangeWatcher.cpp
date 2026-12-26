@@ -1,6 +1,8 @@
 #include "ChangeWatcher.h"
+#include "HeapTrim.h"
 #include "IndexService.h"
 #include "Scan.h"
+#include "WatchPaths.h"
 #include "../network/Mounted.h"
 #include "../network/RemoteFs.h"
 #include <map>
@@ -8,6 +10,7 @@
 #include <set>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <unordered_set>
 
 namespace ws {
 using namespace std::chrono_literals;
@@ -19,8 +22,7 @@ constexpr auto mask = IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MO
 struct Root {
     posix::Fd queue {inotify_init1(IN_NONBLOCK | IN_CLOEXEC)};
     std::wstring path;
-    std::map<int, std::set<std::wstring>> aliases;
-    std::map<std::wstring, int> watches;
+    posix::WatchPaths watches;
     std::map<int, std::set<std::wstring>> parents;
     std::map<int, unsigned> retired;
     bool incomplete = false;
@@ -30,27 +32,17 @@ struct Root {
 
     void forget(const std::wstring& dir)
     {
-        auto erase = [&](auto it) {
-            const auto wd = it->second;
-            if (auto a = aliases.find(wd); a != aliases.end()) {
-                a->second.erase(it->first);
-                if (a->second.empty()) {
-                    aliases.erase(a);
-                    if (!parents.contains(wd) && !inotify_rm_watch(queue.fd, wd))
-                        ++retired[wd];
-                }
-            }
-            return watches.erase(it);
-        };
-        if (const auto it = watches.find(dir); it != watches.end()) erase(it);
-        const auto prefix = dir == L"/" ? dir : dir + L'/';
-        auto it = watches.lower_bound(prefix);
-        while (it != watches.end() && it->first.starts_with(prefix)) it = erase(it);
+        watches.erase(dir, [this](int wd) {
+            if (!parents.contains(wd) && !inotify_rm_watch(queue.fd, wd))
+                ++retired[wd];
+        });
     }
 
     void drain(std::vector<FsChange>& batch, bool writes)
     {
         std::map<unsigned, std::size_t> moved;
+        int cached = -1; // 事件成串落在同一目录：路径只拼一次
+        std::vector<std::wstring> names;
         alignas(inotify_event) char bytes[65536];
         for (int j = 0; j < 8; ++j) {
             const auto size = ::read(queue.fd, bytes, sizeof bytes);
@@ -73,18 +65,21 @@ struct Root {
                         (e.len && (e.mask & (IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE | IN_CREATE))
                             && parent->second.contains(posix::text(e.name).toStdWString()))) {
                         forget(path);
+                        cached = -1;
                         batch.push_back({Kind::Removed, path});
                         batch.push_back({Kind::Added, path});
                     }
                     if (e.mask & IN_IGNORED) parents.erase(parent);
                 }
-                const auto found = aliases.find(e.wd);
-                if (found == aliases.end()) continue;
-                const auto names = found->second;
+                if (!watches.has(e.wd)) continue;
                 if (e.mask & IN_IGNORED) {
-                    for (const auto& dir : names) watches.erase(dir);
-                    aliases.erase(found);
+                    watches.drop(e.wd);
+                    cached = -1;
                     continue;
+                }
+                if (cached != e.wd) {
+                    names = watches.paths(e.wd);
+                    cached = e.wd;
                 }
                 for (const auto& dir : names) {
                     if (e.mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
@@ -105,7 +100,10 @@ struct Root {
                     }
                     // 目录和跨队列移动需要重新注册监听，且不能复用被替换目录的旧正文。
                     if (e.mask & (IN_MOVED_FROM | IN_DELETE)) {
-                        if (e.mask & IN_ISDIR) forget(full);
+                        if (e.mask & IN_ISDIR) {
+                            forget(full);
+                            cached = -1;
+                        }
                         batch.push_back({Kind::Removed, full});
                     } else if (e.mask & (IN_MOVED_TO | IN_CREATE)) {
                         if (e.mask & IN_MOVED_TO) batch.push_back({Kind::Removed, full});
@@ -118,6 +116,33 @@ struct Root {
         }
     }
 };
+}
+
+namespace {
+// 同一批里后来又删掉的，先前的新增、改动和删除都不用做了：编译器的临时文件一出现就消失，
+// 逐个去查一遍只会让监视线程跟不上、队列溢出而整棵重扫。改名成对出现，不跨过它合并。
+void coalesce(std::vector<FsChange>& batch)
+{
+    std::unordered_set<std::wstring_view> removed, modified;
+    std::vector<bool> drop(batch.size());
+    for (std::size_t i = batch.size(); i-- > 0;) {
+        const auto& c = batch[i];
+        if (c.kind == Kind::Added) drop[i] = removed.contains(c.path);
+        else if (c.kind == Kind::Removed) drop[i] = !removed.insert(c.path).second;
+        else if (c.kind == Kind::Modified) drop[i] = removed.contains(c.path) || !modified.insert(c.path).second;
+        else {
+            removed.clear();
+            modified.clear();
+        }
+    }
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < batch.size(); ++i)
+        if (!drop[i]) {
+            if (kept != i) batch[kept] = std::move(batch[i]); // 视图指向的字符串此后不再用
+            ++kept;
+        }
+    batch.erase(batch.begin() + kept, batch.end());
+}
 }
 
 // 网络共享没有 inotify，由服务器推送变化。每个共享一个线程。
@@ -183,6 +208,8 @@ struct ChangeWatcher::Platform {
 ChangeWatcher::ChangeWatcher(Handler handler, Tell tell)
     : m_handler(std::move(handler)), m_tell(tell), m_platform(std::make_unique<Platform>())
 {
+    // 大块用完即还给系统，不让 glibc 把门槛抬到几十兆、把扫描和事件批次留在分配区里。
+    mallopt(M_MMAP_THRESHOLD, 1 << 20);
     bool ok;
     const auto limit = qEnvironmentVariableIntValue("LINUXSHUN_WATCH_LIMIT", &ok);
     if (ok) m_platform->limit = limit;
@@ -313,7 +340,7 @@ void ChangeWatcher::track(int fd, const std::wstring& path)
     auto root = m_platform->owner(path);
     if (!root) return;
     const auto limit = m_platform->limit;
-    if (limit >= 0 && root->watches.size() >= std::size_t(limit) && !root->watches.contains(path)) {
+    if (limit >= 0 && root->watches.size() >= std::size_t(limit) && root->watches.find(path) < 0) {
         m_platform->fail(path, ENOSPC);
         return;
     }
@@ -323,9 +350,8 @@ void ChangeWatcher::track(int fd, const std::wstring& path)
         m_platform->fail(path, errno);
         return;
     }
-    if (auto it = root->watches.find(path); it != root->watches.end() && it->second != wd) root->forget(path);
-    root->aliases[wd].insert(path);
-    root->watches[path] = wd;
+    if (const int had = root->watches.find(path); had >= 0 && had != wd) root->forget(path);
+    root->watches.add(path, wd);
     if (path != root->path || !root->parentError) m_platform->gaps.erase(path);
     if (root->path == path) root->incomplete = false;
 }
@@ -374,7 +400,7 @@ void ChangeWatcher::ancestors(const std::wstring& root, const std::wstring& path
     if (target->parentError) m_platform->fail(root, target->parentError);
     if (!result) return;
     for (const auto& [wd, child] : target->parents)
-        if (!result->first.contains(wd) && !target->aliases.contains(wd) && !inotify_rm_watch(target->queue.fd, wd))
+        if (!result->first.contains(wd) && !target->watches.has(wd) && !inotify_rm_watch(target->queue.fd, wd))
             ++target->retired[wd];
     target->parents = std::move(result->first);
 }
@@ -427,7 +453,7 @@ ChangeWatcher::Coverage ChangeWatcher::coverage(std::wstring_view path) const
         if (posix::under(key, path)) out.skipped.push_back(key);
     if (auto root = m_platform->owner(std::wstring(path))) {
         out.overflows = root->overflows;
-        out.watching = !root->incomplete && out.failed.empty() && root->watches.contains(root->path);
+        out.watching = !root->incomplete && out.failed.empty() && root->watches.find(root->path) >= 0;
     } else out.watching = false;
     return out;
 }
@@ -436,6 +462,7 @@ void ChangeWatcher::run(std::stop_token stop)
 {
     std::vector<FsChange> batch;
     auto deliver = Clock::time_point::max();
+    bool busy = false; // 上一批很大：多攒一会儿，让一闪而过的文件在批内抵消
     while (!stop.stop_requested()) {
         std::vector<pollfd> fds {{m_platform->event.fd, POLLIN, 0}};
         std::vector<std::shared_ptr<Root>> roots;
@@ -467,8 +494,10 @@ void ChangeWatcher::run(std::stop_token stop)
             }
         }
         if (!batch.empty()) {
-            if (deliver == Clock::time_point::max()) deliver = Clock::now() + 15ms;
+            if (deliver == Clock::time_point::max()) deliver = Clock::now() + (busy ? 200ms : 15ms);
             if (deliver <= Clock::now() || batch.size() >= 2048) {
+                busy = batch.size() >= 256;
+                coalesce(batch);
                 bool managed;
                 {
                     std::lock_guard lock(m_mutex);
@@ -484,7 +513,8 @@ void ChangeWatcher::run(std::stop_token stop)
                     for (auto& c : batch)
                         if (c.kind == Kind::Added && volumeReadyNow(c.path)) enroll(*this, c.path);
                 m_handler(std::move(batch));
-                batch.clear();
+                batch = {};
+                posix::trimHeapSoon();
                 deliver = Clock::time_point::max();
             }
         }
