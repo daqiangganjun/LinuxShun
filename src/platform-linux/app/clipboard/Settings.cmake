@@ -1,7 +1,7 @@
 adapt([=[title: qsTr("粘贴到以管理员身份运行的程序")]=] [=[title: qsTr("粘贴回原窗口")
                     readonly property var keyboard: typeof linuxPaste === "undefined" ? null : linuxPaste
                     id: linuxKeyboardRow]=])
-adapt([=[description: qsTr("由索引服务代按粘贴键；关闭后只复制，要自己按 Ctrl+V")]=] [=[description: keyboard && keyboard.problem ? keyboard.problem : qsTr("Wayland 不让程序直接按键，要系统授权。KDE 的授权窗口叫“远程控制”，这里只在本机按 Ctrl+V，别人连不进来。不授权时只复制，自己按 Ctrl+V。")]=])
+adapt([=[description: qsTr("由索引服务代按粘贴键；关闭后只复制，要自己按 Ctrl+V")]=] [=[description: keyboard && keyboard.problem ? keyboard.problem : qsTr("Wayland 不让程序直接按键，要系统授权。授权窗口可能叫“远程控制”或“远程桌面”，这里只在本机按 Ctrl+V，别人连不进来。不授权时只复制，自己按 Ctrl+V。")]=])
 string(REGEX REPLACE "tip: qsTr\\(\"Win顺 以普通权限运行，Windows 不让它向管理员程序发按键。[^\"]+\"\\)" "tip: qsTr(\"系统可记住授权。只有原窗口回到前台，才会发送粘贴键。\")" body "${body}")
 adapt("checked: window.editor.clipboardPasteElevated" [=[objectName: "pasteKeyboard"
                         enabled: !!linuxKeyboardRow.keyboard && !linuxKeyboardRow.keyboard.busy

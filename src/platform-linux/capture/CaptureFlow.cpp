@@ -1465,7 +1465,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 2000);
         QTRY_COMPARE(app.m_pins->count(), 1);
         for (const auto& o : ctrl.m_overlays)
-            QVERIFY(!o.window->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT(!o.window->isVisible(), 500); // 压暗层淡出约 100 毫秒
         app.m_pins->closeAll();
         start();
         QVERIFY(!QTest::currentTestFailed());

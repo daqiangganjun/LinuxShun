@@ -25,7 +25,7 @@ public:
             && overlays.features() & desktop::Overlays::Position;
         if (layered) {
             overlays.change(this, [interactive](desktop::Role& role) {
-                role.scope = QStringLiteral("linuxshun-pin");
+                role.scope = desktop::Role::still();
                 role.reserve = -1;
                 role.anchors = Qt::LeftEdge | Qt::TopEdge;
                 role.keys = interactive ? desktop::Role::OnDemand : desktop::Role::None;

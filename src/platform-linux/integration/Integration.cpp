@@ -93,7 +93,7 @@ public:
         file.setValue(option,on);
         file.sync();
         if (file.status() != QSettings::NoError || !menu(action,on && (action!=u"read-text" || captureEnabled())))
-            showDesktopError(tr("Dolphin 菜单设置无法保存，请检查配置目录权限。"));
+            showDesktopError(tr("文件管理器菜单设置无法保存，请检查配置目录权限。"));
         emit changed();
     }
 signals:
@@ -225,10 +225,10 @@ public:
             ok &= menu(u"read-text"_s,pictures && ocrEnabled());
             ok &= menu(u"show-preview"_s,previewMenuEnabled());
             ok &= overrideEntry(u"/applications/org.linuxshun.URL.desktop"_s,s.uriProtocol);
-            if (!ok) showDesktopError(tr("Dolphin 或链接菜单写入失败，请检查用户配置和数据目录权限。"));
+            if (!ok) showDesktopError(tr("文件管理器或链接菜单写入失败，请检查用户配置和数据目录权限。"));
         }
         if (!desktop->bind(81,s.taskbarWinS ? u"Meta+S"_s : QString(),[this]{panel->Open({});}))
-            showDesktopError(tr("Meta+S 已被占用，请先在 KDE 系统设置中解除冲突。"));
+            showDesktopError(tr("Meta+S 已被占用，请先在系统设置中解除冲突。"));
         bar->apply();
         if (handle && s.dialogBar) bar->show(handle);
         const bool dialogs=s.dialogJump || s.dialogBar || s.dialogAutoJump;
@@ -346,7 +346,7 @@ public:
             }
             dialog = result;
             if (dolphin && result.value(u"kind"_s).toString() == u"dolphin") {
-                previewKey.take([this]{preview();},[]{showDesktopError(tr("Dolphin 预览快捷键 Ctrl+Alt+Space 已被占用。"));});
+                previewKey.take([this]{preview();},[]{showDesktopError(tr("预览快捷键 Ctrl+Alt+Space 已被占用。"));});
                 watch();
             } else if (!dolphin && isDialog(result.value(u"kind"_s).toString())) {
                 holdJumpKey();
@@ -375,7 +375,7 @@ public:
         QSettings file(optionsFile(),QSettings::IniFormat);
         if (file.value(u"accessHint"_s).toBool()) return;
         file.setValue(u"accessHint"_s,true);
-        showDesktopError(tr("要在“打开”“另存为”对话框旁显示搜索框，请到设置 › 系统整合 › 对话框联动，打开“允许读取 Dolphin 选中项和文件对话框”。已经打开的程序不用重启。"));
+        showDesktopError(tr("要在“打开”“另存为”对话框旁显示搜索框，请到设置 › 系统整合 › 对话框联动，打开“允许读取选中项和文件对话框”。已经打开的程序不用重启。"));
     }
     void dropDialog()
     {
@@ -526,7 +526,7 @@ public:
             copying=false;
             const auto path=result.value(u"path"_s).toString();
             if (!matches(result) || !path.startsWith(u'/'))
-                return showDesktopError(tr("未能确认 Dolphin 的本地文件选区，请使用右键菜单预览。"));
+                return showDesktopError(tr("未能确认文件管理器里选中的本地文件，请使用右键菜单预览。"));
             if ((!panel->settings->spacePreviewFolders && QFileInfo(path).isDir())
                 || panel->settings->spacePreviewSkipTypes.contains(QFileInfo(path).suffix(),Qt::CaseInsensitive)) return;
             panel->command(u"desktop:"_s+QString::fromUtf8(QJsonDocument(QJsonObject{

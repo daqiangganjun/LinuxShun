@@ -327,11 +327,11 @@ private:
     }
     static Support stopped()
     {
-        return {State::Failed, "kglobalaccel-stopped", u"KDE 全局快捷键服务没有运行。"_s};
+        return {State::Failed, "kglobalaccel-stopped", u"全局快捷键服务没有运行。"_s};
     }
     static Support probeService()
     {
-        const auto missing = Support{State::Unsupported, "no-kglobalaccel", u"当前桌面没有 KDE 全局快捷键服务。"_s};
+        const auto missing = Support{State::Unsupported, "no-kglobalaccel", u"当前桌面没有可用的全局快捷键服务。"_s};
         const auto desktops = qgetenv("XDG_CURRENT_DESKTOP").split(':');
         // GNOME 上装过 KDE 软件时这个服务可能被总线拉起，却收不到按键。
         if (desktops.contains("GNOME")) return missing;

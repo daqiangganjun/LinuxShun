@@ -48,7 +48,7 @@ static void showPanelAt(QQuickWindow* window, QScreen* screen, QPoint origin, bo
     window->setProperty("centerFileOcr", center);
     window->setScreen(screen);
     overlays().change(window,[&](desktop::Role& role){
-        role.scope = u"linuxshun-panel"_s;
+        role.scope = desktop::Role::still();
         role.reserve = center ? 0 : -1;
         role.level = desktop::Role::Overlay;
         role.anchors = Qt::TopEdge | Qt::LeftEdge;

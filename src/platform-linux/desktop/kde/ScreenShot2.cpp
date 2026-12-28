@@ -171,7 +171,7 @@ public:
     Support support() const override
     {
         if (m_present) return {State::Ready, "ok", {}};
-        return {State::Unsupported, "no-screenshot2", u"当前桌面没有提供 KWin 截图接口。"_s};
+        return {State::Unsupported, "no-screenshot2", u"当前桌面没有提供截图接口。"_s};
     }
     quint32 features() const override { return m_present ? Silent | PerScreen | ChooseCursor | HideOwnWindows : 0; }
     void grab(const QList<QScreen*>& screens, bool cursor, bool hideOwn,

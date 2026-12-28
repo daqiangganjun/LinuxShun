@@ -234,6 +234,8 @@ void Instance::release()
 }
 void installSession(App* app)
 {
+    // 手势插件转交给主程序时要带上同一个配置目录。
+    if (!Settings::profile().isEmpty()) qputenv("LINUXSHUN_PROFILE_DIR", Settings::profile().toLocal8Bit());
     const auto action=qApp->property("desktopCommand").toString();
     if (!action.isEmpty()) QTimer::singleShot(0,app,[app,action]{app->handleCommand(action);});
     auto prepare=[app]{

@@ -206,7 +206,7 @@ public:
             else if (status==9 || status==42)
                 feedback(u"鼠标已离线。插回原鼠标后，请在常规页点击重新连接。"_s);
             else if (status==126 || status==127)
-                feedback(u"鼠标助手未获得授权。请确认已安装 pkexec 和 KDE 授权代理，再点击重新连接。"_s);
+                feedback(u"鼠标助手未获得授权。请确认已安装 pkexec 和桌面的授权代理，再点击重新连接。"_s);
             else feedback(u"启动或转发鼠标失败（%1）。请检查设备能力、uinput 和当前登录会话，再点击重新连接。"_s.arg(status));
         }
     }
@@ -265,7 +265,7 @@ public:
         }
 #endif
         track();
-        if (!watching) {feedback((ws::linuxtexts::native("windows") ? u"KWin 指针跟踪启动失败。请检查脚本接口与运行目录权限。"_s : u"当前桌面不向程序提供指针位置，无法使用鼠标手势。"_s));return;}
+        if (!watching) {feedback((ws::linuxtexts::native("windows") ? u"指针跟踪启动失败。请检查桌面的脚本接口与运行目录权限。"_s : u"当前桌面不向程序提供指针位置，无法使用鼠标手势。"_s));return;}
 #ifdef GESTURE_FIXTURE
         helper.start(QCoreApplication::applicationDirPath()+u"/gesture_device"_s,QStringList{});
 #else
@@ -296,7 +296,7 @@ public:
         if (!device.isEmpty() && alive && !shared->locked && (!accepted || !tracking || !view || !view->initialized || t-verified>=170)
             && t-waitingSince>1400 && !reported) {
             reported=true;
-            feedback(u"未能确认 KWin 已接收虚拟鼠标或窗口管理权限。保持普通鼠标可用，请检查桌面条目和 KWin 输入设备。"_s);
+            feedback(u"未能确认桌面已接收虚拟鼠标或窗口管理权限。保持普通鼠标可用，请检查桌面条目和输入设备。"_s);
         }
     }
     void verify()
@@ -319,7 +319,7 @@ public:
                 accepted=present;
                 if (!accepted) {
                     reported=true;
-                    feedback(u"KWin 未列出所选虚拟鼠标，已放开物理鼠标，正在等待设备恢复。"_s);
+                    feedback(u"桌面未列出所选虚拟鼠标，已放开物理鼠标，正在等待设备恢复。"_s);
                 }
                 ping();
             }
@@ -534,7 +534,7 @@ private slots:
         ++checkId;
         pendingCheck=false;
         ping();
-        feedback(u"KWin 已移除虚拟鼠标，已停止接管。请检查连接。"_s);
+        feedback(u"桌面已移除虚拟鼠标，已停止接管。请检查连接。"_s);
     }
     void added(QString name){if (name==device) verify();}
 };
@@ -578,7 +578,7 @@ void inputDevice(QObject* bridge,QString id,bool retry)
     QMetaObject::invokeMethod(bridge,[id,retry]{
         if (retry && local->helper.state()!=QProcess::NotRunning) {
             local->verify();
-            local->feedback(local->ready?u"鼠标已连接。"_s:u"连接仍在进行，请确认授权与 KWin 设备状态。"_s);
+            local->feedback(local->ready?u"鼠标已连接。"_s:u"连接仍在进行，请确认授权与设备状态。"_s);
             return;
         }
         local->select(id);

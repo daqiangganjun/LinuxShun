@@ -1,6 +1,6 @@
 void addDesktopOptions(QCommandLineParser& parser)
 {
-    for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s})
+    for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s,u"open-file"_s})
         parser.addOption({QString(name),QStringLiteral("Open a desktop action."),QStringLiteral("path")});
     parser.addOption({u"plugin-files"_s,u"Open a bundled plugin file action."_s,u"plugin/command"_s});
     parser.addPositionalArgument(u"links"_s,u"More image paths or a linuxshun:// link."_s);
@@ -22,7 +22,7 @@ std::optional<QString> desktopCommand(const QCommandLineParser& parser)
         if (action.count(u'/')!=1 || action.size()>256) return {};
         verb=u"files/"_s+action;
     }
-    for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s}) {
+    for (auto name : {u"search-in"_s,u"pin"_s,u"hang"_s,u"read-text"_s,u"show-preview"_s,u"open-file"_s}) {
         if (!parser.isSet(name)) continue;
         if (!verb.isEmpty()) return {};
         verb=name;
@@ -98,6 +98,8 @@ void App::runDesktopCommand(const QString& encoded)
         }
         m_standalonePreview->setStandalone(activeOutput());
         m_standalonePreview->show({path,QFileInfo(path).fileName()});
+    } else if (verb==u"open-file") {
+        shell::open(path,false,[](bool ok){if (!ok) showDesktopError(tr("请检查文件权限和默认应用。"));});
     } else if (verb==u"search-in") {
         m_launcher->setScope(Launcher::Files);
         showSearchPanel();

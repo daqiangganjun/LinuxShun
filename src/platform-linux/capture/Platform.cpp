@@ -124,9 +124,9 @@ void CaptureApp::configureSettings(QQuickWindow* window)
             if (guarded || later) {
                 row->setEnabled(false);
                 row->setOpacity(0.55);
-                row->setProperty("description", guarded ? tr("KDE 全局快捷键无法把第一次按键交还给游戏或全屏应用。")
+                row->setProperty("description", guarded ? tr("全局快捷键无法把第一次按键交还给游戏或全屏应用。")
                     : id == u"Cursor" ? tr("指针已合成到画面，取图后无法单独切换。")
-                    : tr("KWin 截图接口没有提供保留 HDR 所需的原始数据。"));
+                    : tr("当前截图接口没有提供保留 HDR 所需的原始数据。"));
             } else if (key == u"captureControlsUia") {
                 row->setProperty("description", tr("从冻结画面识别元素。关闭后只框选窗口，不读取系统辅助功能树。"));
             } else if (key == u"captureCursor") {
@@ -155,7 +155,7 @@ void configureWindowHooks(CaptureEditor::Hooks& hooks)
             role.anchors = pin ? Qt::TopEdge | Qt::LeftEdge : Qt::Edges();
             role.reserve = -1;
             role.keys = desktop::Role::OnDemand;
-            role.scope = u"linuxshun-editor"_s;
+            role.scope = desktop::Role::still();
             if (!pin)
                 role.offset = {};
         });

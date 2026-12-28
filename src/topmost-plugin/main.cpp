@@ -132,8 +132,8 @@ protected:
     {
 #ifdef __linux__
         if (!ws::plugins::windows().support()) {
-            Item error("unsupported", chinese() ? (ws::linuxtexts::native("windows") ? "无法读取窗口，请检查 Plasma Wayland 会话及插件桌面文件" : "无法读取窗口，当前桌面可能没有提供窗口列表") :
-                (ws::linuxtexts::native("windows") ? "Cannot read windows. Check the Plasma Wayland session and the installed desktop file" : "Cannot read windows. This desktop may not provide a window list"));
+            Item error("unsupported", chinese() ? (ws::linuxtexts::native("windows") ? "无法读取窗口，请检查桌面是否支持及插件桌面文件" : "无法读取窗口，当前桌面可能没有提供窗口列表") :
+                (ws::linuxtexts::native("windows") ? "Cannot read windows. Check that the desktop is supported and the desktop file is installed" : "Cannot read windows. This desktop may not provide a window list"));
             error.valid = false;
             return {error};
         }
@@ -263,7 +263,7 @@ private:
                 zh ? L"已取消部分窗口置顶，仍有窗口无法修改" : L"Took some windows off the top; others could not be changed");
         else {
 #ifdef __linux__
-            say(nullptr, topmost::Tone::Problem, zh ? L"KWin 未接受取消置顶请求" : L"KWin refused to unpin the windows");
+            say(nullptr, topmost::Tone::Problem, zh ? L"桌面未接受取消置顶请求" : L"The desktop refused to unpin the windows");
 #else
             const bool elevated = topmost::ownProcessElevated();
             say(nullptr, topmost::Tone::Problem,

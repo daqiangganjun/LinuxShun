@@ -253,7 +253,7 @@ bool App::prepareToQuit()
     m_desktop->stopping = true;
     if (winv::giveBack(m_desktop.get())) return true;
     m_desktop->stopping = false;
-    showDesktopError(tr("无法归还 Meta+V，请检查 KDE 快捷键服务和当前绑定后重试。"));
+    showDesktopError(tr("无法归还 Meta+V，请检查系统快捷键服务和当前绑定后重试。"));
     return false;
 }
 

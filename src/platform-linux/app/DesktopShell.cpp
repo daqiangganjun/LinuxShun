@@ -3,6 +3,8 @@
 #include "ClipboardActions.h"
 #include "FileTransfer.h"
 #include "OpenUri.h"
+#include "ProgramFile.h"
+#include "ProgramFile.h"
 #include "DesktopSearch.h"
 #include "PiePlatform.h"
 #include "platform/ContentOpen.h"
@@ -17,6 +19,12 @@
 #include <fcntl.h>
 #include <QClipboard>
 #include <QAction>
+#include <QApplication>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QApplication>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QDesktopServices>
@@ -33,9 +41,7 @@ namespace {
 bool detached(const QString& program, const QStringList& args, const QString& cwd = {})
 {
     QProcess process;
-    auto env = QProcessEnvironment::systemEnvironment();
-    for (auto* key=opening::privateKeys;*key;++key) env.remove(QString::fromLatin1(*key));
-    process.setProcessEnvironment(env);
+    process.setProcessEnvironment(opening::cleanEnvironment());
     process.setProgram(program);
     process.setArguments(args);
     if (!cwd.isEmpty()) process.setWorkingDirectory(cwd);
@@ -103,6 +109,51 @@ void openPluginTarget(const QString& target,const QString& args,const QString& c
     });
 }
 
+namespace {
+void tell(const QString& title, const QString& text = {}, std::function<void()> clicked = {});
+bool openPath(const QByteArray& path);
+// 确认框。回车和 Esc 都是取消。
+void askToRun(const QByteArray& path)
+{
+    const auto name = QFileInfo(QFile::decodeName(path)).fileName();
+    const auto text = opening::explain({opening::Issue::NeedsPermission, {}}, name);
+    QMetaObject::invokeMethod(qApp, [path, name, text] {
+        if (!qobject_cast<QApplication*>(qApp)) return tell(text);
+        auto* box = new QMessageBox(QMessageBox::Warning, u"LinuxShun"_s, text);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowFlag(Qt::WindowStaysOnTopHint);
+        box->setTextFormat(Qt::PlainText);
+        auto* allow = box->addButton(QCoreApplication::translate("ws::Launcher", "允许并运行"), QMessageBox::AcceptRole);
+        auto* cancel = box->addButton(QCoreApplication::translate("ws::Launcher", "取消"), QMessageBox::RejectRole);
+        box->setDefaultButton(cancel);
+        box->setEscapeButton(cancel);
+        QObject::connect(box, &QMessageBox::finished, box, [box, allow, path, name] {
+            if (box->clickedButton() != allow) return;
+            QThreadPool::globalInstance()->start([path, name] {
+                const auto result = opening::allowProgram(path);
+                if (result) openPath(path);
+                else tell(opening::explain(result, name));
+            });
+        });
+        box->show();
+        box->raise();
+        box->activateWindow();
+    }, Qt::QueuedConnection);
+}
+// 打开本机文件。原因已经告诉用户的返回 true，调用方不再另报“打不开”。
+bool openPath(const QByteArray& path)
+{
+    const auto name = QFileInfo(QFile::decodeName(path)).fileName();
+    const auto result = opening::openFile(path, [name](const opening::Outcome& later) {
+        if (!QCoreApplication::closingDown()) tell(opening::explain(later, name));
+    });
+    if (result.issue == opening::Issue::Missing) return false;
+    if (result.issue == opening::Issue::NeedsPermission) askToRun(path);
+    else if (!result) tell(opening::explain(result, name));
+    return true;
+}
+}
+
 bool launchDesktop(const QString& path)
 {
     const auto id = appIdOf(path);
@@ -110,8 +161,12 @@ bool launchDesktop(const QString& path)
     if (!id.isEmpty() && !id.contains(u'/')) info = g_desktop_app_info_new(id.toUtf8());
     else if (path.startsWith(u'/')) {
         if (path.endsWith(u".desktop")) info = g_desktop_app_info_new_from_filename(posix::native(path));
-        else return posix::native(path)==path.toUtf8() && QFileInfo(path).isFile()
-            && QFileInfo(path).isExecutable() && detached(path, {});
+        else {
+            const QByteArray raw = posix::native(path);
+            if (raw != path.toUtf8() || !QFileInfo(path).isFile()) return false;
+            if (opening::isProgram(raw)) return openPath(raw);
+            return QFileInfo(path).isExecutable() && detached(path, {});
+        }
     }
     if (!info) return false;
     auto* ctx = opening::launchContext();
@@ -124,10 +179,10 @@ bool launchDesktop(const QString& path)
 }
 
 namespace {
-void tell(const QString& title, const QString& text = {}, std::function<void()> clicked = {})
+void tell(const QString& title, const QString& text, std::function<void()> clicked)
 {
     QMetaObject::invokeMethod(qApp, [=] {
-        qWarning("Cannot open a file on a server");
+        qWarning("Cannot open a file");
         if (const auto offer = qApp->property("offerAction").value<std::shared_ptr<OfferAction>>()) (*offer)(title, text, clicked);
     }, Qt::QueuedConnection);
 }
@@ -140,6 +195,8 @@ void offerDownload(const QString& path)
         QThreadPool::globalInstance()->start([path, name, say] {
             const auto copy = net::fetch(path, 0, [] { return QCoreApplication::closingDown(); });
             if (copy.path.isEmpty()) return tell(say("没能下载“%1”（错误 %2），请检查网络和本机的剩余空间。").arg(name).arg(copy.error));
+            if (opening::isProgram(QFile::encodeName(copy.path)))
+                return tell(QCoreApplication::translate("ws::Launcher", "“%1”是服务器上的程序文件，请先复制到本机再打开。").arg(name));
             if (!opening::openUri(opening::fileUri(QFile::encodeName(copy.path)))) tell(say("没有能打开“%1”的程序").arg(name));
         });
     });
@@ -161,7 +218,7 @@ QByteArray fileUri(const QString& path) { return opening::fileUri(posix::native(
 bool openLocal(const QString& path)
 {
     if (!QDir::isAbsolutePath(path) || !nativeExists(path)) return false;
-    return opening::openUri(fileUri(path));
+    return openPath(posix::native(path));
 }
 // 有程序能处理这种地址才算能打开。
 bool openAddress(const QUrl& url)

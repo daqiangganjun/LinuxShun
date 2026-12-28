@@ -318,7 +318,7 @@ QString appOrigin(const SearchResult& r)
 #ifdef _WIN32
         return ResultModel::tr("Windows 设置");
 #else
-        return ResultModel::tr("KDE 系统设置");
+        return ResultModel::tr("桌面系统设置");
 #endif
     case AppKind::ControlPanel:
         return ResultModel::tr("控制面板");

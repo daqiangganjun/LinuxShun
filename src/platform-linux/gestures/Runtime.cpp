@@ -180,7 +180,7 @@ void onActivated(HWND target,std::function<void()> fn)
         if (!IsWindow(target) || version!=epoch() || GetTickCount64()>until ||
             (GetForegroundWindow() && GetForegroundWindow()!=start)) {
             timer->stop();timer->deleteLater();
-            error(u"KWin 未激活目标窗口。已取消按键，请先切换到该窗口。"_s);
+            error(u"桌面未激活目标窗口。已取消按键，请先切换到该窗口。"_s);
         }
     });
     timer->start(12);
@@ -190,7 +190,7 @@ void requestMove(HWND target,MoveRequest request)
     postUi([target,request] {
         if (!IsWindow(target)) return;
         const auto w=state->windows.window(state->handles.value(target));
-        if (!w || !(w->flags & ws::desktop::WindowInfo::Movable)) return error(u"KWin 不允许移动此窗口，请试用普通窗口。"_s);
+        if (!w || !(w->flags & ws::desktop::WindowInfo::Movable)) return error(u"桌面不允许移动此窗口，请试用普通窗口。"_s);
         auto initial=Move::Queued;
         if (!request->compare_exchange_strong(initial,Move::Submitted)) return;
         state->windows.request(w->id,ws::desktop::WindowList::Action::StartMove);
@@ -201,7 +201,7 @@ void requestMove(HWND target,MoveRequest request)
 }
 void window(HWND root,Builtin action)
 {
-    if (!state || !state->windows.support()) return error(u"无法连接 KWin 窗口管理接口，请检查插件桌面条目。"_s);
+    if (!state || !state->windows.support()) return error(u"无法连接窗口管理接口，请检查插件桌面条目。"_s);
     if (action==Builtin::Desktop) {
         state->windows.showDesktop(!state->windows.showingDesktop());
         return;

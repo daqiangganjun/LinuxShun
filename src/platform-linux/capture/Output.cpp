@@ -80,7 +80,7 @@ int popupMenu(HWND owner, const std::vector<MenuItem>& items, POINT at, std::fun
     offset.setX(qBound(0, offset.x(), output.logical.width() - size.width()));
     offset.setY(qBound(0, offset.y(), output.logical.height() - size.height()));
     desktop::get<desktop::Overlays>().change(menu.windowHandle(), [&](desktop::Role& role) {
-        role.scope = u"linuxshun-pin-menu"_s;
+        role.scope = desktop::Role::still();
         role.anchors = Qt::TopEdge | Qt::LeftEdge;
         role.offset = offset;
         role.level = desktop::Role::Overlay;

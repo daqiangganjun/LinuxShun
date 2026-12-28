@@ -60,7 +60,7 @@ SwitchState SwitchPlugin::unavailable() const
 #ifdef _WIN32
     state.note = tr("系统开关插件暂不可用，可打开 Windows 设置");
 #else
-    state.note = tr("系统开关插件未就绪，请检查插件状态或打开 KDE 系统设置。");
+    state.note = tr("系统开关插件未就绪，请检查插件状态或打开系统设置。");
 #endif
     return state;
 }

@@ -11,7 +11,7 @@ public:
     {
         if (layered)
             desktop::get<desktop::Overlays>().change(this, [](desktop::Role& role) {
-                role.scope = QStringLiteral("linuxshun-countdown");
+                role.scope = desktop::Role::still();
                 role.keys = desktop::Role::OnDemand;
             });
     }

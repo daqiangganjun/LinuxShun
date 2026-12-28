@@ -2001,7 +2001,7 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     if (m_state != State::Showing && m_state != State::Waiting)
         return;
 #ifdef Q_OS_LINUX
-    platform->withdraw();
+    platform->withdraw(action);
     if (action != CaptureSession::Action::SavePrevious)
         platform->explicitPath.clear();
     if (action != CaptureSession::Action::Copy && action != CaptureSession::Action::CopyPin)
@@ -2646,6 +2646,9 @@ void Capture::hideAll()
         qunsetenv("QT_D3D_NO_FLIP");
     for (Overlay& overlay : m_overlays) {
         overlay.closingFrames = 0;
+#ifdef Q_OS_LINUX
+        if (!platform->isFading(overlay.window)) // 淡出完由它自己收起
+#endif
         if (overlay.window && overlay.window->isVisible())
             overlay.window->hide();
 #ifdef Q_OS_WIN

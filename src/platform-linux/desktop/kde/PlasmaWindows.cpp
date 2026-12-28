@@ -58,7 +58,7 @@ struct Impl final : desktop::WindowList {
     {
         if (management) return {State::Ready, "ok", {}};
         return {State::Unsupported, "no-window-management",
-                u"当前桌面没有提供窗口列表。请确认使用 KDE Plasma，且桌面条目声明了窗口管理接口。"_s};
+                u"当前桌面没有提供窗口列表，或桌面条目没有声明窗口管理接口。"_s};
     }
     quint32 features() const override
     {

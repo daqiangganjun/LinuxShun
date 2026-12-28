@@ -19,6 +19,8 @@ struct Role {
     enum Level { Background, Below, Top, Overlay };
     enum Keys { None, OnDemand, Exclusive };
     QString scope;
+    // KWin 按 scope 决定窗口类型。dock 类型不播放缩放和淡入淡出动画，截图、贴图、录屏用它。
+    static QString still() { return QStringLiteral("dock"); }
     Level level = Overlay;
     Keys keys = None;
     Qt::Edges anchors = Qt::TopEdge | Qt::LeftEdge; // 四边即铺满所在屏幕，空为居中
