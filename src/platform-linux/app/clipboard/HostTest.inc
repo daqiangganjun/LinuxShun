@@ -72,6 +72,7 @@
             settings->confirmEnable(u"linuxshun.web"_s); // 官方插件也要在确认框里点启用
             CHECK_CLIP(until([&]{return !app.activeWebShortcuts().isEmpty();}));
             settings->setEnabled(other,true);
+            settings->confirmEnable(other);
             CHECK_CLIP(until([&]{return catalog.enabled(other) && host.state(other).pid;}));
             settings->setEnabled(other,false);
             CHECK_CLIP(until([&]{return !catalog.enabled(other) && !host.state(other).pid;}));

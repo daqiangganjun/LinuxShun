@@ -21,6 +21,7 @@ PLACE = re.compile(r'%L?n|%L?\d')
 NAMED = re.compile('KDE|Plasma|Dolphin|KWin|Konsole|Kate|KWallet|Spectacle|Klipper|Breeze|Baloo|GNOME|Nautilus', re.I)
 LITERAL = re.compile(r'''"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)\'''')
 MAY_NAME = {
+    'platform-linux/brand/identifiers.py': ({'Plasma'}, '上游测试里的原句，构建时替换'),
     'explorer-tabs-plugin/main.cpp': ({'Dolphin'}, '插件只适用于 Dolphin'),
     'platform-linux/plugins/DolphinTabs.cpp': ({'Dolphin', 'KDE'}, '插件只适用于 Dolphin，并指明要装的包'),
     'platform-linux/plugins/Switches.cpp': ({'Dolphin', 'Plasma'}, '开关只改 Dolphin 的默认视图，并指明要装的包'),

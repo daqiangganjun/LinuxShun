@@ -496,7 +496,7 @@ int main(int argc,char** argv)
         CHECK(wait([&]{return changes.contains(u"keyboard") && !changes.value(u"keyboard").toBool();}));
         QTest::qWait(800);
         CHECK(!portal.active && portal.attempts==3 && grabs>=5 && pid()==helper);
-        CHECK(notes.filter(u"未能确认 KWin"_s).size()==1);
+        CHECK(notes.filter(u"未能确认桌面"_s).size()==1);
     }
     if (mode==u"power") {
         // 先以已确认的一段轨迹触发无确认框的两项，末帧仍是移动与松键同时到达。
