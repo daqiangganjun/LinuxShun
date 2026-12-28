@@ -142,6 +142,17 @@ FIT = {
 if plugin in FIT:
     manifest['linux'] = FIT[plugin]
 
+# 上游版本没变、Linux 这边的内容变了时加第四位，已安装的才收得到更新。上游升版本后删掉那一行。
+REVISION = {
+    'linuxshun.explorer-tabs': ('1.3.2', 1),
+    'linuxshun.mic-feedback': ('1.0.0', 1),
+    'linuxshun.switches': ('1.4.0', 1),
+    'linuxshun.topmost': ('1.2.2', 1),
+    'linuxshun.window-find': ('1.0.0', 1),
+}
+if plugin in REVISION and manifest['version'] == REVISION[plugin][0]:
+    manifest['version'] += f'.{REVISION[plugin][1]}'
+
 output.parent.mkdir(exist_ok=True, parents=True)
 content = json.dumps(manifest, ensure_ascii=False, indent=2)+'\n'
 if not output.exists() or output.read_text(encoding='utf-8') != content:

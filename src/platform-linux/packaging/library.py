@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """从已编译的 Release 目标生成插件库：全部不随包的 .wsplugin、index.json、签名、README 和 LICENSE。
 
-用法：LINUXSHUN_PLUGIN_SIGNING_KEY=key.pem python3 library.py [--build build/cc] [--out dist/plugin-library]
+用法：LINUXSHUN_PLUGIN_SIGNING_KEY=key.pem python3 library.py [--build build/cc] [--out dist/plugin-library] [--published 上次的目录]
+给了 --published 时，版本没变的插件沿用上次的包和条目，只重新生成变了的。
 私钥只从这个环境变量给的文件读。上传见 publish-library.py。
 """
 import argparse
@@ -221,7 +222,7 @@ def license_text():
     return original.replace(line, line + f'Copyright (c) 2026 {AUTHOR}\n') if f'(c) 2026 {AUTHOR}' not in original else original
 
 
-def generate(prefix, out, key, key_id=KEY_ID, base=''):
+def generate(prefix, out, key, key_id=KEY_ID, base='', published=None):
     plugins = sorted(p.parent.name for p in (prefix/layout.SHARE).glob('*/plugin.json') if not layout.bundled(p.parent.name))
     check(plugins, 'No plugins for the library')
     released = datetime.fromtimestamp(int(os.environ.get('SOURCE_DATE_EPOCH', datetime.now().timestamp())),
@@ -229,12 +230,22 @@ def generate(prefix, out, key, key_id=KEY_ID, base=''):
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob('*.wsplugin'):
         old.unlink()
+    kept = {}
+    if published:
+        check(published != out, 'Use another folder for --out')
+        kept = {(i['id'], i['version']): i for i in json.loads((published/'index.json').read_bytes())['plugins']}
     items = []
     for plugin in plugins:
         files = members(prefix, plugin)
         manifest = json.loads(files['plugin.json'])
         check(manifest['id'] == plugin, f'ID mismatch: {plugin}')
         name = f"{plugin}-{manifest['version']}.wsplugin"
+        if old := kept.get((plugin, manifest['version'])):
+            data = (published/name).read_bytes()
+            check(hashlib.sha256(data).hexdigest() == old['sha256'], f'Published package changed: {name}')
+            (out/name).write_bytes(data)
+            items.append(old)
+            continue
         data = package(files)
         (out/name).write_bytes(data)
         items.append(entry(manifest, files, data, name, base, released))
@@ -260,6 +271,7 @@ def main():
     parser.add_argument('--build', type=Path, default=ROOT/'build/cc')
     parser.add_argument('--stage', type=Path, help='use an installed /usr tree instead of --build')
     parser.add_argument('--out', type=Path, default=ROOT/'dist/plugin-library')
+    parser.add_argument('--published', type=Path, help='folder of the last published library')
     parser.add_argument('--base-url', default='', help='package URL prefix, for a local test server')
     parser.add_argument('--key-id', default=KEY_ID, help='key id written to the signature (tests)')
     args = parser.parse_args()
@@ -273,7 +285,8 @@ def main():
             (ROOT/'build/pkg').mkdir(parents=True, exist_ok=True)
             work = Path(tempfile.mkdtemp(dir=ROOT/'build/pkg', prefix='library-'))
             prefix = stage_build(args.build.resolve(), work)
-        items = generate(prefix.resolve(), args.out.resolve(), key, args.key_id, args.base_url.rstrip('/'))
+        items = generate(prefix.resolve(), args.out.resolve(), key, args.key_id, args.base_url.rstrip('/'),
+                         args.published and args.published.resolve())
     finally:
         if work:
             shutil.rmtree(work)
