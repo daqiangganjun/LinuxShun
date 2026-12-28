@@ -1351,12 +1351,19 @@ private slots:
         capture = &app;
         auto& ctrl = *app.m_capture;
         for (int round = 0; round < 3; ++round) {
-            // 普通窗口要不到键盘，不等激活。
+            // 普通窗口可能要不到键盘，用真实指针拖动，点下去就得到焦点。
             ctrl.trigger();
             QTRY_VERIFY_WITH_TIMEOUT(ctrl.m_reported, 3000);
             overlay = ctrl.m_overlays.front().window;
             const QPoint to(700 + 40 * round, 410);
-            drag(overlay, {125, 110}, to);
+            route.move(125, 110);
+            route.button(true);
+            route.move(400, 260);
+            route.move(to.x(), to.y());
+            QTRY_COMPARE(ctrl.m_session.selectionRect().bottomRight(), to);
+            route.button(false);
+            QTRY_VERIFY(overlay->activeFocusItem());
+            QTest::qWait(50);
             const auto want = ctrl.m_session.selectionRect().size();
             bool copied = false;
             key(Qt::Key_Return);
