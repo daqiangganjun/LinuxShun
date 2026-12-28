@@ -45,10 +45,31 @@ EDIT = {
                     '        QVERIFY(f.host->query(u"fk x"_s, Scope::All, 1));\n        QVERIFY2(f.waitFailure(1), qPrintable',
                     'spec.runtimeExtra = {{u"debounceMs"_s, 0}, {u"timeoutMs"_s, 20000}};\n        QVERIFY(!f.install(spec).isEmpty());\n'
                     '        QVERIFY(f.host->query(u"fk x"_s, Scope::All, 1));\n        QVERIFY2(f.waitFailure(1, 22000), qPrintable'),
+                   # Linux 上随包插件同意过一次后，多要接口也要重新确认；从没问过的仍照常运行。
+                   ('bundledDir + u"/test.came/plugin.json"_s, manifestOf(u"test.came"_s, u"1.0.0"_s, u"cm"_s, {u"processes"_s})',
+                    'bundledDir + u"/test.came/plugin.json"_s, manifestOf(u"test.came"_s, u"1.0.0"_s, u"cm"_s, {})'),
                    # 没有单独的 runner 程序。
                    ('QTest::newRow("runner-not-found") << u"runner"_s;', '')],
     'tst_plugincommands': [('QCOMPARE(state(f.run("plugins_search")), u"failed"_s);',
-                            'QVERIFY(message(f.run("plugins_search")).startsWith(u"连不上插件库"_s)); // 随包的照样列出')],
+                            'QVERIFY(message(f.run("plugins_search")).startsWith(u"连不上插件库"_s)); // 随包的照样列出'),
+                           # Linux 打开插件要带 --confirm，之后每次都在窗口里点确认。
+                           ('answer = f.run("plugins_switch", {{u"id"_s, u"me.hello"_s}, {u"on"_s, true}});',
+                            'answer = f.run("plugins_switch", {{u"id"_s, u"me.hello"_s}, {u"on"_s, true}, {u"confirm"_s, true}});'),
+                           ('{{u"id"_s, id}, {u"on"_s, on}}); };', '{{u"id"_s, id}, {u"on"_s, on}, {u"confirm"_s, true}}); };'),
+                           ('''        answer = turn(u"me.hello"_s, true);
+        QCOMPARE(state(answer), u"done"_s);
+        QCOMPARE(message(answer), u"已打开 你好"_s);
+        QCOMPARE(pluginOf(answer).value(u"state"_s).toString(), u"on"_s);
+        QVERIFY(f.asked.isEmpty());
+        QVERIFY(f.config(u"me.hello"_s).enabled);''',
+                            '''        answer = f.run("plugins_switch", {{u"id"_s, u"me.hello"_s}, {u"on"_s, true}});
+        QCOMPARE(answer.value(u"code"_s).toString(), u"confirm_required"_s);
+        QVERIFY(message(answer).contains(u"联网"_s) && message(answer).contains(u"非官方插件"_s));
+        QVERIFY(f.asked.isEmpty());
+        answer = turn(u"me.hello"_s, true);
+        QCOMPARE(state(answer), u"asking"_s);
+        QCOMPARE(f.asked, QStringList {u"enable me.hello"_s});
+        f.agreeAndTurnOn(u"me.hello"_s);''')],
     'tst_pluginui': [('findExecutable(u"python"_s)', 'findExecutable(u"python3"_s)')],
 }
 CUT = {

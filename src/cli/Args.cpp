@@ -44,6 +44,11 @@ constexpr OptionSpec kOptions[] = {
         {L"只要这一种：text、link、path、files、image", L"Only this kind: text, link, path, files, image"}},
     {Opt::Install, L"install", 0, true, false, false, {L"客户端", L"CLIENT"},
         {L"装进 AI 客户端：claude（Claude Code）", L"Install it for a client: claude (Claude Code)"}},
+#ifdef __linux__
+    {Opt::Confirm, L"confirm", 0, false, false, false, {},
+        {L"enable：看过它请求的接口后继续，仍要在 LinuxShun 的窗口里点确认",
+            L"enable: go on after reading what it asks for. You still confirm in the LinuxShun window"}},
+#endif
     {Opt::Color, L"color", 0, true, false, false, {L"何时", L"WHEN"},
         {L"颜色：auto（默认，只在控制台上）、always、never", L"Colours: auto (default, on a console only), always, never"}},
     {Opt::Encoding, L"encoding", 0, true, false, false, {L"编码", L"ENC"},

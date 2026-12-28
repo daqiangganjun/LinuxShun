@@ -266,6 +266,10 @@ QStringList Catalog::setConfirmed(QHash<QString, QStringList> confirmed)
 bool Catalog::enabled(QStringView id) const
 {
     const QString key = id.toString();
+#ifdef __linux__
+    if (const Entry* e = find(id); e && e->manifest && !linuxfit::problem(e->manifest->fit).isEmpty())
+        return false; // 当前桌面不满足清单的要求
+#endif
     return m_enabled.contains(key) && !m_awaiting.contains(key);
 }
 
@@ -348,8 +352,15 @@ void Catalog::rebuildIndex()
     m_awaiting.clear();
     if (m_holdToConfirmed) {
         for (const Entry& entry : m_entries) {
+#ifdef __linux__
+            // 官方和随包插件也一样：同意过一次之后，新版本多要的接口要重新确认。从没问过的（首次运行默认开启）照常运行。
+            if (!entry.manifest || !m_enabled.contains(entry.id)
+                || (entry.trusted() && m_confirmed.value(entry.id).isEmpty()))
+                continue;
+#else
             if (entry.source != Entry::Source::User || officialPluginId(entry.id) || !entry.manifest || !m_enabled.contains(entry.id))
                 continue;
+#endif
             QStringList more = install::unconfirmed(*entry.manifest, m_confirmed.value(entry.id));
             if (!more.isEmpty())
                 m_awaiting.insert(entry.id, std::move(more));

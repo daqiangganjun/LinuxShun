@@ -36,6 +36,9 @@ enum class Opt : std::uint8_t {
     Reveal,
     Kind,
     Install,
+#ifdef __linux__
+    Confirm,
+#endif
     // Every command's:
     Color,
     Encoding,

@@ -551,6 +551,57 @@ manifest 的 `permissions` 是数组：`["processes", "clipboard:read", {"files:
 
 只安装你信得过来源的插件。
 
+### Linux 版：桌面信息、适用范围与接口
+
+**桌面信息**。清单声明了 `system:info` 的插件，`initialize` 参数里有 `desktop`，也可以随时调用宿主工具 `desktop_info` 取得同样的内容：
+
+```json
+{"os":{"id":"ubuntu","version":"26.04"},"kernel":"7.0.0","arch":"x86_64","session":"wayland",
+ "desktop":{"id":"kde","version":"6.6.7"},"windowManager":{"name":"KWin","version":"6.6.7"},
+ "fileManager":{"id":"dolphin","version":"25.12.3"},"linuxshun":"0.99.16.2",
+ "capabilities":{"hotkeys":{"state":"ready","backend":"kde"}}}
+```
+
+`session` 为 `wayland` 或 `x11`；`desktop.id` 为 `kde`、`gnome`、`xfce`、`sway` 等；`capabilities` 的键是 `hotkeys modifiers windows pointer overlays grab cast clipboard input session secrets shell files`，`state` 为 `ready`、`needs-consent`、`unsupported`、`failed`。读不到的字段是空串。里面没有用户名、主机名、路径、进程和硬件标识。
+
+**适用范围**。清单可选字段 `linux`，不写表示通用；Windows 版和旧版本忽略它。不满足时插件不启动，插件页和插件库显示原因；格式错误在安装时报出。例如只支持新版 KDE：
+
+```json
+"linux": {"desktops": ["kde"], "minDesktop": {"kde": "6.6"}, "requires": ["windows", "hotkeys"]}
+```
+
+`requires` 用上面的能力名，状态是 `ready` 或 `needs-consent` 才算满足。
+
+**接口**。每次打开插件开关，LinuxShun 都列出它请求的接口让用户确认；`ws plugin enable` 要带 `--confirm`，有高危接口或第一次打开非官方插件时，还要在窗口里点确认。更新后请求的接口变多时插件先停下，等用户重新同意。随安装包的和经插件库签名核对的 `linuxshun.*` 插件算官方，其余标“非官方”。
+
+<!-- linux-permissions -->
+| 权限 | 名称 | 敏感程度 | 能做什么 | 能拿到什么数据 | 官方插件（不在沙箱里） |
+|---|---|---|---|---|---|
+| `files:read` | 读你的文件 | 敏感 | 读取文件 | 你的文件里的内容和名字 | 自己直接做，仅声明 |
+| `files:write` | 改你的文件 | 高危 | 新建、改写和删除文件 | 你的文件里的内容和名字 | 自己直接做，仅声明 |
+| `processes` | 运行程序和命令 | 高危 | 运行程序和命令，打开文件和非网页链接 | 它启动的程序给出的结果 | 自己直接做，仅声明 |
+| `clipboard:read` | 读剪贴板 | 敏感 | 读取剪贴板和剪贴板历史 | 你复制过的文字、图片和文件名 | 自己直接做，仅声明 |
+| `clipboard:write` | 写剪贴板 | 普通 | 替换剪贴板里的内容 | 没有 | 自己直接做，仅声明 |
+| `ui` | 打开窗口 | 普通 | 打开自己的窗口、切换前台 | 你在它的窗口里输入的内容 | 自己直接做，仅声明 |
+| `network` | 联网 | 敏感 | 访问互联网和局域网，把它拿到的数据发出去 | 网上取回的内容 | 自己直接做，仅声明 |
+| `network:listen` | 接受网络连接 | 敏感 | 开端口，让局域网里的设备连进来 | 别的设备发来的内容 | 自己直接做，仅声明 |
+| `winshun:search` | 搜索文件 | 敏感 | 经 LinuxShun 搜索 | 索引里的文件名、路径和匹配的内容 | 经 LinuxShun 代办，能拦住 |
+| `winshun:open` | 打开文件和网址 | 普通 | 让 LinuxShun 打开文件和网址 | 没有 | 经 LinuxShun 代办，能拦住 |
+| `winshun:history` | 读最近项目 | 敏感 | 读取打开记录 | 最近打开过的项目 | 经 LinuxShun 代办，能拦住 |
+| `winshun:content` | 读文档文字 | 敏感 | 经 LinuxShun 读取文件内容 | 从文档和文本文件里取出的文字 | 经 LinuxShun 代办，能拦住 |
+| `notifications` | 弹出通知 | 普通 | 弹出系统通知 | 没有 | 经 LinuxShun 代办，能拦住 |
+| `system:settings` | 更改系统设置 | 高危 | 更改这些系统设置 | 主题、音量、无线网络等开关的当前状态 | 自己直接做，仅声明 |
+| `elevated` | 管理员权限 | 高危 | 以管理员身份运行 | 管理员能看到的一切 | 自己直接做，仅声明 |
+| `winshun:backup` | 备份与恢复设置 | 敏感 | 取得备份，并用备份恢复设置 | LinuxShun 的设置备份 | 经 LinuxShun 代办，能拦住 |
+| `system:power` | 关机和重启 | 敏感 | 关机、重启、睡眠 | 没有 | 经 LinuxShun 代办，能拦住 |
+| `selection:read` | 读选中文字 | 敏感 | 读取选中的文字 | 你在其他程序里选中的文字 | 经 LinuxShun 代办，能拦住 |
+| `input:keyboard` | 模拟按键 | 高危 | 替你按键。能按键就能操作这台电脑，包括在终端里执行命令 | 没有，只能发送，读不到你的按键 | 经 LinuxShun 代办，能拦住 |
+| `input:pointer` | 模拟鼠标 | 高危 | 替你移动和点击鼠标。能点击就能操作这台电脑 | 没有，只能发送，读不到你的操作 | 经 LinuxShun 代办，能拦住 |
+| `system:info` | 查看系统信息 | 普通 | 读取这些信息 | 发行版、内核、架构、桌面和版本、窗口与文件管理器、各接口能否使用；不含用户名、主机名和路径 | 经 LinuxShun 代办，能拦住 |
+<!-- /linux-permissions -->
+
+新增一个接口：`Manifest.h` 加枚举、`Manifest.cpp` 加名称、`src/platform-linux/access/Registry.cpp` 加一行（说法和英俄译文）、宿主工具处按权限检查并记录使用时间，再运行 `python3 src/platform-linux/check-access.py --write`。界面、确认框和上面的表会跟着更新。
+
 ## 设置项
 
 `settings[]`：`{"key", "type", "title", "hint", "default", "options"}`，`type` ∈ `text | password | bool | number | choice | folder | file | hotkey`。Win顺 用自己的控件画在卡片上，值存在 `WinShun.ini` 的 `[Plugin.<id>] Setting.<key>=`；**`password` 型存 Windows 凭据管理器**，不进 INI，不进日志（消息记录里打码）。`choice` 的 `options` 是字符串数组或 `[{"value": "deepl", "title": {"zh": …, "en": …}}]`。

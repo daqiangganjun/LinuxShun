@@ -21,7 +21,11 @@ constexpr Opt kStatusOptions[] = {Opt::Json};
 // status says what is there: it does not wait for the index (--wait) and never starts Win顺 (--no-start).
 constexpr Opt kStatusShared[] = {Opt::Color, Opt::Encoding, Opt::Help, Opt::Version, Opt::Pipe, Opt::Instance};
 constexpr Opt kSkillOptions[] = {Opt::Install};
+#ifdef __linux__
+constexpr Opt kPluginOptions[] = {Opt::Json, Opt::Confirm};
+#else
 constexpr Opt kPluginOptions[] = {Opt::Json};
+#endif
 
 const Command kCommands[] = {
     {L"find", {L"按名字找文件和文件夹（默认命令）", L"Find files and folders by name (the default command)"},

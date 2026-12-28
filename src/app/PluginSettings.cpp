@@ -7,6 +7,9 @@
 #include "Catalog.h"
 #include "FileIconProvider.h"
 #include "Host.h"
+#ifdef __linux__
+#include "../platform-linux/access/Registry.h"
+#endif
 #include "PluginUpdates.h"
 #include "Secrets.h"
 #ifdef Q_OS_LINUX
@@ -563,7 +566,7 @@ void PluginSettings::retryRecovery()
 QString PluginSettings::permissionsNote() const
 {
 #ifdef __linux__
-    return tr("打勾的由沙箱强制执行，标“不限制”的同意后就没有约束。你同意的内容仍可能被插件滥用，只安装信得过来源的插件。");
+    return tr("标“能拦住”的由 LinuxShun 强制执行，其余同意后就没有约束。你同意的内容仍可能被插件滥用，只安装信得过来源的插件。");
 #endif
     return tr("这些由 Windows 强制：不是管理员、内存上限。其余是插件自己的说明，Win顺 不拦：启动程序、剪贴板、窗口、联网、开端口、读写哪些文件（严格沙箱的插件除外）。只安装你信得过来源的插件。");
 }
@@ -584,8 +587,14 @@ QVariantList PluginSettings::permissionRows(const plugin::Manifest& m) const
     };
     const bool strict = m.runtime && m.runtime->sandbox == plugin::SandboxLevel::Strict;
 #ifdef __linux__
-    if (!plugin::officialPluginId(m.id))
-        return isolatedRows(m);
+    {
+        const auto* found = m_host ? m_host->catalog().find(m.id) : nullptr;
+        // 不在沙箱里的只有官方插件（随包或签名核对过），装之前按编号认。
+        QVariantList listed = (found && found->manifest ? found->trusted() : plugin::officialPluginId(m.id))
+            ? trustedRows(m) : isolatedRows(m);
+        dangerousFirst(listed);
+        return listed;
+    }
 #endif
     // What every plugin gets, as it is: a zero-code one runs no program of
     // its own (Win顺 does what its manifest says, as the user); a strict
@@ -660,6 +669,9 @@ QVariantList PluginSettings::permissionRows(const plugin::Manifest& m) const
 
 QString PluginSettings::permissionText(plugin::Permission p)
 {
+#ifdef __linux__
+    return access::name(p); // 说法只在接口登记表里写一次
+#endif
     using P = plugin::Permission;
     switch (p) {
     case P::Processes: return tr("启动程序（起子进程，或打开程序、非网页链接）");
@@ -766,6 +778,15 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         icon = m.commands.first().icon;
     c.icon = FileIconProvider::pluginIconUrl(id, icon.isEmpty() ? (m.webSearch ? u"glyph:U+E774"_s : u"glyph:U+EA86"_s) : icon, dark);
 
+#ifdef __linux__
+    if (const QString unfit = linuxfit::problem(m.fit); !unfit.isEmpty()) {
+        c.usable = false;
+        c.error = c.status = unfit;
+        c.tone = u"warn"_s;
+        c.permissions = permissionRows(id);
+        return c;
+    }
+#endif
     using Status = plugin::Host::State::Status;
     QString memory;
     switch (state.status) {
@@ -1045,6 +1066,14 @@ bool PluginSettings::fitsFilter(int row, const QString& filter) const
     return plugin::gallery::fitsFilter(words, filter);
 }
 
+#ifdef __linux__
+QString PluginSettings::linuxScope(const QString& id) const
+{
+    const plugin::Entry* e = m_host ? m_host->catalog().find(id) : nullptr;
+    return e && e->manifest ? linuxfit::scope(e->manifest->fit) : QString();
+}
+
+#endif
 bool PluginSettings::hasPlugin(const QString& id) const
 {
     return m_list.card(id) != nullptr;
@@ -1123,13 +1152,21 @@ void PluginSettings::setEnabled(const QString& id, bool on)
     const PluginConfig* config = settings.plugin(id);
     const QStringList confirmed = config ? config->confirmed : QStringList();
     const QStringList more = plugin::install::unconfirmed(*e->manifest, confirmed);
+#ifdef __linux__
+    // 每次打开都列出它请求的接口，官方插件也一样。
+    if (true) {
+#else
     if (!plugin::officialPluginId(id) && (confirmed.isEmpty() || !more.isEmpty())) {
+#endif
         QVariantMap info {{u"id"_s, id}, {u"name"_s, e->manifest->name.pick(m_locale)}, {u"version"_s, e->manifest->version},
             {u"author"_s, e->manifest->author}, {u"homepage"_s, e->manifest->homepage},
             {u"source"_s, e->source == plugin::Entry::Source::Bundled ? tr("随 Win顺 安装") : tr("你的插件文件夹")},
             {u"permissions"_s, permissionRows(id)}, {u"more"_s, !confirmed.isEmpty()}, {u"newNames"_s, more}};
 #ifdef __linux__
         info.insert(u"folders"_s, folderChoices(*e->manifest, more));
+        info.insert(u"unofficial"_s, !e->trusted());
+        if (confirmed.isEmpty())
+            info.insert(u"more"_s, false);
 #endif
         emit confirmationNeeded(info);
         return;

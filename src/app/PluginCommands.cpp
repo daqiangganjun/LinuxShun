@@ -2,6 +2,7 @@
 #include "BundledGallery.h"
 #include "../sandbox/Backends.h"
 #include "../sandbox/Packages.h"
+#include "../platform-linux/access/Registry.h"
 #endif
 #include "PluginCommands.h"
 
@@ -375,6 +376,28 @@ void PluginCommands::installListed(const QString& id, Done done)
     });
 }
 
+#ifdef __linux__
+namespace {
+// 一个接口一行：高危的排在前面并标明。
+QString interfaceList(const plugin::Entry& entry, bool* anyDangerous)
+{
+    QStringList dangerous, others;
+    for (const access::Access& one : access::table()) {
+        if (!entry.manifest || !entry.manifest->permissions.has(one.permission)) continue;
+        const auto row = access::row(one.permission, one.hosted);
+        const QString line = u"- "_s + (one.level == access::Level::Dangerous ? u"["_s + access::levelName(one.level) + u"] "_s : QString())
+            + row[u"text"_s].toString() + (one.hosted ? QString() : PluginCommands::tr("（仅声明）"));
+        (one.level == access::Level::Dangerous ? dangerous : others) << line;
+    }
+    *anyDangerous = !dangerous.isEmpty();
+    QStringList lines = dangerous + others;
+    if (lines.isEmpty()) lines << PluginCommands::tr("不请求任何接口");
+    if (!entry.trusted()) lines << PluginCommands::tr("非官方插件，未经 LinuxShun 审核");
+    return lines.join(u'\n');
+}
+}
+
+#endif
 void PluginCommands::setSwitch(const QJsonObject& arguments, Done done)
 {
     const QString id = arguments.value(u"id"_s).toString().trimmed();
@@ -395,6 +418,25 @@ void PluginCommands::setSwitch(const QJsonObject& arguments, Done done)
         return done(failed(tr("%1 用不了：%2").arg(name, entry->error)));
     if (was && m_env.host->catalog().awaitingConsent(id).isEmpty())
         return done(finished(tr("%1 本来就开着").arg(name), {{u"plugin"_s, describe(id)}}));
+#ifdef __linux__
+    // 打开前一律列出请求的接口，带 --confirm 才继续。有高危接口的，以及还没同意过的非官方插件，
+    // 仍要用户在窗口里点确认，脚本和 AI 不能悄悄打开。
+    bool dangerous = false;
+    const QString asks = interfaceList(*entry, &dangerous);
+    const bool window = dangerous || needsConsent(*entry, configs);
+    if (!arguments.value(u"confirm"_s).toBool())
+        return done(failed((window ? tr("%1 请求这些接口：\n%2\n看过后运行 ws plugin enable %3 --confirm，再在 LinuxShun 的窗口里点确认")
+                                   : tr("%1 请求这些接口：\n%2\n看过后运行 ws plugin enable %3 --confirm")).arg(name, asks, id),
+            u"confirm_required"_s));
+    if (!window) {
+        m_env.setSwitch(id, true);
+        return done(finished(tr("已打开 %1").arg(name), {{u"plugin"_s, describe(id)}}));
+    }
+    if (!m_env.askEnable || !m_env.askEnable(id))
+        return done(failed(tr("打不开 Win顺 的设置窗口，没法请用户确认 %1 的权限").arg(name)));
+    const QJsonObject asked = describe(id);
+    return done(asking(tr("Win顺 正在请用户确认，同意后 %1 才打开。它请求：\n%2").arg(name, asks), asked));
+#endif
     if (!needsConsent(*entry, configs)) {
         m_env.setSwitch(id, true);
         return done(finished(tr("已打开 %1").arg(name), {{u"plugin"_s, describe(id)}}));

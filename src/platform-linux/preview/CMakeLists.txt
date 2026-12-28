@@ -1,5 +1,5 @@
-target_sources(linuxshun PRIVATE Preview.cpp PreviewSearch.cpp Session.cpp)
-foreach(view IN ITEMS settings clipboard search actions)
+target_sources(linuxshun PRIVATE Preview.cpp PreviewSearch.cpp PreviewAdaptation.cpp Session.cpp)
+foreach(view IN ITEMS settings clipboard search actions adaptation)
     add_test(NAME preview_${view} COMMAND bash "${port}/run-preview.sh" --build-dir "${generated}" ${view})
 endforeach()
 add_test(NAME fresh_session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/session-test.sh" "$<TARGET_FILE:linuxshun>" "${generated}")

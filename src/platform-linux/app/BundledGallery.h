@@ -15,6 +15,7 @@ inline gallery::Index galleryIndex(const Catalog& catalog)
         item.version=e.manifest->version;
         item.author=e.manifest->author;
         item.bundled=true;
+        item.fit=e.manifest->fit;
         item.review=gallery::Review::Official;
         item.permissions=e.manifest->permissions.names();
         for (const auto& cmd : e.manifest->commands)

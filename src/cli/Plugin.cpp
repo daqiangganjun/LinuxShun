@@ -88,6 +88,9 @@ struct Asked {
 
 Result<Asked> asked(const Parsed& args)
 {
+#ifdef __linux__
+    const bool confirmed = args.has(Opt::Confirm);
+#endif
     if (args.words.empty())
         return Failure {Exit::Usage, std::wstring(tr(kUsage))};
     const std::wstring action = lowered(args.words.front());
@@ -124,7 +127,11 @@ Result<Asked> asked(const Parsed& args)
         Result<std::wstring> id = one(kWhatId, L"winshun.tools");
         if (!id)
             return std::move(id).failure();
+#ifdef __linux__
+        return Asked {"plugins_switch", {{"id", utf8(*id)}, {"on", action == L"enable"}, {"confirm", confirmed}}};
+#else
         return Asked {"plugins_switch", {{"id", utf8(*id)}, {"on", action == L"enable"}}};
+#endif
     }
     if (action == L"remove") {
         Result<std::wstring> id = one(kWhatId, L"me.my-plugin");

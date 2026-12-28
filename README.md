@@ -76,7 +76,7 @@ sudo apt remove linuxshun
 
 安装包内置 6 个插件：快速跳转、结束进程、小工具、截图与录屏、翻译、鼠标手势。其余 18 个在 **设置 › 插件 › 插件库** 里按需安装，来自 [LinuxShun-plugins](https://github.com/daqiangganjun/LinuxShun-plugins)，列表带签名，安装前逐文件核对。
 
-别人写的插件在沙箱里运行，权限逐项同意。只能在 Windows 上运行的第三方插件装不了。
+别人写的插件在沙箱里运行。每次打开插件开关都列出它请求的接口让你确认，非官方插件另外标明。只能在 Windows 上运行的第三方插件装不了。
 
 ## 权限
 

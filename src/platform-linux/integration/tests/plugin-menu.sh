@@ -1,6 +1,24 @@
 # 由 live.sh 在隔离的安装前缀和会话下加载。
 plugin() {
-    "$bin/ws" plugin "$1" "linuxshun.$2" --no-start
+    if [[ $1 != enable ]]; then
+        "$bin/ws" plugin "$1" "linuxshun.$2" --no-start
+        return
+    fi
+    # ws 打开插件要用户在窗口里点确认，这里直接改设置文件，应用会重新读。
+    python3 -I - "$ini" "Plugin.linuxshun.$2" <<'PY'
+import os, re, sys
+path, group = sys.argv[1:]
+text = open(path, encoding='utf-8').read()
+found = re.search(r'^\[%s\]\n(?:(?!\[).*\n?)*' % re.escape(group), text, re.M)
+if found:
+    block = re.sub(r'^Enabled=.*\n?', '', found[0], flags=re.M).replace(']\n', ']\nEnabled=true\n', 1)
+    text = text[:found.start()] + block + text[found.end():]
+else:
+    text += '\n[%s]\nEnabled=true\n' % group
+with open(path + '.new', 'w', encoding='utf-8') as out:
+    out.write(text)
+os.replace(path + '.new', path)
+PY
 }
 prepare_plugin() {
     folder="$HOME/目标"

@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "app/Adaptation.h"
 #include "ServiceMenus.h"
 #include "desktop/FileManager.h"
 #include "desktop/Hotkeys.h"
@@ -701,6 +702,7 @@ void attach(App* app, QTimer* reload, Desktop* desktop, Settings* settings, AppC
 {
     auto* jump = new Jump(app);
     menuHost=host;
+    Adaptation::attach(host);
     jump->desktop=desktop;
     jump->engine=std::move(engine);
     auto* panel=jump->panel=new Panel(jump);

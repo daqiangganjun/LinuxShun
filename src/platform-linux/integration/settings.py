@@ -23,6 +23,9 @@ def between(start, end, replacement):
 
 
 edit('import LinuxShun\n', 'import LinuxShun\nimport LinuxShun.Desktop 1.0\n')
+# 运行状况分两个子标签。
+edit('// the others: nothing while off\n        [],\n        [],\n',
+     '// the others: nothing while off\n        [],\n        [qsTr("软件运行状况"), qsTr("软件适配状况")],\n')
 for title in ('任务栏入口','系统搜索接管','文件管理器整合','对话框联动','任务栏搜索框里的常用应用'):
     anchor = f'title: qsTr("{title}")'
     edit('linuxUnavailable: true\n                    enabled: false\n                    '+anchor,anchor)

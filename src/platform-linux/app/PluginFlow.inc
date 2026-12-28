@@ -51,6 +51,10 @@ if (mode.startsWith("installed-pack-")) {
             return false;
         }
         if (catalog.enabled(id)!=enabled && !QMetaObject::invokeMethod(button(),"clicked")) return false;
+        // 打开时官方插件也先弹确认框。
+        const auto accept=[&]{ auto* b=control(u"pluginDialogAccept"_s); return b && b->isVisible() ? b : nullptr; };
+        if (enabled && until([&]{return catalog.enabled(id) || accept();},1500) && !catalog.enabled(id)
+            && !QMetaObject::invokeMethod(accept(),"clicked")) return false;
         const bool ok=until([&]{return catalog.enabled(id)==enabled;},2200);
         win->hide();
         if (!ok) qWarning()<<"Enable state mismatch"<<id<<host.state(id).error;

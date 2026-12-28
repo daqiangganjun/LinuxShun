@@ -147,6 +147,8 @@ def entry(manifest, files, data, name, base, released):
         item['runtime'] = {k: runtime[k] for k in ('program', 'mode') if k in runtime}
     if minimum := manifest.get('minWinShun'):
         item['minWinShun'] = minimum
+    if fit := manifest.get('linux'):
+        item['linux'] = fit
     return item
 
 

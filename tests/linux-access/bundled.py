@@ -83,8 +83,17 @@ Ai={str(ai).lower()}
         return answer.returncode==0 and json.loads(answer.stdout).get('connected')
 
     def switch(name,on):
-        result=ws('enable' if on else 'disable',name)
-        assert result['plugin']['state']==('on' if on else 'off'),result
+        if not on:
+            result=ws('disable',name)
+            assert result['plugin']['state']=='off',result
+            return
+        # ws 打开插件要用户在窗口里点确认，这里直接改设置文件，应用会重新读。
+        from PyQt6.QtCore import QSettings
+        settings=QSettings(str(ini),QSettings.Format.IniFormat)
+        settings.setValue('Plugin.'+name+'/Enabled','true')
+        settings.sync()
+        assert settings.status()==QSettings.Status.NoError
+        until(lambda:any(row['id']==name and row['state']=='on' for row in ws('list')),3)
 
     def listing():
         relay.send('tools/list')

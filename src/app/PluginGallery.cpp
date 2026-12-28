@@ -10,6 +10,7 @@
 #include "PluginGallery.h"
 #ifdef __linux__
 #include "../platform-linux/brand/Brand.h"
+#include "../platform-linux/access/Registry.h"
 #endif
 
 #include "Version.h"
@@ -85,6 +86,10 @@ QString offeredHomepage(const QString& homepage)
 // the network, write files, start programs, run as administrator.
 bool risky(plugin::Permission p)
 {
+#ifdef __linux__
+    const auto* entry = access::find(p);
+    return !entry || entry->level != access::Level::Normal;
+#endif
     return p == plugin::Permission::Network || p == plugin::Permission::NetworkListen || p == plugin::Permission::FilesWrite
         || p == plugin::Permission::Processes || p == plugin::Permission::Elevated;
 }
@@ -366,6 +371,11 @@ void PluginGallery::setHiddenOnly(bool on)
 }
 
 #ifdef __linux__
+QString PluginGallery::linuxScope(const QString& id) const
+{
+    const gallery::Item* item = m_index.find(id);
+    return item ? linuxfit::scope(item->fit) : QString();
+}
 void PluginGallery::setRunnableOnly(bool on)
 {
     if (m_runnableOnly == on)
@@ -686,6 +696,12 @@ void PluginGallery::rebuild()
             r.supportNote = here || (item.review == gallery::Review::Official && m_proof.trusted) ? QString()
                 : !r.runnable ? tr("Windows 程序，暂不支持")
                 : support == plugin::sandbox::Support::Declarative ? tr("不运行程序，可在 Linux 上尝试") : tr("可在 Linux 上尝试，作者未必测试过");
+            if (const QString unfit = linuxfit::problem(item.fit); !unfit.isEmpty()) {
+                r.runnable = false;
+                r.supportNote = unfit;
+                if (r.stage == u"install"_s || r.stage == u"update"_s || r.stage == u"app"_s)
+                    r.stage = u"unsupported"_s;
+            }
 #endif
             r.updatable = r.updatable && (r.stage == u"update"_s || r.stage == u"app"_s);
             const plugin::Entry* installed = host ? host->catalog().find(item.id) : nullptr;
@@ -718,7 +734,15 @@ void PluginGallery::rebuild()
             // Named as the cards and the permission dialog name them.
             for (const QString& name : item.permissions) {
                 const std::optional<plugin::Permission> p = plugin::permissionFromName(name);
+#ifdef __linux__
+                r.permissions.push_back(p ? [&] {
+                    auto row = access::row(*p, access::find(*p)->hosted);
+                    row.insert(u"risky"_s, risky(*p));
+                    return row;
+                }() : QVariantMap {{u"title"_s, name}, {u"text"_s, name}, {u"level"_s, u"normal"_s}, {u"risky"_s, false}});
+#else
                 r.permissions.push_back(QVariantMap {{u"text"_s, p ? PluginSettings::permissionText(*p) : name}, {u"risky"_s, p && risky(*p)}});
+#endif
             }
             if (item.program) {
                 switch (*item.program) {
@@ -953,7 +977,8 @@ void PluginGallery::startFor(const QString& id)
         return failed(tr("%1 随 Win顺 自带，不用安装").arg(name));
 #ifdef __linux__
     if (row->stage == u"unsupported")
-        return failed(tr("%1 是 Windows 程序，Linux 版暂不支持").arg(name));
+        return failed(linuxfit::problem(item->fit).isEmpty() ? tr("%1 是 Windows 程序，Linux 版暂不支持").arg(name)
+                                                             : tr("%1 用不了：%2").arg(name, linuxfit::problem(item->fit)));
 #endif
     if (row->stage == u"app")
         return failed(tr("%1 %2 要 Win顺 %3 或更新的版本，先更新 Win顺").arg(name, item->version, item->minWinShun));
@@ -1265,7 +1290,12 @@ void PluginGallery::loadPreview()
     m_fetchedThisRun.start();
     const bool dark = darkMode();
     const auto glyph = [&](const QString& code) { return FileIconProvider::pluginIconUrl(u"preview"_s, u"glyph:"_s + code, dark); };
+#ifdef __linux__
+    const auto permission = [](plugin::Permission p) { return QVariantMap {{u"text"_s, PluginSettings::permissionText(p)}, {u"title"_s, PluginSettings::permissionText(p)},
+        {u"level"_s, risky(p) ? u"sensitive"_s : u"normal"_s}, {u"risky"_s, risky(p)}}; };
+#else
     const auto permission = [](plugin::Permission p) { return QVariantMap {{u"text"_s, PluginSettings::permissionText(p)}, {u"risky"_s, risky(p)}}; };
+#endif
     // Counted, kinds and dates as a list gives them: by default in this order
     // (the most installed first), 最新上架 the other way round, 最近更新 in
     // another; 天气 of no kind (其他).

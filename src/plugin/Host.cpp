@@ -1,4 +1,5 @@
 #ifdef __linux__
+#include "../platform-linux/access/Usage.h"
 #include "BundledPlugins.h"
 #include "../sandbox/Access.h"
 #include "../sandbox/Backends.h"
@@ -1756,6 +1757,10 @@ void Host::onStarted(std::uint64_t instance, quint32 pid)
                                           {u"pictureEdit"_s, pictureEdit}, {u"settingsSync"_s, settingsSync},
                                           {u"settingsLinks"_s, true}, {u"commandLinks"_s, true}, {u"statusLinks"_s, true}, {u"statusCards"_s, true},
                                           {u"statusCopy"_s, true}, {u"statusChoiceAction"_s, true}}},
+#ifdef __linux__
+        // 清单声明了 system:info 才给；Undefined 的键不会写进对象。
+        {u"desktop"_s, e->manifest->permissions.has(Permission::SystemInfo) ? QJsonValue(linuxfit::info()) : QJsonValue(QJsonValue::Undefined)},
+#endif
         {u"pluginDir"_s, e->dir}, {u"dataDir"_s, dataDirFor(*e)}, {u"locale"_s, m_options.locale}, {u"theme"_s, m_options.theme},
         {u"appearance"_s, m_options.appearance}, {u"settings"_s, pluginSettings(p.id)}};
     p.initAppearance = m_options.appearance;
@@ -2174,6 +2179,18 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
         return;
     }
     const Entry* e = entry(id);
+#ifdef __linux__
+    if (tool == u"desktop_info"_s) {
+        if (!e || !e->manifest->permissions.has(Permission::SystemInfo)) {
+            p.session->respondError(requestId, kPermissionDenied,
+                u"The plugin's manifest does not ask for the 'system:info' permission, which 'desktop_info' needs"_s);
+            return;
+        }
+        access::usage().record(id, permissionName(Permission::SystemInfo));
+        p.session->respond(requestId, linuxfit::info());
+        return;
+    }
+#endif
     // Win顺's own for plugins (setAppTools): not the AI's, so not through the bridge.
     if (const auto app = std::ranges::find(m_appTools, tool, &AppTool::name); app != m_appTools.end() && app->run) {
         if (!e || !e->manifest->permissions.has(app->permission)) {
@@ -2181,6 +2198,9 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
                 u"The plugin's manifest does not ask for the '%1' permission, which '%2' needs"_s.arg(permissionName(app->permission), tool));
             return;
         }
+#ifdef __linux__
+        access::usage().record(id, permissionName(app->permission));
+#endif
         const std::uint64_t instance = p.instance;
         app->run(id, dataDirFor(*e), arguments, [this, id, instance, requestId](mcp::ToolResult result) {
             Plugin& q = plugin(id);
@@ -2218,6 +2238,10 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
         p.session->respondError(requestId, kPermissionDenied, why);
         return;
     }
+#endif
+#ifdef __linux__
+    if (needed)
+        access::usage().record(id, permissionName(*needed));
 #endif
     const std::uint64_t callId = m_nextToolCall++;
     p.toolCalls[callId] = 0;
