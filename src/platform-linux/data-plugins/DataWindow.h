@@ -38,7 +38,7 @@ inline QString applicationDir(const QStringList& args)
 }
 template<class... T> void prepare()
 {
-    WindowFrame::setIcon(QStringLiteral("qrc:/branding/logo.svg"));
+    WindowFrame::setIcon(QStringLiteral("qrc:/branding/logo.png"));
     qmlRegisterTypesAndRevisions<SystemTheme,StyleHook,PhosphorGlyph,WindowFrame,T...>("LinuxShun",1);
     QDir resources(QStringLiteral(":/qt/qml/LinuxShun"));
     for (const auto& file:resources.entryList({QStringLiteral("ModelToolbar.qml"),QStringLiteral("Ocr*Pane.qml"),

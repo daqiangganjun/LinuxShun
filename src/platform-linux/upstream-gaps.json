@@ -1918,152 +1918,152 @@
         115
       ],
       [
-        135,
-        137
+        138,
+        140
       ],
       [
-        147,
-        165
+        150,
+        168
       ],
       [
-        193,
-        196
+        196,
+        199
       ],
       [
-        214,
-        215
+        217,
+        218
       ],
       [
-        221,
-        222
+        224,
+        225
       ],
       [
-        231,
-        252
+        234,
+        255
       ],
       [
-        258,
-        259
+        261,
+        262
       ],
       [
-        269,
-        274
+        272,
+        277
       ],
       [
-        280,
-        317
+        283,
+        320
       ],
       [
-        326,
-        332
+        329,
+        335
       ],
       [
-        347,
-        350
+        350,
+        353
       ],
       [
-        401,
-        408
+        405,
+        412
       ],
       [
-        415,
-        415
+        419,
+        419
       ],
       [
-        432,
-        433
+        436,
+        437
       ],
       [
-        441,
-        442
+        445,
+        446
       ],
       [
-        453,
-        453
+        457,
+        457
       ],
       [
-        497,
-        498
+        501,
+        502
       ],
       [
-        514,
-        525
+        518,
+        529
       ],
       [
-        542,
-        542
+        546,
+        546
       ],
       [
-        555,
-        556
+        559,
+        560
       ],
       [
-        570,
-        571
+        574,
+        575
       ],
       [
-        580,
-        580
+        584,
+        584
       ],
       [
-        583,
-        598
+        587,
+        602
       ],
       [
-        604,
-        608
+        608,
+        612
       ],
       [
-        624,
-        632
+        628,
+        636
       ],
       [
-        636,
-        647
+        640,
+        651
       ],
       [
-        651,
-        654
+        655,
+        658
       ],
       [
-        662,
-        663
+        666,
+        667
       ],
       [
-        668,
-        676
-      ],
-      [
-        680,
+        672,
         680
       ],
       [
-        691,
-        699
+        684,
+        684
       ],
       [
-        717,
-        734
+        695,
+        703
       ],
       [
-        739,
-        751
+        721,
+        738
       ],
       [
-        754,
-        756
+        743,
+        755
       ],
       [
-        764,
-        792
+        758,
+        760
       ],
       [
-        863,
-        904
+        768,
+        796
       ],
       [
-        943,
-        1271
+        867,
+        908
+      ],
+      [
+        947,
+        1275
       ]
     ],
     "sha256": "d796785c2e297b18c91c0bd10bc40fddf65cb6d7e5f771db8a6bdf36d21dbf33",
@@ -8514,36 +8514,36 @@
         24
       ],
       [
-        86,
-        92
+        87,
+        93
       ],
       [
-        134,
-        145
+        135,
+        146
       ],
       [
-        159,
-        164
+        165,
+        170
       ],
       [
-        222,
-        222
+        228,
+        228
       ],
       [
-        263,
-        264
+        269,
+        270
       ],
       [
-        321,
-        321
+        330,
+        330
       ],
       [
-        341,
-        341
+        350,
+        350
       ],
       [
-        434,
-        434
+        446,
+        446
       ]
     ],
     "sha256": "5db4922df87a6b99e58306bf6e954e30d3357c5ab7dae93525453278f0bbf195",
@@ -14094,60 +14094,60 @@
   "src/mic-feedback-plugin/main.cpp": {
     "ranges": [
       [
-        135,
-        135
+        136,
+        136
       ],
       [
-        140,
-        140
+        141,
+        141
       ],
       [
-        155,
-        155
+        156,
+        156
       ],
       [
-        160,
-        160
+        161,
+        161
       ],
       [
-        175,
-        175
+        176,
+        176
       ],
       [
-        180,
-        180
+        181,
+        181
       ],
       [
-        185,
-        185
+        186,
+        186
       ],
       [
-        196,
-        196
+        197,
+        197
       ],
       [
-        459,
-        459
+        460,
+        460
       ],
       [
-        490,
-        490
+        491,
+        491
       ],
       [
-        612,
-        612
+        613,
+        613
       ],
       [
-        617,
-        617
+        618,
+        618
       ],
       [
-        658,
-        658
+        659,
+        659
       ],
       [
-        664,
-        664
+        665,
+        665
       ]
     ],
     "sha256": "fb5e9bffd50145fe58193be9fbc5ff64cea6eea688b03b9b18cf3dfca6388aa4",
@@ -14491,14 +14491,14 @@
         194
       ]
     ],
-    "sha256": "063c3ed17d4ade6f7494bafc5a7a472119beee7134025b099fd62b02f93aa329",
+    "sha256": "c11f80a8ee19951166211d00c89a33975d6e0a4b6135d14fe175121775af933c",
     "lines": [
       "POQ9FDxkmsmeNNXQVVwMiZNgYfKHtMDAhcv2RmgjbTZDfGPnK7VrK3O1A8SRylf0BT9GgWFvsU3q6iXKcexeKgG6RxnE7QU8xNDOxUwbNRIRY0lX/Zrz2A/Qff1PFnzF",
       "aIqEWgG6Rxmvi8JDSdh1VwG6RxnPBNmcoc6KR6b7CP1N/oh5QSyjRQG6RxlorPsOpvsI/Zw/BjYXZW3oQSyjRUEso0UBukcZCvVb0wG6RxnPBNmc/MRShhyM4X6dZbGq",
       "+cqJG7H/0QnGPlNADofeK1+99+lA0xQ4njsHvk5GK9hZwTWQSJP0Dnsduc/+ZIS2qfYPwKodGmMBukcZqscktab7CP1NbaquQSyjRUEso0UBukcZzwTZnEQ4UkY+urK7",
       "AbpHGSoD1qbI0eEYpvsI/bFSGKMY8SP5/Ez3CZV6jZwXqU/CZZ1q85y5jutBLKNFAbpHGQU9g4ym+wj96kFlgURuJCUI5APdcZZ5N3JEu0v8QWNFFC7dr6eNds5PdFuV",
       "b/IL/Fa0CcGnjXbOgcIfos1Tjty2PnEIQ+sOTq7H86Ei7kDeoJXs+Uls9+/cybkISJP0Dvj2cYts5JdTho3x92GwHTJBLKNFQSyjRQG6Rxk+W5PUAbpHGdwn8QFUiV49",
-      "pvsI/ZAD6cKEPEveQSyjRU10C8Cm+wj9lRpy+iFj6Q2VmczKZQDFCTGUsU8XB6H/SJP0Du5Y9E6EHIa8/xZVJ/6OfmgYVLSzQSyjRXEtKeSm+wj93RnxuUEso0U5wItk",
+      "pvsI/ZAD6cKEPEveQSyjRU10C8Cm+wj9lRpy+iFj6Q2VmczKZQDFCTGUsU8XB6H/SJP0Du5Y9E6EHIa8/xZVJ/6Ofmi2j8yiQSyjRXEtKeSm+wj93RnxuUEso0U5wItk",
       "pvsI/d0PjwhBLKNFEQcCvuhREo6zowqLAbpHGQH+w+tY/JxXpvsI/X694pFBLKNFBT3CUQG6RxmsKP3M"
     ]
   },
@@ -15644,20 +15644,20 @@
   "src/topmost-plugin/main.cpp": {
     "ranges": [
       [
-        267,
-        272
+        268,
+        273
       ],
       [
-        351,
-        357
+        352,
+        358
       ],
       [
-        379,
-        388
+        380,
+        389
       ],
       [
-        440,
-        444
+        441,
+        445
       ]
     ],
     "sha256": "b2fff74996dcebbbb5c82d0ea05220a7a1cb0449cf5d596f0fedad6d45767cb3",
@@ -15940,44 +15940,44 @@
   "src/window-find-plugin/main.cpp": {
     "ranges": [
       [
-        70,
-        77
+        71,
+        78
       ],
       [
-        87,
-        95
+        88,
+        96
       ],
       [
-        135,
-        135
+        136,
+        136
       ],
       [
-        149,
-        149
+        150,
+        150
       ],
       [
-        160,
-        162
+        161,
+        163
       ],
       [
-        219,
-        226
+        220,
+        227
       ],
       [
-        280,
-        284
+        281,
+        285
       ],
       [
-        319,
-        325
+        320,
+        326
       ],
       [
-        398,
-        399
+        399,
+        400
       ],
       [
-        405,
-        405
+        406,
+        406
       ]
     ],
     "sha256": "1b97a26c14cf339a6f9472dd331e01dd2e38e52d21cc3c036af5b6a681b0c7aa",

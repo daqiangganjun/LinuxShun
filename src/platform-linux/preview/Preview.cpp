@@ -1,3 +1,4 @@
+#include "decor/WindowDecor.h"
 #include "Backup.h"
 #include "Clipboard.h"
 #include "ClipImportJob.h"
@@ -264,7 +265,8 @@ int main(int argc, char** argv)
     if (font.value(u"family"_s).toString().isEmpty())
         return failure(15, "Cannot load the bundled interface font");
     phosphor::loadFonts();
-    WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+    WindowFrame::setIcon(u"qrc:/branding/logo.png"_s);
+    if (qEnvironmentVariable("PREVIEW_DARK") == u"1") decor::setColorScheme(Qt::ColorScheme::Dark);
     const auto option = app.arguments().at(1);
     const QDir output(app.arguments().at(2));
     if (output.canonicalPath() != output.absolutePath())

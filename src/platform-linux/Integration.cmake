@@ -73,7 +73,16 @@ configure_file("${port}/org.linuxshun.LinuxShun.desktop.in" "${generated}/share/
 install(TARGETS linuxshun LinuxShunExtract RUNTIME DESTINATION bin)
 set(pdfium "${repo}/build/deps/pdfium-8086")
 install(FILES "${pdfium}/lib/libpdfium.so" DESTINATION lib/linuxshun)
-install(FILES "${BRAND_DIR}/logo.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME org.linuxshun.LinuxShun.svg)
+foreach(size IN LISTS BRAND_SIZES)
+    install(FILES "${BRAND_DIR}/icons/${size}.png" DESTINATION share/icons/hicolor/${size}x${size}/apps RENAME org.linuxshun.LinuxShun.png)
+endforeach()
+# KDE 的深色图标主题先找自己的目录，再回到 hicolor。它的 apps/48 管 48 到 256 像素。
+foreach(slot IN ITEMS 16:16 22:22 32:32 48:256)
+    string(REPLACE ":" ";" slot "${slot}")
+    list(GET slot 0 folder)
+    list(GET slot 1 size)
+    install(FILES "${BRAND_DIR}/icons-dark/${size}.png" DESTINATION share/icons/breeze-dark/apps/${folder} RENAME org.linuxshun.LinuxShun.png)
+endforeach()
 install(CODE "
     set(executable \"\${CMAKE_INSTALL_PREFIX}/bin/linuxshun\")
     configure_file(\"${port}/org.linuxshun.LinuxShun.desktop.in\"

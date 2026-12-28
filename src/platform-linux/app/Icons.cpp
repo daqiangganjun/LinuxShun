@@ -170,7 +170,7 @@ QImage FileIconProvider::image(const QString& name, const QSize& size)
     auto icon = QIcon::fromTheme(name, QIcon::fromTheme(u"text-x-generic"_s));
     if (!icon.isNull())
         return icon.pixmap(px).toImage();
-    return QImage(u":/branding/logo.svg"_s).scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return QImage(u":/branding/logo.png"_s).scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 QQuickImageResponse* FileIconProvider::requestImageResponse(const QString& id, const QSize& size)
 {

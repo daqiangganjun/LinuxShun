@@ -5,6 +5,7 @@
 #include "desktop/ModifierKeys.h"
 #include "desktop/Select.h"
 #include "desktop/Hotkeys.h"
+#include "../brand/Logo.h"
 #include "../integration/ServiceMenus.h"
 #include "BundledPlugins.h"
 #include "FilePreview.h"
@@ -299,8 +300,12 @@ void installSession(App* app)
 void setWindowIcon()
 {
     QIcon::setFallbackThemeName(u"breeze"_s);
-    QGuiApplication::setWindowIcon(QIcon(u":/branding/logo.svg"_s));
-    WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+    const auto paint = [] {
+        QGuiApplication::setWindowIcon(brand::logo(qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark));
+    };
+    QObject::connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, qApp, paint);
+    paint();
+    WindowFrame::setIcon(u"qrc:/branding/logo.png"_s);
 }
 #include "DesktopCommands.inc"
 void App::handleCommand(const QString& cmd)

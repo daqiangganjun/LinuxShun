@@ -1,3 +1,5 @@
+<p align="center"><img src="src/platform-linux/brand/icons/256.png" width="128" height="128" alt="LinuxShun"></p>
+
 # LinuxShun
 
 双击 `Ctrl`，在一个框里找文件、文件里的字、应用、系统设置和剪贴板历史。

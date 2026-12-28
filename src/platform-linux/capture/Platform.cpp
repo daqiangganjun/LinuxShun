@@ -51,7 +51,7 @@ void registerCaptureTypes()
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     observeClipboard();
-    WindowFrame::setIcon(u"qrc:/branding/logo.svg"_s);
+    WindowFrame::setIcon(u"qrc:/branding/logo.png"_s);
     qmlRegisterUncreatableMetaObject(presenterQml::staticMetaObject, "LinuxShun", 1, 0, "PresenterState", u"Enums"_s);
     qmlRegisterTypesAndRevisions<Presenter, PresenterScreen, LaserTrailItem, Recorder, SystemTheme, StyleHook, PhosphorGlyph, WindowFrame,
         CaptureImage, CaptureLoupe, CapturePointer, CaptureScreen, CaptureSession, CaptureSettings,

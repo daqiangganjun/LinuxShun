@@ -10,11 +10,26 @@ endforeach()
 
 # 节日主题按上游的文件名取带装饰的图标，Linux 版用同一张新图标。
 foreach(season IN ITEMS christmas spring)
-    configure_file("${BRAND_DIR}/logo.png" "${CMAKE_BINARY_DIR}/brand/logo-${season}.png" COPYONLY)
+    configure_file("${BRAND_DIR}/logo-plain.png" "${CMAKE_BINARY_DIR}/brand/logo-${season}.png" COPYONLY)
 endforeach()
 
-# 以 qrc:/branding/logo.svg 提供程序图标。
+# 图标由 brand/render.py 从原图生成。界面里的小图标和托盘用 qrc:/branding/logo.png（不带圆圈），
+# 大图用 256.png，窗口图标经 Logo.h 取各尺寸。名字带 -dark 的用于深色主题。
+set(BRAND_SIZES 16 22 24 32 48 64 128 256 512)
 function(brand_logo target resource)
-    set_source_files_properties("${BRAND_DIR}/logo.svg" PROPERTIES QT_RESOURCE_ALIAS logo.svg)
-    qt_add_resources(${target} ${resource} PREFIX /branding FILES "${BRAND_DIR}/logo.svg")
+    set(files "${BRAND_DIR}/logo-mono.png")
+    set_source_files_properties("${files}" PROPERTIES QT_RESOURCE_ALIAS logo-mono.png)
+    foreach(tone IN ITEMS "" "-dark")
+        set(logo "${BRAND_DIR}/logo-plain${tone}.png")
+        set_source_files_properties("${logo}" PROPERTIES QT_RESOURCE_ALIAS "logo${tone}.png")
+        list(APPEND files "${logo}")
+        foreach(size IN LISTS BRAND_SIZES)
+            if(size LESS_EQUAL 256)
+                set(icon "${BRAND_DIR}/icons${tone}/${size}.png")
+                set_source_files_properties("${icon}" PROPERTIES QT_RESOURCE_ALIAS "${size}${tone}.png")
+                list(APPEND files "${icon}")
+            endif()
+        endforeach()
+    endforeach()
+    qt_add_resources(${target} ${resource} PREFIX /branding FILES ${files})
 endfunction()

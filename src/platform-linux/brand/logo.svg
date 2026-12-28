@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- LinuxShun 图标：放大镜的手柄顺势甩出一笔，意为搜索和顺手。 -->
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12A594"/><stop offset="1" stop-color="#1E5FBF"/></linearGradient></defs>
-  <rect x="48" y="48" width="928" height="928" rx="224" fill="url(#g)"/>
-  <circle cx="436" cy="432" r="216" fill="none" stroke="#FFFFFF" stroke-width="112"/>
-  <path d="M590 590 C668 668 706 776 818 776" fill="none" stroke="#FFC53D" stroke-width="124" stroke-linecap="round"/>
-</svg>

@@ -25,7 +25,7 @@ macro(brand_qml)
         adapt([=[siteUrl: "https://lcstp.com"]=] [=[siteUrl: ""]=])
         adapt("readonly property var thanks: [" "readonly property var thanks: []\n    readonly property var upstreamThanks: [")
         adapt([=[url: "https://github.com/LingCore/WinShun",
-            icon: "qrc:/qt/qml/LinuxShun/gleaning/linuxshun.png"]=] "url: \"${BRAND_REPOSITORY}\",\n            icon: \"qrc:/branding/logo.svg\"")
+            icon: "qrc:/qt/qml/LinuxShun/gleaning/linuxshun.png"]=] "url: \"${BRAND_REPOSITORY}\",\n            icon: \"qrc:/branding/logo.png\"")
         # 原作者的其他作品不能列在本移植的作者名下。
         string(REGEX REPLACE ",[ \n]*{[ \n]*id: \"macshun\".*macshun[.]png\"[ \n]*}" "" body "${body}")
         adapt("return works.filter(w => w.id !== thisApp && !seen.includes(w.id)).map(w => w.id)" "return []")
@@ -40,8 +40,8 @@ macro(brand_qml)
                 y: 22 + Math.max(0, (authorInfo.implicitHeight - size) / 2)
                 width: size
                 height: size
-                sourceSize: Qt.size(size, size)
-                source: "qrc:/branding/logo.svg"
+                sourceSize: Qt.size(Math.round(size * Screen.devicePixelRatio), Math.round(size * Screen.devicePixelRatio))
+                source: Theme.dark ? "qrc:/branding/256-dark.png" : "qrc:/branding/256.png"
             }]=])
         adapt("                    text: Gleaning.authorMotto\n" "                    text: Gleaning.authorMotto\n                    visible: text.length > 0\n")
         adapt("                    visible: !!Gleaning.qqGroup\n" "                    visible: !!Gleaning.qqGroup\n                    opacity: 0.45\n")

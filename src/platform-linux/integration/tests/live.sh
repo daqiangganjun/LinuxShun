@@ -17,7 +17,7 @@ case "$1" in
         share=$work/prefix/share
         apps=$work/home/.local/share/applications
         mkdir -p "$work/home/.config/menus" "$apps" "$work/profile/linuxshun" "$work/prefix/bin" "$work/prefix/lib/linuxshun" \
-            "$share/icons/hicolor/scalable/apps" "$share/plasma/plasmoids" "$root/build/integration-screens"
+            "$share/plasma/plasmoids" "$root/build/integration-screens"
         cp /etc/xdg/menus/plasma-applications.menu "$work/home/.config/menus/applications.menu"
         LD_LIBRARY_PATH="$root/build/deps/tools/usr/lib/x86_64-linux-gnu" \
             install_test_prefix "$out" "$work/prefix" "$root/build/deps/tools/usr/bin/cmake" >"$work/install.log"

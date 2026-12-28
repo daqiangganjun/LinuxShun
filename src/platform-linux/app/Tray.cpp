@@ -75,7 +75,7 @@ void App::refreshTrayBadge()
     const bool badge = m_updater->badge() || (m_pluginUpdates && m_pluginUpdates->count() > 0);
     const auto color=qApp->palette().color(QPalette::WindowText);
     auto pixmap=m_settings.taskbarIcon==u"mono" ? QPixmap::fromImage(monologo::image(64,color))
-                                              : qApp->windowIcon().pixmap(64,64);
+                                              : QPixmap(color.lightness()>127 ? u":/branding/logo-dark.png"_s : u":/branding/logo.png"_s).scaled(64,64,Qt::KeepAspectRatio,Qt::SmoothTransformation);
     if (badge) {
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);

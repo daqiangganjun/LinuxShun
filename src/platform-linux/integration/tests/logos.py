@@ -1,24 +1,35 @@
-"""在默认 1024×768 虚拟输出中按程序图标的青蓝渐变底色定位菜单行，不依赖界面语言。"""
+"""在默认 1024×768 虚拟输出中按程序图标定位菜单行，不依赖界面语言。"""
 import sys
+from pathlib import Path
 from PIL import Image
 
-im = Image.open('desktop.png').convert('RGB')
-assert im.size == (1024,768)
+SIDE = 16
+screen = Image.open('desktop.png').convert('RGB')
+assert screen.size == (1024, 768)
+logo = Image.open(Path(__file__).resolve().parents[2]/f'brand/icons/{SIDE}.png').convert('RGBA')
+# 只比图标不透明的部分，菜单底色和选中色不影响。
+solid = [(x, y, logo.getpixel((x, y))[:3]) for x in range(SIDE) for y in range(SIDE) if logo.getpixel((x, y))[3] > 240]
 
 
-def body(x,y):
-    r,g,b = im.getpixel((x,y))
-    return r<60 and 85<g<175 and 135<b<200
+def foot(x, y):
+    r, g, b = screen.getpixel((x, y))
+    return r > 200 and r > b+110
 
 
-# 图标 16 像素见方：左上偏青，右下偏蓝，中间是白圈。
-items=[]
-for y in range(40,744):
-    for x in range(396,804):
-        if body(x+1,y+5) and body(x+1,y+10) and body(x+13,y+3) and body(x+5,y+14):
-            if sum(min(im.getpixel((x+i,y+j)))>200 for i in range(3,12) for j in range(3,12))>12 \
-                    and (not items or y-items[-1][1]>15):
-                items.append((x,y))
-assert len(items)==int(sys.argv[1]), items
-for x,y in items:
+def difference(x, y):
+    return sum(abs(a-b) for i, j, want in solid for a, b in zip(screen.getpixel((x+i, y+j)), want))/len(solid)/3
+
+
+# 逐点先看右下角的橙色脚丫，再整体比较；相邻的命中取最像的一个。
+items = []
+for y in range(40, 744):
+    for x in range(396, 804):
+        if foot(x+11, y+14) and (score := difference(x, y)) < 24:
+            if items and y-items[-1][1] < SIDE:
+                if score < items[-1][2]:
+                    items[-1] = (x, y, score)
+            else:
+                items.append((x, y, score))
+assert len(items) == int(sys.argv[1]), items
+for x, y, _ in items:
     print(f'{x+45},{y+8}')

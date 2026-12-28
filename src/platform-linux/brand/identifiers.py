@@ -88,6 +88,34 @@ def restore(text, kept):
     return re.sub('\x00(\\d+)\x00', lambda m: kept[int(m[1])], text)
 
 
+# 上游界面里到处直接写着图标的资源名。本移植的图标是位图，界面里的跟随深浅色主题；
+# Qt 只替 SVG 按缩放取高分辨率，位图要自己乘上。
+_LOGO = re.compile(r'"qrc:/branding/logo\.svg"(\n *)sourceSize\.width: width\n *sourceSize\.height: height\n')
+
+
+def logos(text, name):
+    if name == 'Theme.qml':
+        text = text.replace('"qrc:/branding/logo.svg"', '(dark ? "qrc:/branding/logo-dark.png" : "qrc:/branding/logo.png")')
+    elif name.endswith('.qml'):
+        text = _LOGO.sub(lambda m: '(Theme.dark ? "qrc:/branding/logo-dark.png" : "qrc:/branding/logo.png")'
+                         + m[1]+'sourceSize.width: Math.round(width * Screen.devicePixelRatio)'
+                         + m[1]+'sourceSize.height: Math.round(height * Screen.devicePixelRatio)\n', text)
+        if '"qrc:/branding/logo.svg"' in text:
+            raise SystemExit(f'Review the logo in {name}')
+    if name == 'TitleBar.qml':
+        for before, after in (
+                ('bar.iconSource : bar.frame.icon)',
+                 'bar.iconSource : Theme.dark ? bar.frame.icon.replace("/logo.png", "/logo-dark.png") : bar.frame.icon)'),
+                ('sourceSize.width: pixels / dpr', 'sourceSize.width: String(source).endsWith(".png") ? pixels : pixels / dpr'),
+                ('sourceSize.height: pixels / dpr', 'sourceSize.height: String(source).endsWith(".png") ? pixels : pixels / dpr')):
+            if before not in text:
+                raise SystemExit('Review the title bar icon')
+            text = text.replace(before, after)
+    if name == 'PreviewClipboard.cpp':
+        text = text.replace('== QUrl(u"qrc:/branding/logo.svg"_s)', '.fileName().startsWith(u"logo"_s)')
+    return text.replace('/branding/logo.svg', '/branding/logo.png')
+
+
 def plain(text):
     for old, new in GENERIC:
         text = text.replace(old, new)
@@ -126,7 +154,7 @@ def converted(path):
         text = data.decode('utf-8')
     except UnicodeDecodeError:
         return data
-    result = rename(text, suffix)
+    result = logos(rename(text, suffix), path.name)
     for before, after in LENGTHS.get(path.relative_to(ROOT).as_posix(), ()):
         if before not in result:
             raise SystemExit(f'Review LENGTHS for {path.name}: {before}')
