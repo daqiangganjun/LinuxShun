@@ -22,7 +22,7 @@ from pathlib import Path
 
 # Plans, design drafts, validation records and PR pictures go into the issue,
 # the commit message or the release; git history is the archive.
-DOCS_FOLDERS = {"images", "pitfalls", "release-notes"}
+DOCS_FOLDERS = {"images", "linux", "pitfalls", "release-notes"}
 DOCS_FILES = {
     "desktop-backends.md", "dialog-compatibility.md", "features.en.md", "pitfalls.md", "plugins.en.md", "plugins.md",
     "releasing.md", "shunsync-protocol.md", "shunsync-test-vectors.json", "使用说明.md", "截图.md",

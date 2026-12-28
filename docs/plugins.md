@@ -12,7 +12,7 @@ Win顺 的插件给搜索框加关键字命令、把结果混进列表。界面�
 | **一次性脚本**（`once`） | 任何语言；查询从环境变量进，结果打印到 stdout | 几十行的小工具，偶尔用 |
 | **常驻**（`resident`） | 任何语言；stdio 上一行一条 JSON-RPC | 每键都查的、要缓存的、PowerShell（它冷启动慢） |
 
-**Linux 版**：安装包只内置 `winshun.go`、`winshun.kill`、`winshun.tools`、`winshun.capture`、`winshun.translate`、`winshun.gestures`，其余从 [LinuxShun-plugins](https://github.com/daqiangganjun/LinuxShun-plugins) 安装到用户插件目录。用户目录里 `winshun.` 开头的插件只有与签名列表一致才能用、才免沙箱：`index.json` 的条目带 `files`（包内每个文件的 SHA-256）且 `review` 为 `official`，安装时把列表和签名写进插件目录（`.signed-list.json`、`.signed-list.sig`），扫描和每次启动都对照。包里的 `desktop/`、`mime/` 装到用户的应用和 MIME 目录（`@dir@` 换成插件目录，KWin 的受限接口靠它的 `Exec`），卸载时删掉。编号本身不授予任何权限。发布用 `src/platform-linux/packaging/library.py` 和 `publish-library.py`。
+**Linux 版**：安装包只内置 `linuxshun.go`、`linuxshun.kill`、`linuxshun.tools`、`linuxshun.capture`、`linuxshun.translate`、`linuxshun.gestures`，其余从 [LinuxShun-plugins](https://github.com/daqiangganjun/LinuxShun-plugins) 安装到用户插件目录。用户目录里 `linuxshun.` 开头的插件只有与签名列表一致才能用、才免沙箱：`index.json` 的条目带 `files`（包内每个文件的 SHA-256）且 `review` 为 `official`，安装时把列表和签名写进插件目录（`.signed-list.json`、`.signed-list.sig`），扫描和每次启动都对照。包里的 `desktop/`、`mime/` 装到用户的应用和 MIME 目录（`@dir@` 换成插件目录，KWin 的受限接口靠它的 `Exec`），卸载时删掉。编号本身不授予任何权限。发布用 `src/platform-linux/packaging/library.py` 和 `publish-library.py`。
 
 随 Win顺 装好的插件在 `<安装目录>\plugins\`（默认全部关着，设置 → 插件 里打开）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.kill`（结束进程；C++，要 `elevated`：Win顺 以管理员身份运行时，系统服务和别的用户的进程也能结束，#517）、`winshun.go`（零代码）、`winshun.switches`（系统开关；C++ 常驻，见“系统开关提供者”）。
 
