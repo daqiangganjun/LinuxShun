@@ -31,49 +31,9 @@
 using namespace Qt::StringLiterals;
 namespace ws {
 namespace {
-// 各后端给出的原因原样是中文，登记在这里才能查到译文。
+// 各后端给出的原因原样是中文，登记在这里才能查到译文。由 check-translations.py --update-reasons 生成。
 [[maybe_unused]] const char* const kReasons[] {
-    QT_TRANSLATE_NOOP("DesktopReason", "没有会话总线。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "没有找到锁屏、休眠或空闲通知服务。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有提供窗口列表。请确认使用 KDE Plasma，且桌面条目声明了窗口管理接口。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面不允许后台读取剪贴板。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "密钥环已锁定，需要先解锁。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "还没有默认密钥环，需要先创建一个。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "已取消解锁密钥环。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "没有可用的密钥服务，请安装并启用 GNOME Keyring、KWallet 或 KeePassXC 中的一个。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "密钥服务中途退出，请重试。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "密钥服务没有应答，请稍后重试。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "密钥服务拒绝了请求，请检查它的设置。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "需要先安装 Dolphin 文件管理器。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "需要先安装 Nautilus（“文件”）。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "这项能力已被环境变量停用。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "指定的桌面后端不存在。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "尚未接到接口上，当前仍由原有的 KDE 代码直接实现。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面不向程序提供修饰键状态。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有全局快捷键门户，请在系统键盘设置里新建快捷键，命令为 linuxshun --toggle。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "系统没有确认快捷键。可在系统键盘设置里新建快捷键，命令为 linuxshun --toggle。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有提供屏幕投放门户。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "屏幕投放启动失败，请在系统对话框里允许并选中要录的屏幕。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面不支持直接录制指定窗口，请改为框选区域。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有提供截图门户。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "系统没有给出截图。请在系统设置的应用权限里允许 LinuxShun 截屏后重试。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "读不到系统给出的截图。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有 layer-shell，浮动窗口按普通窗口处理。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面不是 GNOME。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "没有找到 GNOME 的屏幕保护服务，无法熄屏。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "没有找到 GNOME 的会话服务，无法注销。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "GNOME 没有提供切换窗口和工作区的公开接口。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "GNOME 没有提供调节亮度的公开接口，请用系统菜单里的亮度滑块。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面不向程序提供指针位置。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "KWin 指针跟踪脚本启动失败。请检查脚本接口与运行目录权限。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "KDE 全局快捷键服务没有运行。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有 KDE 全局快捷键服务。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面不是 KDE Plasma。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "KWin 没有提供 DPMS 接口，请检查显示器节能设置。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "没有找到 KDE 的会话服务，无法注销。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "读不到亮度，请检查 PowerDevil 和显示器 DDC/CI 设置。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "亮度设置失败，请检查 KDE 电源管理服务。"),
-    QT_TRANSLATE_NOOP("DesktopReason", "当前桌面没有提供 KWin 截图接口。"),
+#include "DesktopReasons.inc"
 };
 
 QString reasonText(const QString& reason)

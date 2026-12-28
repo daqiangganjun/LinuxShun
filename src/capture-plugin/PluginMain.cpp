@@ -10,6 +10,7 @@
 #include "DiagnosticLog.h"
 #else
 #include "Platform.h"
+#include "ScrollPortal.h"
 #include "DiagnosticLog.h"
 #include <QApplication>
 #include <QStandardPaths>
@@ -186,6 +187,13 @@ int main(int argc, char** argv)
     runtime.attach(capture);
     if (!standalone)
         protocol.respond(first->value(u"id"_s), QJsonObject{{u"protocolVersion"_s, u"1"_s}, {u"name"_s, u"winshun.capture"_s}});
+#endif
+#ifdef __linux__
+    // 长截图自动滚动经主程序统一的键鼠授权；单独运行时仍自行申请。
+    if (params.value(u"capabilities"_s).toObject().value(u"input"_s).toBool())
+        ws::capture::scrollportal::host([&protocol](const QJsonObject& arguments, auto reply) {
+            protocol.tool(u"input"_s, arguments, [reply](const QJsonValue& result, const QString& error) { reply(result.toObject(), error); });
+        });
 #endif
     capture.start(appearance, params.value(u"capabilities"_s).toObject().value(u"hostHotkeys"_s).toBool());
     const int code = app.exec();

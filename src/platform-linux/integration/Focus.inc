@@ -73,7 +73,7 @@ void observe(QObject* observer, std::function<void()> change)
         };
         return;
     }
-    QObject::connect(paste::keyboard, &RemoteInput::changed, observer, change);
+    QObject::connect(paste::broker, &input::InputBroker::changed, observer, change);
     if (!paste::windows().support()) return;
     // 只在前台窗口换了，或它的父窗口、应用标识变了时通知。
     struct Seen {
@@ -99,6 +99,7 @@ bool chord(const Front& target, unsigned code)
 {
     if ((code != KEY_ENTER && code != KEY_L) || !accessibility().enabled() || !paste::authorized() || target != front()
         || paste::modifiersDown() || QGuiApplication::focusWindow()) return false;
-    return code==KEY_ENTER ? paste::keyboard->send({KEY_ENTER}) : paste::keyboard->send({KEY_LEFTCTRL,KEY_L});
+    const auto keys = code==KEY_ENTER ? QList<unsigned>{KEY_ENTER} : QList<unsigned>{KEY_LEFTCTRL,KEY_L};
+    return paste::broker->perform(paste::pasteClient,keys).isEmpty();
 }
 }

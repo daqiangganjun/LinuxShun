@@ -36,6 +36,8 @@ class GestureEditor : public QObject {
     Q_PROPERTY(bool rememberStale READ rememberStale NOTIFY deviceChanged)
     Q_PROPERTY(bool rememberBusy READ rememberBusy NOTIFY deviceChanged)
     Q_PROPERTY(QString rememberNote READ rememberNote NOTIFY deviceChanged)
+    Q_PROPERTY(QString mouseState READ mouseState NOTIFY deviceChanged)
+    Q_PROPERTY(QString inputState READ inputState NOTIFY deviceChanged)
 #endif
     Q_PROPERTY(bool chinese READ chinese NOTIFY chineseChanged)
     // Counts every change of the rules: a binding that reads it reads them again.
@@ -72,6 +74,8 @@ public:
 #ifdef __linux__
     QString mouse() const {return m_mouse;}
     bool keyboard() const {return m_keyboard;}
+    QString mouseState() const {return m_mouseState;}
+    QString inputState() const {return m_inputState;}
     QVariantList devices() const;
     Q_INVOKABLE void chooseMouse(const QString& id);
     Q_INVOKABLE void enableKeyboard(bool on);
@@ -79,6 +83,7 @@ public:
     bool pointer() const {return m_pointer;}
     Q_INVOKABLE void enablePointer(bool enabled);
     Q_SIGNAL void retryMouse();
+    Q_SIGNAL void openInputSettings();
     Q_SIGNAL void deviceChanged();
     bool remembered() const;
     bool canRemember() const;
@@ -92,6 +97,7 @@ private:
     bool m_rememberBusy=false;
     QString m_mouse;
     bool m_keyboard=false,m_pointer=false;
+    QString m_mouseState,m_inputState;
 public:
 #endif
     explicit GestureEditor(QObject* parent = nullptr);

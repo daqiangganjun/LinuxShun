@@ -18,6 +18,8 @@ public:
     virtual QList<QList<unsigned>> strokes(const QString& text) = 0;
     virtual bool move(int dx, int dy) = 0;
     virtual bool click(int button, bool down, int wheel) = 0;
+    virtual bool scrollSideways(int) { return false; } // 横向滚轮，正数向右
+    virtual bool busy() const { return false; } // 正在等授权
 signals:
     void failed(const QString& stage, const QString& problem, bool retrying);
 };

@@ -44,23 +44,26 @@ public:
                     active=client;
                     eis_client_connect(client);
                     auto* seat = eis_client_new_seat(client,"test");
-                    if (type==1) eis_seat_configure_capability(seat,EIS_DEVICE_CAP_KEYBOARD);
-                    else for (auto cap:{EIS_DEVICE_CAP_POINTER,EIS_DEVICE_CAP_BUTTON,EIS_DEVICE_CAP_SCROLL})
+                    if (type&1) eis_seat_configure_capability(seat,EIS_DEVICE_CAP_KEYBOARD);
+                    if (type&2) for (auto cap:{EIS_DEVICE_CAP_POINTER,EIS_DEVICE_CAP_BUTTON,EIS_DEVICE_CAP_SCROLL})
                         eis_seat_configure_capability(seat,cap);
                     eis_seat_add(seat);
                     eis_seat_unref(seat);
                     break;
                 }
                 case EIS_EVENT_SEAT_BIND: {
-                    if (!eis_event_seat_has_capability(event,type==1?EIS_DEVICE_CAP_KEYBOARD:EIS_DEVICE_CAP_POINTER)) break;
-                    auto* device = eis_seat_new_device(eis_event_get_seat(event));
-                    eis_device_configure_name(device,"test");
-                    if (type==1) eis_device_configure_capability(device,EIS_DEVICE_CAP_KEYBOARD);
-                    else for (auto cap:{EIS_DEVICE_CAP_POINTER,EIS_DEVICE_CAP_BUTTON,EIS_DEVICE_CAP_SCROLL})
-                        eis_device_configure_capability(device,cap);
-                    eis_device_add(device);
-                    eis_device_resume(device);
-                    eis_device_unref(device);
+                    // 键盘和指针各是一个设备，和真实合成器一样。
+                    const auto add=[event](std::initializer_list<eis_device_capability> caps) {
+                        if (!eis_event_seat_has_capability(event,*caps.begin())) return;
+                        auto* device = eis_seat_new_device(eis_event_get_seat(event));
+                        eis_device_configure_name(device,"test");
+                        for (auto cap:caps) eis_device_configure_capability(device,cap);
+                        eis_device_add(device);
+                        eis_device_resume(device);
+                        eis_device_unref(device);
+                    };
+                    if (type&1) add({EIS_DEVICE_CAP_KEYBOARD});
+                    if (type&2) add({EIS_DEVICE_CAP_POINTER,EIS_DEVICE_CAP_BUTTON,EIS_DEVICE_CAP_SCROLL});
                     break;
                 }
                 case EIS_EVENT_CLIENT_DISCONNECT:

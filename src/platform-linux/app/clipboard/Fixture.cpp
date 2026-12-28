@@ -349,6 +349,7 @@ int main(int argc, char** argv)
     Peer peer;
     auto bus = QDBusConnection::sessionBus();
     bus.registerService(u"org.kde.plasmashell"_s);
+    peer.portal.type=3; // 主程序的统一授权：键盘加指针
     if (!bus.registerObject(portalPath,&peer.portal,QDBusConnection::ExportAllSlots) || !bus.registerService(name)
         || !bus.registerObject(u"/test"_s,&peer,QDBusConnection::ExportAllSlots) || !bus.registerService(u"org.linuxshun.Test"_s))
         qFatal("Cannot register test portal");

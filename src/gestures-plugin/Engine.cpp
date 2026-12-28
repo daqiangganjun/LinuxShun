@@ -646,6 +646,9 @@ void Engine::configure(Settings configured, Look look)
 void Engine::setPaused(bool paused)
 {
     m_paused = paused;
+#ifdef __linux__
+    desktop::pauseMouse(paused);
+#endif
     if (m_window) {
         ::PostMessageW(m_window, kShortcuts, 0, 0);
         if (paused)

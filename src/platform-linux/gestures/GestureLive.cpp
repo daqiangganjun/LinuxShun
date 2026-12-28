@@ -451,7 +451,7 @@ int main(int argc,char** argv)
     if (mode==u"recovery") {
         devices.publish(false);
         CHECK(wait([&]{return !acquired;},250));
-        CHECK(wait([&]{return notes.join(u' ').contains(u"KWin 已移除");},350));
+        CHECK(wait([&]{return notes.join(u' ').contains(u"桌面已移除");},350));
         devices.publish(true);
         CHECK(ready() && pid()==helper);
         devices.ready=false;

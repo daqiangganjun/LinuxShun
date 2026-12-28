@@ -1168,6 +1168,9 @@ void App::setUpAppTools()
             done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
         }});
 #ifdef __linux__
+#ifdef __linux__
+    attachInput(tools);
+#endif
     if (isolatedTest() && qgetenv("WINSHUN_APP_TEST")=="tools") {
         extern void observeAppTools(const std::vector<plugin::Host::AppTool>&);
         observeAppTools(tools);

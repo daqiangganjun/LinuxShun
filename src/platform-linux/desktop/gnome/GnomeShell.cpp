@@ -34,7 +34,7 @@ public:
     GnomeShell()
     {
         if (qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME")) m_support = {State::Ready, "ok", {}};
-        else m_support = {State::Unsupported, "no-gnome", u"当前桌面不是 GNOME。"_s};
+        else m_support = {State::Unsupported, "no-gnome", u"当前桌面不支持这项操作。"_s};
         QDBusConnection::sessionBus().connect(u"org.freedesktop.portal.Desktop"_s, u"/org/freedesktop/portal/desktop"_s,
             u"org.freedesktop.portal.Settings"_s, u"SettingChanged"_s, this,
             SLOT(settingChanged(QString,QString,QDBusVariant)));
@@ -49,12 +49,12 @@ public:
         switch (action) {
         case Action::ScreenOff:
             if (registered(saver)) return ready;
-            return {State::Unsupported, "no-screensaver", u"没有找到 GNOME 的屏幕保护服务，无法熄屏。"_s};
+            return {State::Unsupported, "no-screensaver", u"没有找到桌面的屏幕保护服务，无法熄屏。"_s};
         case Action::LogOut:
             if (registered(manager)) return ready;
-            return {State::Unsupported, "no-session-manager", u"没有找到 GNOME 的会话服务，无法注销。"_s};
+            return {State::Unsupported, "no-session-manager", u"没有找到桌面的会话服务，无法注销。"_s};
         default:
-            return {State::Unsupported, "no-public-api", u"GNOME 没有提供切换窗口和工作区的公开接口。"_s};
+            return {State::Unsupported, "no-public-api", u"当前桌面没有提供切换窗口和工作区的公开接口。"_s};
         }
     }
     bool run(Action action) override
@@ -88,7 +88,7 @@ public:
     Support changeBrightness(int) override
     {
         if (!m_support) return m_support;
-        return {State::Unsupported, "no-public-api", u"GNOME 没有提供调节亮度的公开接口，请用系统菜单里的亮度滑块。"_s};
+        return {State::Unsupported, "no-public-api", u"当前桌面没有提供调节亮度的公开接口，请用系统菜单里的亮度滑块。"_s};
     }
 
     void settings(std::vector<PlaceInfo>& places, const std::stop_token& stop) override

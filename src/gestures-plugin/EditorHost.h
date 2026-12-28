@@ -30,6 +30,7 @@ public:
         // 暂停鼠标手势 turned on or off in the window. Called on the reader thread.
 #ifdef __linux__
         std::function<void()> retry;
+        std::function<void()> adapt; // open the page that manages the input permission
 #endif
         std::function<void(bool paused)> pause;
         // The window's process, for the engine to leave its windows alone (0: it ended). Not on the serve thread.
@@ -54,6 +55,9 @@ public:
     void pausedChanged(bool paused);
     // The rules' shortcuts another program holds changed (any thread).
     void shortcutsTaken(winshun::Json taken);
+#ifdef __linux__
+    void linuxState(const char* key, const std::string& value); // mouseState, inputState; any thread
+#endif
     bool running();
     // Asks it to quit, waits up to 2 s, then ends it.
     void close();

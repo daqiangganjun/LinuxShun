@@ -1753,6 +1753,9 @@ void Host::onStarted(std::uint64_t instance, quint32 pid)
         {u"capabilities"_s, QJsonObject {{u"hostHotkeys"_s, hostHotkeys}, {u"hostUi"_s, hostUi}, {u"details"_s, true},
 #ifdef __linux__
                                           {u"paste"_s,e->trusted() && e->manifest->permissions.has(Permission::Ui)},
+                                          {u"input"_s,(e->manifest->permissions.has(Permission::InputKeyboard)
+                                                  || e->manifest->permissions.has(Permission::InputPointer))
+                                              && std::ranges::any_of(m_appTools, [](const AppTool& tool) { return tool.name == u"input"; })},
 #endif
                                           {u"pictureEdit"_s, pictureEdit}, {u"settingsSync"_s, settingsSync},
                                           {u"settingsLinks"_s, true}, {u"commandLinks"_s, true}, {u"statusLinks"_s, true}, {u"statusCards"_s, true},

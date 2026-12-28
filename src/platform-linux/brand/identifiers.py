@@ -67,6 +67,7 @@ LENGTHS = {
 EXPECTED = {
     'tests/tst_annotate.cpp': [('LinuxShun 存的，升级后才能编辑', 'Win顺 存的，升级后才能编辑'),
                                ('这不是 LinuxShun 的标注文件', '这不是 Win顺 的标注文件'), ('你好\\nLinuxShun', '你好\\nWin顺')],
+    'tests/tst_switches.cpp': [('logind 权限和 Plasma 电源管理', 'logind 权限和桌面电源管理')],
     'tests/tst_core.cpp': [('score(u"w"_s, hotkey)', 'score(u"l"_s, hotkey)'),
                            ('score(u"s"_s, hotkey), -1', 'score(u"q"_s, hotkey), -1')],
 }

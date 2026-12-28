@@ -4,7 +4,8 @@ function rect(r) {
 }
 function observe(w) {
     const name = String(w.resourceName)
-    if (!/^linuxshun/i.test(name) || w.windowType !== 0)
+    // 截图一类的浮层是 dock 类型（2），桌面不给它播缩放动画。
+    if (!/^linuxshun/i.test(name) || ![0, 2].includes(w.windowType))
         return
     const id = String(w.internalId)
     function record() {

@@ -25,12 +25,13 @@ MAY_NAME = {
     'platform-linux/plugins/DolphinTabs.cpp': ({'Dolphin', 'KDE'}, '插件只适用于 Dolphin，并指明要装的包'),
     'platform-linux/plugins/Switches.cpp': ({'Dolphin', 'Plasma'}, '开关只改 Dolphin 的默认视图，并指明要装的包'),
     'platform-linux/plugins/manifest.py': ({'Dolphin', 'Kate'}, '只适用于 Dolphin 的插件和开关；命令打开的就是 Kate'),
-    'platform-linux/desktop/gnome/GnomeShell.cpp': ({'GNOME'}, '只在检测到 GNOME 时显示'),
     'platform-linux/desktop/gnome/Nautilus.cpp': ({'Nautilus'}, '指明要装的文件管理器'),
     'platform-linux/desktop/common/SecretService.cpp': ({'GNOME', 'KWallet'}, '列出可安装的密钥服务'),
     'platform-linux/app/Credentials.cpp': ({'KDE', 'GNOME'}, '列出可安装的密钥服务'),
+    'platform-linux/app/DesktopReasons.inc': ({'GNOME', 'KWallet', 'Nautilus'}, '由各后端的原因生成'),
     'platform-linux/app/Messages.cmake': ({'KDE', 'GNOME'}, '上一条的译文'),
-    'platform-linux/i18n/TextsRu.inc': ({'Konsole'}, '搜索关键词的译文，不显示'),
+    'platform-linux/i18n/Texts.inc': ({'GNOME', 'KWallet', 'Nautilus'}, '列出可安装的密钥服务和文件管理器'),
+    'platform-linux/i18n/TextsRu.inc': ({'Konsole', 'GNOME', 'KWallet', 'Nautilus'}, '搜索关键词的译文；列出可安装的密钥服务和文件管理器'),
     'platform-linux/brand/Overrides.inc': ({'Konsole'}, '搜索关键词，不显示'),
     'platform-linux/gestures/GestureLive.cpp': ({'KWin'}, '开发用的实机探针'),
     'platform-linux/data-plugins/protocol.py': ({'KWin'}, '测试脚本的说明'),
@@ -50,6 +51,19 @@ def naming(root=ROOT / 'src'):
                 text = match[1] if match[1] is not None else match[2]
                 if CHINESE.search(text) and any(n.lower() not in allowed for n in NAMED.findall(text)):
                     yield f'{path}:{number}: names a desktop or program in a user-facing text: {text!r}'
+
+
+REASONS = PORT / 'app/DesktopReasons.inc'
+
+
+def reasons():
+    """桌面后端给界面显示的原因，译文登记用。"""
+    found = set()
+    for path in sorted([*(PORT / 'desktop').rglob('*.cpp'), *(PORT / 'desktop').rglob('*.h')]):
+        for text in re.findall(r'(?:\bState::\w+,[^;{}]*?|\breason = )u"((?:[^"\\]|\\.)*)"_s', path.read_text(encoding='utf-8')):
+            if CHINESE.search(text):
+                found.add(text)
+    return ''.join(f'    QT_TRANSLATE_NOOP("DesktopReason", "{text}"),\n' for text in sorted(found))
 
 
 def table(path=TABLE):
@@ -84,8 +98,15 @@ def sources(build):
 
 def main():
     parser = argparse.ArgumentParser(description='Check that every Linux text has English and Russian translations.')
-    parser.add_argument('--build-dir', type=Path, required=True)
-    build = parser.parse_args().build_dir.resolve()
+    parser.add_argument('--build-dir', type=Path)
+    parser.add_argument('--update-reasons', action='store_true', help='rewrite app/DesktopReasons.inc and exit')
+    args = parser.parse_args()
+    if args.update_reasons:
+        REASONS.write_text(reasons(), encoding='utf-8')
+        return 0
+    if not args.build_dir:
+        parser.error('--build-dir is required')
+    build = args.build_dir.resolve()
     known = {}
     for catalog in [build / 'app/linux/linuxshun_en.ts', *(build / 'mirror/src').rglob('*_en.ts')]:
         for context, source, text, _ in messages(catalog):
@@ -96,6 +117,8 @@ def main():
     fixed = {ast.literal_eval(source) for source in re.findall(r'^\{("(?:[^"\\]|\\.)*"),',
                                                             (PORT / 'brand/Overrides.inc').read_text(encoding='utf-8'), re.M)}
     problems = list(naming())
+    if REASONS.read_text(encoding='utf-8') != reasons():
+        problems.append(f'{REASONS}: out of date, run check-translations.py --update-reasons')
     with tempfile.TemporaryDirectory(dir=build) as folder:
         files = Path(folder) / 'files'
         files.write_text('\n'.join(map(str, sources(build))), encoding='utf-8')

@@ -437,6 +437,8 @@ void GestureEditor::applyState(const QJsonObject& state, bool first)
     if (state.contains(u"mouse")) m_mouse=state.value(u"mouse").toString();
     if (state.contains(u"pointer")) m_pointer=state.value(u"pointer").toBool();
     if (state.contains(u"keyboard")) m_keyboard=state.value(u"keyboard").toBool();
+    if (state.contains(u"mouseState")) m_mouseState=state.value(u"mouseState").toString();
+    if (state.contains(u"inputState")) m_inputState=state.value(u"inputState").toString();
     emit deviceChanged();
 #endif
     if (state.contains(u"rules"_s)) {

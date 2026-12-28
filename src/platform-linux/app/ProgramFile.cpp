@@ -106,7 +106,7 @@ bool noExec(const QByteArray& path)
 
 Outcome classify(int status, const QByteArray& errors)
 {
-    const auto text = QString::fromLocal8Bit(errors);
+    const auto text = QString::fromUtf8(errors);
     if (text.contains(u"libfuse.so.2"_s) || text.contains(u"AppImages require FUSE"_s)) return {Issue::NoFuse, {}};
     static const QRegularExpression library(u"error while loading shared libraries: ([^:\\n]+)"_s);
     if (const auto found = library.match(text); found.hasMatch()) return {Issue::MissingLibrary, found.captured(1)};
@@ -141,7 +141,7 @@ Outcome start(const QByteArray& path, std::function<void(const Outcome&)> failed
 {
     std::vector<QByteArray> values;
     const auto environment = cleanEnvironment().toStringList();
-    for (const auto& value : environment) values.push_back(value.toLocal8Bit());
+    for (const auto& value : environment) values.push_back(QFile::encodeName(value));
     std::vector<char*> envp;
     for (auto& value : values) envp.push_back(value.data());
     envp.push_back(nullptr);
@@ -173,7 +173,7 @@ Outcome start(const QByteArray& path, std::function<void(const Outcome&)> failed
     if (error) {
         if (errors >= 0) ::close(errors);
         qWarning("Cannot start a program: %d", error);
-        return {Issue::CannotStart, QString::fromLocal8Bit(std::strerror(error))};
+        return {Issue::CannotStart, QString::fromUtf8(std::strerror(error))};
     }
     watch(pid, errors, std::move(failed));
     return {};
@@ -215,13 +215,13 @@ Outcome allowProgram(const QByteArray& path)
 {
     if (noExec(path)) return {Issue::NoExecMount, {}};
     const int fd = ::open(path.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return {Issue::CannotSetPermission, QString::fromLocal8Bit(std::strerror(errno))};
+    if (fd < 0) return {Issue::CannotSetPermission, QString::fromUtf8(std::strerror(errno))};
     struct stat info {};
     Outcome result;
     if (::fstat(fd, &info) || !S_ISREG(info.st_mode)) result = {Issue::Missing, {}};
     else if (info.st_uid != ::getuid()) result = {Issue::NotOwner, {}};
     else if (::fchmod(fd, (info.st_mode & 07777) | S_IXUSR))
-        result = {Issue::CannotSetPermission, QString::fromLocal8Bit(std::strerror(errno))};
+        result = {Issue::CannotSetPermission, QString::fromUtf8(std::strerror(errno))};
     // 有些移动盘和网络共享会假装改成功。
     else if (::access(path.constData(), X_OK)) result = {Issue::CannotSetPermission, {}};
     ::close(fd);

@@ -52,7 +52,7 @@ EDIT = {
                    ('QTest::newRow("runner-not-found") << u"runner"_s;', '')],
     'tst_plugincommands': [('QCOMPARE(state(f.run("plugins_search")), u"failed"_s);',
                             'QVERIFY(message(f.run("plugins_search")).startsWith(u"连不上插件库"_s)); // 随包的照样列出'),
-                           # Linux 打开插件要带 --confirm，之后每次都在窗口里点确认。
+                           # Linux 打开插件要带 --confirm，有高危接口的还要在窗口里点确认。
                            ('answer = f.run("plugins_switch", {{u"id"_s, u"me.hello"_s}, {u"on"_s, true}});',
                             'answer = f.run("plugins_switch", {{u"id"_s, u"me.hello"_s}, {u"on"_s, true}, {u"confirm"_s, true}});'),
                            ('{{u"id"_s, id}, {u"on"_s, on}}); };', '{{u"id"_s, id}, {u"on"_s, on}, {u"confirm"_s, true}}); };'),
@@ -67,9 +67,18 @@ EDIT = {
         QVERIFY(message(answer).contains(u"联网"_s) && message(answer).contains(u"非官方插件"_s));
         QVERIFY(f.asked.isEmpty());
         answer = turn(u"me.hello"_s, true);
-        QCOMPARE(state(answer), u"asking"_s);
-        QCOMPARE(f.asked, QStringList {u"enable me.hello"_s});
-        f.agreeAndTurnOn(u"me.hello"_s);''')],
+        QCOMPARE(state(answer), u"done"_s);
+        QVERIFY(f.asked.isEmpty());
+        QVERIFY(f.config(u"me.hello"_s).enabled);
+        // 有高危接口的，以前同意过也要在窗口里点确认。
+        write(f.userDir + u"/me.danger/plugin.json"_s, manifest(u"me.danger"_s, u"1.0.0"_s, u"input:keyboard"_s));
+        f.host->catalog().scan();
+        f.config(u"me.danger"_s).confirmed = {u"input:keyboard"_s};
+        f.apply();
+        QCOMPARE(state(turn(u"me.danger"_s, true)), u"asking"_s);
+        QCOMPARE(f.asked, QStringList {u"enable me.danger"_s});
+        QVERIFY(!f.config(u"me.danger"_s).enabled);
+        f.asked.clear();''')],
     'tst_pluginui': [('findExecutable(u"python"_s)', 'findExecutable(u"python3"_s)')],
 }
 CUT = {

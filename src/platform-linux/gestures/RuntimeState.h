@@ -119,6 +119,7 @@ public:
         shortcuts.handler=[this](UINT,WPARAM,LPARAM){
             sharedContext->emergency=true;
             emergencyStop(input);
+            desktop::haltInput(true);
             tell(L"已紧急停用手势。请在常规页点重新连接以恢复。");
         };
     }

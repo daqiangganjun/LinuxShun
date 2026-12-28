@@ -633,3 +633,19 @@ wsbench --mcp-host --plugins D:\plugins --app-dir "C:\Program Files\WinShun"  # 
 ## Asynchronous C++ queries
 
 The C++ SDK supports `queryAsync(const Query&, std::function<void(Json)>)`. Its default calls `queryResult` synchronously. An asynchronous implementation snapshots settings and locale on the protocol thread, replies exactly once, handles `cancel(queryId)`, and joins workers in `shuttingDown()` and the derived destructor. A worker can send `partial()` results while the request is pending. The wire protocol is unchanged.
+
+## Linux: keyboard and pointer input (the `input` tool)
+
+Plugins do not ask the system for remote-control permission; LinuxShun sends the input for them. Declare `input:keyboard` and/or `input:pointer`; once the user has agreed, call the tool over the plugin's own pipe (available when `capabilities.input` is true in `initialize`). `winshun/tool` with `name: "input"`, `arguments.op` being:
+
+| op | arguments | notes |
+|---|---|---|
+| `state` | none | returns `state`, `reason`, `keyboard`, `pointer`; every reply carries only these |
+| `connect` | none | asks for permission because of a user action; a system dialog may appear |
+| `keys` | `keys`: 1 to 8 evdev codes | pressed and released at once, in reverse order |
+| `move` | `dx`, `dy` | relative motion |
+| `button` | `button` (evdev code), `down` | released after 3 s, when the plugin exits or the screen locks |
+| `wheel` | `ticks` (-10 to 10, up and right positive), `horizontal` | |
+| `release`, `halt`, `show` | `halt` takes `on` | release, emergency stop, open the permission page |
+
+Send only, nothing can be read back. Refused while the screen is locked or the session is in the background; 200 requests per second per plugin; nobody else can cut in while a plugin holds a button.

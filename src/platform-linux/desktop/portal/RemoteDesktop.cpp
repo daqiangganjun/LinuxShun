@@ -97,7 +97,7 @@ void RemoteDesktop::response(uint status, const QVariantMap& values)
     } else if (m_method == u"SelectDevices") {
         ask(u"Start"_s, {});
     } else {
-        if (!(values.value(u"devices"_s).toUInt() & m_device)) {
+        if ((values.value(u"devices"_s).toUInt() & m_device) != unsigned(m_device)) {
             emit failed(u"keyboard denied"_s);
             return;
         }

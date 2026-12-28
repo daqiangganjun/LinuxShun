@@ -71,13 +71,13 @@ QJsonArray report()
             {u"backend"_s, QString::fromLatin1(backend)}, {u"reason"_s, reason}};
     };
     return {row("hotkeys", u"ready"_s, "kde"), row("modifiers", u"ready"_s, "kde"), row("windows", u"ready"_s, "kde"),
-        row("pointer", u"failed"_s, "kde", u"KWin 指针跟踪脚本启动失败。请检查脚本接口与运行目录权限。"_s),
+        row("pointer", u"failed"_s, "kde", u"指针跟踪脚本启动失败。请检查脚本接口与运行目录权限。"_s),
         row("overlays", u"ready"_s, "layer"), row("grab", grabState, "kde"), row("cast", u"ready"_s, "kde"),
         row("clipboard", u"ready"_s, "data-control"), row("input", u"needs-consent"_s, "portal"),
         row("session", u"ready"_s, "freedesktop"),
         row("secrets", u"needs-consent"_s, "secret-service", u"密钥环已锁定，需要先解锁。"_s),
         row("shell", u"ready"_s, "kde"),
-        row("files", u"unsupported"_s, "none", u"需要先安装 Dolphin 文件管理器。"_s)};
+        row("files", u"unsupported"_s, "none", u"当前桌面不支持这项操作。"_s)};
 }
 
 QVariantList plugins()

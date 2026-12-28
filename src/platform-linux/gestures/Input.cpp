@@ -6,6 +6,7 @@
 #include "Mouse.h"
 #include "Devices.h"
 #include "Grant.h"
+#include "Takeover.h"
 #include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusConnectionInterface>
@@ -18,7 +19,9 @@
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <fcntl.h>
+#include <mutex>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -45,6 +48,9 @@ constexpr auto iface="org.kde.KWin.InputDeviceManager";
 class Hook;
 thread_local Hook* local=nullptr;
 QThread thread;
+std::mutex watcherMutex;
+std::function<void(const std::string&)> watcher;
+std::atomic_bool mousePaused=false;
 class Hook final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface","org.linuxshun.Gestures")
@@ -66,7 +72,10 @@ public:
     std::unique_ptr<ws::desktop::Pointer> watch=ws::desktop::detail::choose<ws::desktop::Pointer>();
     QString device,current;
     bool watching=false;
-    bool remembered=false,reconnecting=false;
+    bool remembered=false,reconnecting=false,asking=false;
+    mouse::grant::Takeover takeover;
+    QTimer patrol;
+    std::string reported_state;
     std::deque<int64_t> attempts;
     QTimer again;
     bool ready=false,tracking=false,accepted=false,closing=false,reported=false;
@@ -115,6 +124,10 @@ public:
         connect(&beat,&QTimer::timeout,this,[this]{ping();verify();});
         again.setSingleShot(true);
         connect(&again,&QTimer::timeout,this,[this]{reconnect();});
+        // 授权、切回会话、插回鼠标都不一定有事件可等，低频核对一次该不该接管。
+        patrol.setInterval(1500);
+        connect(&patrol,&QTimer::timeout,this,[this]{takeOver();});
+        patrol.start();
         tail.setSingleShot(true);
         tail.setTimerType(Qt::PreciseTimer);
         connect(&tail,&QTimer::timeout,this,[this]{finishTail();});
@@ -156,6 +169,61 @@ public:
         QDBusInterface session(u"org.freedesktop.login1"_s,u"/org/freedesktop/login1/session/auto"_s,
             u"org.freedesktop.login1.Session"_s,QDBusConnection::systemBus());
         return !shared->locked && session.property("Active").toBool() && !session.property("LockedHint").toBool();
+    }
+    mouse::grant::Situation situation() const
+    {
+        mouse::grant::Situation s;
+        s.running=helper.state()!=QProcess::NotRunning || again.isActive();
+        s.wanted=!current.isEmpty() && !shared->emergency && !mousePaused && pulse>=0
+            && !qEnvironmentVariableIsSet("LINUXSHUN_NESTED");
+        if (s.running || !s.wanted) return s;
+        const auto id=current.toStdString();
+        const auto devices=mouse::enumerate();
+        if (std::ranges::count_if(devices,[&](auto& d){return d.id==id;})!=1) return s;
+        s.present=true;
+        const auto token=grantToken(id);
+        if (token.empty()) return s;
+        // 记录重写、鼠标插拔都要算作新的状况。
+        const auto stamp=[](const std::string& path) {
+            struct stat st{};
+            return lstat(path.c_str(),&st)?std::string():std::to_string(st.st_ino)+'.'
+                +std::to_string(st.st_ctim.tv_sec)+'.'+std::to_string(st.st_ctim.tv_nsec);
+        };
+        const auto node=std::ranges::find(devices,id,&mouse::Choice::id)->node;
+        s.record=token+' '+stamp(mouse::grant::Store{}.state+'/'+std::to_string(getuid()))+' '+stamp(node);
+        s.session=sessionReady();
+        return s;
+    }
+    // 界面“手势鼠标”一行显示的真实状态。
+    std::string stateCode(const mouse::grant::Situation& s) const
+    {
+        if (current.isEmpty()) return "off";
+        if (shared->emergency) return "emergency";
+        if (mousePaused) return "paused";
+        if (helper.state()!=QProcess::NotRunning) return ready && accepted?"taking":asking && device.isEmpty()?"authorizing":"connecting";
+        if (again.isActive()) return "connecting";
+        if (!s.present) return "offline";
+        if (s.record.empty()) return "grant";
+        return s.session?"failed":"session";
+    }
+    void takeOver()
+    {
+        auto s=situation();
+        if (takeover.due(s)) {
+            qInfo("Taking over the mouse again");
+            attempts.clear();
+            select(current,true,true);
+            s=situation();
+        }
+        publish(s);
+    }
+    void publish(const mouse::grant::Situation& s)
+    {
+        const auto code=stateCode(s);
+        if (code==reported_state) return;
+        reported_state=code;
+        const std::lock_guard lock(watcherMutex);
+        if (watcher) watcher(code);
     }
     bool scheduleReconnect(int status)
     {
@@ -230,6 +298,7 @@ public:
         end();
         current=id;
         remembered=false;
+        asking=false;
         reconnecting=automatic;
         // 用户主动发起的连接重新计次。
         if (!automatic) attempts.clear();
@@ -274,8 +343,12 @@ public:
             if (const auto token=grantToken(id.toStdString());!token.empty()) {
                 remembered=true;
                 args={u"--disable-internal-agent"_s,assistant,u"--remembered"_s,QString::fromStdString(token)};
-            } else feedback(u"记住的授权不适用于当前鼠标或助手版本，请输入密码授权。需要免密时，请在常规页重新打开“记住授权”。"_s);
+            } else if (!automatic) feedback(u"记住的授权不适用于当前鼠标或助手版本，请输入密码授权。需要免密时，请在常规页重新打开“记住授权”。"_s);
         }
+        // 自动接管只走免密路径，绝不弹密码框。
+        if (automatic && !remembered) return;
+        asking=!remembered;
+        takeover.launched(situation());
         helper.start(u"/usr/bin/pkexec"_s,args);
 #endif
         beat.start();
@@ -572,6 +645,12 @@ QObject* startInput(InputContext shared,Hooks hooks,Response report,std::functio
         hook->setParent(bridge);
     });
     return bridge;
+}
+void pauseMouse(bool on){mousePaused=on;}
+void watchMouse(std::function<void(const std::string&)> changed)
+{
+    const std::lock_guard lock(watcherMutex);
+    watcher=std::move(changed);
 }
 void inputDevice(QObject* bridge,QString id,bool retry)
 {

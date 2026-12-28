@@ -116,6 +116,7 @@ void retryMouse()
 {
     postUi([] {
         if (state->chosen.isEmpty()) return;
+        haltInput(false);
         if (!state->hotkeys.contains(actionName(&state->shortcuts,rescue)))
             RegisterHotKey(&state->shortcuts,rescue,MOD_CONTROL|MOD_SHIFT|MOD_ALT,VK_F12);
         else inputDevice(state->input,state->chosen,true);
@@ -146,6 +147,7 @@ void configure(std::string id,bool keys,bool pointer)
         inputDevice(state->input,{});
     }
     state->chosen=name;
+    haltInput(false);
     if (!name.isEmpty()) RegisterHotKey(&state->shortcuts,rescue,MOD_CONTROL|MOD_SHIFT|MOD_ALT,VK_F12);
 }
 bool fullscreen(HWND w)

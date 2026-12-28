@@ -458,6 +458,12 @@ ScrollAutoEngine::Command ScrollAutoEngine::next(qint64 nowMs, int zonePx, bool 
 
     case Phase::Streaming: {
         const double maxInFlight = std::max(80.0, double(zonePx) * 0.42);
+#ifdef Q_OS_LINUX
+        // 每格实际滚得比估计少时，估多的部分永远等不到，积满后就再也不发了。
+        // 每一格都已经有画面回应、且画面停稳，说明没有还在路上的滚动。
+        if (m_unackedTicks == 0 && nowMs - m_lastMovedMs >= kVerifySettleMs)
+            m_inFlightPx = 0.0;
+#endif
         const bool backpressureBlocked = m_inFlightPx >= maxInFlight || m_unackedTicks >= 3;
         const qint64 sinceMoved = nowMs - m_lastMovedMs;
         // Legacy Win32 controls that truncate sub-120 wheel deltas to 0: detect

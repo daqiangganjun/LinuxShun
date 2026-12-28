@@ -705,6 +705,11 @@ std::optional<Permission> permissionFromName(QStringView name)
 
 QString permissionName(Permission p)
 {
+#ifdef __linux__
+    // `input` 工具有其中任一项即可进入，逐次再分。
+    if (unsigned(p) == (unsigned(Permission::InputKeyboard) | unsigned(Permission::InputPointer)))
+        return u"input:keyboard' or 'input:pointer"_s;
+#endif
     for (const Named& n : kPermissions) {
         if (n.permission == p)
             return QString(n.name);

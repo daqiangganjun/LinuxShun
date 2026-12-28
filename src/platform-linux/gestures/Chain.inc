@@ -60,6 +60,13 @@ if (mode.startsWith(u"installed-")) {
     devices.publish(true);
     const bool deny=flow==u"translate";
     portal.granted=!deny;
+    portal.type=3; // 主程序的统一授权
+    const auto token=profile+u"/input-token"_s;
+    if (!deny) {
+        QFile file(token);
+        CHECK(QDir().mkpath(profile) && file.open(QIODevice::WriteOnly)
+            && file.setPermissions(QFile::ReadOwner|QFile::WriteOwner) && file.write("synthetic-0")==11);
+    }
     QProcess host;
     host.setProcessChannelMode(QProcess::ForwardedChannels);
     host.start(exe,{u"--profile"_s,profile,u"--background"_s});
@@ -73,10 +80,14 @@ if (mode.startsWith(u"installed-")) {
     CHECK(host.waitForStarted() && wait([&]{return acquired && devices.checks>0 && editor.isActiveWindow();},7500));
     CHECK(wait([&]{return events().contains("Capture overlay prepared");},5000));
     CHECK(events().contains("linuxshun.gestures/LinuxShunGestures"));
-    CHECK(wait([&]{return portal.attempts && (deny ? read(ini.fileName()).contains("Setting.keyboard=false") :
-        QFile::exists(data+u"/gestures.restore"_s));}));
-    CHECK(!QFile::exists(profile+u"/paste.restore"_s) && !QFile::exists(data+u"/pointer.restore"_s));
-    if (deny) CHECK(!portal.active && !QFile::exists(data+u"/gestures.restore"_s));
+    // 授权只由主程序持有：有凭据时静默恢复，没有时启动绝不弹授权窗口。
+    if (deny) {
+        QTest::qWait(800);
+        CHECK(!portal.attempts && !portal.active && !QFile::exists(token));
+    } else {
+        CHECK(wait([&]{return portal.active && portal.resumed;}));
+    }
+    CHECK(portal.attempts<=1 && !QFile::exists(data+u"/gestures.restore"_s) && !QFile::exists(data+u"/pointer.restore"_s));
     constexpr input_event report{{},EV_SYN,SYN_REPORT,0};
     auto send=[&](int type,int code,int value,bool forwardedEvent=false) {
         auto n=forwarded.size();

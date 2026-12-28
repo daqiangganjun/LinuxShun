@@ -386,7 +386,12 @@ void PhosphorGlyph::layout()
         return;
     }
     const qreal dpr = window()->effectiveDevicePixelRatio();
+#ifdef Q_OS_LINUX
+    // 窗口按钮的 em 按 Segoe 定，它的字形画满 em。Phosphor 四周留白，要在 16 的网格上才有 10 的笔画。
+    const qreal full = m_em * (m_caption ? 1.6 : 1.0) * dpr;
+#else
     const qreal full = m_em * dpr; // device pixels; often not whole (18 at 125 %: 22.5)
+#endif
     // Pressed (inkScale): whole device pixels smaller, so each step of the
     // press is a size of its own, drawn as crisply as the full one.
     const qreal em = m_inkScale == 1 ? full : std::max<qreal>(1, std::round(full * m_inkScale));

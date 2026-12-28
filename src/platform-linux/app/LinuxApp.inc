@@ -228,3 +228,4 @@ private:
     bool m_clipboardPaused = false;
     QString m_language, m_renderer, m_clipboardShortcut;
     std::optional<std::uint64_t> m_launcherRevealedAt;
+    void attachInput(std::vector<plugin::Host::AppTool>&); // input/AppInput.cpp
