@@ -507,6 +507,57 @@ In the manifest: `"permissions": ["elevated", "ui"]`, `"runtime": {"mode": "resi
 
 Install plugins only from sources you trust.
 
+### Linux: desktop facts, supported desktops and interfaces
+
+**Desktop facts.** A plugin whose manifest asks for `system:info` gets `desktop` in the `initialize` params, and can call the host tool `desktop_info` for the same object at any time:
+
+```json
+{"os":{"id":"ubuntu","version":"26.04"},"kernel":"7.0.0","arch":"x86_64","session":"wayland",
+ "desktop":{"id":"kde","version":"6.6.7"},"windowManager":{"name":"KWin","version":"6.6.7"},
+ "fileManager":{"id":"dolphin","version":"25.12.3"},"linuxshun":"0.99.16.2",
+ "capabilities":{"hotkeys":{"state":"ready","backend":"kde"}}}
+```
+
+`session` is `wayland` or `x11`; `desktop.id` is `kde`, `gnome`, `xfce`, `sway` and so on; the keys of `capabilities` are `hotkeys modifiers windows pointer overlays grab cast clipboard input session secrets shell files`, each `state` being `ready`, `needs-consent`, `unsupported` or `failed`. Fields that cannot be read are empty strings. There is no user name, host name, path, process or hardware identifier.
+
+**Supported desktops.** The optional manifest field `linux`; without it a plugin runs anywhere. Windows and older versions ignore it. A plugin whose requirements are not met does not start, and the Plugins page and the library say why; a malformed field is reported on install. Recent KDE only:
+
+```json
+"linux": {"desktops": ["kde"], "minDesktop": {"kde": "6.6"}, "requires": ["windows", "hotkeys"]}
+```
+
+`requires` takes the capability names above; `ready` and `needs-consent` count as met.
+
+**Interfaces.** Every time a plugin is turned on, LinuxShun lists what it asks for and waits for your confirmation; `ws plugin enable` needs `--confirm`, and high-risk interfaces or an unofficial plugin turned on for the first time are also confirmed in the window. A plugin whose update asks for more stops until you agree again. Bundled plugins and signature-checked `linuxshun.*` plugins are official, all others are marked unofficial.
+
+<!-- linux-permissions -->
+| Permission | Name | Sensitivity | What it can do | What data it gets | Official plugins (not sandboxed) |
+|---|---|---|---|---|---|
+| `files:read` | Read your files | Sensitive | read files | the names and contents of your files | Done directly, declared only |
+| `files:write` | Change your files | High risk | create, change and delete files | the names and contents of your files | Done directly, declared only |
+| `processes` | Run programs and commands | High risk | run programs and commands, open files and non-web links | what the programs it starts return | Done directly, declared only |
+| `clipboard:read` | Read clipboard | Sensitive | read the clipboard and its history | text, pictures and file names you copied | Done directly, declared only |
+| `clipboard:write` | Write clipboard | Normal | replace what is on the clipboard | no data | Done directly, declared only |
+| `ui` | Open windows | Normal | open its windows and bring them to front | what you type into its windows | Done directly, declared only |
+| `network` | Network | Sensitive | reach the internet and local network and send out what it has | content fetched from the network | Done directly, declared only |
+| `network:listen` | Accept connections | Sensitive | open ports for devices on the local network | what other devices send | Done directly, declared only |
+| `winshun:search` | Search files | Sensitive | search through LinuxShun | file names, paths and matching content from the index | Done by LinuxShun, enforced |
+| `winshun:open` | Open files and addresses | Normal | have LinuxShun open files and addresses | no data | Done by LinuxShun, enforced |
+| `winshun:history` | Read recent items | Sensitive | read the history of opened items | recently opened items | Done by LinuxShun, enforced |
+| `winshun:content` | Read document text | Sensitive | read file content through LinuxShun | text extracted from documents and text files | Done by LinuxShun, enforced |
+| `notifications` | Notifications | Normal | show system notifications | no data | Done by LinuxShun, enforced |
+| `system:settings` | Change system settings | High risk | change these system settings | current theme, volume, wireless and similar switches | Done directly, declared only |
+| `elevated` | Administrator rights | High risk | run as administrator | everything an administrator can see | Done directly, declared only |
+| `winshun:backup` | Back up and restore settings | Sensitive | take backups and restore settings from them | backups of LinuxShun settings | Done by LinuxShun, enforced |
+| `system:power` | Shut down and restart | Sensitive | shut down, restart, sleep | no data | Done by LinuxShun, enforced |
+| `selection:read` | Read selected text | Sensitive | read the selected text | text you selected in other programs | Done by LinuxShun, enforced |
+| `input:keyboard` | Simulate keys | High risk | press keys for you. That is enough to operate this computer, including running commands in a terminal | no data: it can only send, not read your keys | Done by LinuxShun, enforced |
+| `input:pointer` | Simulate the mouse | High risk | move and click the mouse for you. Clicking is enough to operate this computer | no data: it can only send, not read your actions | Done by LinuxShun, enforced |
+| `system:info` | View system information | Normal | read this information | distribution, kernel, architecture, desktop and version, window and file managers, which interfaces work; no user name, host name or paths | Done by LinuxShun, enforced |
+<!-- /linux-permissions -->
+
+To add an interface: add the enum value in `Manifest.h`, its name in `Manifest.cpp`, one row in `src/platform-linux/access/Registry.cpp` (wording plus English and Russian), check the permission and record the use where the host tool is served, then run `python3 src/platform-linux/check-access.py --write`. The UI, the dialog and the table above follow.
+
 ## Settings
 
 `settings[]`: `{"key", "type", "title", "hint", "default", "options"}`, `type` ∈ `text | password | bool | number | choice | folder | file | hotkey`. Drawn with Win顺's own controls on the card; stored in `WinShun.ini` as `[Plugin.<id>] Setting.<key>=`; **`password` goes to Windows Credential Manager**, never into the INI or the logs (masked in the message log). `choice` options are strings or `[{"value": "deepl", "title": {"zh": …, "en": …}}]`.

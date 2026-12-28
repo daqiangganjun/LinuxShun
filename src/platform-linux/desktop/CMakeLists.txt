@@ -53,7 +53,7 @@ endforeach()
 include(deps/tray.cmake)
 include(deps/decor.cmake)
 
-add_library(desktop_report STATIC Report.h Report.cpp)
+add_library(desktop_report STATIC Report.h Report.cpp Info.h Info.cpp)
 list(TRANSFORM capabilities PREPEND desktop_ OUTPUT_VARIABLE libraries)
 target_link_libraries(desktop_report PUBLIC ${libraries})
 

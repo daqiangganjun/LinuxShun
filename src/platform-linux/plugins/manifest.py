@@ -125,6 +125,20 @@ elif plugin == 'linuxshun.explorer-tabs':
     disabled('reopenKey','由 Dolphin 管理 Ctrl+Shift+T，可在 Dolphin 快捷键中修改。无法在此恢复已关闭的单独窗口',
         'Dolphin manages Ctrl+Shift+T. Edit Dolphin shortcuts there. Its closed-window history is not exposed')
 
+# 适用范围按代码实际依赖的能力标注，不写的通用。
+FIT = {
+    # evdev 虚拟鼠标交给 KWin 的输入设备接口接管，指针和窗口也走 KWin。
+    'linuxshun.gestures': dict(desktops=['kde'], requires=['pointer', 'windows']),
+    # 置顶经 Plasma 的窗口管理接口。
+    'linuxshun.topmost': dict(desktops=['kde'], requires=['windows']),
+    # 只改 Dolphin 的设置，经 kreadconfig6、kwriteconfig6。
+    'linuxshun.explorer-tabs': dict(desktops=['kde']),
+    # AT-SPI 的控件要靠窗口列表给出的窗口位置定位。
+    'linuxshun.window-find': dict(desktops=['kde'], requires=['windows']),
+}
+if plugin in FIT:
+    manifest['linux'] = FIT[plugin]
+
 output.parent.mkdir(exist_ok=True, parents=True)
 content = json.dumps(manifest, ensure_ascii=False, indent=2)+'\n'
 if not output.exists() or output.read_text(encoding='utf-8') != content:

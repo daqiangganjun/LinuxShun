@@ -239,6 +239,9 @@ public:
     // ones, as the library's filter takes them (gallery::fitsFilter): looked
     // for in its id, its description and searchTerms().
     Q_INVOKABLE bool fitsFilter(int row, const QString& filter) const;
+#ifdef __linux__
+    Q_INVOKABLE QString linuxScope(const QString& id) const; // 适用范围标签
+#endif
     PluginLogModel* log() { return &m_log; }
     QVariantList logPlugins() const;
     QString logFilter() const { return m_log.filter(); }
@@ -419,6 +422,10 @@ private:
     void applyPluginSettings(const QString& id); // the host hears the values (secrets included)
 #ifdef __linux__
     QVariantList isolatedRows(const plugin::Manifest& manifest) const;
+#ifdef __linux__
+    QVariantList trustedRows(const plugin::Manifest& manifest) const; // 官方插件
+    static void dangerousFirst(QVariantList& rows);
+#endif
     QJsonObject plainSettings(const QString& id) const;
     bool packagesMissing(const plugin::Entry& entry) const;
     void askToEnable(const plugin::Entry& entry);

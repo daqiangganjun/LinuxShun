@@ -5,6 +5,9 @@
 // page ("commands[0].keyword 含空格"). Unknown fields are ignored; a
 // `manifest` newer than kManifestVersion is refused.
 
+#ifdef __linux__
+#include "../platform-linux/plugins/DesktopFit.h"
+#endif
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -62,6 +65,11 @@ enum class Permission : std::uint32_t {
     // 0.41.0). Win顺 reads them: a plugin's job keeps it from other programs'
     // windows (app/platform/SelectedText.h).
     SelectionRead = 1u << 17,
+#ifdef __linux__
+    InputKeyboard = 1u << 24, // Linux：经主程序模拟按键
+    InputPointer = 1u << 25, // Linux：经主程序模拟鼠标
+    SystemInfo = 1u << 26, // Linux：桌面与系统信息（desktop_info）
+#endif
 };
 
 struct Permissions {
@@ -230,6 +238,9 @@ struct Manifest {
     QString license;
     QString icon; // relative path; may be empty
     QString minWinShun;
+#ifdef __linux__
+    std::optional<linuxfit::Fit> fit; // 清单的 linux 字段
+#endif
     std::optional<Runtime> runtime; // none: every command is zero-code
     Permissions permissions;
     QList<Command> commands;

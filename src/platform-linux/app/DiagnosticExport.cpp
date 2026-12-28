@@ -1,6 +1,7 @@
 #include <QBuffer>
 #include "Desktop.h"
 #include "desktop/Report.h"
+#include "desktop/Info.h"
 #include "HealthMonitor.h"
 #include "ProfileSafety.h"
 #include "Mounted.h"
@@ -35,6 +36,7 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
             {u"error"_s,qint64(s.error)},{u"items"_s,qint64(s.items)},{u"watching"_s,s.watching}});
     facts.insert(u"shares"_s,shares);
     facts.insert(u"desktop"_s,desktop::report());
+    facts.insert(u"system"_s,desktop::basics());
     facts.insert(u"smb_library"_s,net::available(net::Kind::Smb));
     facts.insert(u"mounted_away"_s,int(mounted::awayRoots().size()));
     // 只导出允许的结构化字段，不处理可能包含用户输入、路径或插件输出的原始日志。

@@ -64,6 +64,9 @@ struct Item {
     QString programFile; // 清单里的程序名，用来分辨 Windows 程序
 #endif
     QString minWinShun; // empty: any
+#ifdef __linux__
+    std::optional<linuxfit::Fit> fit; // 清单的 linux 字段
+#endif
     QString url; // the package: an https address (a file when the list is one)
     QString sha256; // lower-case hex
     // The package's README, published beside the list (GitHub #304): an https

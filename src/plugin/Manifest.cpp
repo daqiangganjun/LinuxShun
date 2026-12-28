@@ -109,6 +109,11 @@ constexpr Named kPermissions[] = {
     {Permission::WinshunBackup, u"winshun:backup"},
     {Permission::SystemPower, u"system:power"},
     {Permission::SelectionRead, u"selection:read"},
+#ifdef __linux__
+    {Permission::InputKeyboard, u"input:keyboard"},
+    {Permission::InputPointer, u"input:pointer"},
+    {Permission::SystemInfo, u"system:info"},
+#endif
 };
 
 // Collects the first error; every check after it is skipped.
@@ -784,6 +789,13 @@ std::optional<Manifest> Manifest::parse(const QByteArray& json, QString* error)
     m.minWinShun = stringField(o, u"minWinShun"_s, u"顶层"_s, check);
     if (!m.minWinShun.isEmpty() && !kVersion.match(m.minWinShun).hasMatch())
         check.fail(u"minWinShun 要像 0.7.0 这样"_s);
+#ifdef __linux__
+    if (const QJsonValue value = o.value(u"linux"_s); !value.isUndefined()) {
+        QString why;
+        m.fit = linuxfit::parse(value, &why);
+        if (!m.fit) check.fail(why);
+    }
+#endif
     m.runtime = readRuntime(o.value(u"runtime"_s), check);
     m.permissions = readPermissions(o.value(u"permissions"_s), check);
 

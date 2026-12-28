@@ -204,6 +204,7 @@ public:
 #ifdef __linux__
     bool runnableOnly() const { return m_runnableOnly; }
     void setRunnableOnly(bool on);
+    Q_INVOKABLE QString linuxScope(const QString& id) const; // 适用范围标签
 #endif
     void setUpdates(PluginUpdates* updates); // the background updates hear each list fetched here
     bool active() const { return m_active; }

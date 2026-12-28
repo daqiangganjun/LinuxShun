@@ -354,7 +354,7 @@ TEXTS = [
     # qml/PluginGallerySection.qml
     ('qml/PluginGallerySection.qml', 'platform',
      'model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories)',
-     'model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories, [{ key: "linux", label: qsTr("能在 Linux 上用的") }])'),
+     'model: [{ key: "", label: qsTr("全部") }].concat(gallerySection.gallery.categories, [{ key: "linux", label: qsTr("当前桌面能用的") }])'),
 
     # qml/PluginsSection.qml
     ('qml/PluginsSection.qml', 'platform',

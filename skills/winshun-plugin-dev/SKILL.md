@@ -50,7 +50,7 @@ The id is `author.name` (lower-case letters, digits, dots, hyphens, underscores)
 Work in a folder of its own that holds only the plugin's files (everything in it is copied: no `.git`, virtual environments or build output). WinShun's `ws` command installs it; it needs "Allow AI assistants and the command line to connect" turned on in WinShun's Settings > AI assistants (exit code 4 says so).
 
 1. `ws plugin install <folder>`: puts the folder in place. A new plugin stays off.
-2. `ws plugin enable <id>`: the first time, WinShun shows the user what the plugin asks for, in its own window, and this command exits 1. Ask the user to confirm there; do not try to answer for them.
+2. `ws plugin enable <id>` (LinuxShun: read the listed interfaces, then add `--confirm`): the first time, WinShun shows the user what the plugin asks for, in its own window, and this command exits 1. Ask the user to confirm there; do not try to answer for them.
 3. The user types the keyword in WinShun's search box. You cannot type there yourself: say exactly what to type and what should appear.
 4. `ws plugin list --json`: the plugin's `state` (on, off, waiting, unusable), its program's `status` (ready, running, crashed...) and `error` (a bad manifest, a missing program, the last crash).
 5. `%LOCALAPPDATA%\WinShun\plugins.log`: the plugin's stderr, protocol errors and crashes. Read it after every failed try.

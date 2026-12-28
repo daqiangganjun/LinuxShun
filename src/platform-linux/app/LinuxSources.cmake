@@ -274,6 +274,30 @@ adapt("Accessible.role: Accessible.RadioButton" "Accessible.role: runnable ? Acc
 adapt("onClicked: gallerySection.gallery.category = modelData.key" "onClicked: if (runnable) gallerySection.gallery.runnableOnly = !gallerySection.gallery.runnableOnly\n                                   else gallerySection.gallery.category = modelData.key")
 save_qml()
 copy_source(qml/PluginGalleryEntry.qml)
+adapt("                    Item { // the gap before the tag" "                    Item {
+                        visible: scopeTag.visible
+                        width: 6
+                        height: 1
+                    }
+                    Tag {
+                        id: scopeTag
+                        objectName: \"pluginScope-\" + entry.pluginId
+                        anchors.verticalCenter: undefined
+                        y: Theme.snap((parent.height - height) / 2, entry.pixelRatio)
+                        visible: text.length > 0
+                        dpr: entry.pixelRatio
+                        // version 变了说明列表换过，重新取。
+                        text: entry.version.length > 0 ? entry.gallery.linuxScope(entry.pluginId) : \"\"
+                    }
+                    Item { // the gap before the tag")
+adapt("- (officialTag.visible ? 6 + officialTag.width : 0))" "- (officialTag.visible ? 6 + officialTag.width : 0) - (scopeTag.visible ? 6 + scopeTag.width : 0))")
+adapt("        Text { // not reviewed, or its interpreter is not installed here" "        PluginAccessTags {
+            width: parent.width
+            dpr: entry.pixelRatio
+            rows: entry.permissions
+        }
+
+        Text { // not reviewed, or its interpreter is not installed here")
 adapt("id: entry\n" "id: entry\n    required property PluginSettings bundledSettings\n    required property bool runnable\n    required property string supportNote\n")
 adapt("        Text { // not reviewed, or its interpreter is not installed here" "        Text { // 能不能在 Linux 上用
             objectName: \"pluginSupport-\" + entry.pluginId
@@ -348,12 +372,58 @@ adapt("text: section.note" [=[text: section.linuxUnavailable ? section.linuxReas
 save_qml()
 # 确认框里逐个勾选个人文件夹；内容多时能滚动，不超出窗口。
 copy_source(qml/PluginDialog.qml)
+adapt("model: dialog.listsPermissions ? (dialog.info.permissions ?? []) : []" "model: []")
+adapt("                        Repeater {\n                            model: []" "                        PluginAccessList {
+                            width: parent.width
+                            dpr: dialog.dpr
+                            rows: dialog.listsPermissions ? (dialog.info.permissions ?? []) : []
+                            newNames: dialog.info.newNames ?? []
+                            more: dialog.info.more === true
+                        }
+
+                        Repeater {
+                            model: []")
+adapt("                Text {\n                    visible: dialog.kind === \"install\"\n" "                Text {
+                    objectName: \"unofficialPlugin\"
+                    visible: dialog.listsPermissions && dialog.info.unofficial === true
+                    width: parent.width
+                    text: qsTr(\"非官方插件，未经 LinuxShun 审核\")
+                    color: Theme.caution
+                    font.pixelSize: Theme.fontCaption
+                    font.weight: Theme.fontStrong
+                    wrapMode: Text.Wrap
+                }
+
+                Text {
+                    visible: dialog.kind === \"install\"
+")
+adapt("text: dialog.kind === \"permissions\" ? qsTr(\"打开\")" "text: dialog.kind === \"permissions\" ? qsTr(\"启用\")")
 adapt("    property bool open: false\n" "    property bool open: false\n    property var openFolders: []\n")
 adapt("        info = details\n" "        info = details\n        openFolders = (details.folders ?? []).filter(f => f.chosen).map(f => f.key)\n")
 adapt("        close()\n        if (kind === \"permissions\")\n            plugins.confirmEnable(details.id)"
     "        close()\n        if (listsPermissions && (details.folders ?? []).length > 0)\n            plugins.chooseFolders(details.id, openFolders)\n        if (kind === \"permissions\")\n            plugins.confirmEnable(details.id)")
 adapt("height: dialog.info.unreviewed === true ? Math.min(content.implicitHeight + 48, dialog.height - 32) : content.implicitHeight + 48" "height: Math.min(content.implicitHeight + 48, dialog.height - 32)")
 adapt("visible: dialog.info.unreviewed === true && dialogScroll" "visible: dialogScroll")
+# 接口多时列表能滚动，按钮一直贴在底部。
+adapt("                Item {
+                    width: parent.width
+                    height: primary.implicitHeight
+" "                Item {
+                    id: actions
+                    objectName: \"pluginDialogActions\"
+                    width: parent.width
+                    height: primary.implicitHeight
+                    z: 1
+                    transform: Translate {
+                        y: Math.min(0, dialogScroll.contentY + dialogScroll.height - actions.y - actions.height)
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.topMargin: -12
+                        visible: actions.y + actions.height > dialogScroll.contentY + dialogScroll.height + 1
+                        color: Theme.menuBackground
+                    }
+")
 adapt("                Text { // the plugin design, §3.3: what is enforced and what is only said"
     "                PluginFolderChoices {
                     visible: dialog.listsPermissions && folders.length > 0
@@ -367,10 +437,52 @@ adapt("                Text { // the plugin design, §3.3: what is enforced and 
                 Text { // the plugin design, §3.3: what is enforced and what is only said")
 save_qml()
 list(APPEND qml_files "${CMAKE_CURRENT_SOURCE_DIR}/PluginFolderChoices.qml")
+list(APPEND qml_files "${CMAKE_CURRENT_SOURCE_DIR}/AdaptSystemSection.qml" "${CMAKE_CURRENT_SOURCE_DIR}/AdaptCapabilitiesSection.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/AdaptClientsSection.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PluginAccessTags.qml" "${CMAKE_CURRENT_SOURCE_DIR}/PluginAccessList.qml")
+copy_source(qml/Tag.qml)
+adapt("color: tag.green ? Qt.rgba" "color: tag.tone === \"danger\" ? Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, Theme.dark ? 0.18 : 0.08)
+           : tag.tone === \"caution\" ? Qt.rgba(Theme.caution.r, Theme.caution.g, Theme.caution.b, Theme.dark ? 0.16 : 0.10)
+           : tag.tone === \"quiet\" ? Theme.hover : tag.green ? Qt.rgba")
+adapt("color: tag.green ? Theme.success : Theme.accent" "color: tag.tone === \"danger\" ? Theme.danger : tag.tone === \"caution\" ? Theme.caution
+               : tag.tone === \"quiet\" ? Theme.subtext : tag.green ? Theme.success : Theme.accent")
+save_qml()
 copy_source(qml/PluginTile.qml)
 adapt("(p.enforced ? \"\" : qsTr(\"（仅声明）\"))" "(p.enforced ? \"\" : p.tag ? \"（\" + p.tag + \"）\" : qsTr(\"（仅声明）\"))")
+adapt("                    Tag {\n                        id: bundledTag" "                    Tag {
+                        id: scopeTag
+                        objectName: \"pluginScope\"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: text.length > 0
+                        dpr: tile.dpr
+                        text: tile.plugins.linuxScope(tile.pluginId)
+                    }
+                    Tag {
+                        id: bundledTag")
+adapt("- (officialTag.visible ? officialTag.width + 6 : 0)\n" "- (officialTag.visible ? officialTag.width + 6 : 0) - (scopeTag.visible ? scopeTag.width + 6 : 0)\n")
+adapt("        Flow { // its first keywords" "        PluginAccessTags {
+            width: parent.width
+            dpr: tile.dpr
+            rows: tile.permissions
+        }
+
+        Flow { // its first keywords")
 save_qml()
 copy_source(qml/PluginCard.qml)
+adapt("                    Tag { // 随包: it came with Win顺" "                    Tag {
+                        id: scopeTag
+                        objectName: \"pluginScope\"
+                        visible: text.length > 0
+                        text: card.plugins.linuxScope(card.pluginId)
+                    }
+                    Tag { // 随包: it came with Win顺")
+adapt("- (officialTag.visible ? officialTag.width + 8 : 0)\n" "- (officialTag.visible ? officialTag.width + 8 : 0) - (scopeTag.visible ? scopeTag.width + 8 : 0)\n")
+adapt("                Column { // where it stands" "                PluginAccessTags {
+                    width: parent.width
+                    dpr: card.dpr
+                    rows: card.permissions
+                }
+                Column { // where it stands")
 adapt("(p.enforced ? \"\" : qsTr(\"（仅声明）\"))" "(p.enforced ? \"\" : p.tag ? \"（\" + p.tag + \"）\" : qsTr(\"（仅声明）\"))")
 adapt("id: settingControl\n" "id: settingControl\n                            objectName: \"pluginControl-\" + card.pluginId + \"/\" + settingRow.modelData.key\n                            enabled: !settingRow.modelData.disabled\n")
 # 收回已经开放的文件夹。
@@ -390,7 +502,28 @@ copy_source(qml/PreviewWindow.qml)
 adapt("property QuickLook quickLook: null" "property var quickLook: null")
 save_qml()
 copy_source(qml/HealthPage.qml)
-adapt("healthPage.monitor.watching: healthPage.shown" "target: healthPage.monitor\n        property: \"watching\"\n        value: healthPage.shown")
+adapt("healthPage.monitor.watching: healthPage.shown" "target: healthPage.monitor\n        property: \"watching\"\n        value: healthPage.shown && healthPage.currentTab === 0")
+# 第二个子标签“软件适配状况”。
+adapt("import LinuxShun\n" "import LinuxShun\nimport LinuxShun.Desktop 1.0\n")
+adapt("    // ---- 现在 ----" "    Binding {
+        target: Adaptation
+        property: \"watching\"
+        value: healthPage.shown && healthPage.currentTab === 1
+    }
+    AdaptSystemSection {
+        page: healthPage.pageIndex
+        width: parent.width
+    }
+    AdaptCapabilitiesSection {
+        page: healthPage.pageIndex
+        width: parent.width
+    }
+    AdaptClientsSection {
+        page: healthPage.pageIndex
+        width: parent.width
+    }
+
+    // ---- 现在 ----")
 save_qml()
 copy_source(qml/GleaningPage.qml)
 adapt("        updater.fetchUserCounts();" "")

@@ -57,7 +57,7 @@ target_compile_definitions(tst_plugin PRIVATE WINSHUN_PLUGIN_FAKE="$<TARGET_FILE
     WINSHUN_TEST_PLUGINS="${renamed}/tests/plugins" WINSHUN_SOURCE_PLUGINS="${renamed}/plugins" WINSHUN_TEST_DATA="${renamed}/tests/data")
 add_dependencies(tst_plugin plugin_fake)
 plugin_suite(tst_pluginupdates ${app}/PluginUpdates.cpp IniWrites.cpp)
-plugin_suite(tst_plugincommands ${app}/PluginCommands.cpp ${app}/PluginUpdates.cpp IniWrites.cpp)
+plugin_suite(tst_plugincommands ${app}/PluginCommands.cpp ${app}/PluginUpdates.cpp IniWrites.cpp ${port}/access/Registry.cpp)
 plugin_suite(tst_pluginreadme ${app}/PluginReadme.cpp)
 # 宿主代画的窗口用整个应用的界面，直接链接它除 main 以外的目标文件。
 plugin_suite(tst_pluginui "$<FILTER:$<TARGET_OBJECTS:linuxshun>,EXCLUDE,/app/main\\.cpp\\.o$>")

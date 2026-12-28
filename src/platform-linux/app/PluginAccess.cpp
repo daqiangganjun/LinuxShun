@@ -1,4 +1,6 @@
 #include "PluginSettings.h"
+#include "../access/Registry.h"
+#include <algorithm>
 #include "../sandbox/Access.h"
 #include "../sandbox/Backends.h"
 #include "../sandbox/Packages.h"
@@ -18,15 +20,23 @@ QVariantList PluginSettings::isolatedRows(const plugin::Manifest& m) const
 {
     using P = plugin::Permission;
     QVariantList rows;
+    // 沙箱本身的几行。
     const auto row = [&](const char* name, const QString& text, bool enforced, const QString& note = {}) {
         rows.push_back(QVariantMap {{u"name"_s, QString::fromLatin1(name)}, {u"text"_s, text}, {u"enforced"_s, enforced}, {u"note"_s, note},
             {u"tag"_s, tr("不限制")}}); // 没打勾时显示
+    };
+    // 请求的接口：说法取自登记表，这里只写沙箱实际怎么限制。
+    const auto asked = [&](P permission, bool enforced, const QString& note = {}) {
+        auto one = access::row(permission, enforced, note);
+        one.insert(u"tag"_s, tr("不限制"));
+        rows.push_back(one);
     };
     const auto& p = m.permissions;
     const auto* entry = m_host ? m_host->catalog().find(m.id) : nullptr;
     if (!m.runtime) {
         row("", tr("不运行自己的程序，只按清单打开网址、文件夹或搜索。"), true);
-        if (p.has(P::Processes)) row("processes", permissionText(P::Processes), true, tr("清单里写明的程序会在沙箱外启动"));
+        for (const access::Access& one : access::table())
+            if (p.has(one.permission)) asked(one.permission, true, one.permission == P::Processes ? tr("清单里写明的程序会在沙箱外启动") : QString());
         return rows;
     }
     const bool here = entry && entry->source == plugin::Entry::Source::User;
@@ -41,31 +51,62 @@ QVariantList PluginSettings::isolatedRows(const plugin::Manifest& m) const
         if (wanted && !wanted->isEmpty())
             row("", tr("从 pypi.org 下载 Python 包：%1").arg(wanted->join(u"、"_s)), true, tr("只装进它自己的文件夹，安装时也在沙箱里"));
     }
-    if (p.has(P::Network)) row("network", permissionText(P::Network), false, tr("也能访问本机和局域网里的服务、收发 UDP，看到这台电脑的网卡和地址。看不到其他程序的网络连接"));
+    if (p.has(P::Network)) asked(P::Network, false, tr("也能访问本机和局域网里的服务、收发 UDP，看到这台电脑的网卡和地址。看不到其他程序的网络连接"));
     if (p.has(P::NetworkListen)) {
         const auto ports = sandbox::portsOf(p);
         const bool strict = !ports.anyTcp && !ports.udp && !p.has(P::Network);
-        row("network:listen", p.listens.isEmpty() ? permissionText(P::NetworkListen) : tr("在局域网上开端口，让别的设备连进来：%1").arg(p.listens.join(u"、"_s)), strict,
-            strict ? tr("不能主动向外连接。声明以外的端口只能由系统随机分配")
-                : ports.anyTcp ? tr("没有写明端口，能用任何端口，也能用 UDP 向外发送") : tr("声明以外的 TCP 端口只能由系统随机分配。UDP 端口不受限制，也能向外发送"));
+        QString note = strict ? tr("不能主动向外连接。声明以外的端口只能由系统随机分配")
+            : ports.anyTcp ? tr("没有写明端口，能用任何端口，也能用 UDP 向外发送") : tr("声明以外的 TCP 端口只能由系统随机分配。UDP 端口不受限制，也能向外发送");
+        if (!p.listens.isEmpty()) note = tr("在局域网上开端口，让别的设备连进来：%1").arg(p.listens.join(u"、"_s)) + u"。"_s + note;
+        asked(P::NetworkListen, strict, note);
     }
     if (p.has(P::FilesRead) || p.has(P::FilesWrite)) {
-        const auto access = sandbox::accessFor(m, m_editor ? plainSettings(m.id) : QJsonObject(), m_dataRoot);
+        const auto granted = sandbox::accessFor(m, m_editor ? plainSettings(m.id) : QJsonObject(), m_dataRoot);
         QStringList open;
-        for (const auto& grant : access.grants) open.append(grant.write ? tr("%1（可读写）").arg(grant.path) : tr("%1（只读）").arg(grant.path));
-        for (const auto& [path, why] : access.refused) open.append(tr("%1 没有开放：%2").arg(path, why));
+        for (const auto& grant : granted.grants) open.append(grant.write ? tr("%1（可读写）").arg(grant.path) : tr("%1（只读）").arg(grant.path));
+        for (const auto& [path, why] : granted.refused) open.append(tr("%1 没有开放：%2").arg(path, why));
         const auto note = open.isEmpty() ? tr("在插件卡片上选文件夹后，只开放选中的位置") : open.join(u"；"_s);
-        row(p.has(P::FilesWrite) ? "files:write" : "files:read", permissionText(p.has(P::FilesWrite) ? P::FilesWrite : P::FilesRead), true, note);
+        asked(p.has(P::FilesWrite) ? P::FilesWrite : P::FilesRead, true, note);
     }
-    if (p.has(P::Ui)) row("ui", tr("打开自己的窗口"), true, tr("窗口由 LinuxShun 代为绘制。插件自己画的窗口显示不出来，也看不到其他窗口"));
-    if (p.has(P::ClipboardRead)) row("clipboard:read", permissionText(P::ClipboardRead), true, tr("只能向 LinuxShun 要剪贴板历史，不能自己监听"));
-    if (p.has(P::ClipboardWrite)) row("clipboard:write", permissionText(P::ClipboardWrite), true, tr("由 LinuxShun 代写"));
-    if (p.has(P::Processes)) row("processes", permissionText(P::Processes), true, tr("它的子进程也在沙箱里。还可以让 LinuxShun 打开系统里安装的程序"));
-    for (const auto what : {P::WinshunSearch, P::WinshunOpen, P::WinshunHistory, P::WinshunContent, P::WinshunBackup, P::SelectionRead, P::SystemPower})
-        if (p.has(what)) row(plugin::permissionName(what).toLatin1().constData(), permissionText(what), true);
-    if (p.has(P::Notifications)) row("notifications", permissionText(P::Notifications), true, tr("经 Win顺 弹出，每 2 秒最多一条"));
-    if (p.has(P::SystemSettings)) row("system:settings", permissionText(P::SystemSettings), true, tr("沙箱里没有系统设置接口，这项用不了"));
+    for (const access::Access& one : access::table()) {
+        const P what = one.permission;
+        if (!p.has(what) || what == P::Network || what == P::NetworkListen || what == P::FilesRead || what == P::FilesWrite) continue;
+        const QString note = what == P::Ui ? tr("窗口由 LinuxShun 代为绘制。插件自己画的窗口显示不出来，也看不到其他窗口")
+            : what == P::ClipboardRead ? tr("只能向 LinuxShun 要剪贴板历史，不能自己监听")
+            : what == P::ClipboardWrite ? tr("由 LinuxShun 代写")
+            : what == P::Processes ? tr("它的子进程也在沙箱里。还可以让 LinuxShun 打开系统里安装的程序")
+            : what == P::Notifications ? tr("经 Win顺 弹出，每 2 秒最多一条")
+            : what == P::SystemSettings ? tr("沙箱里没有系统设置接口，这项用不了") : QString();
+        asked(what, true, note);
+    }
     return rows;
+}
+
+// 官方插件不在沙箱里运行：只有经 LinuxShun 代办的接口拦得住，其余如实写“仅声明”。
+QVariantList PluginSettings::trustedRows(const plugin::Manifest& m) const
+{
+    using P = plugin::Permission;
+    QVariantList rows {QVariantMap {{u"name"_s, QString()}, {u"enforced"_s, true}, {u"note"_s, QString()},
+        {u"text"_s, m.runtime ? tr("以当前用户身份运行，不提升权限。") : tr("不运行自己的程序，只按清单打开网址、文件夹或搜索。")}}};
+    const auto& p = m.permissions;
+    for (const access::Access& one : access::table()) {
+        if (!p.has(one.permission)) continue;
+        const QString note = one.permission == P::FilesRead && !p.readPaths.isEmpty() ? tr("读这些文件：%1").arg(p.readPaths.join(u"、"_s))
+            : one.permission == P::NetworkListen && !p.listens.isEmpty() ? tr("在局域网上开端口，让别的设备连进来：%1").arg(p.listens.join(u"、"_s))
+            : QString();
+        rows.push_back(access::row(one.permission, one.hosted, note));
+    }
+    return rows;
+}
+
+void PluginSettings::dangerousFirst(QVariantList& rows)
+{
+    // 沙箱说明那几行没有级别，留在最前。
+    const auto rank = [](const QVariant& value) {
+        const QString level = value.toMap().value(u"level"_s).toString();
+        return level.isEmpty() ? 0 : level == u"dangerous" ? 1 : level == u"sensitive" ? 2 : 3;
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const QVariant& a, const QVariant& b) { return rank(a) < rank(b); });
 }
 
 // 用户设过的值，不含清单的默认值。
@@ -88,7 +129,7 @@ void PluginSettings::askToEnable(const plugin::Entry& entry)
     const auto confirmed = config ? config->confirmed : QStringList();
     emit confirmationNeeded({{u"id"_s, entry.id}, {u"name"_s, entry.manifest->name.pick(m_locale)}, {u"version"_s, entry.manifest->version},
         {u"author"_s, entry.manifest->author}, {u"homepage"_s, entry.manifest->homepage}, {u"source"_s, tr("你的插件文件夹")},
-        {u"permissions"_s, permissionRows(entry.id)}, {u"more"_s, false},
+        {u"permissions"_s, permissionRows(entry.id)}, {u"more"_s, false}, {u"unofficial"_s, !entry.trusted()},
         {u"newNames"_s, plugin::install::unconfirmed(*entry.manifest, confirmed)}, {u"folders"_s, folderChoices(*entry.manifest)}});
 }
 

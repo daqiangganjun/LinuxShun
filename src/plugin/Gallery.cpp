@@ -242,6 +242,10 @@ std::optional<Index> parse(const QByteArray& json, const QString& source, QStrin
             continue;
         }
         item.minWinShun = o.value(u"minWinShun"_s).toString();
+#ifdef __linux__
+        if (const QJsonValue value = o.value(u"linux"_s); !value.isUndefined())
+            item.fit = linuxfit::parse(value, nullptr); // 写错的不拦列表，安装时清单检查会说明
+#endif
         item.bundled = o.value(u"bundled"_s).toBool();
         // Shown, never run: still only over https and only with a hash to hold it to.
         const QString readme = o.value(u"readme"_s).toString();

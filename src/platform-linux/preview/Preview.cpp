@@ -7,6 +7,7 @@
 #include "Launcher.h"
 #include "Session.h"
 #include "PreviewSearch.h"
+#include "PreviewAdaptation.h"
 #include "NameSearch.h"
 #include "Phosphor.h"
 #include "Placement.h"
@@ -273,6 +274,8 @@ int main(int argc, char** argv)
         return failure(18, "Output directory does not match its canonical path");
     if (option == u"--preview-actions")
         return list({}, true);
+    if (option == u"--preview-adaptation")
+        return previewAdaptation(output.filePath(u"adaptation.png"_s));
     if (option == u"--preview-settings")
         return settings(output.filePath(u"settings.png"_s));
     if (option == u"--preview-clipboard" || option == u"--preview-search")
