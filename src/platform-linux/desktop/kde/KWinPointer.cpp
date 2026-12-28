@@ -41,7 +41,7 @@ public:
     Support support() const override
     {
         if (!m_present) return {State::Unsupported, "no-kwin", u"当前桌面不向程序提供指针位置。"_s};
-        if (m_failed) return {State::Failed, "script-failed", u"KWin 指针跟踪脚本启动失败。请检查脚本接口与运行目录权限。"_s};
+        if (m_failed) return {State::Failed, "script-failed", u"指针跟踪脚本启动失败。请检查脚本接口与运行目录权限。"_s};
         return {State::Ready, "ok", {}};
     }
     void track(QObject* user, bool on) override

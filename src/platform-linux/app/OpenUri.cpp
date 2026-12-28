@@ -11,12 +11,18 @@ using namespace Qt::StringLiterals;
 namespace ws::opening {
 const char* const privateKeys[] = {"QT_QUICK_CONTROLS_STYLE", "QT_QUICK_BACKEND", "QSG_RHI_BACKEND",
     "LINUXSHUN_APP_TEST", "LINUXSHUN_UPDATE_FEED", "LINUXSHUN_PREVIEW", "WS_PLUGIN_DIR", "WS_DATA_DIR",
-    "WS_COMPONENTS_DIR", "WS_APP_DIR", "WS_LOCALE", "WS_THEME", "LINUXSHUN_BACKEND", "LINUXSHUN_DESKTOP", nullptr};
+    "WS_COMPONENTS_DIR", "WS_APP_DIR", "WS_LOCALE", "WS_THEME", "LINUXSHUN_BACKEND", "LINUXSHUN_DESKTOP", "LINUXSHUN_PROFILE_DIR", nullptr};
 GAppLaunchContext* launchContext()
 {
     auto* ctx = g_app_launch_context_new();
     for (auto* key = privateKeys; *key; ++key) g_app_launch_context_unsetenv(ctx, *key);
     return ctx;
+}
+QProcessEnvironment cleanEnvironment()
+{
+    auto env = QProcessEnvironment::systemEnvironment();
+    for (auto* key = privateKeys; *key; ++key) env.remove(QString::fromLatin1(*key));
+    return env;
 }
 QByteArray fileUri(const QByteArray& path)
 {

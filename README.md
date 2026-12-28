@@ -6,7 +6,7 @@ LinuxShun fork 自 [WinShun](https://github.com/LingCore/WinShun)（作者 LingC
 
 <a id="english"></a>
 
-**English** · LinuxShun is an unofficial Linux fork of [WinShun](https://github.com/LingCore/WinShun) by LingCore (MIT License), maintained by daqiangganjun. Thanks to the original author. Press Ctrl twice to search files, text inside files, apps, settings and clipboard history. The target is Ubuntu / Kubuntu 26.04 with KDE Plasma on Wayland; GNOME on Wayland has basic support (bind a system shortcut to `linuxshun --toggle`; double-tap Ctrl and clipboard history are unavailable there). Mouse gestures ask for administrator permission once per login, or only once if you turn on "Remember authorization" (off by default; other programs running as you can then read that mouse too). No release has been published yet.
+**English** · LinuxShun is an unofficial Linux fork of [WinShun](https://github.com/LingCore/WinShun) by LingCore (MIT License), maintained by daqiangganjun. Thanks to the original author. Press Ctrl twice to search files, text inside files, apps, settings and clipboard history. AppImages and executables found there run directly (asking first when they are not yet executable). The target is Ubuntu / Kubuntu 26.04 with KDE Plasma on Wayland; GNOME on Wayland has basic support (bind a system shortcut to `linuxshun --toggle`; double-tap Ctrl and clipboard history are unavailable there). Mouse gestures ask for administrator permission once per login, or only once if you turn on "Remember authorization" (off by default; other programs running as you can then read that mouse too). No release has been published yet.
 
 项目主页与问题反馈：<https://github.com/daqiangganjun/LinuxShun>。LinuxShun 不接收捐赠。
 
@@ -51,6 +51,7 @@ sudo apt remove linuxshun
 - **应用和系统设置**：应用启动器里的应用和 KDE 系统设置页。
 - **剪贴板历史**：文字、图片和文件，可用 `Meta+V` 打开，并粘贴回原窗口。
 - **截图**：标注、贴图、长截图、录屏、文字识别和翻译。
+- **运行程序文件**：搜到的 AppImage 和可执行程序直接打开，缺运行权限时先问一句。
 - **插件**：计算换算、系统开关、结束进程、鼠标手势、局域网传输等。
 - **命令行和 AI 助手**：`ws` 命令和 MCP 服务。
 - 四套界面风格，浅色和深色；设置备份和同步。
@@ -87,7 +88,7 @@ Wayland 不让程序直接模拟按键、鼠标或读别的窗口，需要时由
 | 剪贴板粘贴回原窗口、手势里的按键动作 | KDE 的授权窗口标题是“远程控制”，只在本机模拟按键，不会让别人连进来 | 只复制到剪贴板，自己按 `Ctrl+V`；按键类手势不执行 |
 | 手势里的单击和滚轮 | 同上，单独授权鼠标 | 鼠标类动作不执行 |
 | 鼠标手势读取你选的鼠标 | 每次登录授权一次；手势设置里打开“记住授权”后只需授权一次（默认关；本机以你身份运行的其他程序也因此能读取这只鼠标） | 手势不工作 |
-| 读取 Dolphin 选中项和文件对话框 | 在设置里打开后启用 KDE 辅助功能 | 不能用快捷键预览选中项和 `Ctrl+G` |
+| 读取选中项和文件对话框 | 在设置里打开后启用 KDE 辅助功能 | 不能用快捷键预览选中项和 `Ctrl+G` |
 | 保存插件和备份密码 | 系统密码保管服务（KDE 钱包等） | 密码不保存 |
 
 程序以普通用户身份运行，不上传文件或剪贴板内容。更新检查和插件库只访问 GitHub。

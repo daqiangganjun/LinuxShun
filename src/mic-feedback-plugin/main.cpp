@@ -135,12 +135,12 @@ protected:
 #ifdef _WIN32
                 + (zh ? "系统端已静音，请在 Windows 声音设置或硬件开关中取消静音"
 #else
-                + (zh ? (ws::linuxtexts::native("windows") ? "系统端已静音，请在 KDE 音频设置或硬件开关中取消静音" : "系统端已静音，请在系统声音设置或硬件开关中取消静音")
+                + (zh ? "系统端已静音，请在系统声音设置或硬件开关中取消静音"
 #endif
 #ifdef _WIN32
                       : "Muted at the Windows endpoint; unmute in Windows Sound settings or on the mic");
 #else
-                      : (ws::linuxtexts::native("windows") ? "Muted at the PipeWire endpoint; unmute in KDE Audio settings or on the mic" : "Muted at the PipeWire endpoint; unmute in Sound settings or on the mic"));
+                      : "Muted at the PipeWire endpoint; unmute in Sound settings or on the mic");
 #endif
             icon = kMicOffIcon;
             break;
@@ -155,12 +155,12 @@ protected:
 #ifdef _WIN32
             subtitle = zh ? "请检查麦克风是否插好、蓝牙是否连接，或在 Windows 声音设置中启用输入设备"
 #else
-            subtitle = zh ? (ws::linuxtexts::native("windows") ? "请检查麦克风是否插好、蓝牙是否连接，或在 KDE 音频设置中启用输入设备" : "请检查麦克风是否插好、蓝牙是否连接，或在系统声音设置中启用输入设备")
+            subtitle = zh ? "请检查麦克风是否插好、蓝牙是否连接，或在系统声音设置中启用输入设备"
 #endif
 #ifdef _WIN32
                           : "Check your microphone connection or enable an input device in Windows Sound settings";
 #else
-                          : (ws::linuxtexts::native("windows") ? "Check your microphone connection or enable an input device in KDE Audio settings" : "Check your microphone connection or enable an input device in Sound settings");
+                          : "Check your microphone connection or enable an input device in Sound settings";
 #endif
             icon = kProblemIcon;
             break;
@@ -180,12 +180,12 @@ protected:
 #ifdef _WIN32
             subtitle = zh ? "请到 Windows 设置 › 隐私和安全性 › 麦克风 中允许桌面应用访问麦克风"
 #else
-            subtitle = zh ? (ws::linuxtexts::native("windows") ? "请到 KDE 系统设置 › 应用程序权限 中允许桌面应用访问麦克风" : "请在系统设置的隐私或应用权限中允许访问麦克风")
+            subtitle = zh ? "请在系统设置的隐私或应用权限中允许访问麦克风"
 #endif
 #ifdef _WIN32
                           : "Enable desktop app microphone access in Windows Settings › Privacy & security › Microphone";
 #else
-                          : (ws::linuxtexts::native("windows") ? "Enable desktop app microphone access in KDE System Settings › Application Permissions" : "Allow microphone access in the privacy or application permission settings");
+                          : "Allow microphone access in the privacy or application permission settings";
 #endif
             icon = kProblemIcon;
             break;
@@ -196,7 +196,7 @@ protected:
 #ifdef _WIN32
                       : "Close the app using exclusive mode or disable exclusive mode in Windows Sound properties");
 #else
-                      : (ws::linuxtexts::native("windows") ? "Close the app using exclusive mode or disable exclusive mode in KDE Audio properties" : "Close the app using exclusive mode or disable exclusive mode in the sound properties"));
+                      : "Close the app using exclusive mode or disable exclusive mode in the sound properties");
 #endif
             icon = kProblemIcon;
             break;
@@ -490,7 +490,7 @@ private:
 #ifdef _WIN32
                 zh ? "请检查麦克风连接或 Windows 声音设置" : "Check microphone connections or Windows Sound settings");
 #else
-                zh ? (ws::linuxtexts::native("windows") ? "请检查麦克风连接或 KDE 音频设置" : "请检查麦克风连接或系统声音设置") : (ws::linuxtexts::native("windows") ? "Check microphone connections or KDE Audio settings" : "Check microphone connections or Sound settings"));
+                zh ? "请检查麦克风连接或系统声音设置" : "Check microphone connections or Sound settings");
 #endif
             none.icon = kProblemIcon;
             none.valid = false;
@@ -612,7 +612,7 @@ private:
 #ifdef _WIN32
             text = zh ? "无麦克风访问权限：请在 Windows 隐私设置中允许桌面应用使用麦克风"
 #else
-            text = zh ? (ws::linuxtexts::native("windows") ? "无麦克风访问权限：请在 KDE 应用程序权限中允许桌面应用使用麦克风" : "无麦克风访问权限：请在系统的应用权限设置中允许使用麦克风")
+            text = zh ? "无麦克风访问权限：请在系统的应用权限设置中允许使用麦克风"
 #endif
 #ifdef _WIN32
                       : "Microphone access denied: allow desktop apps in Windows Privacy settings";

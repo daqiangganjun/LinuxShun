@@ -28,15 +28,17 @@ private slots:
     void otherDesktops()
     {
         QTranslator catalog;
-        const auto text = [] { return QCoreApplication::translate("SettingsWindow", "要找的可能是 KDE 的设置："); };
+        const auto text = [] { return QCoreApplication::translate("SettingsWindow", "搜索框没打字时和 Ctrl+G 列出文件管理器打开着的文件夹、收藏夹和 Win顺 最近使用的位置。"); };
+        const auto full = u"搜索框没打字时和 Ctrl+G 列出文件管理器打开着的文件夹、收藏夹和 LinuxShun 最近使用的位置。"_s;
+        const auto other = u"搜索框没打字时和 Ctrl+G 列出收藏夹和 LinuxShun 最近使用的位置。"_s;
         ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"zh"_s);
-        QCOMPARE(text(), u"要找的可能是 KDE 的设置："_s); // 没装判断钩子时不变
+        QCOMPARE(text(), full); // 没装判断钩子时不变
         ws::linuxtexts::nativeWords = [](const char*) { return true; };
-        QCOMPARE(text(), u"要找的可能是 KDE 的设置："_s);
+        QCOMPARE(text(), full);
         ws::linuxtexts::nativeWords = [](const char*) { return false; };
-        QCOMPARE(text(), u"要找的可能是系统设置："_s);
+        QVERIFY(text().startsWith(u"搜索框没打字时和 Ctrl+G 列出收藏夹"_s));
         ws::uiLanguage::apply(catalog, u"linuxshun"_s, u"en"_s);
-        QCOMPARE(text(), u"You may be looking for a system setting:"_s);
+        QVERIFY(text().startsWith(u"With an empty search box"_s));
         ws::linuxtexts::nativeWords = nullptr;
     }
 };

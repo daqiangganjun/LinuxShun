@@ -2657,7 +2657,7 @@ void Clipboard::pasteDirect(qint64 id, HWND target)
     const HWND window = paste::usableTarget(target);
 #ifdef __linux__
     if (!window || !paste::isForeground(window))
-        emit quickPasteFailed(tr("无法确认当前窗口，请检查 KDE 窗口管理权限后重试。"));
+        emit quickPasteFailed(tr("无法确认当前窗口，当前桌面可能没有提供窗口列表。"));
 #endif
     if (!window || !paste::isForeground(window))
         return;
@@ -2687,7 +2687,7 @@ void Clipboard::pastePlainNow(HWND target)
     const HWND window = paste::usableTarget(target);
 #ifdef __linux__
     if (!window || !paste::isForeground(window))
-        emit quickPasteFailed(tr("无法确认当前窗口，请检查 KDE 窗口管理权限后重试。"));
+        emit quickPasteFailed(tr("无法确认当前窗口，当前桌面可能没有提供窗口列表。"));
 #endif
     if (!window || !paste::isForeground(window))
         return;

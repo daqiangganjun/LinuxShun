@@ -40,13 +40,13 @@ QString SettingsEditor::clipboardDoubleTapProblem() const
 {
     if (m_settings.clipboardDoubleTap.isEmpty()) return {};
     if (m_settings.clipboardTapKey().isEmpty()) return tr("这个键已经在快捷键页使用，请换一个。");
-    if (tapkey::family(m_settings.clipboardDoubleTap).isEmpty()) return tr("KDE 支持双击 Ctrl、Alt 或 Shift。");
+    if (tapkey::family(m_settings.clipboardDoubleTap).isEmpty()) return tr("只支持双击 Ctrl、Alt 或 Shift。");
     return {};
 }
 QString SettingsEditor::recordClipboardDoubleTap(int key, int)
 {
     const auto name=key==Qt::Key_Control ? u"ctrl"_s : key==Qt::Key_Alt ? u"alt"_s : key==Qt::Key_Shift ? u"shift"_s : QString();
-    if (name.isEmpty()) return tr("KDE 支持双击 Ctrl、Alt 或 Shift。");
+    if (name.isEmpty()) return tr("只支持双击 Ctrl、Alt 或 Shift。");
     if (m_settings.doubleCtrl && name==m_settings.doubleTapKey) return tr("这个键已经在快捷键页使用，请换一个。");
     setClipboardDoubleTap(name);
     return {};

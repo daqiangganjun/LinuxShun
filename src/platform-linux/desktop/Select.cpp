@@ -28,7 +28,7 @@ Support unknownBackend(const QByteArray& name)
 }
 Support notMigrated()
 {
-    return {State::Unsupported, "not-migrated", u"尚未接到接口上，当前仍由原有的 KDE 代码直接实现。"_s};
+    return {State::Unsupported, "not-migrated", u"尚未接到接口上，当前仍由原有代码直接实现。"_s};
 }
 std::recursive_mutex& mutex()
 {

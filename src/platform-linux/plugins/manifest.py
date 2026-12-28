@@ -27,9 +27,9 @@ def replace(old, new):
 
 
 if plugin == 'linuxshun.topmost':
-    replace('Win顺 以管理员身份运行时，管理员窗口也能置顶', '需要 KDE Plasma Wayland 会话')
+    replace('Win顺 以管理员身份运行时，管理员窗口也能置顶', '需要支持窗口置顶的 Wayland 桌面')
     replace('With LinuxShun running as administrator, administrator windows can be kept on top too',
-            'Requires KDE Plasma on Wayland')
+            'Requires a Wayland desktop that can keep windows on top')
     # 原版默认 Win+Ctrl+T 在 Plasma 上是数位板的“启用/禁用触控工具”。
     settings['hotkey']['default'] = 'Win+Ctrl+O'
 elif plugin == 'linuxshun.gestures':
@@ -51,7 +51,8 @@ elif plugin == 'linuxshun.switches':
                                            'Percentage step for Alt+Left or Alt+Right on the volume row')
     replace('资源管理器选项，', 'Dolphin 隐藏文件显示，')
     replace('Explorer options and', 'hidden files in Dolphin and')
-    replace('Windows', 'Plasma')
+    replace('按 Windows 的设置', '按系统的电源设置')
+    replace('as Windows has it', 'as the power settings say')
 elif plugin == 'linuxshun.kill':
     settings['showSystem']['hint'] = label('只列出当前用户的后台服务，保护桌面会话必需的进程',
         'Include background services of the current user. Essential session processes are protected')
@@ -75,7 +76,7 @@ elif plugin == 'linuxshun.expander':
         settings[key]['disabled'] = True
         settings[key]['hint'] = label('Wayland 下不监听其他窗口输入，无法检测空格、标点或即时触发',
             'Wayland does not expose typing in other windows. Instant and delimiter triggers are unavailable')
-    settings['exclude']['hint'] = label('由宿主自动粘贴时排除这些程序。用分号隔开，例如 code;konsole。手动复制不受影响',
+    settings['exclude']['hint'] = label('由宿主自动粘贴时排除这些程序。用分号隔开，例如 code;kitty。手动复制不受影响',
         'Exclude these programs from host auto-paste, e.g. code;konsole. Manual copy is unaffected')
 elif plugin == 'linuxshun.go':
     commands['code']['run']['program'] = 'code'

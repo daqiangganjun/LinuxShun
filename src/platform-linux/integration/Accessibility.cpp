@@ -91,7 +91,7 @@ bool Accessibility::fail(const char* stage)
 {
     qWarning("Accessibility integration failed at %s",stage);
     diagnostics::record(u"desktop-accessibility"_s,{{u"stage"_s,QString::fromLatin1(stage)}});
-    message=tr("请检查 KDE 辅助功能服务和设置目录写入权限，再重试。");
+    message=tr("请检查辅助功能服务和设置目录写入权限，再重试。");
     emit changed();
     return false;
 }

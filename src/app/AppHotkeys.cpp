@@ -385,7 +385,7 @@ void App::applyHotkey()
     const bool bound = winv::reconcile(*m_desktop, m_settings.clipboardWinV, [this]{ toggleClipboard(steadyMs(),u"Win+V"_s); });
     if (!bound && m_winVState != u"failed") {
         qWarning("KGlobalAccel Meta+V ownership check failed");
-        m_messages->showNotification(tr("剪贴板历史"), tr("无法接管或恢复 Win+V，请检查 KDE 系统设置中的快捷键冲突。"));
+        m_messages->showNotification(tr("剪贴板历史"), tr("无法接管或恢复 Win+V，请检查系统设置中的快捷键冲突。"));
     }
     m_winVState = !bound ? u"failed"_s : m_settings.clipboardWinV ? u"on"_s : u"off"_s;
     if (m_winVState == u"on") m_clipboardShortcut = u"Win+V"_s;

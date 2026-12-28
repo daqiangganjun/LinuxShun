@@ -16,8 +16,9 @@ public:
     void geometry(CaptureScreen*, QQuickWindow*);
     void begin();
     void show(QQuickWindow*, CaptureScreen*);
-    void withdraw();
+    void withdraw(std::optional<CaptureSession::Action> = {}); // 给了动作且它不再取屏时淡出
     void topologyChanged();
+    bool isFading(QQuickWindow* window) const { return fading.contains(window); }
     void movePointer(QPoint);
     bool cancelPending();
     bool deferQuick(Capture::QuickPurpose);
@@ -46,6 +47,9 @@ private slots:
     void lockChanged(bool);
 private:
     void focus(int);
+    void dismissFading();
+    QList<QPointer<QQuickWindow>> fading;
+    quint64 fadeTurn = 0;
     void check();
     void abort();
     Capture& c;

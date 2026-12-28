@@ -99,7 +99,7 @@ void GestureEditor::setRemember(bool on)
         job->deleteLater();
         m_rememberBusy=false;
         if (code==126 || code==127) m_rememberNote=on
-            ?tr("没有获得管理员授权，授权没有记住。请确认 KDE 授权代理正在运行后重试。")
+            ?tr("没有获得管理员授权，授权没有记住。请确认桌面的授权代理正在运行后重试。")
             :tr("没能撤销记住的授权（系统拒绝）。请重试并在弹窗中授权。");
         else if (code) m_rememberNote=tr("记住授权的操作失败（%1）。请确认所选鼠标在线，且当前是本机的 Wayland 会话。").arg(code);
         emit deviceChanged();

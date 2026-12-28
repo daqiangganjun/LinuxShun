@@ -57,7 +57,7 @@ target_sources(linuxshun PRIVATE ${app}/platform/TextRecognizer.cpp)
 add_library(linux_actions STATIC PageNetwork.cpp DesktopShell.cpp FileTransfer.cpp CaptureRunner.cpp ${plugin_files} UnsupportedDesktop.cpp
     ${src}/plugin/Host.h ${src}/plugin/Runner.h)
 include("${port}/sandbox/Sandbox.cmake")
-add_library(desktop_open STATIC OpenUri.cpp)
+add_library(desktop_open STATIC OpenUri.cpp ProgramFile.cpp)
 target_include_directories(desktop_open PUBLIC . PRIVATE "${kde}/include/glib-2.0" "${kde}/include/gio-unix-2.0" "${kde}/lib/x86_64-linux-gnu/glib-2.0/include")
 target_link_libraries(desktop_open PUBLIC Qt6::DBus -l:libgio-2.0.so.0 -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0)
 add_library(desktop_links STATIC OpenLinks.cpp)

@@ -47,7 +47,7 @@ between('                            // Explorer takes the change','            
                     enabled: false
 ''')
 edit('                SettingRow { // GitHub #358\n                    title: qsTr("linuxshun:// 链接")','''                SettingRow {
-                    title: qsTr("Dolphin 右键“识别文字（Win顺）”")
+                    title: qsTr("文件管理器右键“识别文字（Win顺）”")
                     enabled: window.editor.screenshotHistory
                     description: window.editor.screenshotHistory ? qsTr("右键单张图片，使用截图插件识别文字")
                         : qsTr("请先在“插件”里启用截图插件。")
@@ -74,7 +74,7 @@ between('id: dialogBarSuggestionSourcesRow','                    ScopeTabs {',''
                     shown: DesktopOptions.access && (window.editor.dialogBar || window.editor.dialogJump)
                     stackControl: true
                     title: qsTr("常用位置里列出的内容")
-                    description: qsTr("搜索框没打字时和 Ctrl+G 列出 Dolphin 打开着的文件夹、收藏夹和 Win顺 最近使用的位置。")
+                    description: qsTr("搜索框没打字时和 Ctrl+G 列出文件管理器打开着的文件夹、收藏夹和 Win顺 最近使用的位置。")
 
 ''')
 edit('if (window.editor.dialogBarSuggestClipboard) list.push(1)','')
@@ -84,8 +84,8 @@ for key, index in (('Favorites',2),('Recent',3)):
     edit(f'index === {index}) window.editor.dialogBarSuggest{key}',f'index === {index-1}) window.editor.dialogBarSuggest{key}')
 body = platform_texts.apply('settings', body)
 permission = '''                SettingRow {
-                    title: qsTr("允许读取 Dolphin 选中项和文件对话框")
-                    description: DesktopOptions.accessProblem || qsTr("打开后会启用 KDE 的辅助功能，部分程序可能略微变慢。关闭时会保留原本已开启的辅助功能。")
+                    title: qsTr("允许读取选中项和文件对话框")
+                    description: DesktopOptions.accessProblem || qsTr("打开后会启用桌面的辅助功能，部分程序可能略微变慢。关闭时会保留原本已开启的辅助功能。")
                     ToggleSwitch {
                         objectName: "accessSwitch"
                         dpr: window.dpr
@@ -105,7 +105,7 @@ start = body.index('                SettingRow { // GitHub #637\n               
 end = body.index('                SettingRow { // GitHub #691',start)
 shortcut = body[start:end]
 menu = '''                SettingRow {
-                    title: qsTr("Dolphin 右键“预览（Win顺）”")
+                    title: qsTr("文件管理器右键“预览（Win顺）”")
                     description: qsTr("直接预览右键选中的文件，无需开启辅助功能。")
                     ToggleSwitch {
                         dpr: window.dpr
@@ -118,14 +118,14 @@ menu = '''                SettingRow {
 edit(shortcut,menu)
 after = body.index('                SettingRow {',body.index('objectName: "dolphinAccessSwitch"'))
 body = body[:after]+shortcut+body[after:]
-hint = 'qsTr("请先开启上方的“允许读取 Dolphin 选中项和文件对话框”。")'
+hint = 'qsTr("请先开启上方的“允许读取选中项和文件对话框”。")'
 edit('id: spacePreviewRow\n','id: spacePreviewRow\n                    enabled: DesktopOptions.access\n')
 edit('title: qsTr("Ctrl+G 跳转到文件夹")','enabled: DesktopOptions.access\n                    title: qsTr("Ctrl+G 跳转到文件夹")')
-edit('qsTr("Dolphin 预览文件")','qsTr("在 Dolphin 中按 Ctrl+Alt+Space 预览")')
-between('                    description: qsTr("在 Dolphin 中右键预览，','                    unlocks: [spacePreviewFoldersRow',
+edit('qsTr("文件管理器预览文件")','qsTr("在文件管理器中按 Ctrl+Alt+Space 预览")')
+between('                    description: qsTr("在文件管理器中右键预览，','                    unlocks: [spacePreviewFoldersRow',
         '                    description: DesktopOptions.access ? qsTr("选中文件后按 Ctrl+Alt+Space。Wayland 不监听单独的空格键，预览不会改动剪贴板。") : '+hint+'\n')
-edit('description: qsTr("仅在识别出的 KDE 和 GTK 文件对话框中启用。请开启桌面辅助功能，并在剪贴板设置授权自动粘贴所需的键盘权限。")',
-     'description: DesktopOptions.access ? qsTr("仅在识别出的 KDE 和 GTK 文件对话框中启用。还需在剪贴板设置中授权自动粘贴所用的键盘权限。") : '+hint)
+edit('description: qsTr("仅在识别出的文件对话框中启用。请开启桌面辅助功能，并在剪贴板设置授权自动粘贴所需的键盘权限。")',
+     'description: DesktopOptions.access ? qsTr("仅在识别出的文件对话框中启用。还需在剪贴板设置中授权自动粘贴所用的键盘权限。") : '+hint)
 edit('id: dialogBarRow\n','id: dialogBarRow\n                    enabled: DesktopOptions.access\n')
 edit('description: qsTr("在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去；GTK 自带的打开窗口只填好路径，回车由你按。需要上面的辅助功能开关和键盘授权。")',
      'description: DesktopOptions.access ? qsTr("在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去；GTK 自带的打开窗口只填好路径，回车由你按。需要上面的辅助功能开关和键盘授权。") : '+hint)
@@ -140,15 +140,15 @@ edit('只管按空格打开','只影响预览快捷键')
 # 每个不可用入口必须有明确的平台原因。新增条目时在配置阶段提醒复核。
 import re
 reasons = {
-    '透明效果': '原版透明材质依赖 DWM，Plasma 的模糊效果由合成器控制。',
+    '透明效果': '原版透明材质依赖 DWM，Linux 上的模糊效果由合成器控制。',
     '索引方式': 'Linux 使用普通用户权限扫描目录并通过 inotify 监听变更。',
     '索引服务': 'Linux 不使用 Windows 索引服务。可在上方更改索引位置。',
     '网络与 WSL 文件夹': '请先挂载共享目录，再把挂载路径加入搜索范围。Linux 不枚举 WSL。',
-    '默认使用系统右键菜单': 'Dolphin 的原生菜单不能嵌入搜索结果。可在 Dolphin 中打开所在位置。',
+    '默认使用系统右键菜单': '文件管理器的原生菜单不能嵌入搜索结果。可在文件管理器中打开所在位置。',
     '打开时切换为英文输入': 'Wayland 没有统一的按窗口切换输入法接口。',
     '记住以管理员身份运行': '主程序只以普通用户身份启动应用。',
-    '隐藏任务栏上的 Windows 搜索': 'Plasma 面板由用户在编辑模式中管理。',
-    '在开始菜单里打字，也用 Win顺 搜索': 'Plasma 应用启动器不向外部应用转发输入。可使用 Meta+S。',
+    '隐藏任务栏上的 Windows 搜索': '面板由桌面自己管理。',
+    '在开始菜单里打字，也用 Win顺 搜索': '应用启动器不向外部应用转发输入。可使用全局快捷键。',
     '给选中的文件加框': 'Wayland 不提供可靠的跨窗口选区位置。',
     '让其他软件把 Win顺 当作 Everything 搜索': '此接口要求 Windows 窗口消息和 Everything IPC。',
     '文件夹快捷菜单': 'Wayland 不允许监听其他窗口里的空白处双击。',

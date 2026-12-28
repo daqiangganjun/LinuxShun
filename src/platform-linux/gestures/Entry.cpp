@@ -1,6 +1,7 @@
 #include "Entry.h"
 #include "Input.h"
 #include "OpenUri.h"
+#include "ProgramFile.h"
 #include "desktop/Select.h"
 #include "desktop/ShellControls.h"
 #include <QRegularExpression>
@@ -141,6 +142,22 @@ void open(const std::wstring& target)
                     actionFailed(u"desktop"_s,u"无法启动桌面应用，请检查 .desktop 的 Exec 和程序路径。"_s);
                 return;
             }
+            const auto native=QFile::encodeName(file.absoluteFilePath());
+            if (file.isFile() && ws::opening::isProgram(native)) {
+                const auto name=file.fileName();
+                const auto outcome=ws::opening::openFile(native,[name](const ws::opening::Outcome& later) {
+                    actionFailed(u"program"_s,ws::opening::explain(later,name));
+                });
+                if (outcome.issue==ws::opening::Issue::NeedsPermission) {
+                    // 确认框在主程序里。
+                    QStringList args{u"--open-file"_s,file.absoluteFilePath()};
+                    const auto profile=qEnvironmentVariable("LINUXSHUN_PROFILE_DIR");
+                    if (!profile.isEmpty()) args << u"--profile"_s << profile;
+                    const auto host=QDir(qEnvironmentVariable("WS_APP_DIR")).filePath(u"linuxshun"_s);
+                    if (!launch(host,args)) actionFailed(u"program"_s,ws::opening::explain(outcome,name));
+                } else if (!outcome) actionFailed(u"program"_s,ws::opening::explain(outcome,name));
+                return;
+            }
             if (file.isFile() && file.isExecutable()) {
                 if (!launch(file.absoluteFilePath(),QStringList()))
                     actionFailed(u"executable"_s,u"启动程序失败，请确认文件有执行权限。"_s);
@@ -159,7 +176,7 @@ void switchWindow(QString name)
         :name==u"Switch to Next Desktop"?Action::NextDesktop:Action::NextWindow;
     runAction([action] {
         if (!ws::desktop::get<ws::desktop::ShellControls>().run(action))
-            actionFailed(u"kwin"_s,(ws::linuxtexts::native("windows") ? u"切换失败，请在 KDE 快捷键中确认 KWin 动作存在。"_s : u"当前桌面不支持这个切换动作。"_s));
+            actionFailed(u"kwin"_s,(ws::linuxtexts::native("windows") ? u"切换失败，请在系统的快捷键设置中确认切换动作存在。"_s : u"当前桌面不支持这个切换动作。"_s));
     });
 }
 // 经 PulseAudio 接口调节（PipeWire 同样提供），不绑定桌面；Plasma 另外显示音量提示。

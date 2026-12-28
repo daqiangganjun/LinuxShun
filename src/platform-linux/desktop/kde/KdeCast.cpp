@@ -63,7 +63,7 @@ struct Session final : QObject {
     }
 };
 
-QString unavailable() { return QObject::tr("无法连接 KWin 投放接口，请检查桌面文件和屏幕投放权限。"); }
+QString unavailable() { return QObject::tr("无法连接屏幕投放接口，当前桌面可能不支持。"); }
 
 class KdeCast final : public desktop::ScreenCast {
 public:

@@ -3,6 +3,7 @@
 #include "Time.h"
 #include "Socket.h"
 #include "OpenUri.h"
+#include "ProgramFile.h"
 #include <QStandardPaths>
 #include <QFile>
 #include <QSettings>

@@ -43,10 +43,10 @@ public:
         return false;
     }
 };
-void layer(QQuickWindow* w,const QString& scope)
+void layer(QQuickWindow* w)
 {
     overlays().change(w,[&](desktop::Role& role){
-        role.scope=scope;
+        role.scope=desktop::Role::still();
         role.level=desktop::Role::Overlay;
         role.reserve=-1;
         role.anchors=Qt::TopEdge|Qt::LeftEdge;
@@ -94,7 +94,7 @@ public:
 void prepareBar(QQuickWindow* w)
 {
     new BarMotion(w);
-    layer(w,u"linuxshun-bar"_s);
+    layer(w);
     w->setProperty("captureBar",true);
     overlays().change(w,[w](desktop::Role& role){
         role.keys=w->property("recorder").isValid() ? desktop::Role::OnDemand : desktop::Role::None;
@@ -121,7 +121,7 @@ QPoint barPosition(QQuickWindow* w)
 }
 void prepareInk(QQuickWindow* w)
 {
-    layer(w,u"linuxshun-ink"_s);
+    layer(w);
     w->setProperty("recordingInk",true);
 }
 void setPassThrough(QQuickWindow* w,bool pass)

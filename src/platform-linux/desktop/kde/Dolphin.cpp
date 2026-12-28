@@ -50,7 +50,7 @@ public:
         // 菜单目录还在时，即使卸掉了 Dolphin 也要能清掉自己写过的菜单。
         if (!QStandardPaths::findExecutable(u"dolphin"_s).isEmpty() || QFileInfo(menus()).isDir())
             m_support = {State::Ready, "ok", {}};
-        else m_support = {State::Unsupported, "no-dolphin", u"需要先安装 Dolphin 文件管理器。"_s};
+        else m_support = {State::Unsupported, "no-dolphin", u"需要先安装受支持的文件管理器。"_s};
     }
     const char* name() const override { return "dolphin"; }
     Support support() const override { return m_support; }

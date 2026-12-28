@@ -422,7 +422,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             if (letter!=u"V") return;
             m_desktop->retry.setProperty("winVAttempts",0);
             applyHotkey();
-            if (m_winVState==u"failed") showDesktopError(tr("未能归还 Win+V，请检查 Plasma 剪贴板动作和快捷键冲突。"));
+            if (m_winVState==u"failed") showDesktopError(tr("未能归还 Win+V，请检查桌面剪贴板和快捷键冲突。"));
         });
 #endif
         connect(editor, &SettingsEditor::autostartRequested, this, &App::setAutostart);

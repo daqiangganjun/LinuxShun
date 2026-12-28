@@ -111,7 +111,7 @@ void Access::scan(unsigned pid,const QString& title,bool zh)
     targets.clear();
     problem.clear();
     if (!pid || atspi_init()==2) {
-        problem=zh?u"请检查 Plasma 窗口权限和辅助功能总线"_s:u"Check Plasma window access and the accessibility bus"_s;
+        problem=zh?u"请检查桌面的窗口权限和辅助功能总线"_s:u"Check Plasma window access and the accessibility bus"_s;
         return;
     }
     atspi_set_timeout(480,1000);

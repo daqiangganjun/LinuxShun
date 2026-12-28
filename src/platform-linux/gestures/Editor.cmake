@@ -56,7 +56,7 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         RememberRow { editor: page.editor }
         SettingRow {
             title: qsTr("允许手势按键")
-            description: qsTr("Wayland 不让程序直接按键，要系统授权。KDE 的授权窗口叫“远程控制”，这里只在本机按键，别人连不进来。不授权时，按键类动作不执行。")
+            description: qsTr("Wayland 不让程序直接按键，要系统授权。授权窗口可能叫“远程控制”或“远程桌面”，这里只在本机按键，别人连不进来。不授权时，按键类动作不执行。")
             ToggleSwitch {
                 dpr: page.dpr
                 checked: page.editor.keyboard
@@ -65,7 +65,7 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         }
         SettingRow {
             title: qsTr("允许鼠标动作")
-            description: qsTr("用于在起笔处单击和滚动，也要系统授权，窗口同样叫“远程控制”，只在本机模拟。不授权时，这些动作不执行。")
+            description: qsTr("用于在起笔处单击和滚动，也要系统授权，只在本机模拟。不授权时，这些动作不执行。")
             ToggleSwitch {
                 dpr: page.dpr
                 checked: page.editor.pointer
@@ -75,8 +75,8 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         SettingRow {
             title: qsTr("触发手势的鼠标按键")]=] body "${body}")
     elseif(name STREQUAL "ActionPicker")
-        string(REPLACE "例如 notepad.exe" "例如 org.kde.konsole" body "${body}")
-        string(REPLACE "例如 ipconfig /all" "例如 konsole --workdir /" body "${body}")
+        string(REPLACE "例如 notepad.exe" "例如 kitty" body "${body}")
+        string(REPLACE "例如 ipconfig /all" "例如 kitty --directory /" body "${body}")
         string(REPLACE "和在“运行”框（Win+R）里输入一样：程序、脚本或一条命令，可以带参数" "以当前用户启动程序。用双引号包住含空格的路径，{query} 须独占一个参数。" body "${body}")
         string(REPLACE "不显示窗口" "命令不弹终端，窗口由程序控制" body "${body}")
         string(REPLACE "runHidden = current.kind === \"run\" && flags.includes(\"hidden\")" "runHidden = false" body "${body}")
@@ -84,7 +84,7 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         string(REPLACE "id: option\n" "id: option\n                enabled: false\n                opacity: 0.55\n" body "${body}")
         string(REPLACE "runAdmin = current.kind === \"run\" && flags.includes(\"admin\")" "runAdmin = false" body "${body}")
     else()
-        string(REPLACE "photoshop.exe" "org.kde.konsole" body "${body}")
+        string(REPLACE "photoshop.exe" "kitty" body "${body}")
         string(REPLACE "nameInput.text = \"\"" "nameInput.text = \"\"\n        unresolved = false" body "${body}")
         string(REPLACE "property var running:" "property bool unresolved: false\n    property var running:" body "${body}")
         string(REPLACE "if (name.length === 0)" "unresolved = !name.length\n        if (unresolved)" body "${body}")

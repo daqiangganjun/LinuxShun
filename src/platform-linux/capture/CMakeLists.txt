@@ -213,6 +213,7 @@ function(capture_ui)
     file(CONFIGURE OUTPUT "${copy}" CONTENT "${fixed}" @ONLY)
     list(REMOVE_ITEM sources "${panel}")
     list(APPEND sources "${copy}")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/OverlayFade.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/RecordingPanels.cmake")
     winshun_window_qml(files images OWN ${sources}
         SHARED OcrPackageRow OcrModelRow OcrLanguageRow FormulaModelRow CopyLinkButton ChoiceBox ComboPopup ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead

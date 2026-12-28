@@ -81,7 +81,7 @@ void watchWindows(QObject* parent, wl_display*)
 {
     keyboard = new RemoteInput(parent,tokenPath(),RemoteInput::Capability::Keyboard,[](bool again) {
         return again ? QObject::tr("键盘连接中断，正在重连。当前仅复制，请按 Ctrl+V。")
-                     : QObject::tr("没有拿到模拟按键的授权，这次只复制了。请重新打开“粘贴回原窗口”，在系统的“远程控制”窗口里点允许。");
+                     : QObject::tr("没有拿到模拟按键的授权，这次只复制了。请重新打开“粘贴回原窗口”，在系统的授权窗口里点允许。");
     });
     QObject::connect(keyboard,&RemoteInput::failure,parent,[](const QString& stage,const QString& message,bool) {
         diagnostics::record(u"clipboard-portal"_s, {{u"stage"_s,stage},{u"copy_only"_s,true}});

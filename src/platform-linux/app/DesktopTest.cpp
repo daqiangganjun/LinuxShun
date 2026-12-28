@@ -27,6 +27,10 @@
 #include "PictureWrite.h"
 #include "McpTools.h"
 #include <QFileDialog>
+#include "platform/Shell.h"
+#include <QMessageBox>
+#include <QPushButton>
+#include <QApplication>
 #include <linux/input-event-codes.h>
 #include "platform/IniStore.h"
 #include <QPainter>

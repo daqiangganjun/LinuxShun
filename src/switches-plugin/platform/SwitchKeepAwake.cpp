@@ -152,7 +152,7 @@ SwitchState SwitchKeepAwake::stateLocked(const QDateTime& now) const
         state.error = tr("合盖仍会睡眠：合盖的动作由管理员统一设定");
     else if (m_request && m_lidOutcome == LidOverride::Outcome::Failed)
 #ifdef __linux__
-        state.error = tr("合盖仍会睡眠，请检查 logind 权限和 Plasma 电源管理");
+        state.error = tr("合盖仍会睡眠，请检查 logind 权限和桌面电源管理");
 #else
         state.error = tr("合盖仍会睡眠：Windows 没让改合盖的动作");
 #endif
@@ -160,7 +160,7 @@ SwitchState SwitchKeepAwake::stateLocked(const QDateTime& now) const
         state.error = tr("用电池时，熄屏一阵后这台电脑仍会睡眠");
 #ifdef __linux__
     if (m_request && m_request->screenError)
-        state.error = tr("未能调整屏幕常亮，请检查 Plasma 屏幕保护服务");
+        state.error = tr("未能调整屏幕常亮，请检查桌面屏幕保护服务");
 #endif
     return state;
 }
@@ -210,7 +210,7 @@ SwitchWrite SwitchKeepAwake::write(const QString&, const SwitchIntent& intent)
         std::unique_ptr<Request> request = Request::make(m_screenOn);
         if (!request) {
 #ifdef __linux__
-            result.error = tr("无法保持唤醒，请检查 logind 和 Plasma 电源管理权限");
+            result.error = tr("无法保持唤醒，请检查 logind 和桌面电源管理权限");
 #else
             result.error = tr("没能保持唤醒：Windows 没有接受请求");
 #endif

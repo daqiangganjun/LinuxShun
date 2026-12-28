@@ -18,6 +18,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QScopeGuard>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QtGui/qguiapplication_platform.h>
 #include <wayland-client.h>
 
@@ -107,6 +109,7 @@ bool WaylandOverlay::grab()
         return false;
     }
     c.m_session.setOcrAvailable(CaptureOcr::available());
+    dismissFading();
     QScopedValueRollback guard(freezing, true);
     cancelled = false;
     waitingPointer = false;
@@ -140,6 +143,27 @@ std::vector<QRect> WaylandOverlay::snapshot()
     return windows.snapshot(outputs, &active);
 }
 
+// 系统关掉动画（动画速度调到“立即”）时直接出现和消失。
+static bool fades()
+{
+    if (qEnvironmentVariableIsSet("QT_QUICK_DISABLE_ANIMATIONS")) return false;
+    // 不能定位窗口的桌面走普通窗口，不做淡出。
+    if (!(desktop::get<desktop::Overlays>().features() & desktop::Overlays::Position)) return false;
+    const QSettings look(QStandardPaths::locate(QStandardPaths::GenericConfigLocation, u"kdeglobals"_s), QSettings::IniFormat);
+    return look.value(u"KDE/AnimationDurationFactor"_s, 1.0).toDouble() > 0;
+}
+
+// 等合成器撤下，紧接着的取屏才不会拍到残留的压暗层。
+void WaylandOverlay::dismissFading()
+{
+    ++fadeTurn;
+    if (fading.isEmpty()) return;
+    for (const auto& window : std::exchange(fading, {}))
+        if (window) window->hide();
+    if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>())
+        wl_display_roundtrip(wayland->display());
+}
+
 static void finishWarm(QQuickWindow* window)
 {
     if (!window->property("warmingLayer").toBool()) return;
@@ -155,10 +179,16 @@ static void finishWarm(QQuickWindow* window)
 
 void WaylandOverlay::prepare(QQuickWindow* w, QScreen* screen, CaptureScreen* model, bool warm)
 {
+    // 淡出时遮罩只剩压暗层，需要透明通道；建窗之后改不了。
+    if (!w->handle()) {
+        auto format = w->format();
+        format.setAlphaBufferSize(8);
+        w->setFormat(format);
+    }
     w->resize(screen->size());
     auto& overlays = desktop::get<desktop::Overlays>();
     overlays.change(w, [](desktop::Role& role) {
-        role.scope = u"linuxshun-capture"_s;
+        role.scope = desktop::Role::still();
         role.level = desktop::Role::Overlay;
         role.anchors = Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge;
         role.reserve = -1;
@@ -252,7 +282,10 @@ void WaylandOverlay::begin()
 
 void WaylandOverlay::show(QQuickWindow* w, CaptureScreen* model)
 {
+    dismissFading();
     geometry(model, w);
+    w->setFlag(Qt::WindowTransparentForInput, false);
+    QMetaObject::invokeMethod(w, "prepareShow", fades());
     w->show();
     w->update();
 }
@@ -270,7 +303,7 @@ void WaylandOverlay::focus(int index)
     }
 }
 
-void WaylandOverlay::withdraw()
+void WaylandOverlay::withdraw(std::optional<Action> action)
 {
     if (displayed)
         qInfo("Capture overlay withdrawn");
@@ -279,11 +312,23 @@ void WaylandOverlay::withdraw()
     ++generation;
     watchdog.stop();
     focus(-1);
+    // 长截图、录屏、延时和拼接接下来还要取屏，遮罩必须马上撤掉。
+    const bool fade = action && *action != Action::Long && *action != Action::Record && *action != Action::Delay
+        && *action != Action::Collage && !interrupted() && fades();
+    if (!fade) dismissFading();
     for (auto& o : c.m_overlays) {
-        if (o.window)
+        if (o.window && fade && o.window->isVisible()) {
+            o.window->setFlag(Qt::WindowTransparentForInput, true); // 淡出时点击落到下面
+            QMetaObject::invokeMethod(o.window, "fadeOut");
+            fading.append(o.window.data());
+        } else if (o.window && !fading.contains(o.window.data()))
             o.window->hide();
         o.cloaked = false;
     }
+    if (fade)
+        QTimer::singleShot(110, this, [this, turn = ++fadeTurn] {
+            if (turn == fadeTurn) dismissFading();
+        });
     if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>())
         wl_display_flush(wayland->display());
 }

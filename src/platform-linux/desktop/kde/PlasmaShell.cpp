@@ -111,7 +111,7 @@ private:
 
 class PlasmaShell final : public ShellControls {
     Q_OBJECT
-    Support m_support{State::Unsupported, "no-plasma", u"当前桌面不是 KDE Plasma。"_s};
+    Support m_support{State::Unsupported, "no-plasma", u"当前桌面不支持这项操作。"_s};
     QFileSystemWatcher m_watcher;
 public:
     PlasmaShell()
@@ -139,13 +139,13 @@ public:
         switch (action) {
         case Action::ScreenOff:
             if (Dpms().ready()) return ready;
-            return {State::Unsupported, "no-dpms", u"KWin 没有提供 DPMS 接口，请检查显示器节能设置。"_s};
+            return {State::Unsupported, "no-dpms", u"当前桌面没有提供熄屏接口，请检查显示器节能设置。"_s};
         case Action::LogOut:
             if (offered(shutdown)) return ready;
-            return {State::Unsupported, "no-ksmserver", u"没有找到 KDE 的会话服务，无法注销。"_s};
+            return {State::Unsupported, "no-ksmserver", u"没有找到桌面的会话服务，无法注销。"_s};
         default:
             if (offered(accel)) return ready;
-            return {State::Unsupported, "no-kglobalaccel", u"当前桌面没有 KDE 全局快捷键服务。"_s};
+            return {State::Unsupported, "no-kglobalaccel", u"当前桌面没有可用的全局快捷键服务。"_s};
         }
     }
     bool run(Action action) override
@@ -202,7 +202,7 @@ public:
             return {State::Failed, "brightness-read", u"读不到亮度，请检查 PowerDevil 和显示器 DDC/CI 设置。"_s};
         const int next = std::clamp(level.value() + qRound(max.value() * percent / 100.), 0, max.value());
         if (call(u"setBrightness"_s, {next}).type() == QDBusMessage::ErrorMessage)
-            return {State::Failed, "brightness-write", u"亮度设置失败，请检查 KDE 电源管理服务。"_s};
+            return {State::Failed, "brightness-write", u"亮度设置失败，请检查电源管理服务。"_s};
         return {State::Ready, "ok", {}};
     }
 
