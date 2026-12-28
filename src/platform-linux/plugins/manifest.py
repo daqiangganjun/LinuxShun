@@ -145,7 +145,6 @@ if plugin in FIT:
 # 上游版本没变、Linux 这边的内容变了时加第四位，已安装的才收得到更新。上游升版本后删掉那一行。
 REVISION = {
     'linuxshun.explorer-tabs': ('1.3.2', 1),
-    'linuxshun.mic-feedback': ('1.0.0', 1),
     'linuxshun.switches': ('1.4.0', 1),
     'linuxshun.topmost': ('1.2.2', 1),
     'linuxshun.window-find': ('1.0.0', 1),

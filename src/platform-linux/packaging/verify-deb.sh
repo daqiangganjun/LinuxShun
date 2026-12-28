@@ -54,7 +54,7 @@ done
 if [[ $1 == --setup ]]; then
     tools=()
     for tool in /system/bin/*; do
-        case ${tool##*/} in ws|LinuxShun*|linuxshun-before-uninstall) continue;; esac
+        case ${tool##*/} in ws|linuxshun|LinuxShun*|linuxshun-before-uninstall) continue;; esac
         tools+=("$tool")
     done
     ln -s "${tools[@]}" /usr/bin/
@@ -68,13 +68,16 @@ if [[ $1 == --setup ]]; then
     done
     export PATH=/usr/bin:/usr/sbin:/bin:/sbin
     mkdir -p /var/lib/dpkg/{info,updates,triggers} /etc/xdg/autostart
-    cp /system-dpkg/status /var/lib/dpkg/
+    # 本机可能正装着 LinuxShun，隔离环境里当作没有。
+    awk 'BEGIN { RS = ""; ORS = "\n\n" } !/^Package: linuxshun\n/' /system-dpkg/status >/var/lib/dpkg/status
     cp -R /system/share/mime /usr/share/mime
     grep -E '^/usr/share/(applications|mime/packages) ' /system-dpkg/triggers/File >/var/lib/dpkg/triggers/File
     for dep in desktop-file-utils shared-mime-info; do
         cp "/system-dpkg/info/$dep.postinst" "/system-dpkg/info/$dep.triggers" /var/lib/dpkg/info/
     done
-    ln -s /system-dpkg/info/*.list /var/lib/dpkg/info/
+    for list in /system-dpkg/info/*.list; do
+        [[ ${list##*/} == linuxshun.list ]] || ln -s "$list" /var/lib/dpkg/info/
+    done
     for qt in qml/QtQuick plugins/imageformats; do
         dest=/usr/lib/x86_64-linux-gnu/qt6/$qt
         [[ $(findmnt -no FSTYPE -M "$dest") == tmpfs ]]
@@ -257,7 +260,8 @@ refuse_upgrade() {
 }
 start_plugin before_upgrade
 ini=profile/linuxshun/linuxshun.ini
-mkdir "$ini.lock"
+for _ in {1..100}; do mkdir "$ini.lock" 2>/dev/null && break; sleep .05; done # 程序可能正在写，等它放开
+[[ -d $ini.lock ]]
 refuse_upgrade 'settings write failed'
 rmdir "$ini.lock"
 mv profile/index/scope.json scope.saved

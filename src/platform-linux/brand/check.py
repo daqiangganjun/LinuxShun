@@ -93,6 +93,8 @@ def manifest_texts(build):
                 yield f'{path.parent.name} ({key})', rewrite(text, language)
         if manifest.get('author') == 'LingCore':
             yield f'{path.parent.name} (author)', 'Windows: original author left in manifest'
+        if 'LingCore' in manifest.get('homepage', ''):
+            yield f'{path.parent.name} (homepage)', 'Windows: original homepage left in manifest'
 
 
 def literal_texts(build):
