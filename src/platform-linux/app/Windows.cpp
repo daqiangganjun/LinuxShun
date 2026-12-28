@@ -209,10 +209,14 @@ void Placement::setWindow(QWindow* window)
     if (window) window->installEventFilter(this);
 }
 
-// 搜索窗口以工作区为原点。剪贴板窗口仍以整屏为原点，拖动和摆放必须用同一个区域，否则会逐次偏移。
-static QRect areaFor(const QString& group, QScreen* screen)
+// 搜索窗口以工作区为原点。剪贴板窗口以整屏为原点，贴着搜索框打开时跟它一致。拖动和摆放必须用同一个区域，否则会逐次偏移。
+static bool inWorkArea(const QString& group, const QWindow* window)
 {
-    return group == u"Launcher" ? workarea::relative(screen) : screen->availableGeometry();
+    return group == u"Launcher" || window->property("inWorkArea").toBool();
+}
+static QRect areaFor(const QString& group, const QWindow* window, QScreen* screen)
+{
+    return inWorkArea(group, window) ? workarea::relative(screen) : screen->availableGeometry();
 }
 
 // 窗口挂在哪块屏上。拖出本屏时 Qt 会把 screen() 换成邻屏，边距却仍相对原来的输出。
@@ -302,7 +306,7 @@ bool Placement::eventFilter(QObject* watched, QEvent* event)
             return;
         }
         auto* screen = outputOf(m_window);
-        const auto area = areaFor(m_group, screen);
+        const auto area = areaFor(m_group, m_window, screen);
         if (m_sizing) {
             const auto press = m_window->property("sizePoint").toPointF();
             const int side = press.x() < 5 ? -1 : 1;
@@ -368,7 +372,7 @@ bool Placement::eventFilter(QObject* watched, QEvent* event)
         }
         auto& anchor = panel ? m_panelAnchor : m_anchor;
         if (target != home) {
-            const auto from = areaFor(m_group, home), area = areaFor(m_group, target);
+            const auto from = areaFor(m_group, m_window, home), area = areaFor(m_group, m_window, target);
             const QPointF at = QPointF(from.topLeft()) + QPointF(anchor.x()*from.width(), anchor.y()*from.height()) - area.topLeft();
             anchor = {at.x() / area.width(), at.y() / area.height()};
         }
@@ -433,7 +437,7 @@ void Placement::centerOnScreen()
     }
     if (m_panel && m_panelFilled) return;
     auto& anchor = m_panel ? m_panelAnchor : m_anchor;
-    anchor = {0.5, 0.5 - 0.5 * m_window->height() / areaFor(m_group, m_window->screen()).height()};
+    anchor = {0.5, 0.5 - 0.5 * m_window->height() / areaFor(m_group, m_window, m_window->screen()).height()};
     placeOn(m_window->screen());
     if (m_panel) savePanel();
 }
@@ -878,8 +882,8 @@ void Placement::placeOn(QScreen* screen)
     if (!screen) return;
     if (m_window->property("dragPoint").isValid() && m_window->property("moved").toBool()) return;
     if (m_panel) return placePanelOn(screen);
-    selectOutput(m_window,screen,m_group == u"Launcher");
-    const auto area = areaFor(m_group, screen);
+    selectOutput(m_window,screen,inWorkArea(m_group, m_window));
+    const auto area = areaFor(m_group, m_window, screen);
     if (m_wantedWidth > 0) {
         int width = qMin(m_wantedWidth, qMax(1, area.width() - 16));
         if (m_boxWidth != width) { m_boxWidth = width; emit boxWidthChanged(); }
@@ -945,7 +949,7 @@ void Placement::attach(const QRect& box, QScreen* screen)
     if (!screen) screen = QGuiApplication::screenAt(box.topLeft());
     if (!screen) screen = activeOutput();
     if (!screen) return;
-    const auto area = screen->availableGeometry();
+    const auto area = areaFor(m_group, m_window, screen);
     const int below = area.bottom() - box.bottom();
     const int above = box.top() - area.top();
     const bool up = below < qMax(m_roomNeeded, m_window->height()) && above > below;
@@ -955,6 +959,19 @@ void Placement::attach(const QRect& box, QScreen* screen)
     placeOn(screen);
 }
 void Placement::attachNative(const QRect& box) { attach(box); }
+void App::placeClipboardBy(const QQuickItem* box)
+{
+    // 只有浮层知道自己在屏幕上的位置。普通窗口里的输入框不知道，放在记住的位置。
+    auto* owner = box->window();
+    const bool layer = owner->property("layerWindow").toBool();
+    m_clipWindow->setProperty("inWorkArea", layer && overlays().role(owner).reserve == 0);
+    if (!layer) {
+        m_clipPlacement->restoreDraggedPosition();
+        return m_clipPlacement->placeOn(activeOutput());
+    }
+    const QPointF origin = owner->screen()->geometry().topLeft() + QHighDpi::fromNativeLocalPosition(overlays().offset(owner), owner);
+    m_clipPlacement->attach(QRectF(origin + box->mapToScene({}), box->size()).toAlignedRect(), owner->screen());
+}
 void App::hideClipboard(bool)
 {
     if (!m_clipWindow || m_clipboard->dragging()) return;

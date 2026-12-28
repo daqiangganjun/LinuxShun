@@ -303,7 +303,9 @@ void setWindowIcon()
 {
     QIcon::setFallbackThemeName(u"breeze"_s);
     const auto paint = [] {
-        QGuiApplication::setWindowIcon(brand::logo(qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark));
+        // 传图标名让桌面自己加载；传像素时部分桌面会在半透明边缘画出杂色。没安装时才用内置图。
+        QGuiApplication::setWindowIcon(QIcon::fromTheme(QGuiApplication::desktopFileName(),
+            brand::logo(qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark)));
     };
     QObject::connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, qApp, paint);
     paint();

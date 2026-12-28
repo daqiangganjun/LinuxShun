@@ -50,7 +50,7 @@ case ${1:-} in
     *) die "Usage: release.sh --prepare PUBLIC.pem | --sign PRIVATE.pem | --test-sign | --unsigned" ;;
 esac
 LINUXSHUN_RELEASE_LOCKED=1 bash "$here/build-deb.sh"
-version=$(awk '$1=="VERSION" {print $2; exit}' "$root/CMakeLists.txt").${LINUXSHUN_REVISION:-2}
+version=$(awk '$1=="VERSION" {print $2; exit}' "$root/CMakeLists.txt").${LINUXSHUN_REVISION:-3}
 file=linuxshun_${version}_amd64.deb
 cd "$dest"
 sha256sum "$file" > SHA256SUMS

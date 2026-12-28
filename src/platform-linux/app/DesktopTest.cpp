@@ -4,6 +4,8 @@
 #include "desktop/Report.h"
 #include "WebDav.h"
 #include "FileIndex.h"
+#include "../desktop/Overlays.h"
+#include "../desktop/Select.h"
 #include "ClipboardActions.h"
 #include "Backup.h"
 #include "FilePreview.h"
@@ -859,6 +861,20 @@ public:
         waitMs(kSeenBeforeMs);
         app.toggleClipboard(steadyMs());
         VERIFY(!app.m_clipWindow->isVisible());
+        // 搜索框开着时贴在它下面，之后仍回到记住的位置。
+        const auto offset = [](QWindow* window) { return desktop::get<desktop::Overlays>().offset(window); };
+        const auto remembered = offset(app.m_clipWindow);
+        d.menu->defaultAction()->trigger();
+        VERIFY(until([&] { return visible() && app.focusedField(); }));
+        app.showClipboard();
+        VERIFY(until([&] { return app.m_clipWindow->isExposed(); }));
+        VERIFY(offset(app.m_clipWindow).x() >= offset(app.m_window).x() && offset(app.m_clipWindow).y() > offset(app.m_window).y());
+        app.hideClipboard();
+        app.hideLauncher();
+        app.showClipboard();
+        VERIFY(until([&] { return app.m_clipWindow->isExposed(); }));
+        VERIFY(offset(app.m_clipWindow) == remembered);
+        app.hideClipboard();
         VERIFY(app.m_clipStore->isOpen());
         const auto now = QDateTime::currentMSecsSinceEpoch();
         for (int i = 0; i < 321; ++i)

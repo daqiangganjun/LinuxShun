@@ -107,7 +107,7 @@ Wayland 不允许移动别的程序的窗口，对话框下方放不下时搜索
 
 ```bash
 python3 src/platform-linux/packaging/base.py dist/linuxshun_0.99.16.1_amd64.deb
-bash src/platform-linux/packaging/verify-deb.sh dist/linuxshun_0.99.16.1_amd64.deb dist/test-signed/linuxshun_0.99.16.2_amd64.deb
+bash src/platform-linux/packaging/verify-deb.sh dist/linuxshun_0.99.16.2_amd64.deb dist/test-signed/linuxshun_0.99.16.3_amd64.deb
 ```
 
 第二条命令要求新版同目录包含临时签名、公钥和清单。使用独立 KWin、私有总线和无特权 bwrap，命名空间内的 /usr、/etc/xdg 与 dpkg 数据库只写临时文件系统。维护脚本先请求宿主正常退出，等待插件清理后仅向仍存活、身份核对一致的随包进程和本地模型的推理子进程发送 TERM。若仍未退出会中止安装，不强杀，不读写用户主目录。系统登录入口随卸载移除，用户首选项、配置和索引在删除和 purge 后保留。

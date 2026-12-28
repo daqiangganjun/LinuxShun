@@ -397,7 +397,8 @@ bool App::clipboardInCharge() const { return m_clipWindow && m_clipWindow->isVis
 QQuickItem* App::focusedField() const
 {
     auto* window = qobject_cast<QQuickWindow*>(QGuiApplication::focusWindow());
-    auto* item = window && window != m_clipWindow ? window->activeFocusItem() : nullptr;
+    // 刚收起的窗口还没失去焦点。
+    auto* item = window && window != m_clipWindow && window->isVisible() ? window->activeFocusItem() : nullptr;
     return item && textfield::takesTyping(item) ? item : nullptr;
 }
 #endif
@@ -466,7 +467,11 @@ void App::showClipboard()
             // Dropping down under the field's box (the launcher's search bar,
             // the bar by a file dialog, a box in the settings window).
             const QQuickItem* box = field->parentItem() ? field->parentItem() : field;
+#ifdef __linux__
+            placeClipboardBy(box);
+#else
             m_clipPlacement->attach(QRectF(box->mapToGlobal(QPointF(0, 0)), box->size()).toAlignedRect());
+#endif
         } else {
             // By the text caret in the program it pastes into, as Windows'
             // own clipboard opens; else by the mouse pointer, its top left
@@ -482,7 +487,10 @@ void App::showClipboard()
 #else
             const std::optional<QRect> caret;
             QScreen* output = activeOutput();
-            if (!QGuiApplication::focusWindow() || m_settings.clipboardOpenAt == u"last") {
+            // Wayland 不给指针和自己窗口的屏幕坐标，放在记住的位置。
+            if (QGuiApplication::platformName() == u"wayland" || m_settings.clipboardOpenAt == u"last") {
+                m_clipWindow->setProperty("inWorkArea", false);
+                m_clipPlacement->restoreDraggedPosition();
                 m_clipPlacement->placeOn(output);
                 placedBy = "screen";
             } else

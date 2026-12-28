@@ -22,6 +22,7 @@
     void toggleClipboard(std::optional<std::uint64_t> pressedAt = {},QString chord = {});
     bool createClipWindow();
     QQuickItem* focusedField() const;
+    void placeClipboardBy(const QQuickItem* box);
     void setClipboardPaused(bool);
     ClipboardWatcher::Options clipboardOptions() const;
     void clipCaptured(const ClipCapture&);

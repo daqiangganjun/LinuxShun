@@ -1165,8 +1165,7 @@ void PluginSettings::setEnabled(const QString& id, bool on)
 #ifdef __linux__
         info.insert(u"folders"_s, folderChoices(*e->manifest, more));
         info.insert(u"unofficial"_s, !e->trusted());
-        if (confirmed.isEmpty())
-            info.insert(u"more"_s, false);
+        info.insert(u"more"_s, !confirmed.isEmpty() && !more.isEmpty());
 #endif
         emit confirmationNeeded(info);
         return;

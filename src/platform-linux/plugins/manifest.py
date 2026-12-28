@@ -8,7 +8,10 @@ source, output = map(Path, sys.argv[1:])
 manifest = json.loads(source.read_text(encoding='utf-8'))
 if manifest.get('author') == 'LingCore':
     brand = (Path(__file__).parents[1] / 'brand/Brand.h').read_text(encoding='utf-8')
-    manifest['author'] = re.search(r'kAuthor = "([^"]+)"', brand)[1]
+    manifest['author'], manifest['homepage'] = (re.search(rf'{key} = "([^"]+)"', brand)[1] for key in ('kAuthor', 'kRepository'))
+    # Linux 上的官方插件都以当前用户身份运行，不会提权。
+    if 'elevated' in manifest.get('permissions', []):
+        manifest['permissions'].remove('elevated')
 plugin = manifest['id']
 runtime = manifest.get('runtime')
 if runtime:
