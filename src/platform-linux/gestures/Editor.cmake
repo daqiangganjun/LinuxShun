@@ -19,9 +19,37 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         endif()
         string(REPLACE "${step}" "        VolumeStepRow { editor: page.editor }\n${step}" body "${body}")
         string(REPLACE "${anchor}" [=[        SettingRow {
+            id: mouseRow
+            readonly property bool idle: ["emergency", "offline", "grant", "failed", "session", "paused"].indexOf(page.editor.mouseState) >= 0
+            readonly property string status: {
+                switch (page.editor.mouseState) {
+                case "taking": return qsTr("正在接管")
+                case "authorizing": return qsTr("等待授权：请在系统弹出的窗口里输入密码")
+                case "connecting": return qsTr("正在连接")
+                case "paused": return qsTr("未接管：手势已暂停")
+                case "emergency": return qsTr("未接管：已紧急停用，点“重新连接”恢复")
+                case "offline": return qsTr("未接管：鼠标不在线，插回后再点“重新连接”或等自动接管")
+                case "grant": return qsTr("未接管：需要管理员授权，点“重新连接”")
+                case "session": return qsTr("未接管：会话已锁定或不在前台")
+                case "failed": return qsTr("未接管：连接失败，点“重新连接”重试")
+                }
+                return ""
+            }
             title: qsTr("手势鼠标")
             description: qsTr("只接管选中的纯鼠标。登录后首次使用需要管理员授权。要恢复普通鼠标，按 Ctrl+Alt+Shift+F12。")
-            body: Flow {
+            body: Column {
+                width: parent.width
+                spacing: 6
+                Text {
+                    objectName: "mouseState"
+                    visible: text !== ""
+                    width: parent.width
+                    text: mouseRow.status
+                    wrapMode: Text.Wrap
+                    color: mouseRow.idle ? Theme.text : Theme.subtext
+                    font.pixelSize: Theme.fontCaption
+                }
+            Flow {
                 width: parent.width
                 spacing: 8
                 Repeater {
@@ -49,14 +77,16 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
                     dpr: page.dpr
                     text: qsTr("重新连接")
                     enabled: !!page.editor.mouse
+                    highlighted: mouseRow.idle && mouseRow.status !== ""
                     onClicked: page.editor.retryMouse()
                 }
+            }
             }
         }
         RememberRow { editor: page.editor }
         SettingRow {
             title: qsTr("允许手势按键")
-            description: qsTr("Wayland 不让程序直接按键，要系统授权。KDE 的授权窗口叫“远程控制”，这里只在本机按键，别人连不进来。不授权时，按键类动作不执行。")
+            description: qsTr("按键类动作使用 Win顺 统一的模拟键鼠授权。关闭后这些动作不执行。")
             ToggleSwitch {
                 dpr: page.dpr
                 checked: page.editor.keyboard
@@ -65,7 +95,25 @@ foreach(name GeneralPage ActionPicker ProgramPicker)
         }
         SettingRow {
             title: qsTr("允许鼠标动作")
-            description: qsTr("用于在起笔处单击和滚动，也要系统授权，窗口同样叫“远程控制”，只在本机模拟。不授权时，这些动作不执行。")
+            description: qsTr("在起笔处单击和滚动，使用同一份授权。关闭后这些动作不执行。")
+            body: Flow {
+                width: parent.width
+                spacing: 8
+                Text {
+                    objectName: "inputState"
+                    visible: text !== ""
+                    width: Math.min(implicitWidth, parent.width)
+                    text: page.editor.inputState
+                    wrapMode: Text.Wrap
+                    color: Theme.subtext
+                    font.pixelSize: Theme.fontCaption
+                }
+                FlatButton {
+                    dpr: page.dpr
+                    text: qsTr("软件适配状况")
+                    onClicked: page.editor.openInputSettings()
+                }
+            }
             ToggleSwitch {
                 dpr: page.dpr
                 checked: page.editor.pointer

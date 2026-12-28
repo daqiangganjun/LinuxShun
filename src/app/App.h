@@ -24,6 +24,7 @@
 #include "platform/ClipboardWatcher.h"
 #include "platform/NetworkNotifier.h"
 #include "platform/TaskbarSearch.h"
+#include "../plugin/Host.h"
 namespace ws { struct Desktop; }
 #endif
 

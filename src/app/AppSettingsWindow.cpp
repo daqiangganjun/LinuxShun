@@ -127,6 +127,7 @@
 #include "AiSettings.h"
 #include "McpTools.h"
 #ifdef __linux__
+#include "../platform-linux/input/InputBroker.h"
 #include "DesktopHints.h"
 #endif
 #endif
@@ -361,6 +362,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         }
 #ifdef __linux__
         m_settingsQml->rootContext()->setContextProperty(u"linuxPaste"_s, paste::settings());
+        m_settingsQml->rootContext()->setContextProperty(u"linuxInput"_s, &input::broker());
         m_settingsQml->rootContext()->setContextProperty(u"linuxClips"_s, m_clipboard.get());
         m_settingsQml->rootContext()->setContextProperty(u"linuxSecrets"_s, credentials::Monitor::instance());
         m_settingsQml->rootContext()->setContextProperty(u"linuxDesktop"_s, DesktopHints::instance());

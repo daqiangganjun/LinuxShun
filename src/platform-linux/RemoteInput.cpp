@@ -6,6 +6,7 @@
 #include <QDBusPendingReply>
 #include <QDBusPendingCallWatcher>
 #include <QDBusUnixFileDescriptor>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -26,7 +27,8 @@ const QString portalPath = u"/org/freedesktop/portal/desktop"_s;
 const QString remote = u"org.freedesktop.portal.RemoteDesktop"_s;
 }
 RemoteInput::RemoteInput(QObject* parent,QString path,Capability capability,std::function<QString(bool)> problem)
-    : InputInjector(parent),tokenPath(std::move(path)),pointer(capability==Capability::Pointer),problemText(std::move(problem))
+    : InputInjector(parent),tokenPath(std::move(path)),keys(unsigned(capability)&1),pointer(unsigned(capability)&2),
+      capability(capability),problemText(std::move(problem))
 {
     connect(this,&RemoteInput::failure,this,&desktop::InputInjector::failed);
     timeout.setSingleShot(true);
@@ -40,7 +42,7 @@ RemoteInput::~RemoteInput() { reset(); }
 desktop::Support RemoteInput::support() const
 {
     using desktop::State;
-    if (device) return {State::Ready,"ok",{}};
+    if (available()) return {State::Ready,"ok",{}};
     static const bool portalPresent=[] {
         auto call=QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s,u"/org/freedesktop/DBus"_s,
             u"org.freedesktop.DBus"_s,u"NameHasOwner"_s);
@@ -55,7 +57,7 @@ desktop::Support RemoteInput::support() const
     if (!message.isEmpty()) return {State::Failed,"input-failed",message};
     return {State::NeedsConsent,"consent",u"需要在系统对话框中授权模拟输入。"_s};
 }
-bool RemoteInput::available() const { return device != nullptr; }
+bool RemoteInput::available() const { return (!keys || device) && (!pointer || motion); }
 bool RemoteInput::busy() const { return timeout.isActive(); }
 QString RemoteInput::problem() const { return message; }
 void RemoteInput::enable(bool on)
@@ -79,11 +81,11 @@ void RemoteInput::start(bool on)
     }
     timeout.start(60000);
     emit changed();
-    grant=new portal::RemoteDesktop(this,service,tokenPath,
-        pointer?portal::RemoteDesktop::Pointer:portal::RemoteDesktop::Keyboard);
+    grant=new portal::RemoteDesktop(this,service,tokenPath,portal::RemoteDesktop::Device(capability));
     connect(grant,&portal::RemoteDesktop::failed,this,[this](const QString& stage){failed(qPrintable(stage));});
     connect(grant,&portal::RemoteDesktop::closed,this,[this]{failed("session closed");});
     connect(grant,&portal::RemoteDesktop::granted,this,[this](bool saved){
+        emit granted(saved);
         if (!saved) {
             message = tr("授权仅在本次运行有效，无法保存凭据。");
             qWarning("Cannot persist keyboard restore token");
@@ -103,7 +105,7 @@ bool RemoteInput::isTerminal(const QString& name)
 QList<QList<unsigned>> RemoteInput::strokes(const QString& text)
 {
     QList<QList<unsigned>> out;
-    if (pointer || !device || locked) return out;
+    if (!device || locked) return out;
     auto* map=ei_device_keyboard_get_keymap(device);
     auto* context=xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (!context) return {};
@@ -145,7 +147,7 @@ QList<QList<unsigned>> RemoteInput::strokes(const QString& text)
 
 bool RemoteInput::send(const QList<unsigned>& keys)
 {
-    if (!sender || pointer || keys.isEmpty()) return false;
+    if (!sender || !device || keys.isEmpty()) return false;
     dispatch();
     if (!device || !sender || locked) return false;
     const auto stamp=generation;
@@ -163,13 +165,13 @@ bool RemoteInput::send(const QList<unsigned>& keys)
 
 bool RemoteInput::move(int x,int y)
 {
-    if (!sender || !pointer || locked || pressed) return false;
+    if (!sender || !motion || locked || pressed) return false;
     dispatch();
-    if (!device) return false;
-    ei_device_start_emulating(device,++sequence);
-    ei_device_pointer_motion(device,x,y);
-    ei_device_frame(device,ei_now(sender));
-    ei_device_stop_emulating(device);
+    if (!motion) return false;
+    ei_device_start_emulating(motion,++sequence);
+    ei_device_pointer_motion(motion,x,y);
+    ei_device_frame(motion,ei_now(sender));
+    ei_device_stop_emulating(motion);
     return true;
 }
 
@@ -198,6 +200,18 @@ bool RemoteInput::click(int key,bool down,int ticks)
     return true;
 }
 
+bool RemoteInput::scrollSideways(int ticks)
+{
+    if (!sender || !pointer || locked || !ticks) return false;
+    dispatch();
+    if (!scroll) return false;
+    ei_device_start_emulating(scroll,++sequence);
+    ei_device_scroll_discrete(scroll,120*ticks,0);
+    ei_device_frame(scroll,ei_now(sender));
+    ei_device_stop_emulating(scroll);
+    return true;
+}
+
 void RemoteInput::reset(bool keepSession)
 {
     ++generation;
@@ -221,6 +235,7 @@ void RemoteInput::reset(bool keepSession)
     }
     if (notifier) { notifier->setEnabled(false); notifier->deleteLater(); notifier = nullptr; }
     if (device) device = ei_device_unref(device);
+    if (motion) motion = ei_device_unref(motion);
     if (sender) sender = ei_unref(sender);
 }
 
@@ -234,6 +249,7 @@ void RemoteInput::failed(const char* stage,bool transient)
     if (!transient) portal::forgetToken(tokenPath);
     message=problemText(again);
     emit changed();
+    emit supportChanged();
     emit failure(QString::fromLatin1(stage),message,again);
     if (again) {
         ++retries;
@@ -260,7 +276,7 @@ void RemoteInput::connectEis()
             return;
         }
         sender = ei_new_sender(nullptr);
-        ei_configure_name(sender,pointer ? "LinuxShun pointer" : "LinuxShun keyboard");
+        ei_configure_name(sender,keys ? pointer ? "LinuxShun input" : "LinuxShun keyboard" : "LinuxShun pointer");
         if (ei_setup_backend_fd(sender,reply.value().takeFileDescriptor()) != 0) { failed("EIS fd",true); return; }
         notifier = new QSocketNotifier(ei_get_fd(sender),QSocketNotifier::Read,this);
         connect(notifier,&QSocketNotifier::activated,this,[this,epoch] { if (epoch == generation) dispatch(); });
@@ -280,34 +296,42 @@ void RemoteInput::dispatch()
         case EI_EVENT_SEAT_ADDED:
             if (pointer) ei_seat_bind_capabilities(ei_event_get_seat(event),EI_DEVICE_CAP_POINTER,
                 EI_DEVICE_CAP_BUTTON,EI_DEVICE_CAP_SCROLL,nullptr);
-            else ei_seat_bind_capabilities(ei_event_get_seat(event),EI_DEVICE_CAP_KEYBOARD,nullptr);
+            if (keys) ei_seat_bind_capabilities(ei_event_get_seat(event),EI_DEVICE_CAP_KEYBOARD,nullptr);
             break;
         case EI_EVENT_DEVICE_RESUMED: {
-            auto* keyboard = ei_event_get_device(event);
-            if (pointer && !buttons && ei_device_has_capability(keyboard,EI_DEVICE_CAP_BUTTON)) buttons=ei_device_ref(keyboard);
-            if (pointer && !scroll && ei_device_has_capability(keyboard,EI_DEVICE_CAP_SCROLL)) scroll=ei_device_ref(keyboard);
-            if (!device && ei_device_has_capability(keyboard,pointer?EI_DEVICE_CAP_POINTER:EI_DEVICE_CAP_KEYBOARD)) {
-                device = ei_device_ref(keyboard);
+            auto* added = ei_event_get_device(event);
+            const bool before=available();
+            if (pointer && !buttons && ei_device_has_capability(added,EI_DEVICE_CAP_BUTTON)) buttons=ei_device_ref(added);
+            if (pointer && !scroll && ei_device_has_capability(added,EI_DEVICE_CAP_SCROLL)) scroll=ei_device_ref(added);
+            if (pointer && !motion && ei_device_has_capability(added,EI_DEVICE_CAP_POINTER)) motion=ei_device_ref(added);
+            if (keys && !device && ei_device_has_capability(added,EI_DEVICE_CAP_KEYBOARD)) device=ei_device_ref(added);
+            if (!before && available()) {
                 timeout.stop();
                 QTimer::singleShot(10000,this,[this,stamp=generation] {
-                    if (stamp==generation && device) retries=0;
+                    if (stamp==generation && available()) retries=0;
                 });
                 emit changed();
+                emit supportChanged();
             }
             break;
         }
         case EI_EVENT_DEVICE_REMOVED:
         case EI_EVENT_DEVICE_PAUSED:
-            if (buttons && ei_event_get_device(event)==buttons) {buttons=ei_device_unref(buttons);pressed=0;}
-            if (scroll && ei_event_get_device(event)==scroll) scroll=ei_device_unref(scroll);
-            if (device && ei_event_get_device(event) == device) {
-                device = ei_device_unref(device);
+        {
+            auto* gone=ei_event_get_device(event);
+            const bool before=available();
+            if (buttons==gone) {buttons=ei_device_unref(buttons);pressed=0;}
+            if (scroll==gone) scroll=ei_device_unref(scroll);
+            if (motion==gone) motion=ei_device_unref(motion);
+            if (device==gone) device = ei_device_unref(device);
+            if (before && !available()) {
                 emit changed();
                 QTimer::singleShot(450,this,[this,stamp=generation] {
-                    if (generation==stamp && !device) failed("keyboard paused",true);
+                    if (generation==stamp && !available()) failed("keyboard paused",true);
                 });
             }
             break;
+        }
         case EI_EVENT_DISCONNECT:
             ei_event_unref(event);
             failed("EIS disconnect",true);
@@ -330,8 +354,10 @@ namespace ws::desktop {
 using namespace Qt::StringLiterals;
 std::unique_ptr<InputInjector> makePortalInput()
 {
-    const auto token=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+u"/input-token"_s;
-    return std::make_unique<ws::RemoteInput>(nullptr,token,ws::RemoteInput::Capability::Keyboard,
-        [](bool) { return u"键盘授权不可用，请重新授权。"_s; });
+    // 主程序把 --profile 的数据目录放进属性，凭据跟着配置走。
+    auto folder=qApp?qApp->property("inputTokenFolder").toString():QString();
+    if (folder.isEmpty()) folder=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return std::make_unique<ws::RemoteInput>(nullptr,folder+u"/input-token"_s,ws::RemoteInput::Capability::Both,
+        [](bool again) { return again?u"模拟键鼠的连接中断，正在重连。"_s:u"模拟键鼠没有拿到授权。请重新授权，在系统的“远程控制”窗口里点允许。"_s; });
 }
 }

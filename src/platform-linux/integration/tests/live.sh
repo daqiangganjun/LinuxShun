@@ -142,8 +142,9 @@ if [[ $mode != geometry_* ]]; then
     "$bin/clipboard_fixture" >fixture.log 2>&1 &
     wait_for test -f ready
 fi
-printf 'synthetic-0' >"$data"/paste.restore
-chmod 600 "$data/paste.restore"
+printf 'synthetic-0' >"$data"/input-token
+chmod 600 "$data/input-token"
+printf '[General]\nPasteAllowed=true\n' >"$data"/input.ini
 capture=false; pin=false; hang=false; preview=true; ocr=false
 case $mode in
     images|images_pin) pin=true ;;

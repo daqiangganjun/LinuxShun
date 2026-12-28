@@ -75,6 +75,7 @@ public:
     Support support() const override { return m_support; }
     quint32 features() const override { return m_features | (idleReady() || m_mutter ? Idle : 0); }
     bool locked() const override { return m_locked; }
+    bool active() const override { return m_active; }
 
     void watchIdle(QObject* owner, int ms, std::function<void(bool)> changed, bool inputOnly) override
     {
@@ -145,6 +146,8 @@ private slots:
     }
     void sessionChanged(const QString& interface, const QVariantMap& changes, const QStringList& invalid)
     {
+        if (interface == u"org.freedesktop.login1.Session" && changes.contains(u"Active"_s))
+            setActive(changes.value(u"Active"_s).toBool());
         if (interface == u"org.freedesktop.login1.Session" &&
             (!changes.value(u"Active"_s, true).toBool() || invalid.contains(u"Active"_s) || changes.value(u"LockedHint"_s).toBool()))
             emit deactivated();
@@ -212,6 +215,10 @@ private:
         });
     }
 
+    void setActive(bool on)
+    {
+        if (m_active != on) { m_active = on; emit activeChanged(on); }
+    }
     void watchLogind(const SessionOptions& options)
     {
         const auto service = options.logindOnSessionBus ? QString() : login;
@@ -343,6 +350,7 @@ private:
     Support m_support;
     quint32 m_features = 0;
     std::atomic<bool> m_locked {false};
+    bool m_active = true;
     bool m_sleep = false;
     bool m_gnome = false, m_mutter = false;
     wl_display* m_display = nullptr;

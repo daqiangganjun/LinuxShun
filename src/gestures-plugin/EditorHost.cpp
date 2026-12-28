@@ -116,6 +116,20 @@ void EditorHost::shortcutsTaken(Json taken)
         writeLocked(Json::Object {{"type", "settings"}, {"taken", taken}});
 }
 
+#ifdef __linux__
+void EditorHost::linuxState(const char* key, const std::string& value)
+{
+    const std::lock_guard lock(m_mutex);
+    Json state = Json::Object {};
+    for (const auto& [name, old] : m_state.toObject())
+        state.set(name, old);
+    state.set(key, value);
+    m_state = std::move(state);
+    if (m_alive)
+        writeLocked(Json::Object {{"type", "settings"}, {key, value}});
+}
+
+#endif
 void EditorHost::writeLocked(const Json& message)
 {
     if (m_stdin && !winshun::detail::writeLine(message.dump(), m_stdin) && m_hooks.log)
@@ -235,6 +249,7 @@ void EditorHost::readLoop(HANDLE read)
         const std::string type = (*message)["type"].toString();
 #ifdef __linux__
         if (type=="reconnect" && m_hooks.retry) m_hooks.retry();
+        if (type=="adapt" && m_hooks.adapt) m_hooks.adapt();
 #endif
         if (type == "save") {
             Json values = savedValues(*message);

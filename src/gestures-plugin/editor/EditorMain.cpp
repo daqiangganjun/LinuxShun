@@ -363,6 +363,9 @@ int main(int argc,char** argv)
         QObject::connect(&editor,&GestureEditor::retryMouse,link.get(),[&]{
             link->send({{u"type"_s,u"reconnect"_s}});
         });
+        QObject::connect(&editor,&GestureEditor::openInputSettings,link.get(),[&]{
+            link->send({{u"type"_s,u"adapt"_s}});
+        });
 #endif
         QObject::connect(&editor, &GestureEditor::pauseRequested, link.get(), [&](bool paused) {
             link->send({{u"type"_s, u"pause"_s}, {u"paused"_s, paused}});

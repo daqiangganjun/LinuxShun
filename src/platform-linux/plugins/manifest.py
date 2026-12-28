@@ -34,7 +34,7 @@ if plugin == 'linuxshun.topmost':
     settings['hotkey']['default'] = 'Win+Ctrl+O'
 elif plugin == 'linuxshun.gestures':
     runtime['args'] = ['--plugin']
-    manifest['permissions'] = ['ui', 'winshun:open', 'clipboard:write', 'notifications', 'selection:read']
+    manifest['permissions'] = ['ui', 'winshun:open', 'clipboard:write', 'notifications', 'selection:read', 'input:keyboard', 'input:pointer']
     manifest['description'] = label('按住右键、中键或侧键画手势，也可设置角落、屏幕边和划词动作。先打开手势设置的常规页，选择鼠标并授权。紧急停用按 Ctrl+Alt+Shift+F12。',
         'Draw with a mouse button, or use corners, edges and selected text. Choose a mouse in General. Press Ctrl+Alt+Shift+F12 to release it.')
     for key in ('mouse', 'keyboard', 'pointer'):

@@ -109,6 +109,11 @@ constexpr Named kPermissions[] = {
     {Permission::WinshunBackup, u"winshun:backup"},
     {Permission::SystemPower, u"system:power"},
     {Permission::SelectionRead, u"selection:read"},
+#ifdef __linux__
+    {Permission::InputKeyboard, u"input:keyboard"},
+    {Permission::InputPointer, u"input:pointer"},
+    {Permission::SystemInfo, u"system:info"},
+#endif
 };
 
 // Collects the first error; every check after it is skipped.
@@ -700,6 +705,11 @@ std::optional<Permission> permissionFromName(QStringView name)
 
 QString permissionName(Permission p)
 {
+#ifdef __linux__
+    // `input` 工具有其中任一项即可进入，逐次再分。
+    if (unsigned(p) == (unsigned(Permission::InputKeyboard) | unsigned(Permission::InputPointer)))
+        return u"input:keyboard' or 'input:pointer"_s;
+#endif
     for (const Named& n : kPermissions) {
         if (n.permission == p)
             return QString(n.name);

@@ -28,6 +28,7 @@ void start(Hooks hooks,std::function<void()> cancel,std::function<void()> closeB
 void stop();
 int mask(const gestures::Settings& s,bool left,bool wheel,bool suspended);
 void configure(std::string id,bool keyboard,bool pointer);
+void pauseMouse(bool on); // 暂停手势时不自动接管
 void replay(gestures::MouseButton button,bool click);
 bool fullscreen(HWND w);
 std::wstring program(HWND w);

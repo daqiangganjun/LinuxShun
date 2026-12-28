@@ -150,6 +150,9 @@ public:
             const std::lock_guard lock(m_workersMutex);
             m_stopping = true;
         }
+#ifdef __linux__
+        desktop::watchMouse({});
+#endif
         m_editor.reset();
 #ifdef __linux__
         {
@@ -245,6 +248,26 @@ protected:
         };
         m_engine = std::make_unique<gestures::Engine>(std::move(o));
         m_engine->configure(settingsFrom(settings()), look());
+#ifdef __linux__
+        desktop::watchMouse([this](const std::string& code) {
+            const std::lock_guard lock(m_editorMutex);
+            m_mouseState = code;
+            if (m_editor)
+                m_editor->linuxState("mouseState", code);
+        });
+        // 主程序代发键鼠时用它的授权；单独运行时仍由插件自己申请。
+        if (capabilities()["input"].toBool()) {
+            desktop::hostInput([this](const std::string& arguments, const std::atomic_bool* canceled) {
+                return tool("input", Json::parse(arguments).value_or(Json::Object {}), canceled).dump();
+            });
+            desktop::watchHostInput([this](const std::string& reason) {
+                const std::lock_guard lock(m_editorMutex);
+                m_inputState = reason;
+                if (m_editor)
+                    m_editor->linuxState("inputState", reason);
+            });
+        }
+#endif
         if (!dataDir().empty()) {
 #ifdef _WIN32
             ::CreateDirectoryW(winshun::wide(dataDir()).c_str(), nullptr);
@@ -268,6 +291,7 @@ protected:
         hooks.save = [this](Json values) { updateSettings(std::move(values)); };
 #ifdef __linux__
         hooks.retry=[] {desktop::retryMouse();};
+        hooks.adapt=[] {desktop::openInputSettings();};
 #endif
         hooks.pause = [this](bool paused) { setPaused(paused); };
         // The engine leaves its windows alone: a right drag there is for drawing the gesture it records.
@@ -313,6 +337,9 @@ protected:
     void shuttingDown() override
     {
         m_stopping = true;
+#ifdef __linux__
+        desktop::watchMouse({});
+#endif
         if (m_editor)
             m_editor->close(); // before the engine goes: it is told to leave the window's process alone
 #ifdef __linux__
@@ -432,6 +459,10 @@ private:
         {
             const std::lock_guard lock(m_editorMutex);
             state.set("taken", m_taken);
+#ifdef __linux__
+            state.set("mouseState", m_mouseState);
+            state.set("inputState", m_inputState);
+#endif
         }
         return state;
     }
@@ -720,6 +751,10 @@ private:
     // The engine's window thread tells m_editor of the shortcuts taken: these keep that safe.
     mutable std::mutex m_editorMutex;
     Json m_taken = Json::Array {}; // the rules' shortcuts another program holds ("key:Ctrl+Alt+T")
+#ifdef __linux__
+    std::string m_mouseState; // 鼠标接管状态的短码
+    std::string m_inputState; // 主程序模拟键鼠授权的一句话
+#endif
     bool m_ending = false;
     std::wstring m_pauseFile; // <dataDir>\paused: there while paused (survives a restart)
     std::atomic_bool m_stopping {false};

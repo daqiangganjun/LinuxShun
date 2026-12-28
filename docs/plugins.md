@@ -628,3 +628,19 @@ wsbench --mcp-host --plugins D:\plugins --app-dir "C:\Program Files\WinShun"  # 
 ## C++ 异步查询
 
 C++ SDK 提供 `queryAsync(const Query&, std::function<void(Json)>)`，默认同步调用 `queryResult`。异步实现应在协议线程快照设置和语言，每个请求恰好回复一次，并处理 `cancel(queryId)`。在 `shuttingDown()` 和派生类析构函数中取消并等待工作线程退出。请求尚未结束时，工作线程可用 `partial()` 推送结果。线上协议保持兼容。
+
+## Linux 版：模拟键鼠（`input` 工具）
+
+插件不向系统申请远程控制授权，由主程序代发。清单声明 `input:keyboard`、`input:pointer`，用户启用时同意后，经插件自己的管道调用；`initialize` 的 `capabilities.input` 为真时可用。`winshun/tool` 的 `name` 为 `input`，`arguments.op` 取：
+
+| op | 参数 | 说明 |
+|---|---|---|
+| `state` | 无 | 返回 `state`、`reason`、`keyboard`、`pointer`；所有应答都只带这四项 |
+| `connect` | 无 | 因用户操作请求授权，可能弹系统窗口 |
+| `keys` | `keys`：1 到 8 个 evdev 键码 | 按下后立即按相反顺序松开 |
+| `move` | `dx`、`dy` | 相对移动 |
+| `button` | `button`（evdev 键码）、`down` | 按住超过 3 秒、插件退出、锁屏时自动松开 |
+| `wheel` | `ticks`（-10 到 10，向上、向右为正）、`horizontal` | |
+| `release`、`halt`、`show` | `halt` 带 `on` | 松开、紧急停用、打开授权管理页 |
+
+只能发送，不能读取。锁屏、会话不在前台时拒绝；每个插件限速每秒 200 次；一个插件按着键时别的插件不能插入。

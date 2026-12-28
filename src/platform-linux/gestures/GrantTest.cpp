@@ -1,4 +1,5 @@
 #include "Grant.h"
+#include "Takeover.h"
 #include <QDir>
 #include <QFile>
 #include <QJSEngine>
@@ -214,6 +215,41 @@ private slots:
             QVERIFY(run.waitForFinished(5000));
             QCOMPARE(run.exitCode(),40);
         }
+    }
+    // 关掉“记住授权”助手退出（52），再打开并授权后要自己接管，不靠用户点重新连接。
+    void takeoverAfterGrantingAgain()
+    {
+        Takeover takeover;
+        Situation s{.wanted=true,.running=false,.session=true,.present=true,.record="r1"};
+        takeover.launched(s);
+        s.running=true;
+        QVERIFY(!takeover.due(s));
+        s.running=false;s.record.clear();
+        QVERIFY(!takeover.due(s));
+        s.record="r2";
+        QVERIFY(takeover.due(s));
+        QVERIFY(!takeover.due(s)); // 启动失败后不在原地反复重试
+        // 撤销和重新授权都发生在助手退出之前
+        s.running=true;s.record="r3";
+        QVERIFY(!takeover.due(s));
+        s.running=false;
+        QVERIFY(takeover.due(s));
+    }
+    void takeoverOnlyWhenTheUserWantsIt()
+    {
+        Takeover takeover;
+        Situation s{.wanted=false,.running=false,.session=true,.present=true,.record="r"};
+        QVERIFY(!takeover.due(s)); // 没选鼠标、暂停、紧急停用
+        s.wanted=true;
+        QVERIFY(takeover.due(s)); // 解除暂停
+        for (auto flag:{&Situation::session,&Situation::present}) { // 切回会话、解锁、插回鼠标
+            s.*flag=false;
+            QVERIFY(!takeover.due(s));
+            s.*flag=true;
+            QVERIFY(takeover.due(s));
+        }
+        s.record.clear(); // 没有授权记录绝不自动启动，免得弹密码框
+        QVERIFY(!takeover.due(s));
     }
     void reconnectIsLimitedToTransientFailures()
     {

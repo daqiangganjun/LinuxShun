@@ -62,6 +62,11 @@ enum class Permission : std::uint32_t {
     // 0.41.0). Win顺 reads them: a plugin's job keeps it from other programs'
     // windows (app/platform/SelectedText.h).
     SelectionRead = 1u << 17,
+#ifdef __linux__
+    InputKeyboard = 1u << 24, // Linux：经主程序模拟按键
+    InputPointer = 1u << 25, // Linux：经主程序模拟鼠标
+    SystemInfo = 1u << 26, // Linux：桌面与系统信息（desktop_info）
+#endif
 };
 
 struct Permissions {
